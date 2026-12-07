@@ -11,8 +11,8 @@ export interface Settings {
   b: string;
   compare: Compare;
   level: Level;
-  /** 0 = up/down slope, 1 = cross-slope. */
-  comp: 0 | 1;
+  /** 0 = up/down slope, 1 = cross-slope, 2 = snow transport. */
+  comp: 0 | 1 | 2;
   arrows: boolean;
   stations: boolean;
   chartView: ChartView;
@@ -45,7 +45,7 @@ export function parseSettings(search: string): Settings {
     b: q.get("b") || "hrdps",
     compare: oneOf("cmp", ["off", "swipe", "diff"], "off"),
     level: lv === 0 || lv === 1 || lv === 2 ? lv : 2,
-    comp: num("comp", 0) === 1 ? 1 : 0,
+    comp: ([0, 1, 2] as const).find((c) => c === num("comp", 0)) ?? 0,
     arrows: q.get("arr") === "1",
     stations: q.get("st") !== "0",
     chartView: oneOf("cv", ["wind", "weather", "cloud"], "wind"),

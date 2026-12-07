@@ -2,19 +2,20 @@ import { useState } from "react";
 import type { SetSettings } from "../hooks/useSettings";
 import { fmtTime } from "../lib/format";
 import { BLEND } from "../lib/point";
+import { SNOW_MIN_SLOPE } from "../lib/snow";
 import type { Settings } from "../lib/settings";
 import type { Manifest } from "../lib/types";
 import { Legend } from "./Legend";
 
 /** A segmented radio group. */
-function Seg<T extends string | number>({ name, value, options, onChange, className = "seg" }: {
-  name: string; value: T; options: [T, string][]; onChange: (v: T) => void; className?: string;
+function Seg<T extends string | number>({ name, value, options, onChange, className = "seg", disabled }: {
+  name: string; value: T; options: [T, string][]; onChange: (v: T) => void; className?: string; disabled?: boolean;
 }) {
   return (
     <div className={className} role="radiogroup" id={name}>
       {options.map(([v, label]) => (
         <label key={String(v)}>
-          <input type="radio" name={name} value={String(v)} checked={v === value} onChange={() => onChange(v)} />{label}
+          <input type="radio" name={name} value={String(v)} checked={v === value} disabled={disabled} onChange={() => onChange(v)} />{label}
         </label>
       ))}
     </div>
@@ -57,14 +58,20 @@ export function Controls({ s, set, manifest, hidden }: { s: Settings; set: SetSe
 
       <fieldset>
         <legend>Show</legend>
-        <Seg name="comp" value={s.comp} onChange={(comp) => set({ comp })} options={[[0, "Up / down slope"], [1, "Cross-slope"]]} />
+        <Seg name="comp" value={s.comp} onChange={(comp) => set({ comp })} options={[[0, "Up / down slope"], [1, "Cross-slope"], [2, "Snow transport"]]} />
+        {s.comp === 2 && (
+          <p className="hint">Where the selected model's wind moved snow over the 24 h before the selected time, on slopes of {SNOW_MIN_SLOPE}° and up:
+            loading on lee slopes, cross-loading, scouring on windward ones. Yellow stripes: reverse loading (loaded now, scoured the week before).
+            Snow supply comes from the model's recent snowfall at ~2200 m. An indicator only, not an avalanche forecast:
+            check <a href="https://avalanche.ca/forecasts" target="_blank" rel="noopener">avalanche.ca</a>.</p>
+        )}
         <label className="row check"><input type="checkbox" id="arrows" checked={s.arrows} onChange={(e) => set({ arrows: e.target.checked })} /> Wind arrows</label>
         <label className="row check"><input type="checkbox" id="stations" checked={s.stations} onChange={(e) => set({ stations: e.target.checked })} /> Weather stations (observed wind)</label>
       </fieldset>
 
       <fieldset>
         <legend>Compare</legend>
-        <Seg name="compare" value={s.compare} onChange={(compare) => set({ compare })} options={[["off", "Off"], ["swipe", "Swipe"], ["diff", "A − B"]]} />
+        <Seg name="compare" value={s.compare} disabled={s.comp === 2} onChange={(compare) => set({ compare })} options={[["off", "Off"], ["swipe", "Swipe"], ["diff", "A − B"]]} />
         <ModelSelect id="modelB" label="Compare with model" value={s.b} manifest={manifest} disabled={s.compare === "off"} onChange={(b) => set({ b })} />
       </fieldset>
 

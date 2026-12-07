@@ -1,6 +1,7 @@
 // What the colour legend says for the current settings.
 
 import type { Settings } from "./settings";
+import { SNOW_FULL, SNOW_MIN_SLOPE } from "./snow";
 import type { Manifest } from "./types";
 
 export interface LegendNote {
@@ -20,6 +21,18 @@ export interface LegendModel {
 }
 
 export function legendModel(s: Pick<Settings, "compare" | "comp" | "scale" | "flatDeg" | "filter" | "a" | "b">, manifest: Manifest | null): LegendModel {
+  if (s.comp === 2) {
+    return {
+      ramp: "linear-gradient(90deg, #cccccc, #9e1a85)",
+      labels: ["none", "loading", `strong (${SNOW_FULL}+)`],
+      notes: [
+        { text: "cross-loading", swatch: "#ed9919" },
+        { text: "scouring (windward)", swatch: "#739ecc" },
+        { text: "reverse loading", swatch: "repeating-linear-gradient(135deg, #ffdb1a 0 3px, #9e1a85 3px 6px)", wide: true },
+        { text: `slopes under ${SNOW_MIN_SLOPE}° grey; 1 = one hour of 50 km/h wind over loose snow` },
+      ],
+    };
+  }
   const diff = s.compare === "diff";
   const cross = s.comp === 1;
   const k = diff ? s.scale / 2 : s.scale;

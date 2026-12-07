@@ -1,7 +1,7 @@
 # slope-wind v2 plan
 
-Drafted 2026-12-07, after v0.8.0. Status: in progress (2.0A verification archive and gust ingest
-built on branch `v2-verify`).
+Drafted 2026-12-07, after v0.8.0. Status: in progress. Shipped: 0.9.0 (verification archive, gusts, spread), 0.10.0 (RDPS, ECMWF),
+0.11.0 (snow transport map view, first version: no ridge/TPI term yet).
 
 Decisions (Bryce, 2026-12-07): snow transport goes straight onto the public site (few users);
 the ECMWF CC-BY-4.0 credit line is fine; ensembles wait for v3 (the model spread is enough for now);

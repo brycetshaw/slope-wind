@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import grib, met, series, stations, verify
+from . import grib, met, series, snow, stations, verify
 from . import grid as G
 from .sources import ENABLED, LEVELS, MODELS, Http, NotAvailable, utcnow
 from .store import DATA, WIND_SCALE, read_json, remove, write_bin, write_json
@@ -54,6 +54,7 @@ def save_manifest(m: dict):
     m["grid"] = G.WIND.as_dict()
     m["series_block"] = series.BLOCK
     m["wind_scale"] = WIND_SCALE
+    m["snow_scale"] = snow.SCALE
     m["updated"] = utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
     m["terrain"] = read_json(DATA / "terrain" / "meta.json", None)
     write_json(DATA / "manifest.json", m)
@@ -242,6 +243,12 @@ def run_once(models=None, max_hours: int | None = None) -> dict:
             series.rebuild(key, sorted(mm.get("cloud", {})), kind="cloud")
         if st.get("gust_hours") or key in pruned or not (DATA / "series" / key / "g0_0.bin").exists():
             series.rebuild(key, sorted(mm.get("gust", {})), kind="gust")
+        if mm.get("hours") and (st.get("hours") or st.get("met_hours") or key in pruned or not mm.get("snow")):
+            try:
+                snow.build(key, mm)
+                mm["snow"] = 1
+            except Exception:  # an indicator; never block the forecast
+                log.exception("%s snow transport failed", key)
         save_manifest(m)  # after each model, so the site updates early
     try:
         with closing(verify.connect()) as c, c:

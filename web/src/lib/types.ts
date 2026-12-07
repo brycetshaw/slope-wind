@@ -45,6 +45,8 @@ export interface ModelMeta {
   met?: Record<string, RunRef>;
   cloud?: Record<string, RunRef>;
   gust?: Record<string, RunRef>;
+  /** 1 when snow/{model}/{key}.bin exists for every wind hour. */
+  snow?: number;
   // filled in by loadManifest()
   keys: string[];
   times: number[];
@@ -61,6 +63,7 @@ export interface Manifest {
   grid: Grid;
   series_block: number;
   wind_scale: number;
+  snow_scale?: number;
   terrain: TerrainMeta | null;
   models: Record<string, ModelMeta>;
 }
