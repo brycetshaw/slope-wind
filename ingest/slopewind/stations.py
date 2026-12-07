@@ -24,6 +24,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from . import grid as G
+from . import verify
 from .sources import Http, NotAvailable
 from .store import DATA, read_json, write_json
 
@@ -163,6 +164,10 @@ def update(http: Http | None = None, force: bool = False) -> dict | None:
                                "Environment and Climate Change Canada (MSC GeoMet swob-realtime)",
                      "units": {"spd": "km/h", "gust": "km/h", "dir": "deg from", "temp": "C", "hs": "cm"},
                      "stations": out})
+    try:  # keep observations past the 7-day window, for verification
+        rep["obs_rows"] = verify.record_obs(out)
+    except Exception:
+        log.exception("verify: storing observations failed")
     STATE.parent.mkdir(parents=True, exist_ok=True)
     STATE.write_text(json.dumps({"last": time.time()}))
     rep.update(stations=len(out), requests=http.requests - r0, seconds=round(time.time() - t0, 1))

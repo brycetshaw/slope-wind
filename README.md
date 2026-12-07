@@ -130,6 +130,20 @@ LAN only for now (`http://cube:8097`).
   Pins saved in a browser by older versions are offered for upload in the Pins tab. The pin list shows wind speed/direction and the up/down and
   cross-slope components for the selected time and model; clicking flies there.
 
+## Verification (v2)
+
+Each ingest pass samples every model run and lead at every weather station (10 m and 700 hPa
+u/v, gust, model ground height) into `state/verify.sqlite` (table `fc`), and keeps the station
+observations past the 7-day `stations.json` window (table `obs`); both are kept 400 days
+(`SW_VERIFY_DAYS`). `python -m slopewind verify --days 30` prints speed/gust/direction errors per
+model and lead; `verify/skill.json` holds the same aggregates for the browser. See PLAN-v2.md.
+
+## Gusts (v2)
+
+10 m gust per model: HRDPS `GUST_AGL-10m`, GDPS `WindGust_AGL-10m`, RRFS `GUST:surface` from the
+3 km file. `gust/{model}/*.bin` is int16 [ny][nx] (m/s × 100, -1 = missing);
+`series/{model}/g{bx}_{by}.bin` the same per block and hour (manifest `gust` map).
+
 ## Not in v1
 
-Gusts (v2), HRDPS West 1 km (not public), offline mode, snow-transport hint.
+HRDPS West 1 km (not public), offline mode, snow-transport hint.

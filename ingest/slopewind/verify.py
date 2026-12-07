@@ -1,0 +1,220 @@
+"""Forecast verification against the weather stations (v2).
+
+All models are poor at location-specific surface wind in complex terrain, and they fail in
+different ways, so before we weight or correct anything we measure. Two tables, kept for a year
+in DATA/state/verify.sqlite (not served):
+
+  obs  station-hour observations, kept past stations.json's 7-day window
+  fc   every model run and lead sampled at every station: 10 m and 700 hPa u/v (true east/north,
+       m/s), the model's gust (m/s, when the model publishes one) and the model's ground height there
+
+`python -m slopewind verify` prints error statistics; each ingest pass also writes
+DATA/verify/skill.json (aggregates only) for the browser.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import os
+import sqlite3
+import time
+from contextlib import closing
+from datetime import datetime, timezone
+
+import numpy as np
+
+from . import grid as G
+from .store import DATA, read_json, write_json
+
+log = logging.getLogger(__name__)
+
+DB = DATA / "state" / "verify.sqlite"
+KEEP_DAYS = int(os.environ.get("SW_VERIFY_DAYS", 400))
+BLEND = (1600.0, 2600.0)  # must match web/src/lib/point.ts
+LEAD_BUCKETS = ((0, 12), (12, 24), (24, 48), (48, 9999))
+MIN_DIR_KMH = 10.0  # direction is only scored when the observed wind is at least this
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS station(id TEXT PRIMARY KEY, name TEXT, lat REAL, lng REAL, elev REAL,
+                                   network TEXT, src TEXT);
+CREATE TABLE IF NOT EXISTS obs(station TEXT, t INTEGER, spd REAL, gust REAL, dir REAL, temp REAL,
+                               PRIMARY KEY(station, t)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS fc(model TEXT, run INTEGER, lead INTEGER, station TEXT,
+                              u10 REAL, v10 REAL, u7 REAL, v7 REAL, gust REAL, hgt REAL,
+                              PRIMARY KEY(model, run, lead, station)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS fc_valid ON fc(station, run, lead);
+"""
+
+
+def connect() -> sqlite3.Connection:
+    DB.parent.mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(DB, timeout=30)
+    c.executescript(SCHEMA)
+    return c
+
+
+def _sid(s) -> str:
+    return str(s["id"])
+
+
+def record_obs(stations: list[dict]):
+    """Upsert every observation in a stations.json-style list."""
+    rows, meta = [], []
+    for s in stations:
+        sid = _sid(s)
+        meta.append((sid, s.get("name"), s["lat"], s["lng"], s.get("elev"), s.get("network"), s.get("src")))
+        for i, t in enumerate(s.get("times") or []):
+            vals = [(s.get(k) or [None] * (i + 1))[i] for k in ("spd", "gust", "dir", "temp")]
+            if all(v is None for v in vals):
+                continue
+            rows.append((sid, int(t // 1000), *vals))
+    with closing(connect()) as c, c:
+        c.executemany("INSERT OR REPLACE INTO station VALUES (?,?,?,?,?,?,?)", meta)
+        c.executemany("INSERT OR REPLACE INTO obs VALUES (?,?,?,?,?,?)", rows)
+        c.execute("DELETE FROM obs WHERE t < ?", (int(time.time()) - KEEP_DAYS * 86400,))
+    return len(rows)
+
+
+class Sampler:
+    """Bilinear samples of wind-grid fields at the station positions."""
+
+    def __init__(self, stations: list[dict]):
+        g = G.WIND
+        self.ids = [_sid(s) for s in stations]
+        fx = np.array([(G.merc_x(s["lng"]) - g.xmin) / g.dx - 0.5 for s in stations])
+        fy = np.array([(g.ymax - G.merc_y(s["lat"])) / g.dy - 0.5 for s in stations])
+        fx, fy = np.clip(fx, 0, g.nx - 1.001), np.clip(fy, 0, g.ny - 1.001)
+        self.x0, self.y0 = fx.astype(int), fy.astype(int)
+        self.fx, self.fy = fx - self.x0, fy - self.y0
+
+    def __call__(self, a: np.ndarray) -> np.ndarray:
+        x0, y0, fx, fy = self.x0, self.y0, self.fx, self.fy
+        top = a[y0, x0] * (1 - fx) + a[y0, x0 + 1] * fx
+        bot = a[y0 + 1, x0] * (1 - fx) + a[y0 + 1, x0 + 1] * fx
+        return top * (1 - fy) + bot * fy
+
+    @classmethod
+    def from_disk(cls) -> "Sampler | None":
+        st = read_json(DATA / "stations.json", {}).get("stations") or []
+        return cls(st) if st else None
+
+
+def record_fc(conn: sqlite3.Connection, sampler: Sampler, model: str, run: datetime, lead: int,
+              u10, v10, u7, v7, gust=None, hgt=None):
+    f = [sampler(a) if a is not None else [None] * len(sampler.ids) for a in (u10, v10, u7, v7, gust, hgt)]
+    r = int(run.timestamp())
+    conn.executemany("INSERT OR REPLACE INTO fc VALUES (?,?,?,?,?,?,?,?,?,?)",
+                     [(model, r, lead, sid, *(None if x[i] is None else round(float(x[i]), 2) for x in f))
+                      for i, sid in enumerate(sampler.ids)])
+
+
+def prune_fc(conn: sqlite3.Connection):
+    conn.execute("DELETE FROM fc WHERE run < ?", (int(time.time()) - KEEP_DAYS * 86400,))
+
+
+# ---------- scores ----------
+
+def blend_weight(elev: float | None) -> float:
+    if elev is None:
+        return 0.5
+    k = min(1.0, max(0.0, (elev - BLEND[0]) / (BLEND[1] - BLEND[0])))
+    return k * k * (3 - 2 * k)
+
+
+def _dir_from(u, v):
+    return (np.degrees(np.arctan2(-u, -v)) + 360) % 360
+
+
+def pairs(conn: sqlite3.Connection, since: int):
+    """Forecast/observation pairs: obs within 30 min of the forecast's valid time."""
+    q = """SELECT f.model, f.lead, f.station, s.elev, f.u10, f.v10, f.u7, f.v7, f.gust, f.hgt,
+                  o.spd, o.gust, o.dir
+           FROM fc f JOIN station s ON s.id = f.station
+           JOIN obs o ON o.station = f.station AND o.t BETWEEN f.run + f.lead*3600 - 1800
+                                                      AND f.run + f.lead*3600 + 1800
+           WHERE f.run >= ? AND o.spd IS NOT NULL"""
+    return conn.execute(q, (since,)).fetchall()
+
+
+def _stats(fc: np.ndarray, ob: np.ndarray) -> dict:
+    e = fc - ob
+    return {"n": int(len(e)), "bias": round(float(e.mean()), 1), "mae": round(float(np.abs(e).mean()), 1),
+            "rmse": round(float(math.sqrt((e ** 2).mean())), 1),
+            "corr": round(float(np.corrcoef(fc, ob)[0, 1]), 2) if len(e) > 2 and fc.std() > 0 and ob.std() > 0 else None}
+
+
+def scores(days: float = 30, conn: sqlite3.Connection | None = None) -> dict:
+    """Speed errors (km/h) for 10 m, 700 hPa and blended wind, gust, and direction, per model x
+    lead bucket (all stations) and per model x station (all leads)."""
+    own = conn is None
+    conn = conn or connect()
+    try:
+        rows = pairs(conn, int(time.time() - days * 86400))
+    finally:
+        if own:
+            conn.close()
+    out = {"generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "days": days,
+           "units": "km/h; bias = forecast - observed; dir_mae in degrees for obs >= 10 km/h",
+           "lead_buckets": [list(b) for b in LEAD_BUCKETS], "models": {}}
+    if not rows:
+        return out
+    cols = list(zip(*rows))
+    model, lead, station = np.array(cols[0]), np.array(cols[1]), np.array(cols[2])
+    f = lambda i: np.array([np.nan if v is None else v for v in cols[i]], float)  # noqa: E731
+    elev, u10, v10, u7, v7, fg, hgt, ospd, ogust, odir = (f(i) for i in range(3, 13))
+    w = np.array([blend_weight(None if np.isnan(e) else e) for e in elev])
+    s10, s7 = np.hypot(u10, v10) * 3.6, np.hypot(u7, v7) * 3.6
+    ub, vb = u10 + (u7 - u10) * w, v10 + (v7 - v10) * w
+    sb = np.hypot(ub, vb) * 3.6
+    fdir = _dir_from(ub, vb)
+
+    def block(m):
+        d = {}
+        for name, fc in (("10m", s10), ("700", s7), ("blend", sb)):
+            d[name] = _stats(fc[m], ospd[m])
+        g = m & ~np.isnan(fg) & ~np.isnan(ogust)
+        if g.any():
+            d["gust"] = _stats(fg[g] * 3.6, ogust[g])
+        dm = m & ~np.isnan(odir) & (ospd >= MIN_DIR_KMH)
+        if dm.any():
+            d["dir_mae"] = round(float(np.abs((fdir[dm] - odir[dm] + 180) % 360 - 180).mean()))
+            d["dir_n"] = int(dm.sum())
+        return d
+
+    for mk in sorted(set(model)):
+        mm = model == mk
+        by_lead = {f"{a}-{b}": block(mm & (lead >= a) & (lead < b))
+                   for a, b in LEAD_BUCKETS if (mm & (lead >= a) & (lead < b)).any()}
+        by_station = {}
+        for sid in sorted(set(station[mm])):
+            ms = mm & (station == sid)
+            d = block(ms)
+            h = hgt[ms]
+            if not np.isnan(h).all() and not np.isnan(elev[ms][0]):
+                d["elev_minus_model_ground"] = round(float(elev[ms][0] - np.nanmean(h)))
+            by_station[sid] = d
+        out["models"][mk] = {"all": block(mm), "by_lead": by_lead, "by_station": by_station}
+    return out
+
+
+def publish(days: float = 30):
+    """Write DATA/verify/skill.json for the browser (aggregates only)."""
+    s = scores(days)
+    write_json(DATA / "verify" / "skill.json", s)
+    return {m: v["all"]["blend"]["n"] for m, v in s["models"].items()}
+
+
+def report(days: float = 30) -> str:
+    s = scores(days)
+    lines = [f"Verification, last {days:g} days ({s['units']})"]
+    if not s["models"]:
+        return lines[0] + "\n  no forecast/observation pairs yet"
+    lines.append(f"{'model':8} {'lead h':8} {'n':>6} | {'MAE 10m':>8} {'MAE 700':>8} {'MAE blend':>9} "
+                 f"{'bias blend':>10} | {'gust MAE':>8} {'gust bias':>9} | {'dir MAE':>7}")
+    for mk, v in s["models"].items():
+        for lk, d in [("all", v["all"]), *v["by_lead"].items()]:
+            g = d.get("gust", {})
+            lines.append(f"{mk:8} {lk:8} {d['blend']['n']:>6} | {d['10m']['mae']:>8} {d['700']['mae']:>8} "
+                         f"{d['blend']['mae']:>9} {d['blend']['bias']:>10} | {g.get('mae', '-'):>8} "
+                         f"{g.get('bias', '-'):>9} | {d.get('dir_mae', '-'):>7}")
+    return "\n".join(lines)
