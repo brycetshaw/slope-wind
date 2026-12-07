@@ -79,6 +79,15 @@ LAN only for now (`http://cube:8097`).
 
 ## Map extras
 
+- Weather stations: observed wind (average–gust, direction) from the stations on
+  [avalanche.ca/weather/stations](https://avalanche.ca/weather/stations) (Parks Canada,
+  BC MoTI, Kananaskis Country), 45 in the area. The ingest fetches the last 7 days every
+  30 min into `data/stations.json` (~40 KB gz). Square markers = measured; clicking one adds
+  an "Observed" line to the point chart next to the models. The endpoint
+  (`weather.prod.avalanche.ca/stations`) is the one their map uses, not a documented API,
+  so requests are kept light (one pass per 30 min, 0.5 s apart).
+- Default model: RRFS 3 km.
+
 - Base map: OpenFreeMap (light) or OpenTopoMap (topo, contours, trails), plus an overlay
   of peaks (with elevations), huts and trails from OpenStreetMap drawn above the wind colours.
 - Wind arrows (2 km grid, thinned by zoom).

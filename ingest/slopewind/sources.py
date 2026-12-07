@@ -46,7 +46,7 @@ class Http:
 
     def _wait(self, url: str):
         host = url.split("/")[2]
-        gap = 1.0 if "nomads" in host else 0.1  # NOMADS asks for <= ~1 req/s
+        gap = 1.0 if "nomads" in host else 0.5 if "avalanche.ca" in host else 0.1  # NOMADS asks for <= ~1 req/s
         dt = time.time() - self._last.get(host, 0)
         if dt < gap:
             time.sleep(gap - dt)

@@ -6,6 +6,7 @@ import {
 } from "./data.js";
 import { glyphMarkerEl, glyphSvg } from "./glyph.js";
 import { SlopeWindLayer } from "./layer.js";
+import { loadStations, stationMarkerEl, stationSeries } from "./stations.js";
 
 const TZ = "America/Edmonton";
 const BASEMAP = import.meta.env.VITE_BASEMAP || "https://tiles.openfreemap.org/styles/positron";
@@ -35,12 +36,13 @@ const facing = (t) => (t.slope < 2 ? "flat" : `${compass((Math.atan2(t.de, t.dn)
 const q = new URLSearchParams(location.search);
 const num = (k, d) => (q.has(k) && !Number.isNaN(+q.get(k)) ? +q.get(k) : d);
 const state = {
-  a: q.get("m") || "hrdps",
-  b: q.get("b") || "rrfs",
+  a: q.get("m") || "rrfs",
+  b: q.get("b") || "hrdps",
   compare: ["off", "swipe", "diff"].includes(q.get("cmp")) ? q.get("cmp") : "off",
   level: [0, 1, 2].includes(num("lv", 2)) ? num("lv", 2) : 2,
   comp: num("comp", 0) === 1 ? 1 : 0,
   arrows: q.get("arr") === "1",
+  stations: q.get("st") !== "0",
   base: q.get("base") === "light" ? "light" : "topo",
   labels: q.get("lbl") !== "0",
   filter: q.get("f") !== "0",
@@ -55,7 +57,7 @@ const state = {
 
 function saveUrl() {
   const p = new URLSearchParams({
-    m: state.a, cmp: state.compare, lv: state.level, comp: state.comp, arr: state.arrows ? 1 : 0,
+    m: state.a, cmp: state.compare, lv: state.level, comp: state.comp, arr: state.arrows ? 1 : 0, st: state.stations ? 1 : 0,
     base: state.base, lbl: state.labels ? 1 : 0, f: state.filter ? 1 : 0,
     smin: state.smin, smax: state.smax, slmin: state.slmin, slmax: state.slmax, off: state.maxOff,
     flat: state.flatDeg, op: state.opacity, sc: state.scale,
@@ -322,7 +324,34 @@ async function refreshWind() {
   sw.querySelector(".b").textContent = `${manifest.models[state.b]?.label || ""} ▶`;
   updateArrows();
   updatePins();
+  updateStations();
   updatePointNow();
+}
+
+// ------------------------------------------------------------------ weather stations (observed)
+let stationData = null;
+const stationMarkers = new Map(); // id -> {marker, el}
+
+async function refreshStations() {
+  try { stationData = await loadStations(); } catch { return; }
+  for (const st of stationData.stations) {
+    const m = stationMarkers.get(st.id);
+    if (m) { m.st = st; continue; }
+    const el = stationMarkerEl(st, (s) => showPoint(new maplibregl.LngLat(s.lng, s.lat), null, stationMarkers.get(s.id).st));
+    const marker = new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat([st.lng, st.lat]);
+    stationMarkers.set(st.id, { marker, el, st });
+  }
+  updateStations();
+  if (point?.station) showPoint(point.lngLat, point.pin, stationMarkers.get(point.station.id)?.st);
+}
+
+function updateStations() {
+  for (const { marker, el, st } of stationMarkers.values()) {
+    if (!state.stations) { marker.remove(); continue; }
+    if (!marker._map) marker.addTo(map);
+    el.update(Number.isFinite(state.t) ? state.t : Date.now(), map.getBearing());
+  }
+  map.getContainer().classList.toggle("st-labels", map.getZoom() >= 10.5);
 }
 
 function startPrefetch() {
@@ -716,18 +745,18 @@ function nearbyName(lngLat) {
   return best;
 }
 
-async function showPoint(lngLat, pin = null) {
+async function showPoint(lngLat, pin = null, station = null) {
   if (!manifest) return;
   const [nx, ny] = toNorm(lngLat.lng, lngLat.lat);
   const t = await terrainPoint(manifest.terrain, nx, ny);
   if (!t) return; // outside the area
-  point = { lngLat, t, nx, ny, pin };
-  $("ptTitle").textContent = pin ? pin.name : `${lngLat.lat.toFixed(4)}, ${lngLat.lng.toFixed(4)}`;
+  point = { lngLat, t, nx, ny, pin, station };
+  $("ptTitle").textContent = pin ? pin.name : station ? `${station.name} station` : `${lngLat.lat.toFixed(4)}, ${lngLat.lng.toFixed(4)}`;
   $("ptInfo").textContent = ` · ${Math.round(t.elev)} m · ${t.slope < state.flatDeg ? "flat ground" : `${t.slope.toFixed(0)}° ${facing(t)}`}` +
     ` · ${["10 m wind", "700 hPa wind", "blended wind"][state.level]}`;
   $("pinForm").hidden = !!pin;
   $("pinName").value = "";
-  $("pinName").placeholder = nearbyName(lngLat) || "Name this place";
+  $("pinName").placeholder = station?.name || nearbyName(lngLat) || "Name this place";
   $("detail").hidden = false;
   updatePointNow();
   const chart = $("chart");
@@ -751,6 +780,12 @@ async function showPoint(lngLat, pin = null) {
     });
     series.push(o);
   });
+  if (station) {
+    // only the part that overlaps the forecasts (plus a day before), so the time axis stays readable
+    const start = Math.min(...series.map((x) => x.times[0] ?? Infinity)) - 24 * HOUR;
+    const obs = stationSeries(station, t, Number.isFinite(start) ? start : -Infinity);
+    if (obs.times.length) series.unshift(obs);
+  }
   chart.style.opacity = 1;
   lastSeries = series;
   drawChart();
@@ -894,7 +929,10 @@ function bindControls() {
     $("detail").hidden = true; point = null; chartApi = null; lastSeries = null;
     cursor?.remove(); cursor = null;
   };
-  map.on("rotate", () => { updatePointNow(); updatePins(); });
+  map.on("rotate", () => { updatePointNow(); updatePins(); updateStations(); });
+  map.on("zoomend", () => map.getContainer().classList.toggle("st-labels", map.getZoom() >= 10.5));
+  $("stations").checked = state.stations;
+  $("stations").onchange = (e) => { state.stations = e.target.checked; saveUrl(); updateStations(); };
   map.on("click", (e) => showPoint(e.lngLat));
   map.on("moveend", () => { updateTerrain(); updateArrows(); });
 
@@ -935,6 +973,8 @@ async function refreshManifest(first = false) {
 
 importPins();
 loadPins();
+refreshStations();
+setInterval(() => { if (!document.hidden) refreshStations(); }, 10 * 60000);
 setInterval(() => { if (!document.hidden) loadPins(); }, 60000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) loadPins(); });
 map.on("load", async () => {

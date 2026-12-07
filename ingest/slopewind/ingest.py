@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import grib, series
+from . import grib, series, stations
 from . import grid as G
 from .sources import ENABLED, LEVELS, MODELS, Http, NotAvailable, utcnow
 from .store import DATA, WIND_SCALE, read_json, remove, write_bin, write_json
@@ -136,6 +136,12 @@ def run_once(models=None, max_hours: int | None = None) -> dict:
     http = Http()
     report = {"started": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "models": {}}
     pruned = prune(m, now)
+    try:
+        st = stations.update(http)
+        if st:
+            report["stations"] = st
+    except Exception:  # observations are a bonus; never block the forecast
+        log.exception("stations failed")
     for key in models or ENABLED:
         t1, b1 = time.time(), http.bytes
         try:

@@ -62,7 +62,9 @@ export function renderChart(root, series, { now, current, onPick, flat = false, 
   panels.forEach((P, pi) => {
     const top = m.t + pi * (PH + GAP);
     const vals = series.flatMap((s) => s[P.field]);
-    const lim = Math.max(10, Math.ceil(Math.max(...vals.map(Math.abs)) / 10) * 10);
+    const raw = Math.max(10, ...vals.map(Math.abs));
+    const step = raw > 80 ? 50 : raw > 40 ? 20 : 10;
+    const lim = Math.ceil(raw / step) * step;
     const lo = P.signed ? -lim : 0;
     const y = (v) => top + 12 + ((lim - v) / (lim - lo)) * (PH - 12);
     el("text", { x: m.l, y: top + 8, class: "ptitle" }, svg).textContent = `${P.title}, km/h`;
@@ -70,7 +72,6 @@ export function renderChart(root, series, { now, current, onPick, flat = false, 
       const y0 = y(Math.min(band[1], lim)), y1 = y(Math.max(band[0], 0));
       if (y1 > y0) el("rect", { x: m.l, y: y0, width: W - m.l - m.r, height: y1 - y0, class: "band" }, svg);
     }
-    const step = lim > 40 ? 20 : 10;
     for (let v = lo; v <= lim; v += step) {
       el("line", { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), class: v === 0 && P.signed ? "zero" : "grid" }, svg);
       el("text", { x: m.l - 5, y: y(v) + 3, class: "tick", "text-anchor": "end" }, svg).textContent = P.signed && v > 0 ? `+${v}` : v;
@@ -80,11 +81,11 @@ export function renderChart(root, series, { now, current, onPick, flat = false, 
     for (const s of series) {
       let d = "", prev = null;
       s.times.forEach((t, i) => {
-        const gap = prev !== null && t - prev > 6 * 3600e3;
+        const gap = prev !== null && t - prev > (s.key === "obs" ? 3 : 6) * 3600e3;
         d += `${d && !gap ? "L" : "M"}${x(t).toFixed(1)},${y(s[P.field][i]).toFixed(1)}`;
         prev = t;
       });
-      el("path", { d, stroke: s.color, class: "series" }, svg);
+      el("path", { d, stroke: s.color, class: s.key === "obs" ? "series obs" : "series" }, svg);
     }
   });
   if (band && panels.length) {
@@ -139,7 +140,8 @@ export function renderChart(root, series, { now, current, onPick, flat = false, 
       const lab = document.createElement("span");
       if (i < 0) { val.textContent = "–"; lab.textContent = ` ${s.label}`; }
       else {
-        val.textContent = `${Math.round(s.speed[i])} ${compass(s.from[i])}`;
+        const g = s.gust?.[i];
+        val.textContent = `${Math.round(s.speed[i])}${g != null ? `–${Math.round(g)}` : ""} ${compass(s.from[i])}`;
         lab.textContent = flat ? ` ${s.label}` : ` ${s.label} · up ${sg(s.up[i])} · cross ${sg(s.cross[i])}`;
       }
       row.append(key, val, lab);
