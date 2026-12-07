@@ -143,7 +143,8 @@ model and lead; `verify/skill.json` holds the same aggregates for the browser. S
 ## Gusts (v2)
 
 10 m gust per model: HRDPS `GUST_AGL-10m`, GDPS `WindGust_AGL-10m`, RRFS `GUST:surface` from the
-3 km file. `gust/{model}/*.bin` is int16 [ny][nx] (m/s × 100, -1 = missing);
+3 km file (~8 MB/hour, so the live stack sets `SW_NO_GUST=rrfs`: models listed there fetch no gusts
+and their stored gusts are removed). `gust/{model}/*.bin` is int16 [ny][nx] (m/s × 100, -1 = missing);
 `series/{model}/g{bx}_{by}.bin` the same per block and hour (manifest `gust` map).
 The point chart draws each model's gust as a dashed line, and the point header gives the selected
 model's gust and, when gust ÷ 10 m mean ≥ 1.5, "gusty" (≥ 1.8 "very gusty").

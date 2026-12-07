@@ -30,6 +30,8 @@ log = logging.getLogger(__name__)
 
 LOOKBACK_H = int(os.environ.get("SW_LOOKBACK_HOURS", 72))
 HISTORY_DAYS = float(os.environ.get("SW_HISTORY_DAYS", 7))
+# models whose gusts are not fetched (RRFS's gust sits in the big 3 km file: ~8 MB per hour)
+NO_GUST = {m for m in os.environ.get("SW_NO_GUST", "").split(",") if m}
 FMT = "%Y%m%d%H"
 
 
@@ -102,6 +104,12 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
     methours = mm.setdefault("met", {})
     cloudhours = mm.setdefault("cloud", {})
     gusthours = mm.setdefault("gust", {})
+    if model_key in NO_GUST and gusthours:  # switched off: drop what we have, so no half-filled lines
+        for k in list(gusthours):
+            remove(DATA / "gust" / model_key / f"{k}.bin")
+        gusthours.clear()
+        for p in (DATA / "series" / model_key).glob("g*.bin"):
+            remove(p)
     failed = set(read_json(DATA / "state" / f"failed-{model_key}.json", []))
     stats = {"hours": 0, "met_hours": 0, "cloud_hours": 0, "gust_hours": 0, "runs_checked": 0, "skipped_incomplete": [], "rotation": None}
     if not met.hgt_path(model_key).exists() and not model.has_hgt:
@@ -129,7 +137,7 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
                 hc = cloudhours.get(_key(valid))
                 need_c = not (hc and hc[0] >= rk) and f"{rk}f{lead}c" not in failed
                 hg = gusthours.get(_key(valid))
-                need_g = not (hg and hg[0] >= rk) and f"{rk}f{lead}g" not in failed
+                need_g = model_key not in NO_GUST and not (hg and hg[0] >= rk) and f"{rk}f{lead}g" not in failed
                 if need_w or need_m or need_c or need_g:
                     todo.append((lead, need_w, need_m, need_c, need_g))
             if not todo:
@@ -241,7 +249,7 @@ def run_once(models=None, max_hours: int | None = None) -> dict:
             series.rebuild(key, sorted(mm.get("met", {})), kind="met")
         if st.get("cloud_hours") or key in pruned or not (DATA / "series" / key / "c0_0.bin").exists():
             series.rebuild(key, sorted(mm.get("cloud", {})), kind="cloud")
-        if st.get("gust_hours") or key in pruned or not (DATA / "series" / key / "g0_0.bin").exists():
+        if mm.get("gust") and (st.get("gust_hours") or key in pruned or not (DATA / "series" / key / "g0_0.bin").exists()):
             series.rebuild(key, sorted(mm.get("gust", {})), kind="gust")
         if mm.get("hours") and (st.get("hours") or st.get("met_hours") or key in pruned or not mm.get("snow")):
             try:
