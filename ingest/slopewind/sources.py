@@ -136,6 +136,10 @@ class Model:
     def fetch_cloud(self, http: Http, run: datetime, lead: int, tmp: Path) -> dict:
         raise NotAvailable(f"{self.key}: no cloud cover")
 
+    # 10 m wind gust (m/s): the model's own gust diagnostic at the valid time
+    def fetch_gust(self, http: Http, run: datetime, lead: int, tmp: Path) -> Path:
+        raise NotAvailable(f"{self.key}: no gust")
+
 
 class _Eccc(Model):
     path: str = ""
@@ -144,6 +148,7 @@ class _Eccc(Model):
     met_names: ClassVar[dict] = {}
     hgt_name: ClassVar[str | None] = None
     cloud_name: ClassVar[str | None] = None  # total cloud cover only: neither model publishes layers
+    gust_name: ClassVar[str | None] = None
 
     def url_field(self, host: str, run: datetime, lead: int, field: str) -> str:
         d, hh = run.strftime("%Y%m%d"), run.strftime("%H")
@@ -193,6 +198,13 @@ class _Eccc(Model):
         p.write_bytes(self._get_field(http, run, lead, self.cloud_name))
         return {"total": p}
 
+    def fetch_gust(self, http, run, lead, tmp):
+        if not self.gust_name:
+            return super().fetch_gust(http, run, lead, tmp)
+        p = tmp / f"{self.key}_gust.grib2"
+        p.write_bytes(self._get_field(http, run, lead, self.gust_name))
+        return p
+
     def complete(self, http: Http, run: datetime) -> bool:
         return any(http.exists(self.url(h, run, self.leads[-1], "v", "700")) for h in ECCC_HOSTS)
 
@@ -212,6 +224,7 @@ class Hrdps(_Eccc):
                  "apcp": ("APCP-Accum1h_Sfc", 1)}
     hgt_name = "HGT_Sfc"
     cloud_name = "TCDC_Sfc"
+    gust_name = "GUST_AGL-10m"
     has_hgt = True
     met_res_km = 2.5
 
@@ -227,6 +240,7 @@ class Gdps(_Eccc):
     met_names = {"t2": "AirTemp_AGL-2m", "t700": "AirTemp_IsbL-0700", "z700": "GeopotentialHeight_IsbL-0700",
                  "apcp": ("Precip-Accum3h_Sfc", 3)}
     cloud_name = "TotalCloudCover_Sfc"
+    gust_name = "WindGust_AGL-10m"
     met_res_km = 15.0  # no surface-height field: DEM smoothed to this resolution
 
 
@@ -321,6 +335,16 @@ class Rrfs(Model):
             p.write_bytes(data)
             out[n] = p
         return out
+
+    def fetch_gust(self, http, run, lead, tmp):
+        # instantaneous surface gust from the 3 km 10 m file (no "max" record there)
+        got = self._ranges(http, self.url(run, lead, "10m"),
+                           lambda v, l, k: "gust" if v == "GUST" and l == "surface" and "ave" not in k and "max" not in k else None)
+        if "gust" not in got:
+            raise NotAvailable(f"rrfs f{lead:03d}: GUST not in idx")
+        p = tmp / "rrfs_gust.grib2"
+        p.write_bytes(got["gust"])
+        return p
 
     def fetch_hgt(self, http, run, lead, tmp):
         return self._met_get(http, run, lead, tmp, ["hgt"])["hgt"]

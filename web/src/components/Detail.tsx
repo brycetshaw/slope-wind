@@ -5,6 +5,7 @@ import { compass, facing } from "../lib/data";
 import { signed } from "../lib/format";
 import { weatherText } from "../lib/met";
 import { LEVEL_NAMES } from "../lib/point";
+import { agreementAt, agreementText, gustiness } from "../lib/spread";
 import type { Settings } from "../lib/settings";
 import { fmtObsWind, fmtStale, obsAt } from "../lib/stations";
 import type { ChartSeries, GlyphInfo, Pin, PointWx, Station, Terrain } from "../lib/types";
@@ -51,13 +52,31 @@ function Observed({ st, t }: { st: Station; t: number }) {
   );
 }
 
-function NowLine({ info, bearing, modelLabel }: { info: GlyphInfo; bearing: number; modelLabel: string }) {
+/** The selected model's gust at time t from its chart series. */
+function gustAt(s: ChartSeries | undefined, t: number): { gust: number; gf: number | null } | null {
+  if (!s?.gust) return null;
+  let best = -1, bd = Infinity;
+  s.times.forEach((tt, i) => { const d = Math.abs(tt - t); if (d < bd) { bd = d; best = i; } });
+  const g = best >= 0 && bd <= 1.5 * 3600e3 ? s.gust[best] : null;
+  return g == null ? null : { gust: g, gf: s.gf?.[best] ?? null };
+}
+
+/** Whether the models agree here at time t: a range, never an average. */
+function AgreeLine({ series, t }: { series: ChartSeries[] | null; t: number }) {
+  const a = series ? agreementAt(series, t) : null;
+  const txt = agreementText(a);
+  if (!txt) return null;
+  return <div id="ptAgree" className={a!.agree ? "agree" : "disagree"}>{txt}</div>;
+}
+
+function NowLine({ info, bearing, modelLabel, gust }: { info: GlyphInfo; bearing: number; modelLabel: string; gust: ReturnType<typeof gustAt> }) {
   const w = info.wind;
   if (!w) return <div id="ptNow">No data at this time for the selected model.</div>;
   return (
     <div id="ptNow">
       <Glyph info={info} bearing={bearing} size={40} />
-      <b>{Math.round(w.speed)} km/h from {compass(w.from)}</b>
+      <b>{Math.round(w.speed)} km/h from {compass(w.from)}{gust && `, gust ${Math.round(gust.gust)}`}</b>
+      {gust?.gf != null && gust.gf >= 1.5 && <span className="gusty">{gustiness(gust.gf)} (×{gust.gf.toFixed(1)})</span>}
       {!info.flat ? (
         <>
           <span className={w.up >= 0 ? "up" : "down"}>{signed(w.up)} {w.up >= 0 ? "uphill" : "downhill"}</span>
@@ -83,6 +102,7 @@ function WxLine({ wx }: { wx: PointWx | null }) {
 }
 
 export function Detail({ point, pin, station, info, wx, bearing, modelLabel, s, set, series, loading, setTime, onClose, onPin }: Props) {
+  const gust = gustAt(series?.find((x) => x.key === s.a), Number.isFinite(s.t) ? s.t : Date.now());
   const header = useHeightVar("--hd-h", 6);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -111,7 +131,8 @@ export function Detail({ point, pin, station, info, wx, bearing, modelLabel, s, 
         <button id="ptClose" className="icon" title="Close" onClick={onClose}>✕</button>
       </header>
       {station && <Observed st={station} t={now} />}
-      <NowLine info={info} bearing={bearing} modelLabel={modelLabel} />
+      <NowLine info={info} bearing={bearing} modelLabel={modelLabel} gust={gust} />
+      <AgreeLine series={series} t={now} />
       <WxLine wx={wx} />
       {!pin && (
         <form id="pinForm" className="pin-form" onSubmit={submit}>

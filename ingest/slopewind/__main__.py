@@ -5,6 +5,7 @@
   terrain    build terrain textures from MRDEM (once; --force to rebuild)
   check      compare HRDPS rotated winds with HRDPS's own wind-direction field
   once       one ingest pass (optionally: --models hrdps,gdps --max-hours N)
+  verify     forecast-vs-station error statistics (--days N, default 30)
   loop       terrain if missing, then ingest every SW_INTERVAL_MIN minutes
 """
 
@@ -153,7 +154,8 @@ def loop() -> int:
 def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     p = argparse.ArgumentParser(prog="slopewind")
-    p.add_argument("cmd", choices=["selftest", "probe", "terrain", "check", "once", "loop"])
+    p.add_argument("cmd", choices=["selftest", "probe", "terrain", "check", "once", "verify", "loop"])
+    p.add_argument("--days", type=float, default=30)
     p.add_argument("--force", action="store_true")
     p.add_argument("--models")
     p.add_argument("--max-hours", type=int)
@@ -167,6 +169,10 @@ def main(argv=None) -> int:
         return 0
     if a.cmd == "check":
         return check_rotation()
+    if a.cmd == "verify":
+        from . import verify
+        print(verify.report(a.days))
+        return 0
     if a.cmd == "once":
         r = ingest.run_once(a.models.split(",") if a.models else None, a.max_hours)
         print(json.dumps(r, indent=1))

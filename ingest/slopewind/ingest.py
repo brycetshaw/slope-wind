@@ -15,12 +15,13 @@ import resource
 import shutil
 import tempfile
 import time
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
 
-from . import grib, met, series, stations
+from . import grib, met, series, stations, verify
 from . import grid as G
 from .sources import ENABLED, LEVELS, MODELS, Http, NotAvailable, utcnow
 from .store import DATA, WIND_SCALE, read_json, remove, write_bin, write_json
@@ -64,6 +65,18 @@ def store_hour(model: str, valid: datetime, u10, v10, u7, v7):
     write_bin(DATA / "wind" / model / f"{_key(valid)}.bin", q.tobytes())
 
 
+def store_gust(model: str, valid: datetime, g):
+    q = np.clip(np.rint(np.nan_to_num(g, nan=-0.01) * WIND_SCALE), -1, 32767).astype("<i2")
+    write_bin(DATA / "gust" / model / f"{_key(valid)}.bin", q.tobytes())
+
+
+def _read_hgt(model: str):
+    try:
+        return np.frombuffer(met.hgt_path(model).read_bytes(), "<i2").reshape(G.WIND.ny, G.WIND.nx).astype(float)
+    except (FileNotFoundError, ValueError):
+        return None
+
+
 def prune(m: dict, now: datetime) -> set[str]:
     cutoff = now - timedelta(days=HISTORY_DAYS)
     changed = set()
@@ -72,7 +85,7 @@ def prune(m: dict, now: datetime) -> set[str]:
             del mm["hours"][k]
             remove(DATA / "wind" / key / f"{k}.bin")
             changed.add(key)
-        for kind in ("met", "cloud"):
+        for kind in ("met", "cloud", "gust"):
             for k in [k for k in mm.get(kind, {}) if _parse(k) < cutoff]:
                 del mm[kind][k]
                 remove(DATA / kind / key / f"{k}.bin")
@@ -87,14 +100,18 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
     hours = mm["hours"]
     methours = mm.setdefault("met", {})
     cloudhours = mm.setdefault("cloud", {})
+    gusthours = mm.setdefault("gust", {})
     failed = set(read_json(DATA / "state" / f"failed-{model_key}.json", []))
-    stats = {"hours": 0, "met_hours": 0, "cloud_hours": 0, "runs_checked": 0, "skipped_incomplete": [], "rotation": None}
+    stats = {"hours": 0, "met_hours": 0, "cloud_hours": 0, "gust_hours": 0, "runs_checked": 0, "skipped_incomplete": [], "rotation": None}
     if not met.hgt_path(model_key).exists() and not model.has_hgt:
         try:
             met.store_hgt(model_key, met.dem_height(model.met_res_km), "DEM")
         except Exception:
             log.exception("%s: DEM ground height failed", model_key)
     cutoff = now - timedelta(days=HISTORY_DAYS)
+    sampler = verify.Sampler.from_disk()
+    vconn = verify.connect() if sampler else None
+    hgt = _read_hgt(model_key)
     tmp = Path(tempfile.mkdtemp(prefix=f"sw-{model_key}-"))
     try:
         for run in model.recent_runs(now, LOOKBACK_H):
@@ -110,16 +127,28 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
                 need_m = not (hm and hm[0] >= rk) and f"{rk}f{lead}m" not in failed
                 hc = cloudhours.get(_key(valid))
                 need_c = not (hc and hc[0] >= rk) and f"{rk}f{lead}c" not in failed
-                if need_w or need_m or need_c:
-                    todo.append((lead, need_w, need_m, need_c))
+                hg = gusthours.get(_key(valid))
+                need_g = not (hg and hg[0] >= rk) and f"{rk}f{lead}g" not in failed
+                if need_w or need_m or need_c or need_g:
+                    todo.append((lead, need_w, need_m, need_c, need_g))
             if not todo:
                 continue
             if not model.complete(http, run):
                 stats["skipped_incomplete"].append(rk)
                 continue
             log.info("%s run %s: %d leads to fetch", model_key, rk, len(todo))
-            for lead, need_w, need_m, need_c in todo:
+            for lead, need_w, need_m, need_c, need_g in todo:
                 valid = run + timedelta(hours=lead)
+                gust = None
+                if need_g:
+                    try:
+                        gust = grib.warp(str(model.fetch_gust(http, run, lead, tmp)))[0]
+                        store_gust(model_key, valid, gust)
+                        gusthours[_key(valid)] = [rk, lead]
+                        stats["gust_hours"] += 1
+                    except (NotAvailable, ValueError, RuntimeError) as e:
+                        log.warning("%s %s f%03d gust: %s", model_key, rk, lead, e)
+                        failed.add(f"{rk}f{lead}g")
                 if need_c:
                     try:
                         met.store_cloud(model_key, _key(valid), met.load_cloud(model.fetch_cloud(http, run, lead, tmp)))
@@ -159,9 +188,20 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
                 store_hour(model_key, valid, *uv["10m"], *uv["700"])
                 hours[_key(valid)] = [rk, lead]
                 stats["hours"] += 1
+                if vconn:
+                    try:
+                        with vconn:
+                            if hgt is None:
+                                hgt = _read_hgt(model_key)
+                            verify.record_fc(vconn, sampler, model_key, run, lead, *uv["10m"], *uv["700"], gust, hgt)
+                        stats["verify_rows"] = stats.get("verify_rows", 0) + len(sampler.ids)
+                    except Exception:  # verification is a bonus; never block the forecast
+                        log.exception("%s verify record failed", model_key)
                 if max_hours and stats["hours"] >= max_hours:
                     return stats
     finally:
+        if vconn:
+            vconn.close()
         shutil.rmtree(tmp, ignore_errors=True)
         keep = _key(now - timedelta(hours=LOOKBACK_H + 24))
         p = DATA / "state" / f"failed-{model_key}.json"
@@ -200,7 +240,15 @@ def run_once(models=None, max_hours: int | None = None) -> dict:
             series.rebuild(key, sorted(mm.get("met", {})), kind="met")
         if st.get("cloud_hours") or key in pruned or not (DATA / "series" / key / "c0_0.bin").exists():
             series.rebuild(key, sorted(mm.get("cloud", {})), kind="cloud")
+        if st.get("gust_hours") or key in pruned or not (DATA / "series" / key / "g0_0.bin").exists():
+            series.rebuild(key, sorted(mm.get("gust", {})), kind="gust")
         save_manifest(m)  # after each model, so the site updates early
+    try:
+        with closing(verify.connect()) as c, c:
+            verify.prune_fc(c)
+        report["verify"] = verify.publish()
+    except Exception:
+        log.exception("verify summary failed")
     report["seconds"] = round(time.time() - t0, 1)
     report["download_mb"] = round(http.bytes / 1e6, 1)
     report["requests"] = http.requests
