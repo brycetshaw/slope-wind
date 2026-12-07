@@ -40,6 +40,8 @@ scale `res·cos φ` (conformal, so north is up everywhere).
 | HRDPS | ECCC Datamart `/{date}/WXO-DD/model_hrdps/continental/2.5km/` (hpfx mirror keeps ~50 days) | rotated lat-lon, **grid-relative winds** | hourly to 48 h, 00/06/12/18Z | ~5.6 MB/hour |
 | RRFS | NOMADS `rrfs.{date}/{HH}/`: `2dfld_awipsubset.3km` (10 m), `prslev.13km` (700 mb), `.idx` byte ranges | rotated lat-lon, **grid-relative** (up to 3.9° here) | 3-hourly to 72 h | ~26 MB/hour; NOMADS needs HTTP/1.1 |
 | GDPS | ECCC Datamart `model_gdps/15km/`, `WindU`/`WindV` | lat-lon, earth-relative | 3-hourly to 7 days | ~5.6 MB/step |
+| RDPS (v2) | ECCC Datamart `model_rdps/10km/`, `WindU`/`WindV` (`AGL-10m`, `IsbL-0700`) | rotated lat-lon, grid-relative | 3-hourly to 84 h (00/12Z) | ~6 MB/step; ground height from lead 0 |
+| ECMWF IFS (v2) | `data.ecmwf.int/forecasts/{date}/{HH}z/ifs/0p25/oper/`, JSON-lines `.index` byte ranges | 0.25° lat-lon, earth-relative | 6-hourly to 10 days (00/12Z) | ~4 MB/step; CCSDS-packed, repacked with ecCodes `grib_set` (this GDAL has no libaec); CC BY 4.0, credited in the panel |
 | HRDPS West 1 km | not on the public Datamart | | | not in v1 |
 
 The wind-direction trap: the ingest reads the GRIB2 section 3 component flag and, if

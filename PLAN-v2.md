@@ -151,6 +151,40 @@ at night), and it can't fix a model that has the synoptic wind wrong.
 Phase: a spike right after 2.0 (build the image, run one pin and two stations, compare),
 then a v2.x feature if it verifies.
 
+**Katabatic / drainage winds** (Bryce, 2026-12-07: "a very strong mechanism for our purposes").
+None of our models resolve them well: they are tens of metres deep and follow terrain far finer
+than 2.5–25 km. WindNinja's mass-consistent solver is a wildland-fire tool and, run plainly, has
+none of it. It does have a "diurnal winds" option that adds a simple slope-flow and valley-flow
+parameterisation from time of day, cloud cover and air temperature: worth turning on in the
+spike. But it doesn't do cold-air pooling, glacier winds or drainage that collects over a whole
+basin. We can estimate those ourselves from what we already have:
+
+- **What drives it**: a slope surface colder than the air beside it (clear-sky radiative cooling at
+  night; **snow and glaciers all day**) makes dense air run downhill. It is strongest with a clear
+  sky, weak synoptic wind, snow cover, a long fetch, and where many slopes drain into one
+  gully or valley. Typical slope flows are 5–20 km/h. **Glacier winds** (Columbia Icefield,
+  Wapta/Waputik, Illecillewaet, all in our area) blow downslope through the afternoon too. Valley
+  exit jets can be stronger.
+- **Terrain input, computed once**: *flow accumulation* from the DEM (D-infinity: how much upslope
+  area drains through each 30 m cell; this is where cold air funnels), plus slope and downslope
+  vector (already have) and a glacier mask (Randolph Glacier Inventory / CanVec).
+- **Weather input per hour, already ingested**: cloud cover; the 2 m vs 700 hPa temperature
+  (inversion strength, which we already flag); synoptic wind speed (strong wind mixes it away); sun
+  (time and aspect); snow (precipitation as snow / snow depth).
+- **A physical estimate, not a black box**: treat it as a gravity current.
+  `u ≈ k · sqrt(g · (Δθ/θ) · h · sin α)` with Δθ the surface cooling (from cloud and the inversion),
+  h the cold-layer depth (grows with fetch, i.e. flow accumulation, capped at a few tens of m),
+  α the slope, and k ~ 0.5 fitted to observations. Prandtl's slope-flow model gives the same scaling
+  and a jet a few metres above the snow. Then damp it by the synoptic wind.
+- **Output**: a "drainage" map mode (blue downslope arrows where katabatic potential is high,
+  e.g. evenings and on glaciers), a "katabatic potential" line on the point chart, and, for kiting,
+  a caution where it opposes the forecast upslope wind.
+- **Verification**: split the 2.0A station scores by night / day, cloud and synoptic speed: if
+  the models are biased in calm, clear nights at valley stations, that's the drainage signal. The
+  v3 user wind meters are the real test, because drainage is so local that it barely reaches the
+  stations.
+- **Phase**: after WindNinja (whose diurnal option gives a first comparison), as a v2.x/v3 item.
+
 **Ensembles**: ECMWF ENS / REPS spread at ridge level as the uncertainty for days 2–7.
 
 **More stations**: Parks Canada / BC Wildfire partner stations on GeoMet (PC-NRMB, BC-FOR, not yet

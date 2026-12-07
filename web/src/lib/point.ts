@@ -14,8 +14,10 @@ import type {
 
 /** Elevations (m) where the blended wind goes from 10 m to 700 hPa. */
 export const BLEND = [1600, 2600] as const;
-/** Chart series colours: validated categorical slots 1-3 (dark mode), fixed per model. */
-export const MODEL_COLORS: Record<string, string> = { hrdps: "#338ced", rrfs: "#e76624", gdps: "#00a888" };
+/** Chart series colours: validated categorical slots 1-5 (dark mode), fixed per model; stations use slot 7. */
+export const MODEL_COLORS: Record<string, string> = {
+  hrdps: "#338ced", rrfs: "#e76624", gdps: "#00a888", rdps: "#d28e05", ecmwf: "#e24d8b",
+};
 const OTHER_COLOR = "#9887ef";
 
 export const LEVEL_NAMES = ["10 m wind", "700 hPa wind", "blended wind"] as const;
