@@ -72,10 +72,11 @@ def prune(m: dict, now: datetime) -> set[str]:
             del mm["hours"][k]
             remove(DATA / "wind" / key / f"{k}.bin")
             changed.add(key)
-        for k in [k for k in mm.get("met", {}) if _parse(k) < cutoff]:
-            del mm["met"][k]
-            remove(DATA / "met" / key / f"{k}.bin")
-            changed.add(key)
+        for kind in ("met", "cloud"):
+            for k in [k for k in mm.get(kind, {}) if _parse(k) < cutoff]:
+                del mm[kind][k]
+                remove(DATA / kind / key / f"{k}.bin")
+                changed.add(key)
     return changed
 
 
@@ -85,8 +86,9 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
     mm.update(label=model.label, note=model.grid_note)
     hours = mm["hours"]
     methours = mm.setdefault("met", {})
+    cloudhours = mm.setdefault("cloud", {})
     failed = set(read_json(DATA / "state" / f"failed-{model_key}.json", []))
-    stats = {"hours": 0, "met_hours": 0, "runs_checked": 0, "skipped_incomplete": [], "rotation": None}
+    stats = {"hours": 0, "met_hours": 0, "cloud_hours": 0, "runs_checked": 0, "skipped_incomplete": [], "rotation": None}
     if not met.hgt_path(model_key).exists() and not model.has_hgt:
         try:
             met.store_hgt(model_key, met.dem_height(model.met_res_km), "DEM")
@@ -106,16 +108,26 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
                 have, hm = hours.get(_key(valid)), methours.get(_key(valid))
                 need_w = not (have and have[0] >= rk) and f"{rk}f{lead}" not in failed
                 need_m = not (hm and hm[0] >= rk) and f"{rk}f{lead}m" not in failed
-                if need_w or need_m:
-                    todo.append((lead, need_w, need_m))
+                hc = cloudhours.get(_key(valid))
+                need_c = not (hc and hc[0] >= rk) and f"{rk}f{lead}c" not in failed
+                if need_w or need_m or need_c:
+                    todo.append((lead, need_w, need_m, need_c))
             if not todo:
                 continue
             if not model.complete(http, run):
                 stats["skipped_incomplete"].append(rk)
                 continue
             log.info("%s run %s: %d leads to fetch", model_key, rk, len(todo))
-            for lead, need_w, need_m in todo:
+            for lead, need_w, need_m, need_c in todo:
                 valid = run + timedelta(hours=lead)
+                if need_c:
+                    try:
+                        met.store_cloud(model_key, _key(valid), met.load_cloud(model.fetch_cloud(http, run, lead, tmp)))
+                        cloudhours[_key(valid)] = [rk, lead]
+                        stats["cloud_hours"] += 1
+                    except (NotAvailable, ValueError) as e:
+                        log.warning("%s %s f%03d cloud: %s", model_key, rk, lead, e)
+                        failed.add(f"{rk}f{lead}c")
                 if need_m:
                     try:
                         if not met.hgt_path(model_key).exists():
@@ -186,6 +198,8 @@ def run_once(models=None, max_hours: int | None = None) -> dict:
             series.rebuild(key, sorted(mm.get("hours", {})))
         if st.get("met_hours") or key in pruned or not (DATA / "series" / key / "m0_0.bin").exists():
             series.rebuild(key, sorted(mm.get("met", {})), kind="met")
+        if st.get("cloud_hours") or key in pruned or not (DATA / "series" / key / "c0_0.bin").exists():
+            series.rebuild(key, sorted(mm.get("cloud", {})), kind="cloud")
         save_manifest(m)  # after each model, so the site updates early
     report["seconds"] = round(time.time() - t0, 1)
     report["download_mb"] = round(http.bytes / 1e6, 1)

@@ -103,6 +103,16 @@ LAN only for now (`http://cube:8097`).
   precipitation panel is a running total from the current hour (mm water, ≈ cm snow when
   cold); its tooltip splits it into cm snow and mm rain.
   `node web/test/met.test.mjs` checks the maths (run in the image build).
+- Cloud cover (%): RRFS gives total, low, mid and high cloud (TCDC/LCDC/MCDC/HCDC from
+  `2dfld.13km`, instantaneous); HRDPS (`TCDC_Sfc`, ~2.8 MB/hour) and GDPS
+  (`TotalCloudCover_Sfc`) give the total only. Stored as `cloud/{model}/*.bin` (int16
+  total/low/mid/high, -1 = not published) and `series/{model}/c*.bin`, tracked in the
+  manifest's `cloud` map separately from `met`, so it backfills without refetching
+  temperature. Shown in the point panel's weather line and the chart's Cloud tab.
+- Phones (≤ 700 px): a point opens full screen above the time bar, with a ✕ (or the back
+  gesture) to return to the map. On phones and touch screens the chart has no hover
+  tooltip; a fixed table under the legend shows every model's values at the selected
+  time, which the time slider moves (tapping or dragging sideways on the chart works too).
 - Stations tab: every station, nearest first, with observed wind (avg–gust), temperature,
   snow height and its 24 h change (changes > 80 cm or < -40 cm are treated as sensor glitches).
 

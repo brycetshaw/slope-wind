@@ -9,6 +9,7 @@ const fmtDay = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, weekday: "short"
 const fmtFull = new Intl.DateTimeFormat("en-CA", {
   timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
 });
+const fmtShort = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, weekday: "short", hour: "numeric", minute: "2-digit" });
 const hourOf = (t) => +new Intl.DateTimeFormat("en-CA", { timeZone: TZ, hour: "numeric", hourCycle: "h23" }).format(t);
 const compass = (deg) => ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(((deg % 360) + 360) % 360 / 45) % 8];
 const sg = (v) => `${v > 0 ? "+" : ""}${Math.round(v)}`;
@@ -31,9 +32,34 @@ function fmtVal(field, v, s, i) {
       return `total ${p.join(" + ")}`;
     }
     case "fzl": return `FZL ${Math.round(v / 10) * 10} m`;
+    case "cloud": return `cloud ${Math.round(v)}%`;
+    case "clow": return `low ${Math.round(v)}%`;
+    case "cmid": return `mid ${Math.round(v)}%`;
+    case "chigh": return `high ${Math.round(v)}%`;
     default: return String(Math.round(v));
   }
 }
+
+/** Compact value for the fixed readout table (the column header names the field). */
+function fmtCell(field, v, s, i) {
+  switch (field) {
+    case "speed": {
+      const g = s.gust?.[i];
+      return `${Math.round(v)}${s.from?.[i] != null ? ` ${compass(s.from[i])}` : ""}${g != null ? ` g${Math.round(g)}` : ""}`;
+    }
+    case "up": case "cross": return sg(v);
+    case "temp": return `${v.toFixed(1)}°`;
+    case "precip": return v < 0.05 ? "dry" : fmtVal(field, v, s, i).replace(/^total /, "");
+    case "fzl": return `${Math.round(v / 10) * 10} m`;
+    case "cloud": case "clow": case "cmid": case "chigh": return `${Math.round(v)}%`;
+    default: return String(Math.round(v));
+  }
+}
+
+// Phones and touch screens: no hover tooltip (it jumps around under a finger). A fixed
+// table under the legend shows every model's values at the selected time instead, and
+// the time is moved by the time slider, or by tapping / dragging sideways on the chart.
+export const TOUCH_QUERY = "(max-width: 700px), (hover: none)";
 
 function el(tag, attrs = {}, parent) {
   const e = document.createElementNS(NS, tag);
@@ -44,14 +70,20 @@ function el(tag, attrs = {}, parent) {
 
 // range: "zero" = 0..max, "sym" = -lim..lim, "auto" = min..max (padded). times: which time array.
 export const WIND_PANELS = [
-  { field: "speed", title: "Total wind, km/h", range: "zero", band: true },
-  { field: "up", title: "Up / down slope, km/h", range: "sym", top: "uphill", bottom: "downhill", slope: true },
-  { field: "cross", title: "Cross-slope (facing uphill), km/h", range: "sym", top: "from left", bottom: "from right", slope: true },
+  { field: "speed", short: "Wind km/h", title: "Total wind, km/h", range: "zero", band: true },
+  { field: "up", short: "Up/down", title: "Up / down slope, km/h", range: "sym", top: "uphill", bottom: "downhill", slope: true },
+  { field: "cross", short: "Cross", title: "Cross-slope (facing uphill), km/h", range: "sym", top: "from left", bottom: "from right", slope: true },
 ];
 export const WEATHER_PANELS = [
-  { field: "temp", times: "wtimes", title: "Temperature at this elevation, °C", range: "auto", zero: true },
-  { field: "precip", times: "ptimes", title: "Precipitation from now, total mm water (≈ cm snow when cold)", range: "zero" },
-  { field: "fzl", times: "wtimes", title: "Freezing level, m", range: "auto", refKey: "elev", refLabel: "this spot" },
+  { field: "temp", short: "Temp", times: "wtimes", title: "Temperature at this elevation, °C", range: "auto", zero: true },
+  { field: "precip", short: "Precip from now", times: "ptimes", title: "Precipitation from now, total mm water (≈ cm snow when cold)", range: "zero" },
+  { field: "fzl", short: "Freezing lvl", times: "wtimes", title: "Freezing level, m", range: "auto", refKey: "elev", refLabel: "this spot" },
+];
+export const CLOUD_PANELS = [
+  { field: "cloud", short: "Total", times: "ctimes", title: "Total cloud cover, %", range: "pct" },
+  { field: "clow", short: "Low", times: "ctimes", title: "Low cloud, %", range: "pct" },
+  { field: "cmid", short: "Mid", times: "ctimes", title: "Mid-level cloud, %", range: "pct" },
+  { field: "chigh", short: "High", times: "ctimes", title: "High cloud, %", range: "pct" },
 ];
 
 /**
@@ -89,6 +121,32 @@ export function renderChart(root, series, { now, current, onPick, flat = false, 
   }
   root.appendChild(legend);
 
+  const touch = matchMedia(TOUCH_QUERY).matches;
+  const shownSeries = series.filter((s) => panels.some((P) => s[P.field]?.length));
+
+  // fixed readout at the selected time (shown on touch screens, see style.css)
+  const ro = document.createElement("table");
+  ro.className = "readout";
+  const roHead = ro.createTHead().insertRow();
+  const roTime = document.createElement("th");
+  roTime.className = "ro-time";
+  roHead.appendChild(roTime);
+  for (const P of panels) {
+    const th = document.createElement("th");
+    th.textContent = P.short || P.title.split(",")[0];
+    roHead.appendChild(th);
+  }
+  const roBody = ro.createTBody();
+  const roCells = shownSeries.map((s) => {
+    const r = roBody.insertRow();
+    const name = r.insertCell();
+    const key = document.createElement("i");
+    key.style.background = s.color;
+    name.append(key, document.createTextNode(s.label));
+    return panels.map(() => r.insertCell());
+  });
+  root.appendChild(ro);
+
   const svg = el("svg", { width: W, height: H, class: "chart", role: "img",
     "aria-label": `${panels.map((P) => P.title).join("; ")}, over time by model` }, root);
 
@@ -99,7 +157,9 @@ export function renderChart(root, series, { now, current, onPick, flat = false, 
     if (refV != null) vals.push(refV);
     let lo, hi, step;
     const nice = (span) => [1, 2, 5, 10, 20, 50, 100, 200, 250, 500, 1000, 2000].find((x) => span / x <= 4) || 5000;
-    if (P.range === "auto") {
+    if (P.range === "pct") {
+      lo = 0; hi = 100; step = 50;
+    } else if (P.range === "auto") {
       const a = Math.min(...vals, P.zero ? 0 : Infinity), b = Math.max(...vals, P.zero ? 0 : -Infinity);
       step = nice(Math.max(b - a, 1));
       lo = Math.floor(a / step) * step; hi = Math.ceil(b / step) * step;
@@ -158,10 +218,21 @@ export function renderChart(root, series, { now, current, onPick, flat = false, 
     el("text", { x: x(t) + 3, y: H - 6, class: "tick" }, svg).textContent = fmtDay.format(t);
   }
   if (now >= t0 && now <= t1) el("line", { x1: x(now), x2: x(now), y1: m.t + 12, y2: yb, class: "now" }, svg);
+  const nearest = (ts, t) => {
+    let best = -1, bd = Infinity;
+    ts.forEach((tt, i) => { const d = Math.abs(tt - t); if (d < bd) { bd = d; best = i; } });
+    return bd <= 3 * 3600e3 ? best : -1;
+  };
   const cur = el("line", { y1: m.t + 12, y2: yb, class: "current" }, svg);
   const placeCur = (t) => {
     cur.setAttribute("visibility", t >= t0 && t <= t1 ? "visible" : "hidden");
     cur.setAttribute("x1", x(t)); cur.setAttribute("x2", x(t));
+    roTime.textContent = fmtShort.format(t).replace(/:00/, "");
+    shownSeries.forEach((s, si) => panels.forEach((P, pi) => {
+      const vs = s[P.field];
+      const i = vs?.length ? nearest(tk(s, P), t) : -1;
+      roCells[si][pi].textContent = i < 0 || vs[i] == null ? "–" : fmtCell(P.field, vs[i], s, i);
+    }));
   };
   placeCur(current);
 
@@ -171,16 +242,22 @@ export function renderChart(root, series, { now, current, onPick, flat = false, 
   tip.className = "tip";
   tip.hidden = true;
   root.appendChild(tip);
-  const nearest = (ts, t) => {
-    let best = -1, bd = Infinity;
-    ts.forEach((tt, i) => { const d = Math.abs(tt - t); if (d < bd) { bd = d; best = i; } });
-    return bd <= 3 * 3600e3 ? best : -1;
-  };
-  const tAt = (px) => {
+  const tAt = (clientX) => {
+    const px = clientX - svg.getBoundingClientRect().left;
     const t = t0 + ((px - m.l) / (W - m.l - m.r)) * (t1 - t0);
     return Math.round(Math.min(t1, Math.max(t0, t)) / 3600e3) * 3600e3;
   };
   const hit = el("rect", { x: m.l, y: 0, width: W - m.l - m.r, height: H, fill: "transparent", tabindex: 0 }, svg);
+  if (touch) {
+    // tap, or drag sideways, to move the selected time; vertical drags still scroll the panel
+    let last = null;
+    const pick = (e) => { const t = tAt(e.clientX); if (t !== last) { last = t; onPick?.(t); } };
+    hit.addEventListener("pointerdown", (e) => { last = null; hit.setPointerCapture(e.pointerId); pick(e); });
+    hit.addEventListener("pointermove", (e) => { if (hit.hasPointerCapture(e.pointerId)) pick(e); });
+    // table view
+    root.appendChild(tableView(series, panels, all, tk));
+    return { setCurrent: placeCur };
+  }
   const show = (t) => {
     hair.setAttribute("x1", x(t)); hair.setAttribute("x2", x(t));
     hair.setAttribute("visibility", "visible");
@@ -211,13 +288,18 @@ export function renderChart(root, series, { now, current, onPick, flat = false, 
     const left = x(t) > W / 2 ? x(t) - tip.offsetWidth - 8 : x(t) + 8;
     tip.style.left = `${Math.max(0, left)}px`;
   };
-  hit.addEventListener("pointermove", (e) => show(tAt(e.offsetX)));
+  hit.addEventListener("pointermove", (e) => show(tAt(e.clientX)));
   hit.addEventListener("pointerleave", () => { hair.setAttribute("visibility", "hidden"); tip.hidden = true; });
-  hit.addEventListener("click", (e) => onPick?.(tAt(e.offsetX)));
+  hit.addEventListener("click", (e) => onPick?.(tAt(e.clientX)));
   hit.addEventListener("focus", () => show(current));
   hit.addEventListener("blur", () => { tip.hidden = true; hair.setAttribute("visibility", "hidden"); });
 
-  // table view
+  root.appendChild(tableView(series, panels, all, tk));
+  return { setCurrent: placeCur };
+}
+
+/** "Table" disclosure listing every hour. */
+function tableView(series, panels, all, tk) {
   const det = document.createElement("details");
   const sum = document.createElement("summary");
   sum.textContent = "Table";
@@ -241,6 +323,5 @@ export function renderChart(root, series, { now, current, onPick, flat = false, 
     }
     det.appendChild(tbl);
   });
-  root.appendChild(det);
-  return { setCurrent: placeCur };
+  return det;
 }

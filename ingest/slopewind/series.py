@@ -20,12 +20,14 @@ BLOCK = 8
 
 
 def rebuild(model: str, keys: list[str], kind: str = "wind"):
-    """kind "wind" -> {bx}_{by}.bin; kind "met" -> m{bx}_{by}.bin (t2, t700, z700, prate)."""
+    """kind "wind" -> {bx}_{by}.bin; "met" -> m{bx}_{by}.bin (t2, t700, z700, prate);
+    "cloud" -> c{bx}_{by}.bin (total, low, mid, high %)."""
     g = G.WIND
     if not keys:
         return
-    prefix = "m" if kind == "met" else ""
-    cube = np.zeros((len(keys), g.ny, g.nx, 4), "<i2")
+    prefix = {"met": "m", "cloud": "c"}.get(kind, "")
+    # a missing cloud hour must read as "no data" (-1), not 0 % cover
+    cube = np.full((len(keys), g.ny, g.nx, 4), -1 if kind == "cloud" else 0, "<i2")
     for i, k in enumerate(keys):
         p = DATA / kind / model / f"{k}.bin"
         try:

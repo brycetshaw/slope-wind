@@ -5,6 +5,8 @@ Per stored hour, met/{model}/{YYYYMMDDHH}.bin is int16 [ny][nx][4] on the wind g
     t700  700 hPa temperature, °C x 100
     z700  700 hPa height, m
     prate precipitation rate over the model step ending at this hour, mm/h x 100
+cloud/{model}/{YYYYMMDDHH}.bin is int16 [ny][nx][4], cloud cover in %: total, low, mid,
+high (-1 where the model doesn't publish the layer: HRDPS and GDPS only give the total);
 and met/{model}/hgt.bin is int16 [ny][nx], the model's ground height in m (from the
 model, or our DEM smoothed to the model's resolution when the model doesn't publish one).
 
@@ -63,6 +65,30 @@ def load(paths: dict) -> np.ndarray:
         pr = np.maximum(acc, 0.0) / hours
     a = np.stack([t2 * SCALE_T, t7 * SCALE_T, z7, pr * SCALE_P], axis=-1)
     return np.clip(np.rint(a), -32767, 32767).astype("<i2")
+
+
+CLOUD_LAYERS = ("total", "low", "mid", "high")
+
+
+def load_cloud(paths: dict) -> np.ndarray:
+    """Cloud GRIB paths from Model.fetch_cloud -> int16 [ny][nx][4] (total, low, mid, high) in %,
+    -1 where the model doesn't publish that layer."""
+    out = []
+    for k in CLOUD_LAYERS:
+        if k not in paths:
+            out.append(None)
+            continue
+        a = _field(paths[k])
+        if float(np.nanmax(a)) <= 1.01:  # a fraction, not percent
+            a = a * 100
+        out.append(np.clip(a, 0, 100))
+    shape = out[0].shape
+    a = np.stack([x if x is not None else np.full(shape, -1, np.float32) for x in out], axis=-1)
+    return np.rint(a).astype("<i2")
+
+
+def store_cloud(model: str, key: str, a: np.ndarray) -> None:
+    write_bin(DATA / "cloud" / model / f"{key}.bin", a.tobytes())
 
 
 def store(model: str, key: str, a: np.ndarray) -> None:

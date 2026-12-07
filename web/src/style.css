@@ -125,11 +125,37 @@ svg.chart rect:focus { outline: none; }
 
 #toast { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); background: #3b2a00; border: 1px solid #f2a600; padding: 6px 12px; border-radius: 8px; z-index: 5; }
 
+/* fixed readout of every model at the selected time: touch screens only (no hover tooltip there) */
+.readout { display: none; }
+@media (max-width: 700px), (hover: none) {
+  .readout { display: table; width: 100%; border-collapse: collapse; table-layout: fixed; margin: 2px 0 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .readout th { color: var(--text-2); font-weight: normal; font-size: 11.5px; text-align: right; padding: 0 4px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .readout th.ro-time { text-align: left; color: var(--text); font-weight: 600; width: 30%; }
+  .readout td { text-align: right; padding: 3px 4px; border-top: 1px solid #2c2c2c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .readout td:first-child { text-align: left; color: var(--text-2); }
+  .readout td:first-child i { display: inline-block; width: 10px; height: 3px; vertical-align: middle; margin-right: 5px; }
+  .tip, svg.chart .hair { display: none; }
+  svg.chart { touch-action: pan-y; }
+  svg.chart .current { stroke: #fff; stroke-width: 2; }
+}
+
 /* ---------- phone */
 @media (max-width: 700px) {
   #panel { width: calc(100% - 20px); max-height: 50%; }
   #panel.collapsed { width: auto; }
-  #detail { top: auto; bottom: 120px; max-height: 55%; overflow: auto; }
+  /* the point view fills the screen above the time bar; ✕ (or back) returns to the map */
+  #detail {
+    position: fixed; top: 0; left: 0; right: 0; bottom: 0; width: auto; max-height: none; overflow: auto;
+    border: 0; border-radius: 0; background: var(--surface); box-shadow: none;
+    padding: max(8px, env(safe-area-inset-top)) 12px calc(var(--tb-h, 110px) + 12px);
+  }
+  #detail header { position: sticky; top: calc(-1 * max(8px, env(safe-area-inset-top))); background: var(--surface); z-index: 2; padding: 4px 0; margin: 0 0 6px; }
+  #ptClose { width: 44px; height: 40px; font-size: 20px; flex: none; }
+  /* the values stay in view while scrolling down through the panels */
+  .readout { position: sticky; top: calc(var(--hd-h, 56px) - max(8px, env(safe-area-inset-top))); z-index: 1; background: var(--surface); }
+  body.detail-open #panel, body.detail-open .maplibregl-ctrl-top-right { display: none; }
+  body.detail-open #timebar { z-index: 6; bottom: 0; width: 100%; border-radius: 0; border-width: 1px 0 0; padding-bottom: max(4px, env(safe-area-inset-bottom)); }
+  #chartView label { font-size: 12px; }
   #timebar { bottom: 22px; }
   .tb-row { flex-wrap: wrap; }
   .tb-label { flex-basis: 100%; margin: 4px 0 0; white-space: normal; font-size: 13px; }
