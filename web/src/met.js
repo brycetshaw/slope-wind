@@ -109,6 +109,10 @@ export function weatherText(wx) {
   const fzl = wx.below ? "freezing to the valley floor"
     : `FZL ${Math.round(wx.fzl / 50) * 50} m${wx.inversion ? " (inversion: colder below)" : ""}`;
   const parts = [`${wx.temp.toFixed(0)} °C`, fzl];
+  if (wx.cloud != null) {
+    const lay = [["low", wx.clow], ["mid", wx.cmid], ["high", wx.chigh]].filter(([, v]) => v != null);
+    parts.push(`cloud ${Math.round(wx.cloud)}%${lay.length ? ` (${lay.map(([k, v]) => `${k} ${Math.round(v)}`).join(", ")})` : ""}`);
+  }
   const p = [];
   if (wx.snow24 >= 0.5) p.push(`${wx.snow24.toFixed(wx.snow24 < 10 ? 1 : 0)} cm snow`);
   if (wx.rain24 >= 0.5) p.push(`${wx.rain24.toFixed(1)} mm rain`);

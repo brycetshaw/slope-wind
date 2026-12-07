@@ -1,8 +1,8 @@
 import maplibregl from "maplibre-gl";
-import { renderChart, WEATHER_PANELS, WIND_PANELS } from "./chart.js";
+import { CLOUD_PANELS, renderChart, WEATHER_PANELS, WIND_PANELS } from "./chart.js";
 import { accumulate, atTime, pointWeather, snowFraction, totals, weatherText } from "./met.js";
 import {
-  metSeriesAt,
+  cloudSeriesAt, metSeriesAt,
   HOUR, blendWeight, compass, keyToMs, loadManifest, loadTile, normBounds, prefetch, sampleFrame, seriesAt,
   slopeWind, terrainAt, terrainPoint, tileInfo, windAt,
 } from "./data.js";
@@ -45,7 +45,7 @@ const state = {
   comp: num("comp", 0) === 1 ? 1 : 0,
   arrows: q.get("arr") === "1",
   stations: q.get("st") !== "0",
-  chartView: q.get("cv") === "weather" ? "weather" : "wind",
+  chartView: ["weather", "cloud"].includes(q.get("cv")) ? q.get("cv") : "wind",
   base: q.get("base") === "light" ? "light" : "topo",
   labels: q.get("lbl") !== "0",
   filter: q.get("f") !== "0",
@@ -67,7 +67,7 @@ function saveUrl() {
   });
   if (state.compare !== "off") p.set("b", state.b);
   if (Number.isFinite(state.t)) p.set("t", new Date(state.t).toISOString().slice(0, 13) + ":00Z");
-  history.replaceState(null, "", `?${p}${location.hash}`);
+  history.replaceState(history.state, "", `?${p}${location.hash}`);
 }
 
 function toast(msg, ms = 5000) {
@@ -468,11 +468,23 @@ function metFor(model, nx, ny) {
   return metCache.get(k);
 }
 
-/** {temp, fzl, inversion, prate, snowNow, rain24, snow24, covered} at state.t for model A, or null. */
+const cloudCache = new Map(); // same keys -> Promise<cloud series | null>
+function cloudFor(model, nx, ny) {
+  const k = `${manifest.updated}|${model}|${nx.toFixed(7)},${ny.toFixed(7)}`;
+  if (!cloudCache.has(k)) {
+    if (cloudCache.size > 300) cloudCache.delete(cloudCache.keys().next().value);
+    cloudCache.set(k, cloudSeriesAt(manifest, model, nx, ny).catch(() => null));
+  }
+  return cloudCache.get(k);
+}
+
+/** {temp, fzl, inversion, prate, snowNow, rain24, snow24, covered, cloud, clow, cmid, chigh} at state.t for model A, or null. */
 async function weatherHere(nx, ny, elev) {
   if (!manifest) return null;
-  const met = await metFor(state.a, nx, ny);
+  const [met, cl] = await Promise.all([metFor(state.a, nx, ny), cloudFor(state.a, nx, ny)]);
   if (!met) return null;
+  const at = (k) => (cl?.[k] ? atTime(cl.times, cl[k], state.t) : null);
+  const cloud = { cloud: at("total"), clow: at("low"), cmid: at("mid"), chigh: at("high") };
   const w = pointWeather(met, elev);
   const t = state.t;
   const temp = atTime(w.times, w.temp, t);
@@ -481,7 +493,7 @@ async function weatherHere(nx, ny, elev) {
   return {
     temp, fzl: atTime(w.times, w.fzl, t), inversion: atTime(w.times, w.inversion, t), below: atTime(w.times, w.below, t),
     prate: atTime(w.times, w.prate, t), snowFrac: snowFraction(temp),
-    rain24: tot.rain, snow24: tot.snow, covered: tot.covered,
+    rain24: tot.rain, snow24: tot.snow, covered: tot.covered, ...cloud,
   };
 }
 
@@ -917,13 +929,14 @@ async function showPoint(lngLat, pin = null, station = null) {
   $("pinForm").hidden = !!pin;
   $("pinName").value = "";
   $("pinName").placeholder = station?.name || nearbyName(lngLat) || "Name this place";
-  $("detail").hidden = false;
+  openDetail();
   updatePointNow();
   const chart = $("chart");
   chart.style.opacity = 0.5;
   const w = blendWeight(state.level, t.elev, BLEND);
   const models = Object.keys(manifest.models).filter((m) => manifest.models[m].keys.length);
   const metsP = Promise.all(models.map((m) => metFor(m, nx, ny)));
+  const cloudsP = Promise.all(models.map((m) => cloudFor(m, nx, ny)));
   let results = await Promise.all(models.map((m) => seriesAt(manifest, m, nx, ny).catch((e) => e)));
   if (results.some((r) => r?.message === "stale")) {
     manifest = await loadManifest();
@@ -955,6 +968,14 @@ async function showPoint(lngLat, pin = null, station = null) {
     Object.assign(o, { wtimes: w.times, temp: w.temp, fzl: w.fzl,
       ptimes: acc.times, precip: acc.total, prain: acc.rain, psnow: acc.snow });
   });
+  const clouds = await cloudsP;
+  if (point?.lngLat !== lngLat) return;
+  models.forEach((m, i) => {
+    const c = clouds[i];
+    const o = series.find((x) => x.key === m);
+    if (!c || !o) return;
+    Object.assign(o, { ctimes: c.times, cloud: c.total, clow: c.low, cmid: c.mid, chigh: c.high });
+  });
   if (station) {
     // only the part that overlaps the forecasts (plus a day before), so the time axis stays readable
     const start = Math.min(...series.map((x) => x.times[0] ?? Infinity)) - 24 * HOUR;
@@ -971,9 +992,33 @@ function drawChart() {
   chartApi = renderChart($("chart"), lastSeries, {
     now: Date.now(), current: state.t, onPick: setTime,
     flat: !!point && point.t.slope < state.flatDeg, band: state.filter ? [state.smin, state.smax] : null,
-    panels: state.chartView === "weather" ? WEATHER_PANELS : WIND_PANELS, ref: { elev: point?.t.elev },
+    panels: { weather: WEATHER_PANELS, cloud: CLOUD_PANELS }[state.chartView] || WIND_PANELS, ref: { elev: point?.t.elev },
   });
 }
+
+// On a phone the point view fills the screen (style.css); the back gesture closes it too.
+const PHONE = matchMedia("(max-width: 700px)");
+function openDetail() {
+  if ($("detail").hidden && PHONE.matches && !history.state?.detail) history.pushState({ detail: 1 }, "", location.href);
+  $("detail").hidden = false;
+  document.body.classList.add("detail-open");
+}
+function closeDetail() {
+  $("detail").hidden = true; point = null; chartApi = null; lastSeries = null;
+  document.body.classList.remove("detail-open");
+  cursor?.remove(); cursor = null;
+}
+new ResizeObserver(([e]) => document.documentElement.style.setProperty("--tb-h", `${Math.ceil(e.target.offsetHeight)}px`))
+  .observe($("timebar"));
+new ResizeObserver(([e]) => document.documentElement.style.setProperty("--hd-h", `${Math.ceil(e.target.offsetHeight + 6)}px`))
+  .observe(document.querySelector("#detail header"));
+if (history.state?.detail) history.replaceState(null, "", location.href); // reloaded with the view open
+addEventListener("popstate", () => { if (!$("detail").hidden && !history.state?.detail) closeDetail(); });
+let resizeTimer = 0;
+addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (!$("detail").hidden) drawChart(); }, 150);
+});
 
 // ------------------------------------------------------------------ controls
 function fillModels() {
@@ -1071,6 +1116,7 @@ function bindControls() {
   };
   document.addEventListener("keydown", (e) => {
     if (e.target.closest("input, select, textarea")) return;
+    if (e.key === "Escape" && !$("detail").hidden) $("ptClose").click();
     if (e.key === "ArrowLeft") setTime(state.t - HOUR);
     if (e.key === "ArrowRight") setTime(state.t + HOUR);
   });
@@ -1105,8 +1151,8 @@ function bindControls() {
     toast(`Pinned "${p.name}".`, 2500);
   };
   $("ptClose").onclick = () => {
-    $("detail").hidden = true; point = null; chartApi = null; lastSeries = null;
-    cursor?.remove(); cursor = null;
+    if (history.state?.detail) history.back(); // popstate closes it
+    else closeDetail();
   };
   map.on("rotate", () => { updatePointNow(); updatePins(); updateStations(); });
   map.on("zoomend", () => map.getContainer().classList.toggle("st-labels", map.getZoom() >= 10.5));

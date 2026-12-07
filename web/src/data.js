@@ -29,6 +29,8 @@ export async function loadManifest() {
     mm.times = mm.keys.map(keyToMs);
     mm.metKeys = Object.keys(mm.met || {}).sort();
     mm.metTimes = mm.metKeys.map(keyToMs);
+    mm.cloudKeys = Object.keys(mm.cloud || {}).sort();
+    mm.cloudTimes = mm.cloudKeys.map(keyToMs);
   }
   return m;
 }
@@ -257,6 +259,17 @@ export async function metSeriesAt(manifest, model, nx, ny) {
     times: mm.metTimes, hgt, z700,
     t2: t2.map((v) => v / 100), t700: t700.map((v) => v / 100), prate: pr.map((v) => Math.max(0, v / 100)),
   };
+}
+
+/** Cloud cover at a point, %: {times, total, low, mid, high}; a layer is null if the model doesn't publish it. */
+export async function cloudSeriesAt(manifest, model, nx, ny) {
+  const mm = manifest.models[model];
+  if (!mm.cloudKeys?.length) return null;
+  const ch = await blockSeries(manifest, model, nx, ny, "c", mm.cloudKeys.length);
+  // -1 marks a layer the model doesn't publish (and hours before the field existed)
+  const [total, low, mid, high] = ch.map((a) =>
+    a.every((v) => v < 0) ? null : a.map((v) => (v < 0 ? null : Math.min(100, v))));
+  return { times: mm.cloudTimes, total, low, mid, high };
 }
 
 /** Bilinear sample of a wind frame (Float32 [ny][nx][4]) at a normalized mercator point. */

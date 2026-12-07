@@ -132,6 +132,10 @@ class Model:
     def fetch_hgt(self, http: Http, run: datetime, lead: int, tmp: Path) -> Path | None:
         return None
 
+    # cloud cover (%): {"total": path, and "low"/"mid"/"high" where the model publishes them}
+    def fetch_cloud(self, http: Http, run: datetime, lead: int, tmp: Path) -> dict:
+        raise NotAvailable(f"{self.key}: no cloud cover")
+
 
 class _Eccc(Model):
     path: str = ""
@@ -139,6 +143,7 @@ class _Eccc(Model):
 
     met_names: ClassVar[dict] = {}
     hgt_name: ClassVar[str | None] = None
+    cloud_name: ClassVar[str | None] = None  # total cloud cover only: neither model publishes layers
 
     def url_field(self, host: str, run: datetime, lead: int, field: str) -> str:
         d, hh = run.strftime("%Y%m%d"), run.strftime("%H")
@@ -181,6 +186,13 @@ class _Eccc(Model):
         p.write_bytes(self._get_field(http, run, lead, self.hgt_name))
         return p
 
+    def fetch_cloud(self, http, run, lead, tmp):
+        if not self.cloud_name:
+            return super().fetch_cloud(http, run, lead, tmp)
+        p = tmp / f"{self.key}_cloud.grib2"
+        p.write_bytes(self._get_field(http, run, lead, self.cloud_name))
+        return {"total": p}
+
     def complete(self, http: Http, run: datetime) -> bool:
         return any(http.exists(self.url(h, run, self.leads[-1], "v", "700")) for h in ECCC_HOSTS)
 
@@ -199,6 +211,7 @@ class Hrdps(_Eccc):
     met_names = {"t2": "TMP_AGL-2m", "t700": "TMP_ISBL_0700", "z700": "HGT_ISBL_0700",
                  "apcp": ("APCP-Accum1h_Sfc", 1)}
     hgt_name = "HGT_Sfc"
+    cloud_name = "TCDC_Sfc"
     has_hgt = True
     met_res_km = 2.5
 
@@ -213,6 +226,7 @@ class Gdps(_Eccc):
     names = {"u": "WindU", "v": "WindV", "10m": "AGL-10m", "700": "IsbL-0700"}
     met_names = {"t2": "AirTemp_AGL-2m", "t700": "AirTemp_IsbL-0700", "z700": "GeopotentialHeight_IsbL-0700",
                  "apcp": ("Precip-Accum3h_Sfc", 3)}
+    cloud_name = "TotalCloudCover_Sfc"
     met_res_km = 15.0  # no surface-height field: DEM smoothed to this resolution
 
 
@@ -289,6 +303,23 @@ class Rrfs(Model):
             now = self._apcp_total(http, run, lead, tmp, "now")
             prev = self._apcp_total(http, run, lead - step, tmp, "prev") if lead - step > 0 else None
             out["apcp"] = (now, step, prev)  # accumulation = now - prev
+        return out
+
+    CLOUD = {("TCDC", "entire atmosphere (considered as a single layer)"): "total",
+             ("LCDC", "low cloud layer"): "low", ("MCDC", "middle cloud layer"): "mid",
+             ("HCDC", "high cloud layer"): "high"}
+
+    def fetch_cloud(self, http, run, lead, tmp):
+        # instantaneous values only (the file also has "5-6 hour ave" records)
+        got = self._ranges(http, self._url(run, lead, "2dfld.13km"),
+                           lambda v, l, k: None if "ave" in k or "acc" in k else self.CLOUD.get((v, l)))
+        if "total" not in got:
+            raise NotAvailable(f"rrfs f{lead:03d}: TCDC not in idx")
+        out = {}
+        for n, data in got.items():
+            p = tmp / f"rrfs_cloud_{n}.grib2"
+            p.write_bytes(data)
+            out[n] = p
         return out
 
     def fetch_hgt(self, http, run, lead, tmp):
