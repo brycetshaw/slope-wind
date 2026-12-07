@@ -9,13 +9,18 @@ Paths confirmed by the spike probe on 2026-12-06:
          10 m:   rrfs.tHHz.2dfld_awipsubset.3km.fhhh.na.grib2 (3-hourly to f072)
          700 mb: rrfs.tHHz.prslev.13km.fhhh.na.grib2
          single fields fetched with .idx byte ranges
+  RDPS   .../model_rdps/10km/HH/hhh/{run}_MSC_RDPS_{WindU|WindV}_{AGL-10m|IsbL-0700}_RLatLon0.09_PT{hhh}H.grib2
+  ECMWF  https://data.ecmwf.int/forecasts/YYYYMMDD/HHz/ifs/0p25/oper/YYYYMMDDHH0000-{step}h-oper-fc.grib2
+         + .index (JSON lines with byte offsets); fields fetched with byte ranges
   HRDPS West (1 km) is not on the public Datamart, so it is not in v1.
 NOMADS sends a malformed HTTP/2 content-length; urllib speaks HTTP/1.1, which is fine.
 """
 
 from __future__ import annotations
 
+import json
 import re
+import subprocess
 from typing import ClassVar
 
 import logging
@@ -32,6 +37,7 @@ log = logging.getLogger(__name__)
 UA = "slope-wind/1.0 (open-data wind ingest)"
 ECCC_HOSTS = [h for h in os.environ.get(
     "SW_ECCC_HOSTS", "https://dd.weather.gc.ca,https://hpfx.collab.science.gc.ca").split(",") if h]
+ECMWF = os.environ.get("SW_ECMWF", "https://data.ecmwf.int/forecasts")
 NOMADS = os.environ.get("SW_NOMADS", "https://nomads.ncep.noaa.gov/pub/data/nccf/com/rrfs/prod")
 
 LEVELS = ("10m", "700")
@@ -244,6 +250,21 @@ class Gdps(_Eccc):
     met_res_km = 15.0  # no surface-height field: DEM smoothed to this resolution
 
 
+class Rdps(_Eccc):
+    path, tag, grid = "model_rdps/10km", "RDPS", "RLatLon0.09"
+    names = {"u": "WindU", "v": "WindV", "10m": "AGL-10m", "700": "IsbL-0700"}
+    met_names = {"t2": "AirTemp_AGL-2m", "t700": "AirTemp_IsbL-0700", "z700": "GeopotentialHeight_IsbL-0700",
+                 "apcp": ("Precip-Accum3h_Sfc", 3)}
+    hgt_name = "GeopotentialHeight_Sfc"  # only published at lead 0
+    cloud_name = "TotalCloudCover_Sfc"
+    gust_name = "WindGust_AGL-10m"
+    has_hgt = True
+    met_res_km = 10.0
+
+    def fetch_hgt(self, http, run, lead, tmp):
+        return super().fetch_hgt(http, run, 0, tmp)
+
+
 class Rrfs(Model):
     FILES = {"10m": ("2dfld_awipsubset.3km", "10 m above ground"), "700": ("prslev.13km", "700 mb")}
 
@@ -368,8 +389,83 @@ class Rrfs(Model):
 
 
 def _hours(spec: str) -> tuple[int, ...]:
-    a, b, s = (int(x) for x in spec.split(":"))
-    return tuple(range(a, b + 1, s))
+    """'0:48:1' or several ranges, '0:144:3,150:240:6'."""
+    out: list[int] = []
+    for part in spec.split(","):
+        a, b, s = (int(x) for x in part.split(":"))
+        out += [h for h in range(a, b + 1, s) if h not in out]
+    return tuple(out)
+
+
+class Ecmwf(Model):
+    """ECMWF IFS open data, 0.25°, earth-relative winds (CC-BY-4.0). One GRIB2 file per step with a
+    JSON-lines .index ({param, levtype, levelist, _offset, _length}); we byte-range single fields."""
+
+    met_res_km = 25.0  # no surface height in the open data per step: DEM smoothed to this
+
+    def _url(self, run: datetime, lead: int) -> str:
+        d, hh = run.strftime("%Y%m%d"), run.strftime("%H")
+        stream = "oper" if run.hour in (0, 12) else "scda"
+        return f"{ECMWF}/{d}/{hh}z/ifs/0p25/{stream}/{d}{hh}0000-{lead}h-{stream}-fc.grib2"
+
+    def _index(self, http, run, lead) -> dict:
+        url = self._url(run, lead).replace(".grib2", ".index")
+        out = {}
+        for line in http.get(url).decode().splitlines():
+            if line.strip():
+                d = json.loads(line)
+                out.setdefault((d["param"], d.get("levelist")), (d["_offset"], d["_length"]))
+        return out
+
+    def _get(self, http, run, lead, tmp, fields: dict) -> dict:
+        """fields: name -> (param, levelist or None). Missing fields raise NotAvailable."""
+        idx = self._index(http, run, lead)
+        out = {}
+        for name, key in fields.items():
+            if key not in idx:
+                raise NotAvailable(f"ecmwf {run:%Y%m%d%H} +{lead}: {key} not in index")
+            off, n = idx[key]
+            tag = f"{run:%Y%m%d%H}_{key[0]}{key[1] or ''}_{lead}"  # one file per field, run and step
+            p = tmp / f"ecmwf_{tag}.grib2"
+            if not p.exists():
+                raw = tmp / f"ecmwf_{tag}.ccsds.grib2"
+                raw.write_bytes(http.get(self._url(run, lead), rng=(off, off + n - 1)))
+                # GDAL here has no libaec: repack CCSDS (template 5.42) as simple packing
+                r = subprocess.run(["grib_set", "-r", "-s", "packingType=grid_simple", str(raw), str(p)],
+                                   capture_output=True, text=True)
+                raw.unlink(missing_ok=True)
+                if r.returncode:
+                    p.unlink(missing_ok=True)
+                    raise ValueError(f"grib_set: {r.stderr.strip()[:200]}")
+            out[name] = p
+        return out
+
+    def complete(self, http, run):
+        return http.exists(self._url(run, self.leads[-1]).replace(".grib2", ".index"))
+
+    def fetch(self, http, run, lead, level, tmp):
+        f = {"10m": {"u": ("10u", None), "v": ("10v", None)}, "700": {"u": ("u", "700"), "v": ("v", "700")}}[level]
+        got = self._get(http, run, lead, tmp, f)
+        return got["u"], got["v"]
+
+    def fetch_met(self, http, run, lead, tmp):
+        out = self._get(http, run, lead, tmp, {"t2": ("2t", None), "t700": ("t", "700"), "z700": ("gh", "700")})
+        out["apcp"] = None
+        i = self.leads.index(lead) if lead in self.leads else -1
+        if i > 0:
+            prev = self.leads[i - 1]
+            now = self._get(http, run, lead, tmp, {"tp": ("tp", None)})["tp"]
+            before = self._get(http, run, prev, tmp, {"tp": ("tp", None)})["tp"] if prev > 0 else None
+            out["apcp"] = (now, lead - prev, before, 1000.0)  # total since start, metres of water
+        return out
+
+    def fetch_cloud(self, http, run, lead, tmp):
+        return self._get(http, run, lead, tmp, {"total": ("tcc", None)})
+
+    def fetch_gust(self, http, run, lead, tmp):
+        if lead == 0:
+            raise NotAvailable("ecmwf: no gust at step 0")
+        return self._get(http, run, lead, tmp, {"gust": ("10fg", None)})["gust"]
 
 
 def _cycles(spec: str) -> tuple[int, ...]:
@@ -385,12 +481,20 @@ MODELS: dict[str, Model] = {
                  _cycles(os.environ.get("SW_RRFS_CYCLES", "0,12")),
                  _hours(os.environ.get("SW_RRFS_LEADS", "0:72:3")), 3.0,
                  "NOAA RRFS, 3 km at 10 m / 13 km at 700 mb, 3-hourly, 72 h"),
+    "rdps": Rdps("rdps", "RDPS 10 km",
+                 _cycles(os.environ.get("SW_RDPS_CYCLES", "0,12")),
+                 _hours(os.environ.get("SW_RDPS_LEADS", "0:84:3")), 4.0,
+                 "ECCC RDPS, 10 km, 3-hourly, 84 h"),
     "gdps": Gdps("gdps", "GDPS 15 km",
                  _cycles(os.environ.get("SW_GDPS_CYCLES", "0,12")),
                  _hours(os.environ.get("SW_GDPS_LEADS", "0:168:3")), 4.5,
                  "ECCC GDPS, 15 km, 3-hourly, 7 days"),
+    "ecmwf": Ecmwf("ecmwf", "ECMWF 25 km",
+                   _cycles(os.environ.get("SW_ECMWF_CYCLES", "0,12")),
+                   _hours(os.environ.get("SW_ECMWF_LEADS", "0:240:6")), 7.0,
+                   "ECMWF IFS open data (CC-BY-4.0), 0.25°, 6-hourly, 10 days"),
 }
-ENABLED = [m for m in os.environ.get("SW_MODELS", "hrdps,rrfs,gdps").split(",") if m in MODELS]
+ENABLED = [m for m in os.environ.get("SW_MODELS", "hrdps,rrfs,rdps,gdps,ecmwf").split(",") if m in MODELS]
 
 
 def utcnow() -> datetime:

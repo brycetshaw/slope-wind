@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agreement, agreementText, gustiness, spreadBand } from "./spread";
+import { agreement, agreementAt, agreementText, gustiness, spreadBand } from "./spread";
 import type { ChartSeries } from "./types";
 
 const H = 3600e3;
@@ -35,6 +35,20 @@ describe("spreadBand", () => {
       model("obs", [0, H], [50, 50], [0, 0]),
     ]);
     expect(b).toEqual({ times: [0, 3 * H], lo: [10, 14], hi: [16, 20] });
+  });
+});
+
+describe("agreementAt", () => {
+  it("counts a 6-hourly model between its steps", () => {
+    const a = agreementAt([
+      model("hrdps", [0, H, 2 * H], [20, 22, 24], [270, 270, 270]),
+      model("ecmwf", [0, 6 * H], [20, 26], [270, 270]),
+    ], 2 * H)!;
+    expect(a.n).toBe(2);
+    expect(Math.round(a.lo)).toBe(22);
+  });
+  it("leaves a model out past its last step", () => {
+    expect(agreementAt([model("a", [0], [20], [0]), model("b", [0, 9 * H], [20, 20], [0, 0])], 9 * H)).toBeNull();
   });
 });
 

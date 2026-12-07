@@ -56,9 +56,10 @@ def load(paths: dict) -> np.ndarray:
     pr = np.zeros_like(t2)
     ap = paths.get("apcp")
     if ap:
-        if len(ap) == 3:  # RRFS: total since start, minus the previous step's total
-            now, hours, prev = ap
-            acc = _field(now) - (_field(prev) if prev else 0.0)
+        if len(ap) >= 3:  # RRFS/ECMWF: total since start, minus the previous step's total
+            now, hours, prev = ap[:3]
+            scale = ap[3] if len(ap) > 3 else 1.0  # ECMWF tp is in metres
+            acc = (_field(now) - (_field(prev) if prev else 0.0)) * scale
         else:
             path, hours = ap
             acc = _field(path)

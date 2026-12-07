@@ -35,15 +35,18 @@ export function agreement(vals: { speed: number; from: number }[]): Agreement | 
 
 const models = (series: ChartSeries[]) => series.filter((s) => s.key !== "obs" && s.speed?.length);
 
-/** Each model's speed and direction at its sample nearest t (within maxH hours). */
-function valuesAt(series: ChartSeries[], t: number, maxH = 1.5) {
+/** Each model's speed at t, linear between its steps up to gapH hours apart; direction of the nearer step. */
+function valuesAt(series: ChartSeries[], t: number, gapH = 6) {
   const out: { speed: number; from: number }[] = [];
   for (const s of models(series)) {
-    let best = -1, bd = Infinity;
-    s.times.forEach((tt, i) => { const d = Math.abs(tt - t); if (d < bd) { bd = d; best = i; } });
-    if (best >= 0 && bd <= maxH * HOUR && Number.isFinite(s.speed![best])) out.push({ speed: s.speed![best], from: s.from![best] });
+    const j = s.times.findIndex((tt) => tt >= t);
+    if (j < 0) continue;
+    if (s.times[j] === t) { out.push({ speed: s.speed![j], from: s.from![j] }); continue; }
+    if (j === 0 || s.times[j] - s.times[j - 1] > gapH * HOUR) continue;
+    const f = (t - s.times[j - 1]) / (s.times[j] - s.times[j - 1]);
+    out.push({ speed: s.speed![j - 1] * (1 - f) + s.speed![j] * f, from: s.from![f < 0.5 ? j - 1 : j] });
   }
-  return out;
+  return out.filter((v) => Number.isFinite(v.speed));
 }
 
 /** Agreement between the models at time t. */
