@@ -121,5 +121,7 @@ svg.chart rect:focus { outline: none; }
   #panel.collapsed { width: auto; }
   #detail { top: auto; bottom: 120px; max-height: 55%; overflow: auto; }
   #timebar { bottom: 22px; }
+  .tb-row { flex-wrap: wrap; }
+  .tb-label { flex-basis: 100%; margin: 4px 0 0; white-space: normal; font-size: 13px; }
   .maplibregl-ctrl-top-right { top: 48px; }
 }

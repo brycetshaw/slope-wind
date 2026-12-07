@@ -64,7 +64,9 @@ const map = new maplibregl.Map({
   container: "map",
   style: BASEMAP,
   bounds: [[-115.9, 50.45], [-114.6, 51.3]],
-  fitBoundsOptions: { padding: { left: 320, right: 20, top: 20, bottom: 110 } },
+  fitBoundsOptions: {
+    padding: innerWidth > 700 ? { left: 320, right: 20, top: 20, bottom: 110 } : { left: 10, right: 10, top: 60, bottom: 130 },
+  },
   maxBounds: [[-117.5, 49.8], [-113.0, 52.0]],
   hash: "map",
   attributionControl: { compact: true },
@@ -214,8 +216,9 @@ async function refreshWind() {
   st.textContent = txt;
   st.className = !A || (needB && !B) ? "warn" : "";
   const sw = $("swipe");
-  sw.querySelector(".a").textContent = manifest.models[state.b]?.label || "";
-  sw.querySelector(".b").textContent = manifest.models[state.a]?.label || "";
+  // .a sits left of the line (model A is drawn on the left), .b right of it
+  sw.querySelector(".a").textContent = `◀ ${manifest.models[state.a]?.label || ""}`;
+  sw.querySelector(".b").textContent = `${manifest.models[state.b]?.label || ""} ▶`;
 }
 
 function startPrefetch() {
@@ -372,6 +375,7 @@ function bindControls() {
   }
   $("modelB").disabled = state.compare === "off";
   $("swipe").hidden = state.compare !== "swipe";
+  $("filter").disabled = state.compare === "diff";
   for (const r of document.querySelectorAll('input[name=level]')) {
     r.checked = +r.value === state.level;
     r.onchange = () => { state.level = +r.value; pushParams(); if (point) showPoint(point); };
@@ -408,11 +412,14 @@ function bindControls() {
     if (e.key === "ArrowLeft") setTime(state.t - HOUR);
     if (e.key === "ArrowRight") setTime(state.t + HOUR);
   });
-  $("collapse").onclick = () => {
-    const c = $("panel").classList.toggle("collapsed");
+  const setCollapsed = (c) => {
+    $("panel").classList.toggle("collapsed", c);
     $("collapse").setAttribute("aria-expanded", String(!c));
     $("collapse").textContent = c ? "▸" : "▾";
+    $("collapse").title = c ? "Show controls" : "Hide controls";
   };
+  $("collapse").onclick = () => setCollapsed(!$("panel").classList.contains("collapsed"));
+  if (matchMedia("(max-width: 700px)").matches) setCollapsed(true);
   $("ptClose").onclick = () => { $("detail").hidden = true; point = null; chartApi = null; };
   map.on("click", (e) => showPoint(e.lngLat));
 
