@@ -2,7 +2,7 @@
 // series for the point chart.
 
 import {
-  HOUR, aspectOf, blendWeight, cloudSeriesAt, keyToMs, loadManifest, metSeriesAt, sampleFrame, seriesAt, slopeWind,
+  HOUR, aspectOf, blendWeight, cloudSeriesAt, gustSeriesAt, keyToMs, loadManifest, metSeriesAt, sampleFrame, seriesAt, slopeWind,
   type Level,
 } from "./data";
 import { fmtRun, thisHour } from "./format";
@@ -118,6 +118,7 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
   const models = Object.keys(m.models).filter((k) => m.models[k].keys.length);
   const metsP = Promise.all(models.map((k) => metFor(m, k, nx, ny)));
   const cloudsP = Promise.all(models.map((k) => cloudFor(m, k, nx, ny)));
+  const gustsP = Promise.all(models.map((k) => gustSeriesAt(m, k, nx, ny).catch(() => null)));
   let results = await Promise.all(models.map((k) => seriesAt(m, k, nx, ny).catch((e: Error) => e)));
   if (results.some((r) => r instanceof Error && r.message === "stale")) {
     m = reloaded = await loadManifest();
@@ -133,6 +134,18 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
       o.up.push(r.up); o.cross.push(r.cross); o.speed.push(r.speed); o.from.push(r.from);
     });
     series.push(o);
+  });
+  const gusts = await gustsP;
+  series.forEach((o) => {
+    const i = models.indexOf(o.key), g = gusts[i], s = results[i];
+    if (!g || s instanceof Error) return;
+    const at = new Map(g.times.map((tt, j) => [tt, g.gust[j]]));
+    o.gust = o.times.map((tt) => at.get(tt) ?? null);
+    // gust factor against the 10 m mean (the gust is a 10 m diagnostic whatever level is shown)
+    o.gf = o.times.map((_, j) => {
+      const m10 = Math.hypot(s.u10[j], s.v10[j]) * 3.6, gj = o.gust![j];
+      return gj == null || m10 < 5 ? null : gj / m10;
+    });
   });
   const mets = await metsP;
   const from = thisHour();

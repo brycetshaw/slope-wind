@@ -1,0 +1,78 @@
+// How far apart the models are at a spot. Models of different resolution fail in different
+// directions, so we never average them: we show the range and say whether they agree.
+
+import { compass } from "./data";
+import type { ChartSeries } from "./types";
+
+const HOUR = 3600e3;
+
+export interface Agreement {
+  /** Number of models with a value. */
+  n: number;
+  lo: number;
+  hi: number;
+  /** Circular mean of the directions the wind blows from, degrees. */
+  from: number;
+  /** Largest angle between a model's direction and that mean, degrees. */
+  dirSpread: number;
+  agree: boolean;
+}
+
+/** Speeds agree within 30 % (at least 8 km/h), directions within about 45° of each other (ignored in light wind). */
+export function agreement(vals: { speed: number; from: number }[]): Agreement | null {
+  if (vals.length < 2) return null;
+  const sp = vals.map((v) => v.speed);
+  const lo = Math.min(...sp), hi = Math.max(...sp);
+  const mean = sp.reduce((a, b) => a + b, 0) / sp.length;
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const sx = vals.reduce((a, v) => a + Math.sin(rad(v.from)), 0);
+  const sy = vals.reduce((a, v) => a + Math.cos(rad(v.from)), 0);
+  const from = ((Math.atan2(sx, sy) * 180) / Math.PI + 360) % 360;
+  const dirSpread = Math.max(...vals.map((v) => Math.abs(((v.from - from + 540) % 360) - 180)));
+  const agree = hi - lo <= Math.max(8, 0.3 * mean) && (mean < 10 || dirSpread <= 22.5);
+  return { n: vals.length, lo, hi, from, dirSpread, agree };
+}
+
+const models = (series: ChartSeries[]) => series.filter((s) => s.key !== "obs" && s.speed?.length);
+
+/** Each model's speed and direction at its sample nearest t (within maxH hours). */
+function valuesAt(series: ChartSeries[], t: number, maxH = 1.5) {
+  const out: { speed: number; from: number }[] = [];
+  for (const s of models(series)) {
+    let best = -1, bd = Infinity;
+    s.times.forEach((tt, i) => { const d = Math.abs(tt - t); if (d < bd) { bd = d; best = i; } });
+    if (best >= 0 && bd <= maxH * HOUR && Number.isFinite(s.speed![best])) out.push({ speed: s.speed![best], from: s.from![best] });
+  }
+  return out;
+}
+
+/** Agreement between the models at time t. */
+export const agreementAt = (series: ChartSeries[], t: number) => agreement(valuesAt(series, t));
+
+/** "Models agree: 25–32 km/h W" / "Models disagree: 12–40 km/h, directions 70° apart". */
+export function agreementText(a: Agreement | null): string | null {
+  if (!a) return null;
+  const range = `${Math.round(a.lo)}–${Math.round(a.hi)} km/h`;
+  if (a.agree) return `${a.n} models agree: ${range}${a.lo >= 5 ? ` ${compass(a.from)}` : ""}`;
+  const dir = a.hi >= 10 && a.dirSpread > 22.5 ? `, directions up to ${Math.round(a.dirSpread * 2 / 5) * 5}° apart` : "";
+  return `${a.n} models disagree: ${range}${dir}`;
+}
+
+/** Lowest-to-highest model speed at every time where at least two models have a value. */
+export function spreadBand(series: ChartSeries[]): { times: number[]; lo: number[]; hi: number[] } {
+  const ms = models(series);
+  const times = [...new Set(ms.flatMap((s) => s.times))].sort((a, b) => a - b);
+  const out = { times: [] as number[], lo: [] as number[], hi: [] as number[] };
+  for (const t of times) {
+    const v = ms.map((s) => s.speed![s.times.indexOf(t)]).filter((x) => x != null && Number.isFinite(x));
+    if (v.length < 2) continue;
+    out.times.push(t); out.lo.push(Math.min(...v)); out.hi.push(Math.max(...v));
+  }
+  return out;
+}
+
+/** Gust factor words for kiting: ≥ 1.5 gusty, ≥ 1.8 very gusty. */
+export function gustiness(gf: number | null | undefined): string | null {
+  if (gf == null || !Number.isFinite(gf)) return null;
+  return gf >= 1.8 ? "very gusty" : gf >= 1.5 ? "gusty" : "steady";
+}

@@ -210,6 +210,10 @@ svg.chart rect:focus { outline: none; }
 .station-label .age { color: #f2a65a; }
 .station-marker:hover { z-index: 5; }
 svg.chart path.series.obs { stroke-width: 2.25; }
+svg.chart path.series.gust { stroke-width: 1.25; stroke-dasharray: 3 3; opacity: 0.8; }
+svg.chart path.spread { fill: #9c9c9c; opacity: 0.18; stroke: none; }
+#ptAgree { font-size: 13px; color: var(--text-2); margin: 2px 0 4px; }
+#ptAgree.disagree { color: #e9a23b; }
 
 /* weather */
 #ptWx { font-size: 12.5px; margin: 4px 0 2px; color: var(--text-2); }
@@ -220,3 +224,4 @@ svg.chart .ref { stroke: #fac200; stroke-dasharray: 4 3; stroke-width: 1.25; }
 #stationFilter { width: 100%; box-sizing: border-box; margin: 2px 0 6px; padding: 5px 8px; border-radius: 6px; border: 1px solid #555; background: var(--surface-2); color: var(--text); }
 #stationList { list-style: none; margin: 0; padding: 0; }
 .pin-wind.muted { color: var(--text-2); font-size: 12px; }
+#ptNow .gusty { color: #e9a23b; }

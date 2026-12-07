@@ -45,8 +45,8 @@ const has = (s: ChartSeries, P: Panel) => !!valuesOf(s, P.field)?.length;
 export function fmtVal(field: Field, v: number, s: ChartSeries, i: number): string {
   switch (field) {
     case "speed": {
-      const g = s.gust?.[i];
-      return `${Math.round(v)} km/h${s.from?.[i] != null ? ` ${compass(s.from[i])}` : ""}${g != null ? `, gust ${Math.round(g)}` : ""}`;
+      const g = s.gust?.[i], gf = s.gf?.[i];
+      return `${Math.round(v)} km/h${s.from?.[i] != null ? ` ${compass(s.from[i])}` : ""}${g != null ? `, gust ${Math.round(g)}` : ""}${gf != null && gf >= 1.5 ? ` (×${gf.toFixed(1)})` : ""}`;
     }
     case "up": return `up ${sg(v)}`;
     case "cross": return `cross ${sg(v)}`;
@@ -92,7 +92,7 @@ export const TOUCH_QUERY = "(max-width: 700px), (hover: none)";
 
 // range: "zero" = 0..max, "sym" = -lim..lim, "auto" = min..max (padded). times: which time array.
 export const WIND_PANELS: Panel[] = [
-  { field: "speed", short: "Wind km/h", title: "Total wind, km/h", range: "zero", band: true },
+  { field: "speed", short: "Wind km/h", title: "Total wind, km/h (dashed: gusts, grey: model range)", range: "zero", band: true },
   { field: "up", short: "Up/down", title: "Up / down slope, km/h", range: "sym", top: "uphill", bottom: "downhill", slope: true },
   { field: "cross", short: "Cross", title: "Cross-slope (facing uphill), km/h", range: "sym", top: "from left", bottom: "from right", slope: true },
 ];
@@ -185,6 +185,21 @@ export function linePath(ts: readonly number[], vs: readonly (number | null)[], 
     prev = t;
   });
   return d;
+}
+
+/** SVG path for a band between lo and hi, split where times are more than gapH hours apart. */
+export function areaPath(ts: readonly number[], lo: readonly number[], hi: readonly number[], x: (t: number) => number,
+  y: (v: number) => number, gapH = 6): string {
+  const segs: number[][] = [];
+  ts.forEach((t, i) => {
+    if (!segs.length || t - ts[i - 1] > gapH * 3600e3) segs.push([]);
+    segs[segs.length - 1].push(i);
+  });
+  return segs.filter((g) => g.length > 1).map((g) => {
+    const top = g.map((i) => `${x(ts[i]).toFixed(1)},${y(hi[i]).toFixed(1)}`);
+    const bot = g.slice().reverse().map((i) => `${x(ts[i]).toFixed(1)},${y(lo[i]).toFixed(1)}`);
+    return `M${top.join("L")}L${bot.join("L")}Z`;
+  }).join("");
 }
 
 /** Index of the time nearest t, within 3 h, or -1. */

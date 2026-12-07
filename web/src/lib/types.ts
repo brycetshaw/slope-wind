@@ -44,6 +44,7 @@ export interface ModelMeta {
   hours: Record<string, RunRef>;
   met?: Record<string, RunRef>;
   cloud?: Record<string, RunRef>;
+  gust?: Record<string, RunRef>;
   // filled in by loadManifest()
   keys: string[];
   times: number[];
@@ -51,6 +52,8 @@ export interface ModelMeta {
   metTimes: number[];
   cloudKeys: string[];
   cloudTimes: number[];
+  gustKeys: string[];
+  gustTimes: number[];
 }
 
 export interface Manifest {
@@ -209,7 +212,10 @@ export interface ChartSeries {
   cross?: number[];
   speed?: number[];
   from?: number[];
+  /** Gusts at `times`, km/h (models: their 10 m gust diagnostic; stations: measured). */
   gust?: (number | null)[];
+  /** Models only: gust ÷ 10 m mean wind at `times`. */
+  gf?: (number | null)[];
   // weather
   wtimes?: number[];
   temp?: (number | null)[];

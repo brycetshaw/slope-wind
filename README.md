@@ -143,6 +143,15 @@ model and lead; `verify/skill.json` holds the same aggregates for the browser. S
 10 m gust per model: HRDPS `GUST_AGL-10m`, GDPS `WindGust_AGL-10m`, RRFS `GUST:surface` from the
 3 km file. `gust/{model}/*.bin` is int16 [ny][nx] (m/s × 100, -1 = missing);
 `series/{model}/g{bx}_{by}.bin` the same per block and hour (manifest `gust` map).
+The point chart draws each model's gust as a dashed line, and the point header gives the selected
+model's gust and, when gust ÷ 10 m mean ≥ 1.5, "gusty" (≥ 1.8 "very gusty").
+
+## Model spread (v2)
+
+Models of different resolution fail in different directions, so they are never averaged. The
+total-wind chart shades the range from the lowest to the highest model, and the point panel says
+whether the models agree at the selected time (speeds within 30 % or 8 km/h, directions within
+about 45°; direction ignored below 10 km/h), e.g. "3 models disagree: 12–40 km/h".
 
 ## Not in v1
 

@@ -47,6 +47,8 @@ export function indexModels(m: Manifest): Manifest {
     mm.metTimes = mm.metKeys.map(keyToMs);
     mm.cloudKeys = Object.keys(mm.cloud || {}).sort();
     mm.cloudTimes = mm.cloudKeys.map(keyToMs);
+    mm.gustKeys = Object.keys(mm.gust || {}).sort();
+    mm.gustTimes = mm.gustKeys.map(keyToMs);
   }
   return m;
 }
@@ -237,8 +239,8 @@ export function cellPos(g: Grid, nx: number, ny: number): { cx: number; cy: numb
   return { cx, cy, wx: Math.min(1, Math.max(0, fx - cx)), wy: Math.min(1, Math.max(0, fy - cy)) };
 }
 
-/** 4-channel int16 time series at a point from series/{model}/{prefix}{bx}_{by}.bin. */
-async function blockSeries(manifest: Manifest, model: string, nx: number, ny: number, prefix: string, T: number): Promise<number[][]> {
+/** n-channel (default 4) int16 time series at a point from series/{model}/{prefix}{bx}_{by}.bin. */
+async function blockSeries(manifest: Manifest, model: string, nx: number, ny: number, prefix: string, T: number, n = 4): Promise<number[][]> {
   const g = manifest.grid;
   const B = manifest.series_block;
   const { cx, cy, wx, wy } = cellPos(g, nx, ny);
@@ -247,17 +249,18 @@ async function blockSeries(manifest: Manifest, model: string, nx: number, ny: nu
     const id = `${prefix}${Math.floor(x / B)}_${Math.floor(y / B)}`;
     if (!blocks.has(id)) blocks.set(id, bin(`series/${model}/${id}.bin`));
     const b = await blocks.get(id)!;
-    if (b.length !== T * B * B * 8) throw new Error("stale");
+    if (b.length !== T * B * B * n * 2) throw new Error("stale");
     const a = new Int16Array(b.buffer, b.byteOffset, b.length / 2);
     const lx = x % B, ly = y % B;
-    return (t: number, k: number) => a[((t * B + ly) * B + lx) * 4 + k];
+    return (t: number, k: number) => a[((t * B + ly) * B + lx) * n + k];
   };
   const [c00, c10, c01, c11] = await Promise.all([
     cell(cx, cy), cell(cx + 1, cy), cell(cx, cy + 1), cell(cx + 1, cy + 1),
   ]);
-  const out: number[][] = [[], [], [], []];
+  const out: number[][] = Array.from({ length: n }, () => []);
   for (let t = 0; t < T; t++) {
-    for (let k = 0; k < 4; k++) {
+    for (let k = 0; k < n; k++) {
+      if (prefix === "g" && Math.min(c00(t, k), c10(t, k), c01(t, k), c11(t, k)) < 0) { out[k].push(-1); continue; }
       out[k].push((c00(t, k) * (1 - wx) + c10(t, k) * wx) * (1 - wy) + (c01(t, k) * (1 - wx) + c11(t, k) * wx) * wy);
     }
   }
@@ -312,6 +315,15 @@ export async function cloudSeriesAt(manifest: Manifest, model: string, nx: numbe
   const ch = await blockSeries(manifest, model, nx, ny, "c", mm.cloudKeys.length);
   const [total, low, mid, high] = cloudChannels(ch);
   return { times: mm.cloudTimes, total, low, mid, high };
+}
+
+/** 10 m gust at a point, km/h, null where the model has no gust for an hour. */
+export async function gustSeriesAt(manifest: Manifest, model: string, nx: number, ny: number): Promise<{ times: number[]; gust: (number | null)[] } | null> {
+  const mm = manifest.models[model];
+  if (!mm.gustKeys?.length) return null;
+  const [g] = await blockSeries(manifest, model, nx, ny, "g", mm.gustKeys.length, 1);
+  const k = 3.6 / manifest.wind_scale;
+  return { times: mm.gustTimes, gust: g.map((v) => (v < 0 ? null : v * k)) };
 }
 
 /** Bilinear sample of a wind frame (Float32 [ny][nx][4]) at a normalized mercator point. */

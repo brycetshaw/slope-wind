@@ -5,9 +5,10 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import {
-  TOUCH_QUERY, WIND_PANELS, allTimes, axisTicks, dayTicks, fmtCell, fmtDayTick, fmtReadoutTime, fmtTipTime, fmtVal,
+  TOUCH_QUERY, WIND_PANELS, allTimes, areaPath, axisTicks, dayTicks, fmtCell, fmtDayTick, fmtReadoutTime, fmtTipTime, fmtVal,
   linePath, panelAxis, tableRows, tickLabel, valueAt, valuesOf, visiblePanels, timesOf, type Panel,
 } from "../lib/chart";
+import { spreadBand } from "../lib/spread";
 import type { ChartSeries } from "../lib/types";
 
 const HOUR = 3600e3;
@@ -129,7 +130,9 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
         {panels.map((P, pi) => {
           const top = M.t + pi * (PH + GAP);
           const refV = P.refKey === "elev" ? elev ?? null : null;
-          const axis = panelAxis(P, series.flatMap((s) => valuesOf(s, P.field) || []), refV);
+          const isSpeed = P.field === "speed";
+          const axis = panelAxis(P, series.flatMap((s) => [...(valuesOf(s, P.field) || []), ...(isSpeed ? s.gust || [] : [])]), refV);
+          const spread = isSpeed ? spreadBand(series) : null;
           const { lo, hi } = axis;
           const y = (v: number) => top + 12 + ((hi - v) / (hi - lo)) * (PH - 12);
           const bandY = P.band && band ? [y(Math.min(band[1], hi)), y(Math.max(band[0], 0))] : null;
@@ -151,6 +154,10 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
                   <text x={W - M.r - 2} y={y(refV) - 3} className="tick" textAnchor="end">{`${P.refLabel} ${Math.round(refV)} m`}</text>
                 </>
               )}
+              {spread && spread.times.length > 1 && <path d={areaPath(spread.times, spread.lo, spread.hi, x, y)} className="spread" />}
+              {isSpeed && series.map((s) => s.gust?.some((g) => g != null) && (
+                <path key={`g-${s.key}`} d={linePath(s.times, s.gust, x, y, s.key === "obs" ? 3 : 6)} stroke={s.color} className="series gust" />
+              ))}
               {series.map((s) => {
                 const vs = valuesOf(s, P.field);
                 if (!vs?.length) return null;
