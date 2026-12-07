@@ -5,7 +5,8 @@ import maplibregl from "maplibre-gl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMap } from "../hooks/useMap";
 import { usePins } from "../hooks/usePins";
-import { useManifest, usePinData, usePointSeries, useSnow, useStations, useWeather, useWind } from "../hooks/queries";
+import { useManifest, usePinData, usePointSeries, useSnow, useStations, useWeather, useWind, useWindNinja } from "../hooks/queries";
+import { wnTableFor } from "../lib/windninja";
 import { useSettings } from "../hooks/useSettings";
 import type { PinView } from "./PinsTab";
 import { useTerrainPyramid } from "../hooks/useTerrain";
@@ -136,16 +137,18 @@ export function App() {
   const windCtx = useMemo<WindCtx>(() => ({ manifest, frame: wind?.A ?? null, level: s.level, flatDeg: s.flatDeg }),
     [manifest, wind, s.level, s.flatDeg]);
   const pinData = usePinData(manifest, pins, s.a, s.t);
+  const wnFile = useWindNinja();
   const pinViews = useMemo(() => {
     const out = new Map<string, PinView>();
     for (const p of pins) {
       const d = pinData.get(p.id);
       if (!d) continue;
       const [nx, ny] = toNorm(p.lng, p.lat);
-      out.set(p.id, { terrain: d.terrain, info: { ...glyphInfo(windCtx, d.terrain, nx, ny), wx: d.wx } });
+      const wn = s.wn ? wnTableFor(wnFile, p.id, null) : null;
+      out.set(p.id, { terrain: d.terrain, info: { ...glyphInfo(windCtx, d.terrain, nx, ny, wn), wx: d.wx } });
     }
     return out;
-  }, [pins, pinData, windCtx]);
+  }, [pins, pinData, windCtx, wnFile, s.wn]);
 
   const showPoint = useCallback(async (lng: number, lat: number, pin: Pin | null = null, station: Station | null = null) => {
     if (!manifest?.terrain) return;
@@ -169,11 +172,14 @@ export function App() {
   const pin = point?.pinId ? pins.find((p) => p.id === point.pinId) ?? null : null;
   const station = point?.stationId ? stationData?.stations.find((x) => x.id === point.stationId) ?? null : null;
 
-  const seriesQ = usePointSeries(manifest, point, s.level, station);
+  // WindNinja terrain table for an opened pin or station (when the worker has made one)
+  const wnAvail = point ? wnTableFor(wnFile, point.pinId, point.stationId == null ? null : String(point.stationId)) : null;
+  const wn = s.wn ? wnAvail : null;
+  const seriesQ = usePointSeries(manifest, point, s.level, station, wn);
   const series = point ? seriesQ.data ?? null : null;
   const loading = seriesQ.isFetching;
 
-  const pointInfo = useMemo(() => (point ? glyphInfo(windCtx, point.terrain, point.nx, point.ny) : null), [point, windCtx]);
+  const pointInfo = useMemo(() => (point ? glyphInfo(windCtx, point.terrain, point.nx, point.ny, wn) : null), [point, windCtx, wn]);
   const pointSnow = useMemo(() => {
     if (!snowView || !snow || !point || !manifest) return null;
     const g = manifest.grid;
@@ -265,7 +271,7 @@ export function App() {
       <TimeBar times={times} t={s.t} setTime={setTime} status={status} warn={statusWarn} />
 
       {point && pointInfo && (
-        <Detail key={point.id} point={point} pin={pin} station={station} info={pointInfo} wx={pointWx} snow={pointSnow} bearing={bearing}
+        <Detail key={point.id} point={point} pin={pin} station={station} info={pointInfo} wx={pointWx} snow={pointSnow} wnAvail={!!wnAvail} bearing={bearing}
           modelLabel={label(s.a)} s={s} set={set} series={series} loading={loading} setTime={setTime}
           onClose={requestClose} onPin={addPin} />
       )}

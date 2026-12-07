@@ -13,6 +13,7 @@ env:
   INGEST_IMAGE: ghcr.io/${{ github.repository_owner }}/slope-wind-ingest
   WEB_IMAGE: ghcr.io/${{ github.repository_owner }}/slope-wind-web
   PINS_IMAGE: ghcr.io/${{ github.repository_owner }}/slope-wind-pins
+  WN_IMAGE: ghcr.io/${{ github.repository_owner }}/slope-wind-windninja
 
 jobs:
   build:
@@ -43,6 +44,7 @@ jobs:
           echo "ingest=${INGEST_IMAGE}:${V},${INGEST_IMAGE}:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
           echo "web=${WEB_IMAGE}:${V},${WEB_IMAGE}:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
           echo "pins=${PINS_IMAGE}:${V},${PINS_IMAGE}:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "wn=${WN_IMAGE}:${V},${WN_IMAGE}:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
       # The ingest Dockerfile runs `slopewind selftest`, so a broken wind/terrain maths fails the build.
       - uses: docker/build-push-action@v6
@@ -72,3 +74,13 @@ jobs:
           tags: ${{ steps.tags.outputs.pins }}
           cache-from: type=gha,scope=pins
           cache-to: type=gha,mode=max,scope=pins
+
+      # WindNinja (built from source, ~10 min uncached) + the worker that makes terrain tables.
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./windninja
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.tags.outputs.wn }}
+          cache-from: type=gha,scope=windninja
+          cache-to: type=gha,mode=max,scope=windninja

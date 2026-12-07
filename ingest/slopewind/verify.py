@@ -125,6 +125,25 @@ def _dir_from(u, v):
     return (np.degrees(np.arctan2(-u, -v)) + 360) % 360
 
 
+def wn_lookup(table: dict, frm: float) -> tuple[float, float]:
+    """WindNinja speed ratio and turn for a wind from `frm` degrees, linear between table directions."""
+    ds = sorted((float(k), v) for k, v in table.items())
+    if not ds:
+        return 1.0, 0.0
+    f = frm % 360
+    for i, (d, v) in enumerate(ds):
+        d2, v2 = ds[(i + 1) % len(ds)]
+        span = (d2 - d) % 360 or 360
+        if (f - d) % 360 <= span:
+            w = ((f - d) % 360) / span
+            return v[0] * (1 - w) + v2[0] * w, v[1] * (1 - w) + v2[1] * w
+    return 1.0, 0.0
+
+
+def wn_tables() -> dict:
+    return read_json(DATA / "windninja" / "tables.json", {}).get("sites", {})
+
+
 def pairs(conn: sqlite3.Connection, since: int):
     """Forecast/observation pairs: obs within 30 min of the forecast's valid time."""
     q = """SELECT f.model, f.lead, f.station, s.elev, f.u10, f.v10, f.u7, f.v7, f.gust, f.hgt,
@@ -167,11 +186,21 @@ def scores(days: float = 30, conn: sqlite3.Connection | None = None) -> dict:
     ub, vb = u10 + (u7 - u10) * w, v10 + (v7 - v10) * w
     sb = np.hypot(ub, vb) * 3.6
     fdir = _dir_from(ub, vb)
+    # WindNinja-adjusted 10 m wind, where the station has a table
+    tabs, swn = wn_tables(), np.full(len(rows), np.nan)
+    f10 = _dir_from(u10, v10)
+    for i, sid in enumerate(station):
+        t = tabs.get(f"st:{sid}")
+        if t and t.get("table"):
+            swn[i] = s10[i] * wn_lookup(t["table"], f10[i])[0]
 
     def block(m):
         d = {}
         for name, fc in (("10m", s10), ("700", s7), ("blend", sb)):
             d[name] = _stats(fc[m], ospd[m])
+        mw = m & ~np.isnan(swn)
+        if mw.any():
+            d["windninja"] = _stats(swn[mw], ospd[mw])
         g = m & ~np.isnan(fg) & ~np.isnan(ogust)
         if g.any():
             d["gust"] = _stats(fg[g] * 3.6, ogust[g])
@@ -210,11 +239,11 @@ def report(days: float = 30) -> str:
     if not s["models"]:
         return lines[0] + "\n  no forecast/observation pairs yet"
     lines.append(f"{'model':8} {'lead h':8} {'n':>6} | {'MAE 10m':>8} {'MAE 700':>8} {'MAE blend':>9} "
-                 f"{'bias blend':>10} | {'gust MAE':>8} {'gust bias':>9} | {'dir MAE':>7}")
+                 f"{'bias blend':>10} {'MAE WN':>7} | {'gust MAE':>8} {'gust bias':>9} | {'dir MAE':>7}")
     for mk, v in s["models"].items():
         for lk, d in [("all", v["all"]), *v["by_lead"].items()]:
             g = d.get("gust", {})
             lines.append(f"{mk:8} {lk:8} {d['blend']['n']:>6} | {d['10m']['mae']:>8} {d['700']['mae']:>8} "
-                         f"{d['blend']['mae']:>9} {d['blend']['bias']:>10} | {g.get('mae', '-'):>8} "
+                         f"{d['blend']['mae']:>9} {d['blend']['bias']:>10} {d.get('windninja', {}).get('mae', '-'):>7} | {g.get('mae', '-'):>8} "
                          f"{g.get('bias', '-'):>9} | {d.get('dir_mae', '-'):>7}")
     return "\n".join(lines)

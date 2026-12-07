@@ -173,6 +173,34 @@ the same for the clicked slope (`lib/snow.ts`, mirrored in the shader in `lib/la
 Not modelled: deposition distance in very strong wind (snow carried well past the immediate lee
 above ~75 km/h), terrain features smaller than 30 m, the real snowpack.
 
+## WindNinja terrain adjustment at pins and stations (v2)
+
+`windninja/` builds [WindNinja](https://github.com/firelab/windninja) 4.0 (US Forest Service fire
+lab; CLI only, mass-consistent solver) and runs `worker.py` as the `windninja` service: for every
+pin (from the pins API) and every station, it clips 12 × 12 km of MRDEM around the spot, solves
+for 16 inflow directions at a 100 m mesh (~25 s per spot), and keeps the 10 m speed ratio and
+direction turn at the spot in `windninja/tables.json`. The point view of a pin or station then
+reshapes every model's 10 m wind with that table ("Terrain-adjusted (WindNinja)", on by default),
+and the pin list does the same. The verification scores it too (`windninja` in `skill.json`).
+
+Spike (2026-12-07, one week of HRDPS at 8 stations, `windninja/spike.py`; tables in
+`windninja/spike-tables-2026-12-07.json`), speed MAE km/h:
+
+| station | obs mean | HRDPS 10 m | + WindNinja | blend | 700 hPa |
+|---|---|---|---|---|---|
+| Nakiska Ridgetop | 28.6 | 17.6 | **11.1** | 11.3 | 12.0 |
+| MacDonald W Shoulder | 17.5 | 12.6 | 11.3 | **10.2** | 18.2 |
+| Bosworth Upper | 23.4 | 17.6 | 12.9 | **11.8** | **11.8** |
+| Vulture Peak | 18.0 | 7.6 | **6.2** | 16.5 | 16.5 |
+| Asulkan | 9.2 | **5.7** | 5.8 | 8.2 | 20.9 |
+| Rogers Pass (valley) | 6.2 | **3.2** | 3.8 | **3.2** | 28.1 |
+| Tangle Ridge | 18.8 | 17.0 | **15.3** | 17.4 | 17.4 |
+| Lookout | 12.6 | 9.2 | **8.4** | 22.2 | 22.2 |
+
+Limits: neutral stability only (no thermal, drainage or katabatic flow), and the mass-consistent
+solution is symmetric under reversing the wind (0° and 180° give the same speed-up: no lee-side
+flow separation).
+
 ## Not in v1
 
 HRDPS West 1 km (not public), offline mode, snow-transport hint.
