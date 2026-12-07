@@ -1,8 +1,11 @@
-// The shared pin list, refreshed every minute and when the page comes back into view.
+// The shared pin list (polled every minute and when the page comes back into view), its
+// mutations, and pins kept only in this browser by older versions.
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { createPin, deletePin, listPins, mergeShareLink, readLocalPins, renamePin, samePins, writeLocalPins } from "../lib/pins";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useRef, useState } from "react";
+import { createPin, deletePin, listPins, mergeShareLink, readLocalPins, renamePin, writeLocalPins } from "../lib/pins";
 import type { Pin } from "../lib/types";
+import { keys } from "./queries";
 
 /** Local pins from older versions, plus any in an old ?pins= link (removed from the URL by the settings sync). */
 function initialLocal(onError: (msg: string) => void): Pin[] {
@@ -20,58 +23,38 @@ function initialLocal(onError: (msg: string) => void): Pin[] {
 }
 
 export function usePins(toast: (msg: string, ms?: number) => void) {
-  const [pins, setPins] = useState<Pin[]>([]);
-  const [ok, setOk] = useState(true);
+  const client = useQueryClient();
+  const q = useQuery({ queryKey: keys.pins, queryFn: listPins, refetchInterval: 60e3, refetchOnWindowFocus: "always" });
+  const pins = q.data ?? [];
+  const setPins = (f: (ps: Pin[]) => Pin[]) => client.setQueryData<Pin[]>(keys.pins, (ps) => f(ps ?? []));
+
+  const add = useMutation({
+    mutationFn: ({ name, lng, lat }: { name: string; lng: number; lat: number }) => createPin(name, lng, lat),
+    onSuccess: (p) => setPins((ps) => (ps.some((x) => x.id === p.id) ? ps : [...ps, p])),
+  });
+  const rename = useMutation({
+    mutationFn: ({ p, name }: { p: Pin; name: string }) => renamePin(p.id, name),
+    onSuccess: (next, { p }) => setPins((ps) => ps.map((x) => (x.id === p.id ? { ...x, ...next } : x))),
+  });
+  const remove = useMutation({
+    mutationFn: (p: Pin) => deletePin(p.id),
+    onSuccess: (_, p) => setPins((ps) => ps.filter((x) => x.id !== p.id)),
+  });
+
   const [local, setLocal] = useState<Pin[]>(() => initialLocal(toast));
   const localRef = useRef(local);
-
   const updateLocal = (next: Pin[]) => {
     localRef.current = next;
     writeLocalPins(localStorage, next);
     setLocal(next);
   };
-
-  const load = useCallback(async () => {
-    try {
-      const list = await listPins();
-      setOk(true);
-      setPins((old) => (samePins(old, list) ? old : list));
-    } catch {
-      setOk(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    load();
-    const id = setInterval(() => { if (!document.hidden) load(); }, 60e3);
-    const vis = () => { if (!document.hidden) load(); };
-    document.addEventListener("visibilitychange", vis);
-    return () => { clearInterval(id); document.removeEventListener("visibilitychange", vis); };
-  }, [load]);
-
-  const add = useCallback(async (name: string, lng: number, lat: number) => {
-    const p = await createPin(name, lng, lat);
-    setPins((ps) => (ps.some((x) => x.id === p.id) ? ps : [...ps, p]));
-    return p;
-  }, []);
-
-  const rename = useCallback(async (p: Pin, name: string) => {
-    const next = await renamePin(p.id, name);
-    setPins((ps) => ps.map((x) => (x.id === p.id ? { ...x, ...next } : x)));
-  }, []);
-
-  const remove = useCallback(async (p: Pin) => {
-    await deletePin(p.id);
-    setPins((ps) => ps.filter((x) => x.id !== p.id));
-  }, []);
-
   const [uploading, setUploading] = useState(false);
-  const uploadLocal = useCallback(async () => {
+  const uploadLocal = async () => {
     setUploading(true);
     let n = 0;
     try {
       for (const p of [...localRef.current]) {
-        await add(p.name, p.lng, p.lat);
+        await add.mutateAsync({ name: p.name, lng: p.lng, lat: p.lat });
         updateLocal(localRef.current.filter((x) => x !== p));
         n++;
       }
@@ -80,11 +63,20 @@ export function usePins(toast: (msg: string, ms?: number) => void) {
       toast(`${n ? `Added ${n}, then: ` : ""}${(e as Error).message}`);
     }
     setUploading(false);
-  }, [add, toast]);
+  };
 
-  const discardLocal = useCallback(() => updateLocal([]), []);
-
-  return { pins, ok, local, uploading, add, rename, remove, uploadLocal, discardLocal };
+  return {
+    pins,
+    /** False while the pin server can't be reached (the last list is shown). */
+    ok: !q.isError,
+    local,
+    uploading,
+    add: useCallback((name: string, lng: number, lat: number) => add.mutateAsync({ name, lng, lat }), [add.mutateAsync]),
+    rename: (p: Pin, name: string) => rename.mutateAsync({ p, name }),
+    remove: (p: Pin) => remove.mutateAsync(p),
+    uploadLocal,
+    discardLocal: () => updateLocal([]),
+  };
 }
 
 export type PinsApi = ReturnType<typeof usePins>;

@@ -3,17 +3,17 @@
 
 import maplibregl from "maplibre-gl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useManifest, useStations } from "../hooks/useData";
 import { useMap } from "../hooks/useMap";
 import { usePins } from "../hooks/usePins";
-import { usePinViews, useWeather } from "../hooks/usePointData";
+import { useManifest, usePinData, usePointSeries, useStations, useWeather, useWind } from "../hooks/queries";
 import { useSettings } from "../hooks/useSettings";
+import type { PinView } from "./PinsTab";
 import { useTerrainPyramid } from "../hooks/useTerrain";
-import { HOUR, clampTime, hourlyTimes, normBounds, prefetch, terrainPoint, toNorm, windAt } from "../lib/data";
+import { HOUR, clampTime, hourlyTimes, normBounds, prefetch, terrainPoint, toNorm } from "../lib/data";
 import { thisHour } from "../lib/format";
 import { applyBase, arrowFeatures, nearbyName, setArrows } from "../lib/map";
-import { BLEND, describeRun, glyphInfo, pointSeries, type WindCtx } from "../lib/point";
-import type { ChartSeries, Pin, Station, Terrain, WindFrame } from "../lib/types";
+import { BLEND, describeRun, glyphInfo, type WindCtx } from "../lib/point";
+import type { Pin, Station, Terrain } from "../lib/types";
 import { Controls } from "./Controls";
 import { Detail } from "./Detail";
 import { GlyphMarkerBody } from "./Glyph";
@@ -44,12 +44,6 @@ interface PointState {
   placeholder: string;
 }
 
-interface Wind {
-  A: WindFrame | null;
-  B: WindFrame | null;
-  needB: boolean;
-}
-
 let pointIds = 0;
 
 export function App() {
@@ -58,7 +52,7 @@ export function App() {
   const mapEl = useRef<HTMLDivElement>(null);
   const { map, layer, ready, bearing, view } = useMap(mapEl, wide);
   const [s, set] = useSettings();
-  const { manifest, setManifest } = useManifest(toastStay);
+  const manifest = useManifest(toastStay);
   const stationData = useStations();
   const pinsApi = usePins(toast);
   const { pins } = pinsApi;
@@ -86,21 +80,10 @@ export function App() {
   }, [manifest, times, set]);
 
   // ---------------------------------------------------------------- wind on the map
-  const [wind, setWind] = useState<Wind | null>(null);
+  const wind = useWind(manifest, s.a, s.b, s.compare !== "off", s.t);
   useEffect(() => {
-    if (!manifest || !layer?.gl || !ready || !Number.isFinite(s.t)) return;
-    let live = true;
-    const needB = s.compare !== "off" && s.b !== s.a;
-    Promise.all([
-      windAt(manifest, s.a, s.t).catch(() => null),
-      needB ? windAt(manifest, s.b, s.t).catch(() => null) : null,
-    ]).then(([A, B]) => {
-      if (!live) return;
-      layer.setWind(manifest.grid, A?.data ?? null, B?.data ?? null);
-      setWind({ A, B, needB });
-    });
-    return () => { live = false; };
-  }, [manifest, layer, ready, s.a, s.b, s.compare, s.t]);
+    if (manifest && layer?.gl && ready && wind) layer.setWind(manifest.grid, wind.A?.data ?? null, wind.B?.data ?? null);
+  }, [manifest, layer, ready, wind]);
 
   const status = manifest && wind
     ? describeRun(manifest, s.a, wind.A) + (wind.needB ? `  vs  ${describeRun(manifest, s.b, wind.B)}` : "")
@@ -147,7 +130,17 @@ export function App() {
   // ---------------------------------------------------------------- spots: the point view and pins
   const windCtx = useMemo<WindCtx>(() => ({ manifest, frame: wind?.A ?? null, level: s.level, flatDeg: s.flatDeg }),
     [manifest, wind, s.level, s.flatDeg]);
-  const pinViews = usePinViews(pins, windCtx, s.a, s.t);
+  const pinData = usePinData(manifest, pins, s.a, s.t);
+  const pinViews = useMemo(() => {
+    const out = new Map<string, PinView>();
+    for (const p of pins) {
+      const d = pinData.get(p.id);
+      if (!d) continue;
+      const [nx, ny] = toNorm(p.lng, p.lat);
+      out.set(p.id, { terrain: d.terrain, info: { ...glyphInfo(windCtx, d.terrain, nx, ny), wx: d.wx } });
+    }
+    return out;
+  }, [pins, pinData, windCtx]);
 
   const showPoint = useCallback(async (lng: number, lat: number, pin: Pin | null = null, station: Station | null = null) => {
     if (!manifest?.terrain) return;
@@ -171,25 +164,14 @@ export function App() {
   const pin = point?.pinId ? pins.find((p) => p.id === point.pinId) ?? null : null;
   const station = point?.stationId ? stationData?.stations.find((x) => x.id === point.stationId) ?? null : null;
 
-  const [series, setSeries] = useState<ChartSeries[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  useEffect(() => {
-    if (!point || !manifest) { setSeries(null); return; }
-    let live = true;
-    setLoading(true);
-    pointSeries(manifest, point.nx, point.ny, point.terrain, s.level, station).then((r) => {
-      if (!live) return;
-      setSeries(r.series);
-      setLoading(false);
-      if (r.manifest) setManifest(r.manifest);
-    }, () => { if (live) setLoading(false); });
-    return () => { live = false; };
-  }, [point, manifest, s.level, station, setManifest]);
+  const seriesQ = usePointSeries(manifest, point, s.level, station);
+  const series = point ? seriesQ.data ?? null : null;
+  const loading = seriesQ.isFetching;
 
   const pointInfo = useMemo(() => (point ? glyphInfo(windCtx, point.terrain, point.nx, point.ny) : null), [point, windCtx]);
-  const pointWx = useWeather(manifest, s.a, point?.nx ?? null, point?.ny ?? null, point?.terrain.elev ?? null, s.t);
+  const pointWx = useWeather(manifest, s.a, point && { nx: point.nx, ny: point.ny, elev: point.terrain.elev }, s.t);
 
-  const closeDetail = useCallback(() => { setPoint(null); setSeries(null); }, []);
+  const closeDetail = useCallback(() => setPoint(null), []);
   const requestClose = useCallback(() => {
     if (history.state?.detail) history.back(); // popstate closes it
     else closeDetail();

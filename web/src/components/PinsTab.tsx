@@ -1,10 +1,14 @@
-import type { PinView } from "../hooks/usePointData";
 import type { PinsApi } from "../hooks/usePins";
 import { compass, facing } from "../lib/data";
 import { signed } from "../lib/format";
 import { weatherText } from "../lib/met";
-import type { Pin } from "../lib/types";
+import type { GlyphInfo, Pin, Terrain } from "../lib/types";
 import { Glyph } from "./Glyph";
+
+export interface PinView {
+  terrain: Terrain | null;
+  info: GlyphInfo;
+}
 
 interface Props {
   hidden: boolean;
