@@ -8,7 +8,7 @@ import {
 } from "./data.js";
 import { glyphMarkerEl, glyphSvg } from "./glyph.js";
 import { SlopeWindLayer } from "./layer.js";
-import { loadStations, obsAt, stationMarkerEl, stationSeries } from "./stations.js";
+import { fmtObsWind, loadStations, obsAt, stationMarkerEl, stationSeries } from "./stations.js";
 
 const TZ = "America/Edmonton";
 const BASEMAP = import.meta.env.VITE_BASEMAP || "https://tiles.openfreemap.org/styles/positron";
@@ -387,8 +387,9 @@ function renderStationList() {
       const i = o.i;
       if (st.spd[i] != null) {
         const b = document.createElement("b");
-        b.textContent = `${Math.round(st.spd[i])}${st.gust[i] != null ? `–${Math.round(st.gust[i])}` : ""}`;
-        wind.append(b, ` km/h ${st.dir[i] != null ? compass(st.dir[i]) : ""}`);
+        b.textContent = `${Math.round(st.spd[i])}`;
+        wind.append(b, ` km/h${st.dir[i] != null ? ` ${compass(st.dir[i])}` : ""}`);
+        if (st.gust[i] != null) wind.append(`, gust ${Math.round(st.gust[i])}`);
       } else {
         wind.textContent = "no wind sensor";
         wind.classList.add("muted");
@@ -845,6 +846,23 @@ function updatePointNow() {
     line.append(tmp, rest, now);
   });
 
+  // at a station, what it measured comes first: the models can be far off in a valley
+  const obsBox = $("ptObs");
+  obsBox.replaceChildren();
+  const st = point.station;
+  const o = st && obsAt(st, Number.isFinite(state.t) ? state.t : Date.now());
+  obsBox.hidden = !(o && st.spd[o.i] != null);
+  if (!obsBox.hidden) {
+    const ob = document.createElement("b");
+    ob.textContent = `Observed ${fmtObsWind(st.spd[o.i], st.dir[o.i], st.gust[o.i])}`;
+    obsBox.append(ob);
+    if (o.stale) {
+      const h = Math.round(o.stale / HOUR);
+      const age = document.createElement("span");
+      age.textContent = ` · latest report, ${h < 48 ? `${h} h` : `${Math.round(h / 24)} d`} before this time`;
+      obsBox.append(age);
+    }
+  }
   const box = $("ptNow");
   box.replaceChildren();
   const w = info.wind;
@@ -868,7 +886,7 @@ function updatePointNow() {
   }
   const m = document.createElement("span");
   m.style.color = "var(--text-2)";
-  m.textContent = manifest.models[state.a]?.label;
+  m.textContent = `${manifest.models[state.a]?.label} forecast`;
   box.append(m);
 }
 

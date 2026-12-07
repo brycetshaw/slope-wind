@@ -158,6 +158,7 @@ svg.chart rect:focus { outline: none; }
 .pin-wind svg.glyph { flex: none; }
 .pin-form { display: flex; gap: 6px; margin: 6px 0; }
 .pin-form input { flex: 1; min-width: 0; background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+#ptObs { font-size: 13px; margin: 2px 0 6px; color: var(--text-2); } #ptObs b { color: var(--text); }
 #ptNow { font-size: 13px; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
 #ptNow .up { color: #f26d63; } #ptNow .down { color: #6aabf1; } #ptNow .flat { color: #fac200; }
 #ptNow svg.glyph { flex: none; }

@@ -17,7 +17,7 @@ function fmtVal(field, v, s, i) {
   switch (field) {
     case "speed": {
       const g = s.gust?.[i];
-      return `${Math.round(v)}${g != null ? `–${Math.round(g)}` : ""} km/h ${s.from?.[i] != null ? compass(s.from[i]) : ""}`.trim();
+      return `${Math.round(v)} km/h${s.from?.[i] != null ? ` ${compass(s.from[i])}` : ""}${g != null ? `, gust ${Math.round(g)}` : ""}`;
     }
     case "up": return `up ${sg(v)}`;
     case "cross": return `cross ${sg(v)}`;

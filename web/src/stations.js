@@ -36,6 +36,12 @@ export function obsAt(st, t) {
   return null;
 }
 
+/** "17 km/h SW, gust 37": average and gust as separate numbers, not a range. */
+export function fmtObsWind(spd, dir, gust) {
+  if (spd == null) return null;
+  return `${Math.round(spd)} km/h${dir != null ? ` ${compass(dir)}` : ""}${gust != null ? `, gust ${Math.round(gust)}` : ""}`;
+}
+
 const NS = "http://www.w3.org/2000/svg";
 function svgEl(tag, attrs, parent) {
   const e = document.createElementNS(NS, tag);
@@ -80,7 +86,7 @@ export function stationMarkerEl(st, onClick) {
       const line = document.createElement("div");
       const temp = st.temp?.[o.i];
       line.textContent = [
-        spd != null ? `${Math.round(spd)}${gust != null ? `–${Math.round(gust)}` : ""} km/h ${dir != null ? compass(dir) : ""}`.trim() : null,
+        fmtObsWind(spd, dir, gust),
         temp != null ? `${temp.toFixed(0)} °C` : null,
       ].filter(Boolean).join(" · ") || "no wind or temperature";
       label.appendChild(line);
