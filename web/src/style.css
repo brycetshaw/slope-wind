@@ -16,7 +16,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #111; }
-#map { position: absolute; inset: 0; }
+#map { position: absolute; inset: 0; isolation: isolate; } /* marker z-indexes stay inside the map */
 a { color: #84b9f3; }
 button, input, select { font: inherit; color: inherit; }
 
@@ -176,6 +176,10 @@ svg.chart rect:focus { outline: none; }
 .pin-tools button { background: none; border: 0; color: var(--text-2); cursor: pointer; padding: 0 3px; font-size: 13px; }
 .pin-tools button:hover { color: var(--text); }
 .pin-actions { margin-top: 8px; }
+/* stacking: stations under pins, the click cursor on top */
+.station-marker { z-index: 1; }
+.glyph-marker.pin { z-index: 2; }
+.glyph-marker.cursor { z-index: 3; }
 .glyph-marker { width: 72px; height: 72px; cursor: pointer; }
 .glyph-icon svg { display: block; filter: drop-shadow(0 1px 3px #0008); }
 .glyph-label { position: absolute; top: 64px; left: 50%; transform: translateX(-50%); background: #111d; color: #fff; font-size: 11.5px; line-height: 1.3; padding: 2px 7px; border-radius: 5px; white-space: nowrap; text-align: center; pointer-events: none; }

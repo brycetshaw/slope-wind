@@ -12,6 +12,10 @@
 // Flat ground (below the flat threshold) is gold, scaled by total wind: lakes and
 // meadows kite in any direction, so the kite filter only checks wind speed there.
 
+import type { CustomLayerInterface, CustomRenderMethodInput, Map as MapLibreMap } from "maplibre-gl";
+import type { Level } from "./data";
+import type { Grid, NormBounds, Tile } from "./types";
+
 const VS = `#version 300 es
 in vec2 a_pos;
 uniform mat4 u_matrix;
@@ -118,56 +122,85 @@ void main() {
   o = vec4(col * alpha, alpha);
 }`;
 
-function compile(gl, type, src) {
-  const s = gl.createShader(type);
+function compile(gl: WebGL2RenderingContext, type: GLenum, src: string): WebGLShader {
+  const s = gl.createShader(type)!;
   gl.shaderSource(s, src);
   gl.compileShader(s);
-  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? "shader");
   return s;
 }
 
-export class SlopeWindLayer {
-  constructor() {
-    this.id = "slope-wind";
-    this.type = "custom";
-    this.renderingMode = "2d";
-    this.tiles = [];          // [{bounds, tex, etex}] drawn in order (coarse first)
-    this.windA = null;
-    this.windB = null;
-    this.params = {};
-    this.split = 0.5;         // swipe position, fraction of canvas width
-  }
+/** An uploaded terrain tile. */
+export interface TileHandle {
+  key: string;
+  rank: number;
+  bounds: NormBounds;
+  tex: WebGLTexture;
+  etex: WebGLTexture;
+}
 
-  onAdd(map, gl) {
+export type Compare = "off" | "swipe" | "diff";
+
+export interface LayerParams {
+  wbounds: NormBounds | null;
+  level: Level;
+  blend: readonly [number, number];
+  comp: 0 | 1;
+  elevEnc: [number, number];
+  filt: [number, number, number, number];
+  maxOff: number;
+  filter: boolean;
+  scale: number;
+  diffScale: number;
+  opacity: number;
+  flat: number;
+  compare: Compare;
+}
+
+export class SlopeWindLayer implements CustomLayerInterface {
+  readonly id = "slope-wind";
+  readonly type = "custom" as const;
+  readonly renderingMode = "2d" as const;
+  tiles: TileHandle[] = [];   // drawn in order (coarse first)
+  windA: WebGLTexture | null = null;
+  windB: WebGLTexture | null = null;
+  params: Partial<LayerParams> = {};
+  split = 0.5;                // swipe position, fraction of canvas width
+  map: MapLibreMap | null = null;
+  gl: WebGL2RenderingContext | null = null;
+  private prog!: WebGLProgram;
+  private loc: Record<string, WebGLUniformLocation | null> = {};
+  private vao!: WebGLVertexArrayObject;
+
+  onAdd(map: MapLibreMap, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
     if (!(gl instanceof WebGL2RenderingContext)) throw new Error("WebGL2 is required");
     this.map = map;
     this.gl = gl;
-    const p = gl.createProgram();
+    const p = gl.createProgram()!;
     gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, VS));
     gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, FS));
     gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) ?? "link");
     this.prog = p;
     this.loc = {};
-    const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+    const n: number = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
     for (let i = 0; i < n; i++) {
-      const name = gl.getActiveUniform(p, i).name;
+      const name = gl.getActiveUniform(p, i)!.name;
       this.loc[name] = gl.getUniformLocation(p, name);
     }
-    this.aPos = gl.getAttribLocation(p, "a_pos");
-    this.buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.buf);
+    const aPos = gl.getAttribLocation(p, "a_pos");
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
-    this.vao = gl.createVertexArray();
+    this.vao = gl.createVertexArray()!;
     gl.bindVertexArray(this.vao);
-    gl.enableVertexAttribArray(this.aPos);
-    gl.vertexAttribPointer(this.aPos, 2, gl.FLOAT, false, 0, 0);
+    gl.enableVertexAttribArray(aPos);
+    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
     gl.bindVertexArray(null);
   }
 
-  _tex(internal, format, type, w, h, data, filter) {
-    const gl = this.gl;
-    const t = gl.createTexture();
+  private tex(internal: GLenum, format: GLenum, type: GLenum, w: number, h: number, data: ArrayBufferView, filter: GLenum): WebGLTexture {
+    const gl = this.gl!;
+    const t = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.texImage2D(gl.TEXTURE_2D, 0, internal, w, h, 0, format, type, data);
@@ -178,51 +211,51 @@ export class SlopeWindLayer {
     return t;
   }
 
-  /** Upload a decoded terrain tile; returns a handle for setTiles(). */
-  /** rank: 0 = coarsest; finer tiles are drawn later and cut holes in coarser ones. */
-  addTile(tile, rank = 0) {
-    const gl = this.gl;
+  /**
+   * Upload a decoded terrain tile; returns a handle for setTiles().
+   * rank: 0 = coarsest; finer tiles are drawn later and cut holes in coarser ones.
+   */
+  addTile(tile: Tile, rank = 0): TileHandle {
+    const gl = this.gl!;
     return {
       key: tile.key,
       rank,
       bounds: tile.bounds,
-      tex: this._tex(gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, tile.w, tile.h, tile.rgba, gl.LINEAR),
-      etex: this._tex(gl.R8, gl.RED, gl.UNSIGNED_BYTE, tile.w, tile.h, tile.elev, gl.LINEAR),
+      tex: this.tex(gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, tile.w, tile.h, tile.rgba, gl.LINEAR),
+      etex: this.tex(gl.R8, gl.RED, gl.UNSIGNED_BYTE, tile.w, tile.h, tile.elev, gl.LINEAR),
     };
   }
 
-  dropTile(h) {
-    this.gl.deleteTexture(h.tex);
-    this.gl.deleteTexture(h.etex);
+  dropTile(h: TileHandle): void {
+    this.gl?.deleteTexture(h.tex);
+    this.gl?.deleteTexture(h.etex);
   }
 
-  setTiles(handles) {
+  setTiles(handles: TileHandle[]): void {
     this.tiles = handles;
     this.map?.triggerRepaint();
   }
 
-  _wind(slot, grid, data) {
-    const gl = this.gl;
-    if (this[slot]) gl.deleteTexture(this[slot]);
-    this[slot] = data
-      ? this._tex(gl.RGBA16F, gl.RGBA, gl.FLOAT, grid.nx, grid.ny, data, gl.LINEAR)
-      : null;
+  private windTex(old: WebGLTexture | null, grid: Grid, data: Float32Array | null): WebGLTexture | null {
+    const gl = this.gl!;
+    if (old) gl.deleteTexture(old);
+    return data ? this.tex(gl.RGBA16F, gl.RGBA, gl.FLOAT, grid.nx, grid.ny, data, gl.LINEAR) : null;
   }
 
-  setWind(grid, a, b) {
-    this._wind("windA", grid, a);
-    this._wind("windB", grid, b);
+  setWind(grid: Grid, a: Float32Array | null, b: Float32Array | null): void {
+    this.windA = this.windTex(this.windA, grid, a);
+    this.windB = this.windTex(this.windB, grid, b);
     this.map?.triggerRepaint();
   }
 
-  setParams(p) {
+  setParams(p: Partial<LayerParams>): void {
     Object.assign(this.params, p);
     this.map?.triggerRepaint();
   }
 
-  render(gl, args) {
-    const P = this.params;
-    if (!this.tiles.length || !this.windA || !P.wbounds) return;
+  render(gl: WebGLRenderingContext | WebGL2RenderingContext, args: CustomRenderMethodInput): void {
+    const P = this.params as LayerParams;
+    if (!(gl instanceof WebGL2RenderingContext) || !this.tiles.length || !this.windA || !P.wbounds) return;
     const swipe = P.compare === "swipe" && this.windB;
     const diff = P.compare === "diff" && this.windB;
     gl.useProgram(this.prog);
@@ -230,7 +263,7 @@ export class SlopeWindLayer {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     const L = this.loc;
-    gl.uniformMatrix4fv(L.u_matrix, false, args.defaultProjectionData.mainMatrix); // takes 0..1 mercator coordinates
+    gl.uniformMatrix4fv(L.u_matrix, false, args.defaultProjectionData.mainMatrix as Float32Array); // takes 0..1 mercator coordinates
     gl.uniform4fv(L.u_wbounds, P.wbounds);
     gl.uniform1i(L.u_level, P.level);
     gl.uniform2fv(L.u_blend, P.blend);
@@ -248,7 +281,7 @@ export class SlopeWindLayer {
     gl.uniform1i(L.u_windA, 2);
     gl.uniform1i(L.u_windB, 3);
 
-    const pass = (windTex) => {
+    const pass = (windTex: WebGLTexture | null) => {
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, windTex);
       gl.activeTexture(gl.TEXTURE3);

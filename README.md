@@ -17,7 +17,7 @@ straight upslope) washes out everything else.
 
 ```
 ingest/   Python + GDAL (osgeo/gdal image). Downloads, trims, rotates, archives.
-web/      Vite + MapLibre GL JS. The browser's GPU does the per-pixel maths.
+web/      Vite + React + TypeScript + MapLibre GL JS. The browser's GPU does the per-pixel maths.
 ```
 
 The server only stores small grids; the browser combines them:
@@ -67,6 +67,8 @@ docker run --rm -v $PWD/data:/data sw-ingest python3 -m slopewind terrain
 docker run --rm -v $PWD/data:/data sw-ingest python3 -m slopewind check      # rotation vs HRDPS WDIR
 docker run --rm -v $PWD/data:/data sw-ingest python3 -m slopewind once --models hrdps --max-hours 6
 cd web && npm ci && SW_DATA_DIR=$PWD/../data npm run dev
+cd web && SW_PROXY=https://wind.skeenahub.ca npm run dev   # dev against the live site's data (read-only use)
+cd web && npm run typecheck && npm test                    # also run by the web Dockerfile
 ```
 
 Settings are env vars (`SW_*`, see `ingest/slopewind/sources.py` and `ingest.py`).

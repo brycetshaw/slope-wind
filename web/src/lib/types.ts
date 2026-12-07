@@ -1,0 +1,227 @@
+// Shapes of what the ingest writes under /data, and of the values passed between modules.
+
+/** An EPSG:3857 rectangle split into nx × ny cells (metres). */
+export interface Grid {
+  xmin: number;
+  ymin: number;
+  xmax: number;
+  ymax: number;
+  nx: number;
+  ny: number;
+}
+
+/** [x0, y0 (north), x1, y1] in MapLibre's normalized mercator units [0, 1]. */
+export type NormBounds = [number, number, number, number];
+
+export interface TerrainLevel {
+  nx: number;
+  ny: number;
+  tile: number;
+  cols: number;
+  rows: number;
+  minzoom: number;
+}
+
+export interface TerrainEncoding {
+  elev_offset: number;
+  elev_step: number;
+  flat_deg?: number;
+}
+
+export interface TerrainMeta {
+  grid: Grid;
+  encoding: TerrainEncoding;
+  levels: Record<string, TerrainLevel>;
+  /** Level names, coarsest first. */
+  order: string[];
+}
+
+/** [run key YYYYMMDDHH, lead hours]. */
+export type RunRef = [string, number];
+
+export interface ModelMeta {
+  label: string;
+  hours: Record<string, RunRef>;
+  met?: Record<string, RunRef>;
+  cloud?: Record<string, RunRef>;
+  // filled in by loadManifest()
+  keys: string[];
+  times: number[];
+  metKeys: string[];
+  metTimes: number[];
+  cloudKeys: string[];
+  cloudTimes: number[];
+}
+
+export interface Manifest {
+  updated: string;
+  grid: Grid;
+  series_block: number;
+  wind_scale: number;
+  terrain: TerrainMeta | null;
+  models: Record<string, ModelMeta>;
+}
+
+export interface TileInfo {
+  key: string;
+  level: string;
+  c: number;
+  r: number;
+  w: number;
+  h: number;
+  bounds: NormBounds;
+}
+
+export interface DecodedTile {
+  rgba: Uint8Array;
+  elev: Uint8Array;
+  w: number;
+  h: number;
+}
+
+export type Tile = TileInfo & DecodedTile;
+
+/** Terrain at a point: downslope unit vector, slope (deg), elevation (m). */
+export interface Terrain {
+  de: number;
+  dn: number;
+  slope: number;
+  elev: number;
+}
+
+/** Two stored frames around a time, and how far between them (0..1). */
+export interface Bracket {
+  a: string;
+  b: string;
+  f: number;
+  run: RunRef;
+}
+
+export interface WindFrame extends Bracket {
+  /** Float32 [ny][nx][u10, v10, u700, v700] in m/s. */
+  data: Float32Array;
+}
+
+/** Wind relative to a slope, km/h. */
+export interface SlopeWind {
+  u: number;
+  v: number;
+  speed: number;
+  /** Direction the wind blows from, degrees. */
+  from: number;
+  /** + uphill, − downhill. */
+  up: number;
+  /** + from your left as you face uphill. */
+  cross: number;
+}
+
+export interface WindSeries {
+  times: number[];
+  u10: number[];
+  v10: number[];
+  u700: number[];
+  v700: number[];
+}
+
+export interface MetSeries {
+  times: number[];
+  /** Model ground height, m. */
+  hgt: number;
+  t2: number[];
+  t700: number[];
+  z700: number[];
+  /** mm/h. */
+  prate: number[];
+}
+
+export interface CloudSeries {
+  times: number[];
+  total: (number | null)[] | null;
+  low: (number | null)[] | null;
+  mid: (number | null)[] | null;
+  high: (number | null)[] | null;
+}
+
+/** Weather at a point and time, as shown in labels. */
+export interface PointWx {
+  temp: number;
+  fzl: number | null;
+  inversion: boolean | null;
+  below: boolean | null;
+  prate: number | null;
+  snowFrac: number;
+  rain24: number;
+  snow24: number;
+  covered: boolean;
+  cloud: number | null;
+  clow: number | null;
+  cmid: number | null;
+  chigh: number | null;
+}
+
+export interface Station {
+  id: string;
+  name: string;
+  lat: number;
+  lng: number;
+  elev: number | null;
+  network: string;
+  src?: string;
+  url?: string;
+  times: number[];
+  spd: (number | null)[];
+  gust: (number | null)[];
+  dir: (number | null)[];
+  temp?: (number | null)[];
+  hs?: (number | null)[];
+}
+
+export interface StationsFile {
+  updated: string;
+  stations: Station[];
+}
+
+export interface Pin {
+  id: string;
+  name: string;
+  lat: number;
+  lng: number;
+}
+
+/** Everything the slope cursor shows. */
+export interface GlyphInfo {
+  slope: number;
+  elev: number;
+  flat: boolean;
+  /** Downhill direction, degrees. */
+  aspect: number;
+  wind: SlopeWind | null;
+  wx?: PointWx | null;
+}
+
+/** One line in the point chart: a model or a station, with whichever fields it has. */
+export interface ChartSeries {
+  key: string;
+  label: string;
+  color: string;
+  times: number[];
+  up?: number[];
+  cross?: number[];
+  speed?: number[];
+  from?: number[];
+  gust?: (number | null)[];
+  // weather
+  wtimes?: number[];
+  temp?: (number | null)[];
+  fzl?: number[];
+  ptimes?: number[];
+  precip?: number[];
+  prain?: number[];
+  psnow?: number[];
+  // cloud
+  ctimes?: number[];
+  cloud?: (number | null)[] | null;
+  clow?: (number | null)[] | null;
+  cmid?: (number | null)[] | null;
+  chigh?: (number | null)[] | null;
+}

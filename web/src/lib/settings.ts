@@ -1,0 +1,76 @@
+// The map's settings, mirrored in the URL query so a link reopens the same view.
+
+import type { Level } from "./data";
+import type { Compare } from "./layer";
+
+export type ChartView = "wind" | "weather" | "cloud";
+
+export interface Settings {
+  /** Model shown (A) and compared with (B). */
+  a: string;
+  b: string;
+  compare: Compare;
+  level: Level;
+  /** 0 = up/down slope, 1 = cross-slope. */
+  comp: 0 | 1;
+  arrows: boolean;
+  stations: boolean;
+  chartView: ChartView;
+  base: "light" | "topo";
+  labels: boolean;
+  filter: boolean;
+  /** Kite filter: wind km/h, slope degrees, maximum angle off upslope. */
+  smin: number;
+  smax: number;
+  slmin: number;
+  slmax: number;
+  maxOff: number;
+  flatDeg: number;
+  opacity: number;
+  scale: number;
+  /** Selected time (ms), NaN until the data says what's available. */
+  t: number;
+}
+
+export function parseSettings(search: string): Settings {
+  const q = new URLSearchParams(search);
+  const num = (k: string, d: number) => {
+    const v = q.get(k);
+    return v != null && v !== "" && !Number.isNaN(+v) ? +v : d;
+  };
+  const oneOf = <T extends string>(k: string, opts: readonly T[], d: T): T => (opts as readonly string[]).includes(q.get(k) ?? "") ? q.get(k) as T : d;
+  const lv = num("lv", 2);
+  return {
+    a: q.get("m") || "rrfs",
+    b: q.get("b") || "hrdps",
+    compare: oneOf("cmp", ["off", "swipe", "diff"], "off"),
+    level: lv === 0 || lv === 1 || lv === 2 ? lv : 2,
+    comp: num("comp", 0) === 1 ? 1 : 0,
+    arrows: q.get("arr") === "1",
+    stations: q.get("st") !== "0",
+    chartView: oneOf("cv", ["wind", "weather", "cloud"], "wind"),
+    base: q.get("base") === "light" ? "light" : "topo",
+    labels: q.get("lbl") !== "0",
+    filter: q.get("f") !== "0",
+    smin: num("smin", 15), smax: num("smax", 35),
+    slmin: num("slmin", 5), slmax: num("slmax", 25),
+    maxOff: num("off", 60),
+    flatDeg: num("flat", 4),
+    opacity: num("op", 0.75),
+    scale: num("sc", 40),
+    t: q.has("t") ? Date.parse(q.get("t")!) : NaN,
+  };
+}
+
+/** The query string for a set of settings (without "?"). */
+export function settingsQuery(s: Settings): string {
+  const p = new URLSearchParams({
+    m: s.a, cmp: s.compare, lv: String(s.level), comp: String(s.comp), arr: s.arrows ? "1" : "0",
+    st: s.stations ? "1" : "0", cv: s.chartView, base: s.base, lbl: s.labels ? "1" : "0", f: s.filter ? "1" : "0",
+    smin: String(s.smin), smax: String(s.smax), slmin: String(s.slmin), slmax: String(s.slmax), off: String(s.maxOff),
+    flat: String(s.flatDeg), op: String(s.opacity), sc: String(s.scale),
+  });
+  if (s.compare !== "off") p.set("b", s.b);
+  if (Number.isFinite(s.t)) p.set("t", new Date(s.t).toISOString().slice(0, 13) + ":00Z");
+  return p.toString();
+}

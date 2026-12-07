@@ -1,0 +1,282 @@
+// The app: map, side panel (map settings, pins, stations), time bar, and the point view.
+// MapLibre and the WebGL layer are driven imperatively from effects; everything else is React.
+
+import maplibregl from "maplibre-gl";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useMap } from "../hooks/useMap";
+import { usePins } from "../hooks/usePins";
+import { useManifest, usePinData, usePointSeries, useStations, useWeather, useWind } from "../hooks/queries";
+import { useSettings } from "../hooks/useSettings";
+import type { PinView } from "./PinsTab";
+import { useTerrainPyramid } from "../hooks/useTerrain";
+import { HOUR, clampTime, hourlyTimes, normBounds, prefetch, terrainPoint, toNorm } from "../lib/data";
+import { thisHour } from "../lib/format";
+import { applyBase, arrowFeatures, nearbyName, setArrows } from "../lib/map";
+import { BLEND, describeRun, glyphInfo, type WindCtx } from "../lib/point";
+import type { Pin, Station, Terrain } from "../lib/types";
+import { Controls } from "./Controls";
+import { Detail } from "./Detail";
+import { GlyphMarkerBody } from "./Glyph";
+import { MapMarker } from "./MapMarker";
+import { PinsTab } from "./PinsTab";
+import { StationMarker } from "./StationMarker";
+import { StationsTab } from "./StationsTab";
+import { Swipe } from "./Swipe";
+import { TimeBar } from "./TimeBar";
+import { Toast, useToast } from "./Toast";
+
+const wide = innerWidth > 700;
+// On a phone the point view fills the screen (style.css); the back gesture closes it too.
+const PHONE = matchMedia("(max-width: 700px)");
+
+type Tab = "map" | "pins" | "stations";
+
+interface PointState {
+  /** New for every opened spot. */
+  id: number;
+  lng: number;
+  lat: number;
+  nx: number;
+  ny: number;
+  terrain: Terrain;
+  pinId: string | null;
+  stationId: string | null;
+  placeholder: string;
+}
+
+let pointIds = 0;
+
+export function App() {
+  const [toastState, toast] = useToast();
+  const toastStay = useCallback((msg: string) => toast(msg, 0), [toast]);
+  const mapEl = useRef<HTMLDivElement>(null);
+  const { map, layer, ready, bearing, view } = useMap(mapEl, wide);
+  const [s, set] = useSettings();
+  const manifest = useManifest(toastStay);
+  const stationData = useStations();
+  const pinsApi = usePins(toast);
+  const { pins } = pinsApi;
+  const [collapsed, setCollapsed] = useState(!wide);
+  const [tab, setTab] = useState<Tab>("map");
+  const [point, setPoint] = useState<PointState | null>(null);
+  const pointRef = useRef(point);
+  pointRef.current = point;
+
+  // ---------------------------------------------------------------- time
+  const times = useMemo(() => hourlyTimes(manifest), [manifest]);
+  const setTime = useCallback((t: number) => { if (times.length) set({ t: clampTime(times, t) }); }, [times, set]);
+
+  // when the data changes: keep the models and the time valid
+  useEffect(() => {
+    if (!manifest) return;
+    set((old) => {
+      const keys = Object.keys(manifest.models);
+      const a = manifest.models[old.a] ? old.a : keys[0];
+      const b = manifest.models[old.b] ? old.b : keys.find((k) => k !== a) || a;
+      const t = times.length && (!Number.isFinite(old.t) || old.t < times[0] || old.t > times[times.length - 1])
+        ? clampTime(times, thisHour()) : old.t;
+      return { a, b, t };
+    });
+  }, [manifest, times, set]);
+
+  // ---------------------------------------------------------------- wind on the map
+  const wind = useWind(manifest, s.a, s.b, s.compare !== "off", s.t);
+  useEffect(() => {
+    if (manifest && layer?.gl && ready && wind) layer.setWind(manifest.grid, wind.A?.data ?? null, wind.B?.data ?? null);
+  }, [manifest, layer, ready, wind]);
+
+  const status = manifest && wind
+    ? describeRun(manifest, s.a, wind.A) + (wind.needB ? `  vs  ${describeRun(manifest, s.b, wind.B)}` : "")
+    : "";
+  const statusWarn = !!wind && (!wind.A || (wind.needB && !wind.B));
+
+  // warm the cache around the selected time when the model or data changes
+  const tRef = useRef(s.t);
+  tRef.current = s.t;
+  useEffect(() => {
+    if (!manifest || !Number.isFinite(tRef.current)) return;
+    const ctl = new AbortController();
+    prefetch(manifest, s.a, tRef.current, ctl.signal);
+    if (s.compare !== "off") prefetch(manifest, s.b, tRef.current, ctl.signal);
+    return () => ctl.abort();
+  }, [manifest, s.a, s.b, s.compare, Number.isFinite(s.t)]);
+
+  // layer parameters
+  useEffect(() => {
+    if (!layer) return;
+    const meta = manifest?.terrain;
+    layer.setParams({
+      wbounds: manifest ? normBounds(manifest.grid) : null,
+      level: s.level, blend: BLEND, comp: s.comp,
+      elevEnc: meta ? [meta.encoding.elev_offset, meta.encoding.elev_step] : [0, 1],
+      filt: [s.smin, s.smax, s.slmin, s.slmax], maxOff: s.maxOff,
+      filter: s.filter, scale: s.scale, diffScale: s.scale / 2, opacity: s.opacity,
+      flat: s.flatDeg, compare: s.compare,
+    });
+  }, [layer, manifest, s.level, s.comp, s.smin, s.smax, s.slmin, s.slmax, s.maxOff, s.filter, s.scale, s.opacity, s.flatDeg, s.compare]);
+
+  useEffect(() => { if (map && ready) applyBase(map, s.base, s.labels, s.arrows); }, [map, ready, s.base, s.labels, s.arrows]);
+
+  const coarse = useTerrainPyramid(map, layer, ready, manifest?.terrain, view, toastStay);
+
+  useEffect(() => {
+    if (!map || !ready) return;
+    if (!s.arrows || !wind?.A || !manifest) { setArrows(map, []); return; }
+    const b = map.getBounds();
+    setArrows(map, arrowFeatures(manifest, wind.A.data, s.level, coarse, map.getZoom(),
+      { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() }));
+  }, [map, ready, s.arrows, wind, manifest, s.level, coarse, view]);
+
+  // ---------------------------------------------------------------- spots: the point view and pins
+  const windCtx = useMemo<WindCtx>(() => ({ manifest, frame: wind?.A ?? null, level: s.level, flatDeg: s.flatDeg }),
+    [manifest, wind, s.level, s.flatDeg]);
+  const pinData = usePinData(manifest, pins, s.a, s.t);
+  const pinViews = useMemo(() => {
+    const out = new Map<string, PinView>();
+    for (const p of pins) {
+      const d = pinData.get(p.id);
+      if (!d) continue;
+      const [nx, ny] = toNorm(p.lng, p.lat);
+      out.set(p.id, { terrain: d.terrain, info: { ...glyphInfo(windCtx, d.terrain, nx, ny), wx: d.wx } });
+    }
+    return out;
+  }, [pins, pinData, windCtx]);
+
+  const showPoint = useCallback(async (lng: number, lat: number, pin: Pin | null = null, station: Station | null = null) => {
+    if (!manifest?.terrain) return;
+    const [nx, ny] = toNorm(lng, lat);
+    const terrain = await terrainPoint(manifest.terrain, nx, ny);
+    if (!terrain) return; // outside the area
+    const placeholder = station?.name || (map ? nearbyName(map, [lng, lat]) : null) || "Name this place";
+    if (!pointRef.current && PHONE.matches && !history.state?.detail) history.pushState({ detail: 1 }, "", location.href);
+    setPoint({ id: ++pointIds, lng, lat, nx, ny, terrain, pinId: pin?.id ?? null, stationId: station?.id ?? null, placeholder });
+  }, [manifest, map]);
+
+  const showRef = useRef(showPoint);
+  showRef.current = showPoint;
+  useEffect(() => {
+    if (!map) return;
+    const onClick = (e: maplibregl.MapMouseEvent) => showRef.current(e.lngLat.lng, e.lngLat.lat);
+    map.on("click", onClick);
+    return () => { map.off("click", onClick); };
+  }, [map]);
+
+  const pin = point?.pinId ? pins.find((p) => p.id === point.pinId) ?? null : null;
+  const station = point?.stationId ? stationData?.stations.find((x) => x.id === point.stationId) ?? null : null;
+
+  const seriesQ = usePointSeries(manifest, point, s.level, station);
+  const series = point ? seriesQ.data ?? null : null;
+  const loading = seriesQ.isFetching;
+
+  const pointInfo = useMemo(() => (point ? glyphInfo(windCtx, point.terrain, point.nx, point.ny) : null), [point, windCtx]);
+  const pointWx = useWeather(manifest, s.a, point && { nx: point.nx, ny: point.ny, elev: point.terrain.elev }, s.t);
+
+  const closeDetail = useCallback(() => setPoint(null), []);
+  const requestClose = useCallback(() => {
+    if (history.state?.detail) history.back(); // popstate closes it
+    else closeDetail();
+  }, [closeDetail]);
+
+  useEffect(() => {
+    if (history.state?.detail) history.replaceState(null, "", location.href); // reloaded with the view open
+    const pop = () => { if (pointRef.current && !history.state?.detail) closeDetail(); };
+    addEventListener("popstate", pop);
+    return () => removeEventListener("popstate", pop);
+  }, [closeDetail]);
+
+  useEffect(() => { document.body.classList.toggle("detail-open", !!point); }, [point]);
+
+  // keyboard: ← → step the time, Esc closes the point view
+  const keys = useRef({ t: s.t, setTime, requestClose });
+  keys.current = { t: s.t, setTime, requestClose };
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if ((e.target as Element | null)?.closest?.("input, select, textarea")) return;
+      const k = keys.current;
+      if (e.key === "Escape" && pointRef.current) k.requestClose();
+      if (e.key === "ArrowLeft") k.setTime(k.t - HOUR);
+      if (e.key === "ArrowRight") k.setTime(k.t + HOUR);
+    };
+    document.addEventListener("keydown", down);
+    return () => document.removeEventListener("keydown", down);
+  }, []);
+
+  const flyTo = (lng: number, lat: number, zoom: number) => {
+    map?.flyTo({ center: [lng, lat], zoom: Math.max(map.getZoom(), zoom) });
+    if (!wide) setCollapsed(true);
+  };
+  const openPin = (p: Pin) => { flyTo(p.lng, p.lat, 13); showPoint(p.lng, p.lat, p); };
+  const openStation = (st: Station, fly: boolean) => { if (fly) flyTo(st.lng, st.lat, 12); showPoint(st.lng, st.lat, null, st); };
+
+  const addPin = async (name: string): Promise<boolean> => {
+    const at = point;
+    if (!at) return false;
+    try {
+      const p = await pinsApi.add(name, at.lng, at.lat);
+      if (pointRef.current?.id === at.id) setPoint({ ...at, pinId: p.id });
+      toast(`Pinned "${p.name}".`, 2500);
+      return true;
+    } catch (err) {
+      toast((err as Error).message);
+      return false;
+    }
+  };
+
+  const selectTab = (which: Tab) => { setTab(which); setCollapsed(false); };
+  const now = Number.isFinite(s.t) ? s.t : Date.now();
+  const center = useMemo(() => (map ? map.getCenter() : null), [map, view]);
+  const label = (k: string) => manifest?.models[k]?.label ?? "";
+
+  return (
+    <>
+      <div id="map" ref={mapEl} aria-label="Map" />
+      <Swipe map={map} layer={layer} hidden={s.compare !== "swipe"} labelA={label(s.a)} labelB={label(s.b)} />
+
+      <aside id="panel" className={collapsed ? "collapsed" : undefined}>
+        <header>
+          <h1>Slope wind</h1>
+          <div className="tabs" role="tablist">
+            <button role="tab" id="tabMap" aria-selected={tab === "map"} aria-controls="controls" onClick={() => selectTab("map")}>Map</button>
+            <button role="tab" id="tabPins" aria-selected={tab === "pins"} aria-controls="pins" onClick={() => selectTab("pins")}>
+              Pins <span id="pinCount">{pins.length ? `(${pins.length})` : ""}</span>
+            </button>
+            <button role="tab" id="tabStations" aria-selected={tab === "stations"} aria-controls="stationsTab" onClick={() => selectTab("stations")}>Stations</button>
+          </div>
+          <button id="collapse" className="icon" aria-expanded={!collapsed} title={collapsed ? "Show panel" : "Hide panel"}
+            onClick={() => setCollapsed((c) => !c)}>{collapsed ? "▸" : "▾"}</button>
+        </header>
+        <Controls s={s} set={set} manifest={manifest} hidden={tab !== "map"} />
+        <PinsTab hidden={tab !== "pins"} api={pinsApi} views={pinViews} bearing={bearing} onOpen={openPin} toast={toast} />
+        <StationsTab hidden={tab !== "stations"} data={stationData} t={now} center={center} onOpen={(st) => openStation(st, true)} />
+      </aside>
+
+      <TimeBar times={times} t={s.t} setTime={setTime} status={status} warn={statusWarn} />
+
+      {point && pointInfo && (
+        <Detail key={point.id} point={point} pin={pin} station={station} info={pointInfo} wx={pointWx} bearing={bearing}
+          modelLabel={label(s.a)} s={s} set={set} series={series} loading={loading} setTime={setTime}
+          onClose={requestClose} onPin={addPin} />
+      )}
+
+      <Toast {...toastState} />
+
+      {/* pin markers mount at once (empty until their data is in), so the cursor added later sits on top */}
+      {map && pins.map((p) => {
+        const v = pinViews.get(p.id);
+        return (
+          <MapMarker key={p.id} map={map} lng={p.lng} lat={p.lat} className="glyph-marker pin" onClick={() => openPin(p)}>
+            {v && <GlyphMarkerBody info={v.info} bearing={bearing} name={p.name} />}
+          </MapMarker>
+        );
+      })}
+      {map && point && pointInfo && !pin && (
+        <MapMarker key={`cursor-${point.id}`} map={map} lng={point.lng} lat={point.lat} className="glyph-marker cursor">
+          <GlyphMarkerBody info={{ ...pointInfo, wx: pointWx }} bearing={bearing} />
+        </MapMarker>
+      )}
+      {map && s.stations && stationData?.stations.map((st) => (
+        <StationMarker key={st.id} map={map} st={st} t={now} bearing={bearing} onClick={(x) => openStation(x, false)} />
+      ))}
+    </>
+  );
+}

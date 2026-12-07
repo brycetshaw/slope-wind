@@ -1,0 +1,140 @@
+// Server data, through TanStack Query: polling, caching, retries and stale-response handling.
+// Model data is keyed by the manifest's `updated` stamp, so it is fetched again only when the ingest
+// writes something new; binary files are also cached by lib/data.
+
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
+import { loadManifest, terrainPoint, toNorm, windAt, type Level } from "../lib/data";
+import { pointSeries, weatherAt } from "../lib/point";
+import { loadStations } from "../lib/stations";
+import type { Manifest, Pin, PointWx, Station, Terrain } from "../lib/types";
+
+const MIN = 60e3;
+
+export const keys = {
+  manifest: ["manifest"] as const,
+  stations: ["stations"] as const,
+  pins: ["pins"] as const,
+};
+
+/** The manifest, polled every 10 minutes; the same object is kept until the ingest updates it. */
+export function useManifest(onFirstError: (msg: string) => void): Manifest | null {
+  const q = useQuery({
+    queryKey: keys.manifest,
+    queryFn: loadManifest,
+    refetchInterval: 10 * MIN,
+    staleTime: 5 * MIN,
+    structuralSharing: (old, next) => ((old as Manifest | undefined)?.updated === (next as Manifest).updated ? old : next) as Manifest,
+  });
+  const report = useRef(onFirstError);
+  report.current = onFirstError;
+  const failed = q.isError && !q.data;
+  const message = q.error?.message;
+  useEffect(() => {
+    if (failed) report.current(`Could not load forecast data (${message}). The ingest may still be starting.`);
+  }, [failed, message]);
+  return q.data ?? null;
+}
+
+/** Station observations, polled every 10 minutes while the page is visible. */
+export function useStations() {
+  return useQuery({ queryKey: keys.stations, queryFn: loadStations, refetchInterval: 10 * MIN, staleTime: 5 * MIN }).data ?? null;
+}
+
+export interface Wind {
+  A: Awaited<ReturnType<typeof windAt>>;
+  B: Awaited<ReturnType<typeof windAt>>;
+  needB: boolean;
+}
+
+/** Wind frames of model a (and b when comparing) at time t; the previous frames stay until the new ones arrive. */
+export function useWind(manifest: Manifest | null, a: string, b: string, compare: boolean, t: number): Wind | null {
+  const needB = compare && b !== a;
+  return useQuery({
+    queryKey: ["wind", manifest?.updated, a, needB ? b : null, t],
+    queryFn: async (): Promise<Wind> => {
+      const [A, B] = await Promise.all([
+        windAt(manifest!, a, t).catch(() => null),
+        needB ? windAt(manifest!, b, t).catch(() => null) : null,
+      ]);
+      return { A, B, needB };
+    },
+    enabled: !!manifest && Number.isFinite(t),
+    placeholderData: keepPreviousData,
+    staleTime: Infinity,
+    gcTime: MIN, // frames are big; lib/data keeps the raw ones
+  }).data ?? null;
+}
+
+export interface SpotQuery {
+  /** Identifies the spot (e.g. the opened point's id). */
+  id: number;
+  nx: number;
+  ny: number;
+  terrain: Terrain;
+}
+
+/** All models' series for the point chart (and the station's observations, if it's a station). */
+export function usePointSeries(manifest: Manifest | null, spot: SpotQuery | null, level: Level, station: Station | null) {
+  const client = useQueryClient();
+  const last = station?.times[station.times.length - 1];
+  return useQuery({
+    queryKey: ["series", manifest?.updated, spot?.id, level, station?.id, last],
+    queryFn: async () => {
+      const r = await pointSeries(manifest!, spot!.nx, spot!.ny, spot!.terrain, level, station);
+      if (r.manifest) client.setQueryData(keys.manifest, r.manifest); // the data changed under us
+      return r.series;
+    },
+    enabled: !!manifest && !!spot,
+    placeholderData: keepPreviousData,
+    staleTime: Infinity,
+    gcTime: 5 * MIN,
+  });
+}
+
+/** Weather for one model at a spot and time; the previous value stays while the next one loads. */
+export function useWeather(manifest: Manifest | null, model: string, spot: { nx: number; ny: number; elev: number } | null, t: number): PointWx | null {
+  return useQuery({
+    queryKey: ["wx", manifest?.updated, model, spot?.nx, spot?.ny, spot?.elev, t],
+    queryFn: () => weatherAt(manifest!, model, spot!.nx, spot!.ny, spot!.elev, t),
+    enabled: !!manifest && !!spot && Number.isFinite(t),
+    placeholderData: keepPreviousData,
+    staleTime: Infinity,
+  }).data ?? null;
+}
+
+export interface PinData {
+  terrain: Terrain | null;
+  wx: PointWx | null;
+}
+
+/** Terrain (fixed) and weather (per model and time) for every pin. */
+export function usePinData(manifest: Manifest | null, pins: Pin[], model: string, t: number): Map<string, PinData> {
+  const terrain = useQuery({
+    queryKey: ["pinTerrain", pins.map((p) => `${p.id}@${p.lng},${p.lat}`).join("|")],
+    queryFn: () => Promise.all(pins.map(async (p) => {
+      const [nx, ny] = toNorm(p.lng, p.lat);
+      return [p.id, await terrainPoint(manifest!.terrain!, nx, ny)] as const; // a failed fetch fails the query: retried
+    })).then((list) => new Map(list)),
+    enabled: !!manifest?.terrain && pins.length > 0,
+    placeholderData: keepPreviousData,
+    staleTime: Infinity,
+  }).data;
+  const wx = useQuery({
+    queryKey: ["pinWx", manifest?.updated, model, t, [...(terrain?.keys() ?? [])].join("|")],
+    queryFn: () => Promise.all(pins.map(async (p) => {
+      const ter = terrain!.get(p.id);
+      const [nx, ny] = toNorm(p.lng, p.lat);
+      return [p.id, ter ? await weatherAt(manifest!, model, nx, ny, ter.elev, t).catch(() => null) : null] as const;
+    })).then((list) => new Map(list)),
+    enabled: !!manifest && !!terrain && Number.isFinite(t),
+    placeholderData: keepPreviousData,
+    staleTime: Infinity,
+  }).data;
+  const out = new Map<string, PinData>();
+  for (const p of pins) {
+    if (!terrain?.has(p.id)) continue;
+    out.set(p.id, { terrain: terrain.get(p.id) ?? null, wx: wx?.get(p.id) ?? null });
+  }
+  return out;
+}

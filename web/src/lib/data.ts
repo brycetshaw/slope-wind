@@ -2,29 +2,45 @@
 // Binary files are served gzip-encoded by nginx (gzip_static); the browser
 // inflates them transparently, so fetch() hands us the raw bytes.
 
-const BASE = (import.meta.env.VITE_DATA_BASE || "data").replace(/\/$/, "");
+import type {
+  Bracket, CloudSeries, DecodedTile, Grid, Manifest, MetSeries, ModelMeta, NormBounds, SlopeWind, Terrain,
+  TerrainEncoding, TerrainMeta, Tile, TileInfo, WindFrame, WindSeries,
+} from "./types";
+
+const BASE = ((import.meta.env?.VITE_DATA_BASE as string | undefined) || "data").replace(/\/$/, "");
 const R = 6378137;
 export const HOUR = 3600e3;
 export const MAX_GAP_H = 6; // interpolate between frames at most this far apart
 
-export const toNormX = (x) => (x + Math.PI * R) / (2 * Math.PI * R);
-export const toNormY = (y) => (Math.PI * R - y) / (2 * Math.PI * R);
+export const toNormX = (x: number): number => (x + Math.PI * R) / (2 * Math.PI * R);
+export const toNormY = (y: number): number => (Math.PI * R - y) / (2 * Math.PI * R);
 
-export function keyToMs(k) {
+/** Longitude/latitude to normalized mercator [x, y]. */
+export const toNorm = (lng: number, lat: number): [number, number] => [
+  (lng + 180) / 360,
+  (Math.PI * R - R * Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360))) / (2 * Math.PI * R),
+];
+
+/** Web mercator metres for a longitude / latitude. */
+export const mercX = (lng: number): number => (R * lng * Math.PI) / 180;
+export const mercY = (lat: number): number => R * Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
+export const lngOf = (x: number): number => ((x / R) * 180) / Math.PI;
+export const latOf = (y: number): number => (Math.atan(Math.sinh(y / R)) * 180) / Math.PI;
+
+/** "2026120712" (UTC) to ms. */
+export function keyToMs(k: string): number {
   return Date.UTC(+k.slice(0, 4), +k.slice(4, 6) - 1, +k.slice(6, 8), +k.slice(8, 10));
 }
 
-async function bin(path) {
+async function bin(path: string): Promise<Uint8Array> {
   const r = await fetch(`${BASE}/${path}`, { cache: "no-cache" });
   if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
   return new Uint8Array(await r.arrayBuffer());
 }
 
-export async function loadManifest() {
-  const r = await fetch(`${BASE}/manifest.json`, { cache: "no-cache" });
-  if (!r.ok) throw new Error(`manifest: HTTP ${r.status}`);
-  const m = await r.json();
-  for (const mm of Object.values(m.models)) {
+/** Fill in the sorted keys and times of each model. */
+export function indexModels(m: Manifest): Manifest {
+  for (const mm of Object.values(m.models) as ModelMeta[]) {
     mm.keys = Object.keys(mm.hours).sort();
     mm.times = mm.keys.map(keyToMs);
     mm.metKeys = Object.keys(mm.met || {}).sort();
@@ -35,15 +51,21 @@ export async function loadManifest() {
   return m;
 }
 
+export async function loadManifest(): Promise<Manifest> {
+  const r = await fetch(`${BASE}/manifest.json`, { cache: "no-cache" });
+  if (!r.ok) throw new Error(`manifest: HTTP ${r.status}`);
+  return indexModels(await r.json());
+}
+
 // ---------------------------------------------------------------- terrain
 
 /** Grid bounds in MapLibre's normalized mercator units [0,1]. */
-export function normBounds(g) {
+export function normBounds(g: Grid): NormBounds {
   return [toNormX(g.xmin), toNormY(g.ymax), toNormX(g.xmax), toNormY(g.ymin)];
 }
 
 /** Decode one terrain tile: five delta-coded planes -> RGBA (de,dn,slope,hill) + elev. */
-export function decodeTile(bytes, w, h) {
+export function decodeTile(bytes: Uint8Array, w: number, h: number): DecodedTile {
   const n = w * h;
   if (bytes.length !== 5 * n) throw new Error(`terrain tile: ${bytes.length} bytes, want ${5 * n}`);
   const rgba = new Uint8Array(n * 4);
@@ -63,7 +85,7 @@ export function decodeTile(bytes, w, h) {
   return { rgba, elev, w, h };
 }
 
-export function tileInfo(meta, level, c, r) {
+export function tileInfo(meta: TerrainMeta, level: string, c: number, r: number): TileInfo {
   const L = meta.levels[level];
   const g = meta.grid;
   const dx = (g.xmax - g.xmin) / L.nx;
@@ -78,33 +100,46 @@ export function tileInfo(meta, level, c, r) {
   };
 }
 
-const tileCache = new Map(); // key -> Promise<decoded tile>, LRU-ish
-export function loadTile(meta, info) {
-  if (!tileCache.has(info.key)) {
-    const p = bin(`terrain/${info.key}.bin`).then((bytes) => ({ ...info, ...decodeTile(bytes, info.w, info.h) }));
+/** The tiles of a level that overlap a lng/lat box. */
+export function tilesInBox(meta: TerrainMeta, level: string, west: number, south: number, east: number, north: number): TileInfo[] {
+  const L = meta.levels[level];
+  const g = meta.grid;
+  const px = (L.tile * (g.xmax - g.xmin)) / L.nx, py = (L.tile * (g.ymax - g.ymin)) / L.ny;
+  const c0 = Math.max(0, Math.floor((mercX(west) - g.xmin) / px));
+  const c1 = Math.min(L.cols - 1, Math.floor((mercX(east) - g.xmin) / px));
+  const r0 = Math.max(0, Math.floor((g.ymax - mercY(north)) / py));
+  const r1 = Math.min(L.rows - 1, Math.floor((g.ymax - mercY(south)) / py));
+  const out: TileInfo[] = [];
+  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) out.push(tileInfo(meta, level, c, r));
+  return out;
+}
+
+const tileCache = new Map<string, Promise<Tile>>(); // LRU-ish
+export function loadTile(_meta: TerrainMeta, info: TileInfo): Promise<Tile> {
+  let p = tileCache.get(info.key);
+  if (!p) {
+    p = bin(`terrain/${info.key}.bin`).then((bytes) => ({ ...info, ...decodeTile(bytes, info.w, info.h) }));
     p.catch(() => tileCache.delete(info.key));
-    tileCache.set(info.key, p);
   } else {
-    const p = tileCache.get(info.key);
     tileCache.delete(info.key);
-    tileCache.set(info.key, p);
   }
-  while (tileCache.size > 48) tileCache.delete(tileCache.keys().next().value);
-  return tileCache.get(info.key);
+  tileCache.set(info.key, p);
+  while (tileCache.size > 48) tileCache.delete(tileCache.keys().next().value!);
+  return p;
 }
 
 /** The tile of a level that contains a normalized mercator point, or null. */
-export function tileAt(meta, level, nx, ny) {
+export function tileAt(meta: TerrainMeta, level: string, nx: number, ny: number): TileInfo | null {
   const L = meta.levels[level];
   const [x0, y0, x1, y1] = normBounds(meta.grid);
   if (nx < x0 || nx >= x1 || ny < y0 || ny >= y1) return null;
-  const c = Math.floor(((nx - x0) / (x1 - x0)) * L.nx / L.tile);
-  const r = Math.floor(((ny - y0) / (y1 - y0)) * L.ny / L.tile);
+  const c = Math.floor((((nx - x0) / (x1 - x0)) * L.nx) / L.tile);
+  const r = Math.floor((((ny - y0) / (y1 - y0)) * L.ny) / L.tile);
   return tileInfo(meta, level, Math.min(c, L.cols - 1), Math.min(r, L.rows - 1));
 }
 
 /** Terrain at a point from the finest level (loads the tile if needed). */
-export async function terrainPoint(meta, nx, ny) {
+export async function terrainPoint(meta: TerrainMeta, nx: number, ny: number): Promise<Terrain | null> {
   const finest = meta.order[meta.order.length - 1];
   const info = tileAt(meta, finest, nx, ny);
   if (!info) return null;
@@ -112,13 +147,13 @@ export async function terrainPoint(meta, nx, ny) {
 }
 
 /** Terrain values at a normalized mercator point from a decoded tile (nearest pixel). */
-export function terrainAt(tile, enc, nx, ny) {
+export function terrainAt(tile: Tile, enc: TerrainEncoding, nx: number, ny: number): Terrain {
   const [x0, y0, x1, y1] = tile.bounds;
   const i = Math.min(tile.w - 1, Math.max(0, Math.floor(((nx - x0) / (x1 - x0)) * tile.w)));
   const j = Math.min(tile.h - 1, Math.max(0, Math.floor(((ny - y0) / (y1 - y0)) * tile.h)));
   const p = j * tile.w + i;
-  let de = tile.rgba[p * 4] / 127.5 - 1;
-  let dn = tile.rgba[p * 4 + 1] / 127.5 - 1;
+  const de = tile.rgba[p * 4] / 127.5 - 1;
+  const dn = tile.rgba[p * 4 + 1] / 127.5 - 1;
   const l = Math.hypot(de, dn) || 1;
   return {
     de: de / l, dn: dn / l,
@@ -129,21 +164,22 @@ export function terrainAt(tile, enc, nx, ny) {
 
 // ---------------------------------------------------------------- wind frames
 
-const frameCache = new Map(); // "model/key" -> Promise<Int16Array>
+const frameCache = new Map<string, Promise<Int16Array>>(); // "model/key"
 
-export function loadFrame(model, key) {
+export function loadFrame(model: string, key: string): Promise<Int16Array> {
   const id = `${model}/${key}`;
-  if (!frameCache.has(id)) {
-    const p = bin(`wind/${model}/${key}.bin`).then((b) => new Int16Array(b.buffer, b.byteOffset, b.byteLength / 2));
+  let p = frameCache.get(id);
+  if (!p) {
+    p = bin(`wind/${model}/${key}.bin`).then((b) => new Int16Array(b.buffer, b.byteOffset, b.byteLength / 2));
     p.catch(() => frameCache.delete(id));
     frameCache.set(id, p);
-    if (frameCache.size > 600) frameCache.delete(frameCache.keys().next().value);
+    if (frameCache.size > 600) frameCache.delete(frameCache.keys().next().value!);
   }
-  return frameCache.get(id);
+  return p;
 }
 
-/** Which stored frames bracket time t for a model: {a, b, f} or null if no data near t. */
-export function bracket(mm, t) {
+/** Which stored frames bracket time t for a model, or null if no data near t. */
+export function bracket(mm: Pick<ModelMeta, "times" | "keys" | "hours">, t: number): Bracket | null {
   const ts = mm.times;
   if (!ts.length || t < ts[0] || t > ts[ts.length - 1]) return null;
   let lo = 0, hi = ts.length - 1;
@@ -157,30 +193,33 @@ export function bracket(mm, t) {
   return { a: mm.keys[lo], b: mm.keys[hi], f: (t - ts[lo]) / (ts[hi] - ts[lo]), run: mm.hours[mm.keys[lo]] };
 }
 
+/** Blend two int16 frames (weight f on B) and scale to m/s. */
+export function blendFrames(A: Int16Array, B: Int16Array, f: number, scale: number): Float32Array {
+  const s = 1 / scale;
+  const out = new Float32Array(A.length);
+  for (let i = 0; i < A.length; i++) out[i] = (A[i] * (1 - f) + B[i] * f) * s;
+  return out;
+}
+
 /** Float32 [ny][nx][u10,v10,u700,v700] in m/s for model at time t, or null. */
-export async function windAt(manifest, model, t) {
+export async function windAt(manifest: Manifest, model: string, t: number): Promise<WindFrame | null> {
   const mm = manifest.models[model];
   const br = mm && bracket(mm, t);
   if (!br) return null;
   const [A, B] = await Promise.all([loadFrame(model, br.a), loadFrame(model, br.b)]);
-  const s = 1 / manifest.wind_scale;
-  const out = new Float32Array(A.length);
-  const f = br.f;
-  for (let i = 0; i < A.length; i++) out[i] = (A[i] * (1 - f) + B[i] * f) * s;
-  return { data: out, ...br };
+  return { data: blendFrames(A, B, br.f, manifest.wind_scale), ...br };
 }
 
 /** Warm the cache for the hours around t (nearest first), a few at a time. */
-export async function prefetch(manifest, model, t, signal, windowH = 24) {
+export async function prefetch(manifest: Manifest, model: string, t: number, signal?: AbortSignal, windowH = 24): Promise<void> {
   const mm = manifest.models[model];
   if (!mm) return;
-  const keys = mm.keys
+  const queue = mm.keys
     .filter((k) => Math.abs(keyToMs(k) - t) <= windowH * HOUR)
     .sort((a, b) => Math.abs(keyToMs(a) - t) - Math.abs(keyToMs(b) - t));
-  const queue = keys.slice();
   const worker = async () => {
     while (queue.length && !signal?.aborted) {
-      try { await loadFrame(model, queue.shift()); } catch { /* skip */ }
+      try { await loadFrame(model, queue.shift()!); } catch { /* skip */ }
     }
   };
   await Promise.all([worker(), worker(), worker(), worker()]);
@@ -188,9 +227,8 @@ export async function prefetch(manifest, model, t, signal, windowH = 24) {
 
 // ---------------------------------------------------------------- point series
 
-/** Bilinear wind series at a normalized mercator point: {times, u10,v10,u700,v700} (m/s). */
 /** Bilinear cell position of a normalized mercator point on the wind grid. */
-function cellPos(g, nx, ny) {
+export function cellPos(g: Grid, nx: number, ny: number): { cx: number; cy: number; wx: number; wy: number } {
   const [x0, y0, x1, y1] = normBounds(g);
   const fx = ((nx - x0) / (x1 - x0)) * g.nx - 0.5;
   const fy = ((ny - y0) / (y1 - y0)) * g.ny - 0.5;
@@ -200,24 +238,24 @@ function cellPos(g, nx, ny) {
 }
 
 /** 4-channel int16 time series at a point from series/{model}/{prefix}{bx}_{by}.bin. */
-async function blockSeries(manifest, model, nx, ny, prefix, T) {
+async function blockSeries(manifest: Manifest, model: string, nx: number, ny: number, prefix: string, T: number): Promise<number[][]> {
   const g = manifest.grid;
   const B = manifest.series_block;
   const { cx, cy, wx, wy } = cellPos(g, nx, ny);
-  const blocks = new Map();
-  const cell = async (x, y) => {
+  const blocks = new Map<string, Promise<Uint8Array>>();
+  const cell = async (x: number, y: number) => {
     const id = `${prefix}${Math.floor(x / B)}_${Math.floor(y / B)}`;
     if (!blocks.has(id)) blocks.set(id, bin(`series/${model}/${id}.bin`));
-    const b = await blocks.get(id);
+    const b = await blocks.get(id)!;
     if (b.length !== T * B * B * 8) throw new Error("stale");
     const a = new Int16Array(b.buffer, b.byteOffset, b.length / 2);
     const lx = x % B, ly = y % B;
-    return (t, k) => a[((t * B + ly) * B + lx) * 4 + k];
+    return (t: number, k: number) => a[((t * B + ly) * B + lx) * 4 + k];
   };
   const [c00, c10, c01, c11] = await Promise.all([
     cell(cx, cy), cell(cx + 1, cy), cell(cx, cy + 1), cell(cx + 1, cy + 1),
   ]);
-  const out = [[], [], [], []];
+  const out: number[][] = [[], [], [], []];
   for (let t = 0; t < T; t++) {
     for (let k = 0; k < 4; k++) {
       out[k].push((c00(t, k) * (1 - wx) + c10(t, k) * wx) * (1 - wy) + (c01(t, k) * (1 - wx) + c11(t, k) * wx) * wy);
@@ -226,29 +264,30 @@ async function blockSeries(manifest, model, nx, ny, prefix, T) {
   return out;
 }
 
-export async function seriesAt(manifest, model, nx, ny) {
+/** Bilinear wind series at a normalized mercator point (m/s). */
+export async function seriesAt(manifest: Manifest, model: string, nx: number, ny: number): Promise<WindSeries> {
   const mm = manifest.models[model];
   const s = 1 / manifest.wind_scale;
   const [u10, v10, u700, v700] = await blockSeries(manifest, model, nx, ny, "", mm.keys.length);
-  const sc = (a) => a.map((v) => v * s);
+  const sc = (a: number[]) => a.map((v) => v * s);
   return { times: mm.times, u10: sc(u10), v10: sc(v10), u700: sc(u700), v700: sc(v700) };
 }
 
-const hgtCache = new Map();
+const hgtCache = new Map<string, Promise<Int16Array>>();
 /** Model ground height (m) at a point, from met/{model}/hgt.bin. */
-export async function modelHeightAt(manifest, model, nx, ny) {
+export async function modelHeightAt(manifest: Manifest, model: string, nx: number, ny: number): Promise<number> {
   if (!hgtCache.has(model)) {
     hgtCache.set(model, bin(`met/${model}/hgt.bin`).then((b) => new Int16Array(b.buffer, b.byteOffset, b.length / 2)));
   }
-  const a = await hgtCache.get(model);
+  const a = await hgtCache.get(model)!;
   const g = manifest.grid;
   const { cx, cy, wx, wy } = cellPos(g, nx, ny);
-  const z = (x, y) => a[y * g.nx + x];
+  const z = (x: number, y: number) => a[y * g.nx + x];
   return (z(cx, cy) * (1 - wx) + z(cx + 1, cy) * wx) * (1 - wy) + (z(cx, cy + 1) * (1 - wx) + z(cx + 1, cy + 1) * wx) * wy;
 }
 
-/** Weather at a point: {times, t2, t700, z700 (m), prate (mm/h), hgt (model ground, m)}. */
-export async function metSeriesAt(manifest, model, nx, ny) {
+/** Weather at a point: temperatures (°C), 700 hPa height, precipitation rate, model ground height. */
+export async function metSeriesAt(manifest: Manifest, model: string, nx: number, ny: number): Promise<MetSeries | null> {
   const mm = manifest.models[model];
   if (!mm.metKeys?.length) return null;
   const [[t2, t700, z700, pr], hgt] = await Promise.all([
@@ -261,25 +300,28 @@ export async function metSeriesAt(manifest, model, nx, ny) {
   };
 }
 
-/** Cloud cover at a point, %: {times, total, low, mid, high}; a layer is null if the model doesn't publish it. */
-export async function cloudSeriesAt(manifest, model, nx, ny) {
+/** Cloud channels: -1 marks a layer the model doesn't publish (or hours before it existed). */
+export function cloudChannels(ch: number[][]): ((number | null)[] | null)[] {
+  return ch.map((a) => (a.every((v) => v < 0) ? null : a.map((v) => (v < 0 ? null : Math.min(100, v)))));
+}
+
+/** Cloud cover at a point, %; a layer is null if the model doesn't publish it. */
+export async function cloudSeriesAt(manifest: Manifest, model: string, nx: number, ny: number): Promise<CloudSeries | null> {
   const mm = manifest.models[model];
   if (!mm.cloudKeys?.length) return null;
   const ch = await blockSeries(manifest, model, nx, ny, "c", mm.cloudKeys.length);
-  // -1 marks a layer the model doesn't publish (and hours before the field existed)
-  const [total, low, mid, high] = ch.map((a) =>
-    a.every((v) => v < 0) ? null : a.map((v) => (v < 0 ? null : Math.min(100, v))));
+  const [total, low, mid, high] = cloudChannels(ch);
   return { times: mm.cloudTimes, total, low, mid, high };
 }
 
 /** Bilinear sample of a wind frame (Float32 [ny][nx][4]) at a normalized mercator point. */
-export function sampleFrame(grid, data, nx, ny) {
+export function sampleFrame(grid: Grid, data: ArrayLike<number>, nx: number, ny: number): [number, number, number, number] {
   const [x0, y0, x1, y1] = normBounds(grid);
   const fx = Math.min(grid.nx - 1.001, Math.max(0, ((nx - x0) / (x1 - x0)) * grid.nx - 0.5));
   const fy = Math.min(grid.ny - 1.001, Math.max(0, ((ny - y0) / (y1 - y0)) * grid.ny - 0.5));
   const cx = Math.floor(fx), cy = Math.floor(fy), wx = fx - cx, wy = fy - cy;
-  const at = (x, y, k) => data[(y * grid.nx + x) * 4 + k];
-  const out = [0, 0, 0, 0];
+  const at = (x: number, y: number, k: number) => data[(y * grid.nx + x) * 4 + k];
+  const out: [number, number, number, number] = [0, 0, 0, 0];
   for (let k = 0; k < 4; k++) {
     out[k] = (at(cx, cy, k) * (1 - wx) + at(cx + 1, cy, k) * wx) * (1 - wy)
            + (at(cx, cy + 1, k) * (1 - wx) + at(cx + 1, cy + 1, k) * wx) * wy;
@@ -287,8 +329,11 @@ export function sampleFrame(grid, data, nx, ny) {
   return out; // u10, v10, u700, v700 (m/s)
 }
 
+/** Wind level: 0 = 10 m, 1 = 700 hPa, 2 = blend by elevation. */
+export type Level = 0 | 1 | 2;
+
 /** Blend weight of 700 hPa wind for an elevation (matches the shader's smoothstep). */
-export function blendWeight(level, elev, blend) {
+export function blendWeight(level: Level, elev: number, blend: readonly [number, number]): number {
   if (level === 0) return 0;
   if (level === 1) return 1;
   const k = Math.min(1, Math.max(0, (elev - blend[0]) / (blend[1] - blend[0])));
@@ -296,22 +341,43 @@ export function blendWeight(level, elev, blend) {
 }
 
 /**
- * Wind relative to a slope, in km/h.
+ * Wind relative to a slope, in km/h, from [u10, v10, u700, v700] (m/s) and the 700 hPa weight w.
  *  up:    + blowing uphill, - downhill
  *  cross: + crossing from your left as you face uphill, - from your right
  */
-export function slopeWind(uv, w, t) {
+export function slopeWind(uv: readonly number[], w: number, t: Pick<Terrain, "de" | "dn"> | null): SlopeWind {
   const u = (uv[0] * (1 - w) + uv[2] * w) * 3.6;
   const v = (uv[1] * (1 - w) + uv[3] * w) * 3.6;
   return {
     u, v,
     speed: Math.hypot(u, v),
-    from: (Math.atan2(-u, -v) * 180 / Math.PI + 360) % 360,
+    from: ((Math.atan2(-u, -v) * 180) / Math.PI + 360) % 360,
     up: t ? -(u * t.de + v * t.dn) : 0,
     cross: t ? -u * t.dn + v * t.de : 0,
   };
 }
 
-export const compass = (deg) =>
-  ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"][
-    Math.round((((deg % 360) + 360) % 360) / 22.5) % 16];
+const POINTS16 = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
+/** 16-point compass name for a direction in degrees. */
+export const compass = (deg: number): string => POINTS16[Math.round((((deg % 360) + 360) % 360) / 22.5) % 16];
+
+/** Downhill direction (degrees) of a terrain sample. */
+export const aspectOf = (t: Pick<Terrain, "de" | "dn">): number => (Math.atan2(t.de, t.dn) * 180) / Math.PI;
+
+/** "NE-facing", or "flat" below 2°. */
+export const facing = (t: Terrain): string => (t.slope < 2 ? "flat" : `${compass(aspectOf(t))}-facing`);
+
+/** Every hour from the earliest to the latest time of any model. */
+export function hourlyTimes(manifest: Manifest | null): number[] {
+  if (!manifest) return [];
+  const all = Object.values(manifest.models).flatMap((m) => m.times);
+  if (!all.length) return [];
+  const t0 = Math.min(...all), t1 = Math.max(...all);
+  const out: number[] = [];
+  for (let t = t0; t <= t1; t += HOUR) out.push(t);
+  return out;
+}
+
+/** t clamped to the first and last of times (unchanged if times is empty). */
+export const clampTime = (times: readonly number[], t: number): number =>
+  times.length ? Math.min(times[times.length - 1], Math.max(times[0], t)) : t;
