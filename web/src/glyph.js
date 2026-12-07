@@ -1,6 +1,6 @@
 // The slope cursor: one icon that shows the terrain and the wind together.
 //
-//   brown wedge  = fall line: points downhill (the aspect), longer = steeper
+//   brown pointer on the rim = fall line: points downhill (the aspect), bigger = steeper
 //   arrow        = where the wind is blowing, longer = stronger;
 //                  red if it blows up the slope, blue if down, gold on flat ground
 //
@@ -26,29 +26,32 @@ const dir = (deg) => [Math.sin((deg * Math.PI) / 180), -Math.cos((deg * Math.PI)
  */
 export function glyphSvg(info, mapBearing = 0, size = S) {
   const svg = el("svg", { viewBox: `0 0 ${S} ${S}`, width: size, height: size, class: "glyph", "aria-hidden": "true" });
-  el("circle", { cx: C, cy: C, r: 26, fill: "rgba(255,255,255,.82)", stroke: "#1b1b1b", "stroke-width": 1.5 }, svg);
+  const RR = 22;
+  el("circle", { cx: C, cy: C, r: RR, fill: "rgba(255,255,255,.85)", stroke: "#1b1b1b", "stroke-width": 1.5 }, svg);
   // north tick
   const [nx, ny] = dir(-mapBearing);
-  el("line", { x1: C + nx * 22, y1: C + ny * 22, x2: C + nx * 26, y2: C + ny * 26, stroke: "#1b1b1b", "stroke-width": 2 }, svg);
+  el("line", { x1: C + nx * (RR - 4), y1: C + ny * (RR - 4), x2: C + nx * RR, y2: C + ny * RR, stroke: "#1b1b1b", "stroke-width": 2 }, svg);
 
   if (!info.flat) {
-    // fall-line wedge, apex downhill
+    // fall-line pointer on the rim, aimed downhill; bigger = steeper
     const [dx, dy] = dir(info.aspect - mapBearing);
-    const len = 9 + 15 * Math.min(info.slope, 45) / 45;
-    const px = -dy, py = dx; // perpendicular
+    const k = Math.min(info.slope, 45) / 45;
+    const out = RR + 5 + 8 * k, half = 5 + 4 * k;
+    const px = -dy, py = dx;
     el("path", {
-      d: `M${C + dx * len},${C + dy * len} L${C + px * 6},${C + py * 6} L${C - px * 6},${C - py * 6} Z`,
-      fill: "#7a4a22", stroke: "#fff", "stroke-width": 1, "stroke-linejoin": "round",
+      d: `M${C + dx * out},${C + dy * out} L${C + dx * (RR - 3) + px * half},${C + dy * (RR - 3) + py * half} `
+        + `L${C + dx * (RR - 3) - px * half},${C + dy * (RR - 3) - py * half} Z`,
+      fill: "#7a4a22", stroke: "#fff", "stroke-width": 1.2, "stroke-linejoin": "round",
     }, svg);
   } else {
-    el("circle", { cx: C, cy: C, r: 5, fill: "#7a4a22", stroke: "#fff", "stroke-width": 1 }, svg);
+    el("circle", { cx: C, cy: C, r: RR, fill: "none", stroke: "#e0a400", "stroke-width": 3 }, svg);
   }
 
   const w = info.wind;
   if (w && w.speed > 0.5) {
     const to = (w.from + 180) % 360;
     const [dx, dy] = dir(to - mapBearing);
-    const len = 10 + 22 * Math.min(w.speed, 60) / 60;
+    const len = 10 + 18 * Math.min(w.speed, 60) / 60;
     const color = info.flat ? "#e0a400" : w.up >= 0 ? "#d73027" : "#2166c4";
     const hx = C + dx * len / 2 + dx * 4, hy = C + dy * len / 2 + dy * 4;
     const tx = C - dx * len / 2, ty = C - dy * len / 2;
