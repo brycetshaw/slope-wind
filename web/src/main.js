@@ -412,6 +412,12 @@ function renderStationList() {
     }
     const meta = document.createElement("span");
     meta.textContent = `${st.elev} m · ${st.network}`;
+    if (st.url) {
+      const a = document.createElement("a");
+      a.href = st.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = "source";
+      a.onclick = (e) => e.stopPropagation();
+      meta.append(" · ", a);
+    }
     sub.append(meta);
     const go = () => {
       map.flyTo({ center: [st.lng, st.lat], zoom: Math.max(map.getZoom(), 12) });

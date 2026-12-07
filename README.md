@@ -86,6 +86,10 @@ LAN only for now (`http://cube:8097`).
   an "Observed" line to the point chart next to the models. The endpoint
   (`weather.prod.avalanche.ca/stations`) is the one their map uses, not a documented API,
   so requests are kept light (one pass per 30 min, 0.5 s apart).
+  Plus Environment Canada's own automatic stations (Banff CS, Nakiska Ridgetop, Yoho Park,
+  Bow Valley, Golden, Revelstoke, Jasper, …; 10 in the area), hourly records from the
+  MSC GeoMet API (`api.weather.gc.ca/collections/swob-realtime`), one request per pass.
+  If either source fails, its stations from the last good pass are kept.
 - Default model: RRFS 3 km.
 - Weather: temperature, precipitation (rain vs snow) and freezing level per model.
   The ingest stores 2 m temperature, 700 hPa temperature and height, and the precipitation

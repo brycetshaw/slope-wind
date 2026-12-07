@@ -1,4 +1,5 @@
-// Observed wind at Avalanche Canada's weather stations (Parks Canada, BC MoTI, Kananaskis Country).
+// Observed wind at Avalanche Canada's weather stations (Parks Canada, BC MoTI, Kananaskis Country)
+// and Environment Canada's MSC stations (hourly).
 // Data: data/stations.json, written by the ingest every 30 min (see ingest/slopewind/stations.py).
 //
 // Each station is a small square marker (square = measured, round = model) with an arrow
