@@ -228,3 +228,4 @@ svg.chart .ref { stroke: #fac200; stroke-dasharray: 4 3; stroke-width: 1.25; }
 #ptSnow { font-size: 13px; margin: 2px 0 4px; color: var(--text-2); }
 #ptSnow.loading { color: #d06bc0; }
 #ptSnow.reverse { color: #ffdb1a; }
+.wn-toggle { font-size: 13px; margin: 2px 0 6px; }

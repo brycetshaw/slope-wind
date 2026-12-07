@@ -30,6 +30,8 @@ interface Props {
   wx: PointWx | null;
   /** Snow transport here, when the snow view is on. */
   snow?: SnowHere | null;
+  /** A WindNinja terrain table exists for this pin or station. */
+  wnAvail?: boolean;
   bearing: number;
   modelLabel: string;
   s: Settings;
@@ -104,7 +106,7 @@ function WxLine({ wx }: { wx: PointWx | null }) {
   );
 }
 
-export function Detail({ point, pin, station, info, wx, snow, bearing, modelLabel, s, set, series, loading, setTime, onClose, onPin }: Props) {
+export function Detail({ point, pin, station, info, wx, snow, wnAvail = false, bearing, modelLabel, s, set, series, loading, setTime, onClose, onPin }: Props) {
   const gust = gustAt(series?.find((x) => x.key === s.a), Number.isFinite(s.t) ? s.t : Date.now());
   const header = useHeightVar("--hd-h", 6);
   const [name, setName] = useState("");
@@ -129,7 +131,7 @@ export function Detail({ point, pin, station, info, wx, snow, bearing, modelLabe
       <header ref={header as React.RefObject<HTMLElement>}>
         <div className="pt-head">
           <b id="ptTitle">{title}</b>{" "}
-          <span id="ptInfo"> · {Math.round(t.elev)} m · {flat ? "flat ground" : `${t.slope.toFixed(0)}° ${facing(t)}`} · {LEVEL_NAMES[s.level]}</span>
+          <span id="ptInfo"> · {Math.round(t.elev)} m · {flat ? "flat ground" : `${t.slope.toFixed(0)}° ${facing(t)}`} · {wnAvail && s.wn ? "10 m wind, WindNinja terrain-adjusted" : LEVEL_NAMES[s.level]}</span>
         </div>
         <button id="ptClose" className="icon" title="Close" onClick={onClose}>✕</button>
       </header>
@@ -143,6 +145,11 @@ export function Detail({ point, pin, station, info, wx, snow, bearing, modelLabe
           <input id="pinName" maxLength={60} placeholder={point.placeholder} aria-label="Pin name" value={name} onChange={(e) => setName(e.target.value)} />
           <button className="text" type="submit" id="pinBtn" disabled={busy}>📍 Pin</button>
         </form>
+      )}
+      {wnAvail && (
+        <label className="row check wn-toggle" title="WindNinja (US Forest Service) reshaped each model's 10 m wind around the terrain here (100 m mesh, 16 directions). No thermal or drainage (katabatic) winds.">
+          <input type="checkbox" checked={s.wn} onChange={(e) => set({ wn: e.target.checked })} /> Terrain-adjusted (WindNinja)
+        </label>
       )}
       <Seg name="chartView" className="seg small" value={s.chartView} onChange={(chartView) => set({ chartView })}
         options={[["wind", "Wind"], ["weather", "Temp, precip & FZL"], ["cloud", "Cloud"]]} />

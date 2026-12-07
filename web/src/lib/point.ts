@@ -8,6 +8,7 @@ import {
 import { fmtRun, thisHour } from "./format";
 import { accumulate, atTime, pointWeather, snowFraction, totals } from "./met";
 import { stationSeries } from "./stations";
+import { wnAdjust, type WnTable } from "./windninja";
 import type {
   Bracket, ChartSeries, CloudSeries, GlyphInfo, Manifest, MetSeries, PointWx, SlopeWind, Station, Terrain, WindFrame,
 } from "./types";
@@ -30,19 +31,23 @@ export interface WindCtx {
   flatDeg: number;
 }
 
-/** Wind at a point now (current frame and level), or null. */
-export function windHere(ctx: WindCtx, nx: number, ny: number, t: Terrain | null): SlopeWind | null {
+/** Wind at a point now (current frame and level), or null. With a WindNinja table: its 10 m wind reshaped by the terrain. */
+export function windHere(ctx: WindCtx, nx: number, ny: number, t: Terrain | null, wn: WnTable | null = null): SlopeWind | null {
   if (!ctx.frame || !ctx.manifest) return null;
   const uv = sampleFrame(ctx.manifest.grid, ctx.frame.data, nx, ny);
+  if (wn) {
+    const a = wnAdjust(uv[0], uv[1], wn);
+    return slopeWind([a.u, a.v, a.u, a.v], 0, t);
+  }
   return slopeWind(uv, blendWeight(ctx.level, t?.elev ?? 2000, BLEND), t);
 }
 
 /** Everything the slope cursor shows, for a terrain sample and the current wind there. */
-export function glyphInfo(ctx: WindCtx, t: Terrain | null, nx: number, ny: number): GlyphInfo {
+export function glyphInfo(ctx: WindCtx, t: Terrain | null, nx: number, ny: number, wn: WnTable | null = null): GlyphInfo {
   return {
     slope: t?.slope ?? 0, elev: t?.elev ?? 0, flat: !t || t.slope < ctx.flatDeg,
     aspect: t ? aspectOf(t) : 0,
-    wind: windHere(ctx, nx, ny, t),
+    wind: windHere(ctx, nx, ny, t, wn),
   };
 }
 
@@ -113,7 +118,7 @@ export interface PointSeriesResult {
  * observations if the spot is a station.
  */
 export async function pointSeries(manifest: Manifest, nx: number, ny: number, t: Terrain, level: Level,
-  station: Station | null): Promise<PointSeriesResult> {
+  station: Station | null, wn: WnTable | null = null): Promise<PointSeriesResult> {
   let m = manifest;
   let reloaded: Manifest | undefined;
   const w = blendWeight(level, t.elev, BLEND);
@@ -132,7 +137,8 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
     if (s instanceof Error) return;
     const o = { ...base(models[i]), times: s.times, up: [] as number[], cross: [] as number[], speed: [] as number[], from: [] as number[] };
     s.times.forEach((_, j) => {
-      const r = slopeWind([s.u10[j], s.v10[j], s.u700[j], s.v700[j]], w, t);
+      const a = wn && wnAdjust(s.u10[j], s.v10[j], wn);
+      const r = a ? slopeWind([a.u, a.v, a.u, a.v], 0, t) : slopeWind([s.u10[j], s.v10[j], s.u700[j], s.v700[j]], w, t);
       o.up.push(r.up); o.cross.push(r.cross); o.speed.push(r.speed); o.from.push(r.from);
     });
     series.push(o);
@@ -142,10 +148,14 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
     const i = models.indexOf(o.key), g = gusts[i], s = results[i];
     if (!g || s instanceof Error) return;
     const at = new Map(g.times.map((tt, j) => [tt, g.gust[j]]));
-    o.gust = o.times.map((tt) => at.get(tt) ?? null);
+    // with WindNinja, gusts scale with the terrain speed-up of the 10 m wind
+    o.gust = o.times.map((tt, j) => {
+      const g0 = at.get(tt) ?? null;
+      return g0 == null || !wn ? g0 : g0 * wnAdjust(s.u10[j], s.v10[j], wn).ratio;
+    });
     // gust factor against the 10 m mean (the gust is a 10 m diagnostic whatever level is shown)
     o.gf = o.times.map((_, j) => {
-      const m10 = Math.hypot(s.u10[j], s.v10[j]) * 3.6, gj = o.gust![j];
+      const m10 = Math.hypot(s.u10[j], s.v10[j]) * 3.6 * (wn ? wnAdjust(s.u10[j], s.v10[j], wn).ratio : 1), gj = o.gust![j];
       return gj == null || m10 < 5 ? null : gj / m10;
     });
   });

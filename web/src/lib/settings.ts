@@ -28,6 +28,8 @@ export interface Settings {
   flatDeg: number;
   opacity: number;
   scale: number;
+  /** Use WindNinja terrain tables at pins and stations that have one. */
+  wn: boolean;
   /** Selected time (ms), NaN until the data says what's available. */
   t: number;
 }
@@ -58,6 +60,7 @@ export function parseSettings(search: string): Settings {
     flatDeg: num("flat", 4),
     opacity: num("op", 0.75),
     scale: num("sc", 40),
+    wn: q.get("wn") !== "0",
     t: q.has("t") ? Date.parse(q.get("t")!) : NaN,
   };
 }
@@ -70,6 +73,7 @@ export function settingsQuery(s: Settings): string {
     smin: String(s.smin), smax: String(s.smax), slmin: String(s.slmin), slmax: String(s.slmax), off: String(s.maxOff),
     flat: String(s.flatDeg), op: String(s.opacity), sc: String(s.scale),
   });
+  if (!s.wn) p.set("wn", "0");
   if (s.compare !== "off") p.set("b", s.b);
   if (Number.isFinite(s.t)) p.set("t", new Date(s.t).toISOString().slice(0, 13) + ":00Z");
   return p.toString();

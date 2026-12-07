@@ -6,6 +6,7 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useEffect, useRef } from "react";
 import { bin, loadManifest, terrainPoint, toNorm, windAt, type Level } from "../lib/data";
 import { snowAt, type SnowFrame } from "../lib/snow";
+import { loadWindNinja, type WnFile, type WnTable } from "../lib/windninja";
 import { pointSeries, weatherAt } from "../lib/point";
 import { loadStations } from "../lib/stations";
 import type { Manifest, Pin, PointWx, Station, Terrain } from "../lib/types";
@@ -76,13 +77,13 @@ export interface SpotQuery {
 }
 
 /** All models' series for the point chart (and the station's observations, if it's a station). */
-export function usePointSeries(manifest: Manifest | null, spot: SpotQuery | null, level: Level, station: Station | null) {
+export function usePointSeries(manifest: Manifest | null, spot: SpotQuery | null, level: Level, station: Station | null, wn: WnTable | null = null) {
   const client = useQueryClient();
   const last = station?.times[station.times.length - 1];
   return useQuery({
-    queryKey: ["series", manifest?.updated, spot?.id, level, station?.id, last],
+    queryKey: ["series", manifest?.updated, spot?.id, level, station?.id, last, wn ? JSON.stringify(wn) : null],
     queryFn: async () => {
-      const r = await pointSeries(manifest!, spot!.nx, spot!.ny, spot!.terrain, level, station);
+      const r = await pointSeries(manifest!, spot!.nx, spot!.ny, spot!.terrain, level, station, wn);
       if (r.manifest) client.setQueryData(keys.manifest, r.manifest); // the data changed under us
       return r.series;
     },
@@ -150,4 +151,9 @@ export function useSnow(manifest: Manifest | null, model: string, t: number, on:
     staleTime: Infinity,
     gcTime: MIN,
   }).data ?? null;
+}
+
+/** WindNinja terrain tables for pins and stations (null until the worker has written any). */
+export function useWindNinja(): WnFile | null {
+  return useQuery({ queryKey: ["windninja"], queryFn: loadWindNinja, refetchInterval: 10 * MIN, staleTime: 5 * MIN }).data ?? null;
 }
