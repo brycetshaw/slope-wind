@@ -68,6 +68,22 @@ def selftest() -> int:
     check("UTM 11N convergence", abs(th.mean() - expect) < 0.1, f"{th.mean():.2f}° vs {expect:.2f}°")
     uu, vv = grib.rotate(np.array([1.0]), np.array([0.0]), np.array([np.pi / 2]))
     check("rotate 90°", abs(uu[0]) < 1e-9 and abs(vv[0] - 1) < 1e-9)
+    # 5. Tiles read with a 1-pixel halo give exactly the whole-grid gradients (no seams).
+    from osgeo import gdal
+    rng = np.random.default_rng(1)
+    gz = G.Grid(g.xmin, g.ymin, g.xmax, g.ymax, 50, 50)
+    zz = (np.cumsum(np.cumsum(rng.normal(size=(50, 50)), 0), 1) * 5 + 2000).astype(np.float32)
+    mem = gdal.GetDriverByName("MEM").Create("", 50, 50, 1, gdal.GDT_Float32)
+    mem.GetRasterBand(1).WriteArray(zz)
+    whole = terrain.derive(zz, gz)[2]
+    worst = 0.0
+    for y0 in (0, 20):
+        for x0 in (0, 30):
+            w, h = (30 if x0 == 0 else 20), (20 if y0 == 0 else 30)
+            zp = terrain._read_padded(mem.GetRasterBand(1), gz, x0, y0, w, h)
+            part = terrain.derive_padded(zp, gz.dx, gz.row_lats(np.arange(y0, y0 + h)))[2]
+            worst = max(worst, float(np.abs(part - whole[y0:y0 + h, x0:x0 + w]).max()))
+    check("tiled slope matches whole grid", worst < 1e-4, f"max diff {worst:.2e}°")
     print(f"terrain grid {G.TERRAIN.nx}x{G.TERRAIN.ny}, wind grid {G.WIND.nx}x{G.WIND.ny}")
     return 0 if ok else 1
 

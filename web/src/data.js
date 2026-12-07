@@ -74,9 +74,37 @@ export function tileInfo(meta, level, c, r) {
   };
 }
 
-export async function loadTile(meta, info) {
-  const bytes = await bin(`terrain/${info.key}.bin`);
-  return { ...info, ...decodeTile(bytes, info.w, info.h) };
+const tileCache = new Map(); // key -> Promise<decoded tile>, LRU-ish
+export function loadTile(meta, info) {
+  if (!tileCache.has(info.key)) {
+    const p = bin(`terrain/${info.key}.bin`).then((bytes) => ({ ...info, ...decodeTile(bytes, info.w, info.h) }));
+    p.catch(() => tileCache.delete(info.key));
+    tileCache.set(info.key, p);
+  } else {
+    const p = tileCache.get(info.key);
+    tileCache.delete(info.key);
+    tileCache.set(info.key, p);
+  }
+  while (tileCache.size > 48) tileCache.delete(tileCache.keys().next().value);
+  return tileCache.get(info.key);
+}
+
+/** The tile of a level that contains a normalized mercator point, or null. */
+export function tileAt(meta, level, nx, ny) {
+  const L = meta.levels[level];
+  const [x0, y0, x1, y1] = normBounds(meta.grid);
+  if (nx < x0 || nx >= x1 || ny < y0 || ny >= y1) return null;
+  const c = Math.floor(((nx - x0) / (x1 - x0)) * L.nx / L.tile);
+  const r = Math.floor(((ny - y0) / (y1 - y0)) * L.ny / L.tile);
+  return tileInfo(meta, level, Math.min(c, L.cols - 1), Math.min(r, L.rows - 1));
+}
+
+/** Terrain at a point from the finest level (loads the tile if needed). */
+export async function terrainPoint(meta, nx, ny) {
+  const finest = meta.order[meta.order.length - 1];
+  const info = tileAt(meta, finest, nx, ny);
+  if (!info) return null;
+  return terrainAt(await loadTile(meta, info), meta.encoding, nx, ny);
 }
 
 /** Terrain values at a normalized mercator point from a decoded tile (nearest pixel). */
@@ -138,11 +166,13 @@ export async function windAt(manifest, model, t) {
   return { data: out, ...br };
 }
 
-/** Warm the cache for every hour of a model, nearest-to-t first, a few at a time. */
-export async function prefetch(manifest, model, t, signal) {
+/** Warm the cache for the hours around t (nearest first), a few at a time. */
+export async function prefetch(manifest, model, t, signal, windowH = 24) {
   const mm = manifest.models[model];
   if (!mm) return;
-  const keys = [...mm.keys].sort((a, b) => Math.abs(keyToMs(a) - t) - Math.abs(keyToMs(b) - t));
+  const keys = mm.keys
+    .filter((k) => Math.abs(keyToMs(k) - t) <= windowH * HOUR)
+    .sort((a, b) => Math.abs(keyToMs(a) - t) - Math.abs(keyToMs(b) - t));
   const queue = keys.slice();
   const worker = async () => {
     while (queue.length && !signal?.aborted) {
@@ -191,3 +221,47 @@ export async function seriesAt(manifest, model, nx, ny) {
   }
   return out;
 }
+
+/** Bilinear sample of a wind frame (Float32 [ny][nx][4]) at a normalized mercator point. */
+export function sampleFrame(grid, data, nx, ny) {
+  const [x0, y0, x1, y1] = normBounds(grid);
+  const fx = Math.min(grid.nx - 1.001, Math.max(0, ((nx - x0) / (x1 - x0)) * grid.nx - 0.5));
+  const fy = Math.min(grid.ny - 1.001, Math.max(0, ((ny - y0) / (y1 - y0)) * grid.ny - 0.5));
+  const cx = Math.floor(fx), cy = Math.floor(fy), wx = fx - cx, wy = fy - cy;
+  const at = (x, y, k) => data[(y * grid.nx + x) * 4 + k];
+  const out = [0, 0, 0, 0];
+  for (let k = 0; k < 4; k++) {
+    out[k] = (at(cx, cy, k) * (1 - wx) + at(cx + 1, cy, k) * wx) * (1 - wy)
+           + (at(cx, cy + 1, k) * (1 - wx) + at(cx + 1, cy + 1, k) * wx) * wy;
+  }
+  return out; // u10, v10, u700, v700 (m/s)
+}
+
+/** Blend weight of 700 hPa wind for an elevation (matches the shader's smoothstep). */
+export function blendWeight(level, elev, blend) {
+  if (level === 0) return 0;
+  if (level === 1) return 1;
+  const k = Math.min(1, Math.max(0, (elev - blend[0]) / (blend[1] - blend[0])));
+  return k * k * (3 - 2 * k);
+}
+
+/**
+ * Wind relative to a slope, in km/h.
+ *  up:    + blowing uphill, - downhill
+ *  cross: + crossing from your left as you face uphill, - from your right
+ */
+export function slopeWind(uv, w, t) {
+  const u = (uv[0] * (1 - w) + uv[2] * w) * 3.6;
+  const v = (uv[1] * (1 - w) + uv[3] * w) * 3.6;
+  return {
+    u, v,
+    speed: Math.hypot(u, v),
+    from: (Math.atan2(-u, -v) * 180 / Math.PI + 360) % 360,
+    up: t ? -(u * t.de + v * t.dn) : 0,
+    cross: t ? -u * t.dn + v * t.de : 0,
+  };
+}
+
+export const compass = (deg) =>
+  ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"][
+    Math.round((((deg % 360) + 360) % 360) / 22.5) % 16];

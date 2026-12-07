@@ -1,17 +1,20 @@
 import maplibregl from "maplibre-gl";
 import { renderChart } from "./chart.js";
 import {
-  HOUR, keyToMs, loadManifest, loadTile, normBounds, prefetch, seriesAt, terrainAt, tileInfo, windAt,
+  HOUR, blendWeight, compass, keyToMs, loadManifest, loadTile, normBounds, prefetch, sampleFrame, seriesAt,
+  slopeWind, terrainAt, terrainPoint, tileInfo, windAt,
 } from "./data.js";
 import { SlopeWindLayer } from "./layer.js";
 
 const TZ = "America/Edmonton";
 const BASEMAP = import.meta.env.VITE_BASEMAP || "https://tiles.openfreemap.org/styles/positron";
-const FINE_ZOOM = 11;
-const MAX_FINE = 30;
+const TOPO_TILES = ["a", "b", "c"].map((s) => `https://${s}.tile.opentopomap.org/{z}/{x}/{y}.png`);
+const AREA = [[-118.75, 50.45], [-114.6, 53.0]]; // Revelstoke - Jasper - Kananaskis
+const MAX_TILES = 40;
 const BLEND = [1600, 2600];
 // Chart series colours: validated categorical slots 1-3 (dark mode), fixed per model.
 const MODEL_COLORS = { hrdps: "#338ced", rrfs: "#e76624", gdps: "#00a888" };
+const R = 6378137;
 
 const $ = (id) => document.getElementById(id);
 const fmtTime = new Intl.DateTimeFormat("en-CA", {
@@ -20,6 +23,12 @@ const fmtTime = new Intl.DateTimeFormat("en-CA", {
 const fmtTick = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, weekday: "short", day: "numeric" });
 const hourOf = (t) => +new Intl.DateTimeFormat("en-CA", { timeZone: TZ, hour: "numeric", hourCycle: "h23" }).format(t);
 const fmtRun = (k) => `${k.slice(6, 8)}/${k.slice(4, 6)} ${k.slice(8, 10)}Z`;
+const signed = (v) => `${v > 0 ? "+" : ""}${Math.round(v)}`;
+const toNorm = (lng, lat) => [
+  (lng + 180) / 360,
+  (Math.PI * R - R * Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360))) / (2 * Math.PI * R),
+];
+const facing = (t) => (t.slope < 2 ? "flat" : `${compass((Math.atan2(t.de, t.dn) * 180) / Math.PI)}-facing`);
 
 // ------------------------------------------------------------------ state (mirrored in the URL query)
 const q = new URLSearchParams(location.search);
@@ -29,18 +38,24 @@ const state = {
   b: q.get("b") || "rrfs",
   compare: ["off", "swipe", "diff"].includes(q.get("cmp")) ? q.get("cmp") : "off",
   level: [0, 1, 2].includes(num("lv", 2)) ? num("lv", 2) : 2,
+  comp: num("comp", 0) === 1 ? 1 : 0,
+  arrows: q.get("arr") === "1",
+  base: q.get("base") === "light" ? "light" : "topo",
+  labels: q.get("lbl") !== "0",
   filter: q.get("f") !== "0",
   smin: num("smin", 15), smax: num("smax", 35),
   slmin: num("slmin", 5), slmax: num("slmax", 25),
   maxOff: num("off", 60),
-  opacity: num("op", 0.8),
+  opacity: num("op", 0.75),
   scale: num("sc", 40),
+  chartMode: "up",
   t: q.has("t") ? Date.parse(q.get("t")) : NaN,
 };
 
 function saveUrl() {
   const p = new URLSearchParams({
-    m: state.a, cmp: state.compare, lv: state.level, f: state.filter ? 1 : 0,
+    m: state.a, cmp: state.compare, lv: state.level, comp: state.comp, arr: state.arrows ? 1 : 0,
+    base: state.base, lbl: state.labels ? 1 : 0, f: state.filter ? 1 : 0,
     smin: state.smin, smax: state.smax, slmin: state.slmin, slmax: state.slmax, off: state.maxOff,
     op: state.opacity, sc: state.scale,
   });
@@ -59,15 +74,15 @@ function toast(msg, ms = 5000) {
 
 // ------------------------------------------------------------------ map
 let manifest = null;
+let lastA = null; // current wind frame of model A: {data, ...}
 const layer = new SlopeWindLayer();
+const wide = innerWidth > 700;
 const map = new maplibregl.Map({
   container: "map",
   style: BASEMAP,
-  bounds: [[-115.9, 50.45], [-114.6, 51.3]],
-  fitBoundsOptions: {
-    padding: innerWidth > 700 ? { left: 320, right: 20, top: 20, bottom: 110 } : { left: 10, right: 10, top: 60, bottom: 130 },
-  },
-  maxBounds: [[-117.5, 49.8], [-113.0, 52.0]],
+  bounds: AREA,
+  fitBoundsOptions: { padding: wide ? { left: 320, right: 20, top: 20, bottom: 110 } : { left: 10, right: 10, top: 60, bottom: 130 } },
+  maxBounds: [[-121.5, 49.5], [-112.5, 54.0]],
   hash: "map",
   attributionControl: { compact: true },
 });
@@ -76,40 +91,107 @@ map.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAc
 map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-right");
 map.on("error", (e) => console.warn(e.error || e));
 
-function addLayer() {
+function arrowImage() {
+  const s = 48, c = document.createElement("canvas");
+  c.width = c.height = s;
+  const g = c.getContext("2d");
+  g.fillStyle = "#000";
+  g.beginPath();
+  g.moveTo(24, 3); g.lineTo(37, 22); g.lineTo(28, 20); g.lineTo(28, 45);
+  g.lineTo(20, 45); g.lineTo(20, 20); g.lineTo(11, 22); g.closePath();
+  g.fill();
+  return g.getImageData(0, 0, s, s);
+}
+
+function addLayers() {
   if (map.getLayer(layer.id)) return;
   const firstSymbol = map.getStyle().layers.find((l) => l.type === "symbol")?.id;
   map.addLayer(layer, firstSymbol);
+  // Topo base: under the wind colours, over the light base map's fills.
+  map.addSource("topo", {
+    type: "raster", tiles: TOPO_TILES, tileSize: 256, maxzoom: 17,
+    attribution: 'Topo: © <a href="https://opentopomap.org" target="_blank">OpenTopoMap</a> (CC-BY-SA), SRTM',
+  });
+  map.addLayer({ id: "topo", type: "raster", source: "topo", paint: { "raster-opacity": 0.9 } }, layer.id);
+  // Trails over the wind colours (they're what you navigate by), under the labels.
+  map.addLayer({
+    id: "trails", type: "line", source: "openmaptiles", "source-layer": "transportation", minzoom: 11,
+    filter: ["in", ["get", "class"], ["literal", ["path", "track"]]],
+    paint: {
+      "line-color": "#5a2d0c", "line-width": ["interpolate", ["linear"], ["zoom"], 11, 0.8, 15, 2],
+      "line-dasharray": [3, 2], "line-opacity": 0.85,
+    },
+  }, firstSymbol);
+  map.addLayer({
+    id: "trail-names", type: "symbol", source: "openmaptiles", "source-layer": "transportation_name", minzoom: 13,
+    filter: ["in", ["get", "class"], ["literal", ["path", "track"]]],
+    layout: { "symbol-placement": "line", "text-field": ["get", "name"], "text-font": ["Noto Sans Italic"], "text-size": 11 },
+    paint: { "text-color": "#5a2d0c", "text-halo-color": "#fff", "text-halo-width": 1.5 },
+  });
+  map.addLayer({
+    id: "peak-dots", type: "circle", source: "openmaptiles", "source-layer": "mountain_peak", minzoom: 8,
+    filter: ["has", "name"],
+    paint: { "circle-radius": 3, "circle-color": "#3b2b1a", "circle-stroke-color": "#fff", "circle-stroke-width": 1.2 },
+  });
+  map.addLayer({
+    id: "peaks", type: "symbol", source: "openmaptiles", "source-layer": "mountain_peak", minzoom: 8,
+    filter: ["has", "name"],
+    layout: {
+      "text-field": ["case", ["has", "ele"], ["concat", ["get", "name"], "\n", ["to-string", ["get", "ele"]], " m"], ["get", "name"]],
+      "text-font": ["Noto Sans Regular"], "text-size": ["interpolate", ["linear"], ["zoom"], 8, 10, 13, 12.5],
+      "text-anchor": "top", "text-offset": [0, 0.4], "text-max-width": 8,
+    },
+    paint: { "text-color": "#2b1d10", "text-halo-color": "#fff", "text-halo-width": 1.6 },
+  });
+  const hut = ["in", ["get", "subclass"], ["literal", ["alpine_hut", "wilderness_hut", "shelter", "hut"]]];
+  map.addLayer({
+    id: "hut-dots", type: "circle", source: "openmaptiles", "source-layer": "poi", minzoom: 10, filter: hut,
+    paint: { "circle-radius": 4, "circle-color": "#b5361d", "circle-stroke-color": "#fff", "circle-stroke-width": 1.5 },
+  });
+  map.addLayer({
+    id: "huts", type: "symbol", source: "openmaptiles", "source-layer": "poi", minzoom: 11, filter: hut,
+    layout: {
+      "text-field": ["get", "name"], "text-font": ["Noto Sans Italic"], "text-size": 11.5,
+      "text-anchor": "left", "text-offset": [0.7, 0],
+    },
+    paint: { "text-color": "#7a1f0d", "text-halo-color": "#fff", "text-halo-width": 1.6 },
+  });
+  map.addImage("wind-arrow", arrowImage(), { sdf: true });
+  map.addSource("arrows", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+  map.addLayer({
+    id: "arrows", type: "symbol", source: "arrows",
+    layout: {
+      "icon-image": "wind-arrow", "icon-rotate": ["get", "rot"], "icon-rotation-alignment": "map",
+      "icon-allow-overlap": true, "icon-ignore-placement": true,
+      "icon-size": ["interpolate", ["linear"], ["get", "spd"], 0, 0.25, 30, 0.5, 80, 0.85],
+    },
+    paint: { "icon-color": "#111", "icon-halo-color": "#fff", "icon-halo-width": 1.2, "icon-opacity": 0.85 },
+  });
+  applyBase();
 }
 
-// ------------------------------------------------------------------ terrain tiles
-const fine = new Map(); // key -> {handle, used} | {loading}
-let coarse = null;
+function applyBase() {
+  if (!map.getLayer("topo")) return;
+  map.setLayoutProperty("topo", "visibility", state.base === "topo" ? "visible" : "none");
+  for (const id of ["trails", "trail-names", "peak-dots", "peaks", "hut-dots", "huts"]) {
+    map.setLayoutProperty(id, "visibility", state.labels ? "visible" : "none");
+  }
+  map.setLayoutProperty("arrows", "visibility", state.arrows ? "visible" : "none");
+}
+
+// ------------------------------------------------------------------ terrain pyramid
+const loaded = new Map(); // tile key -> {handle, data, used, rank, loading}
+let coarseData = null;
 
 function pushTiles() {
-  const list = [];
-  if (coarse) list.push(coarse);
-  for (const v of fine.values()) if (v.handle) list.push(v.handle);
+  const list = [...loaded.values()].filter((v) => v.handle).sort((a, b) => a.rank - b.rank).map((v) => v.handle);
   layer.setTiles(list);
 }
 
-async function updateTerrain() {
-  const meta = manifest?.terrain;
-  if (!meta || !layer.gl) return;
-  if (!coarse) {
-    try {
-      coarse = layer.addTile(await loadTile(meta, tileInfo(meta, "90", 0, 0)), true);
-      pushTiles();
-    } catch (e) {
-      toast(`Terrain failed to load: ${e.message}`, 0);
-      return;
-    }
-  }
-  if (map.getZoom() < FINE_ZOOM) return;
-  const L = meta.levels["30"];
-  const b = map.getBounds();
+function tilesInView(meta, level) {
+  const L = meta.levels[level];
   const g = meta.grid;
-  const R = 6378137;
+  const b = map.getBounds();
   const mx = (lon) => (R * lon * Math.PI) / 180;
   const my = (lat) => R * Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
   const px = (L.tile * (g.xmax - g.xmin)) / L.nx, py = (L.tile * (g.ymax - g.ymin)) / L.ny;
@@ -117,29 +199,48 @@ async function updateTerrain() {
   const c1 = Math.min(L.cols - 1, Math.floor((mx(b.getEast()) - g.xmin) / px));
   const r0 = Math.max(0, Math.floor((g.ymax - my(b.getNorth())) / py));
   const r1 = Math.min(L.rows - 1, Math.floor((g.ymax - my(b.getSouth())) / py));
+  const out = [];
+  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) out.push(tileInfo(meta, level, c, r));
+  return out;
+}
+
+async function updateTerrain() {
+  const meta = manifest?.terrain;
+  if (!meta || !layer.gl) return;
+  const z = map.getZoom();
   const now = performance.now();
   const jobs = [];
-  for (let r = r0; r <= r1; r++) {
-    for (let c = c0; c <= c1; c++) {
-      const info = tileInfo(meta, "30", c, r);
-      const have = fine.get(info.key);
+  meta.order.forEach((level, rank) => {
+    const L = meta.levels[level];
+    if (rank > 0 && z < L.minzoom) return;
+    const infos = rank === 0 ? [tileInfo(meta, level, 0, 0)] : tilesInView(meta, level);
+    for (const info of infos) {
+      const have = loaded.get(info.key);
       if (have) { have.used = now; continue; }
-      const entry = { used: now, loading: true };
-      fine.set(info.key, entry);
+      const entry = { used: now, rank, loading: true };
+      loaded.set(info.key, entry);
       jobs.push(loadTile(meta, info).then((t) => {
-        entry.handle = layer.addTile(t);
-        entry.tileData = t; // CPU copy for point lookups
+        if (loaded.get(info.key) !== entry) return;
+        entry.handle = layer.addTile(t, rank);
+        entry.data = t;
         entry.loading = false;
+        if (rank === 0) { coarseData = t; updateArrows(); }
         pushTiles();
-      }).catch(() => fine.delete(info.key)));
+      }).catch((e) => {
+        loaded.delete(info.key);
+        if (rank === 0) toast(`Terrain failed to load: ${e.message}`, 0);
+      }));
     }
-  }
-  // evict least recently used
-  const done = [...fine.entries()].filter(([, v]) => v.handle).sort((x, y) => x[1].used - y[1].used);
-  while (done.length > MAX_FINE) {
-    const [k, v] = done.shift();
+  });
+  // evict least recently used (never the overview, never what's in view now)
+  const evictable = [...loaded.entries()].filter(([, v]) => v.handle && v.rank > 0 && v.used < now)
+    .sort((x, y) => x[1].used - y[1].used);
+  let count = [...loaded.values()].filter((v) => v.handle && v.rank > 0).length;
+  while (count > MAX_TILES && evictable.length) {
+    const [k, v] = evictable.shift();
     layer.dropTile(v.handle);
-    fine.delete(k);
+    loaded.delete(k);
+    count--;
   }
   pushTiles();
   await Promise.all(jobs);
@@ -159,7 +260,6 @@ function buildTimes() {
   const now = Math.floor(Date.now() / HOUR) * HOUR;
   if (!Number.isFinite(state.t) || state.t < t0 || state.t > t1) state.t = Math.min(t1, Math.max(t0, now));
   s.value = Math.round((state.t - t0) / HOUR);
-  // day ticks
   const ticks = $("ticks");
   ticks.replaceChildren();
   const span = t1 - t0 || 1;
@@ -209,6 +309,7 @@ async function refreshWind() {
     needB ? windAt(manifest, state.b, state.t).catch(() => null) : null,
   ]);
   if (my !== seq) return;
+  lastA = A;
   layer.setWind(manifest.grid, A?.data || null, B?.data || null);
   const st = $("status");
   let txt = describe(state.a, A);
@@ -216,9 +317,11 @@ async function refreshWind() {
   st.textContent = txt;
   st.className = !A || (needB && !B) ? "warn" : "";
   const sw = $("swipe");
-  // .a sits left of the line (model A is drawn on the left), .b right of it
   sw.querySelector(".a").textContent = `◀ ${manifest.models[state.a]?.label || ""}`;
   sw.querySelector(".b").textContent = `${manifest.models[state.b]?.label || ""} ▶`;
+  updateArrows();
+  updatePins();
+  updatePointNow();
 }
 
 function startPrefetch() {
@@ -228,12 +331,218 @@ function startPrefetch() {
   if (state.compare !== "off") prefetch(manifest, state.b, state.t, prefetchCtl.signal);
 }
 
+/** Wind at a point now (model A, current time and level), or null. */
+function windHere(nx, ny, t) {
+  if (!lastA || !manifest) return null;
+  const uv = sampleFrame(manifest.grid, lastA.data, nx, ny);
+  return slopeWind(uv, blendWeight(state.level, t?.elev ?? 2000, BLEND), t);
+}
+
+// ------------------------------------------------------------------ wind arrows
+function updateArrows() {
+  const src = map.getSource("arrows");
+  if (!src) return;
+  if (!state.arrows || !lastA || !manifest) { src.setData({ type: "FeatureCollection", features: [] }); return; }
+  const g = manifest.grid;
+  const z = map.getZoom();
+  const stride = z < 7 ? 8 : z < 8 ? 5 : z < 9 ? 3 : z < 10 ? 2 : 1;
+  const b = map.getBounds();
+  const dx = (g.xmax - g.xmin) / g.nx, dy = (g.ymax - g.ymin) / g.ny;
+  const features = [];
+  for (let j = Math.floor(stride / 2); j < g.ny; j += stride) {
+    const Y = g.ymax - (j + 0.5) * dy;
+    const lat = (Math.atan(Math.sinh(Y / R)) * 180) / Math.PI;
+    if (lat < b.getSouth() - 0.1 || lat > b.getNorth() + 0.1) continue;
+    for (let i = Math.floor(stride / 2); i < g.nx; i += stride) {
+      const X = g.xmin + (i + 0.5) * dx;
+      const lng = (X / R) * 180 / Math.PI;
+      if (lng < b.getWest() - 0.1 || lng > b.getEast() + 0.1) continue;
+      const [nx, ny] = toNorm(lng, lat);
+      const elev = coarseData ? terrainAt(coarseData, manifest.terrain.encoding, nx, ny).elev : 2000;
+      const k = (j * g.nx + i) * 4, d = lastA.data;
+      const w = blendWeight(state.level, elev, BLEND);
+      const u = (d[k] * (1 - w) + d[k + 2] * w) * 3.6, v = (d[k + 1] * (1 - w) + d[k + 3] * w) * 3.6;
+      features.push({
+        type: "Feature", geometry: { type: "Point", coordinates: [lng, lat] },
+        properties: { rot: (Math.atan2(u, v) * 180) / Math.PI, spd: Math.hypot(u, v) },
+      });
+    }
+  }
+  src.setData({ type: "FeatureCollection", features });
+}
+
+// ------------------------------------------------------------------ pins
+const PIN_KEY = "slopewind.pins";
+let pins = [];
+try { pins = JSON.parse(localStorage.getItem(PIN_KEY) || "[]").filter((p) => p && p.name && Number.isFinite(p.lat)); } catch { pins = []; }
+const pinTerrain = new Map(); // id -> Promise<terrain>
+const markers = new Map();    // id -> {marker, name, wind}
+
+const savePins = () => localStorage.setItem(PIN_KEY, JSON.stringify(pins.map(({ id, name, lng, lat }) => ({ id, name, lng, lat }))));
+
+function addPin(name, lng, lat) {
+  const p = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: name.trim().slice(0, 60), lng, lat };
+  pins.push(p);
+  savePins();
+  renderPins();
+  return p;
+}
+
+function arrowSvg(toDeg) {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 24 24");
+  s.setAttribute("class", "pin-arrow");
+  s.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  p.setAttribute("d", "M12 2 19 11 14 10 14 22 10 22 10 10 5 11Z");
+  p.setAttribute("fill", "currentColor");
+  p.setAttribute("transform", `rotate(${toDeg} 12 12)`);
+  s.appendChild(p);
+  return s;
+}
+
+function terrainFor(p) {
+  if (!pinTerrain.has(p.id) && manifest?.terrain) {
+    const [nx, ny] = toNorm(p.lng, p.lat);
+    pinTerrain.set(p.id, terrainPoint(manifest.terrain, nx, ny).catch(() => null));
+  }
+  return pinTerrain.get(p.id) || Promise.resolve(null);
+}
+
+function flyToPin(p) {
+  map.flyTo({ center: [p.lng, p.lat], zoom: Math.max(map.getZoom(), 13) });
+  showPoint(new maplibregl.LngLat(p.lng, p.lat), p);
+  if (!wide) setCollapsed(true);
+}
+
+function renderPins() {
+  $("pinCount").textContent = pins.length ? `(${pins.length})` : "";
+  for (const [id, m] of markers) if (!pins.find((p) => p.id === id)) { m.marker.remove(); markers.delete(id); }
+  for (const p of pins) {
+    if (markers.has(p.id)) { markers.get(p.id).name.textContent = p.name; continue; }
+    const el = document.createElement("div");
+    el.className = "pin-marker";
+    const dot = document.createElement("span"); dot.className = "dot";
+    const lbl = document.createElement("span"); lbl.className = "lbl";
+    const name = document.createElement("span"); name.textContent = p.name;
+    const wind = document.createElement("small");
+    lbl.append(name, wind);
+    el.append(dot, lbl);
+    el.addEventListener("click", (e) => { e.stopPropagation(); flyToPin(p); });
+    const marker = new maplibregl.Marker({ element: el, anchor: "left", offset: [-6, 0] }).setLngLat([p.lng, p.lat]).addTo(map);
+    markers.set(p.id, { marker, name, wind });
+  }
+  const ul = $("pinList");
+  ul.replaceChildren();
+  $("pinHint").hidden = pins.length > 0;
+  $("sharePins").hidden = pins.length === 0;
+  for (const p of pins) {
+    const li = document.createElement("li");
+    li.tabIndex = 0;
+    li.dataset.id = p.id;
+    const name = document.createElement("span"); name.className = "pin-name"; name.textContent = p.name;
+    const wind = document.createElement("span"); wind.className = "pin-wind"; wind.textContent = "–";
+    const sub = document.createElement("div"); sub.className = "pin-sub";
+    const tools = document.createElement("span"); tools.className = "pin-tools";
+    const ren = document.createElement("button"); ren.textContent = "✎"; ren.title = "Rename";
+    const del = document.createElement("button"); del.textContent = "✕"; del.title = "Delete";
+    tools.append(ren, del);
+    ren.onclick = (e) => {
+      e.stopPropagation();
+      const n = prompt("Rename pin", p.name);
+      if (n && n.trim()) { p.name = n.trim().slice(0, 60); savePins(); renderPins(); }
+    };
+    del.onclick = (e) => {
+      e.stopPropagation();
+      if (!confirm(`Delete pin "${p.name}"?`)) return;
+      pins = pins.filter((x) => x !== p);
+      savePins(); renderPins();
+    };
+    li.onclick = () => flyToPin(p);
+    li.onkeydown = (e) => { if (e.key === "Enter") flyToPin(p); };
+    li.append(name, wind, sub);
+    sub.appendChild(tools);
+    ul.appendChild(li);
+  }
+  updatePins();
+}
+
+async function updatePins() {
+  if (!manifest) return;
+  for (const p of pins) {
+    const t = await terrainFor(p);
+    const [nx, ny] = toNorm(p.lng, p.lat);
+    const w = windHere(nx, ny, t);
+    const li = $("pinList").querySelector(`li[data-id="${p.id}"]`);
+    const mk = markers.get(p.id);
+    if (mk) mk.wind.textContent = w ? `${Math.round(w.speed)} ${compass(w.from)}` : "";
+    if (!li) continue;
+    const windEl = li.querySelector(".pin-wind");
+    const sub = li.querySelector(".pin-sub");
+    const tools = sub.querySelector(".pin-tools");
+    windEl.replaceChildren();
+    sub.replaceChildren();
+    if (!w) {
+      windEl.textContent = t ? "no data" : "outside area";
+    } else {
+      const b = document.createElement("b");
+      b.textContent = `${Math.round(w.speed)}`;
+      windEl.append(arrowSvg((w.from + 180) % 360), b, ` km/h from ${compass(w.from)}`);
+      if (t && t.slope >= 2) {
+        const up = document.createElement("span");
+        up.className = w.up >= 0 ? "up" : "down";
+        up.textContent = `${w.up >= 0 ? "↑" : "↓"} ${signed(w.up)} ${w.up >= 0 ? "uphill" : "downhill"}`;
+        const cr = document.createElement("span");
+        cr.textContent = `cross ${Math.abs(Math.round(w.cross))} from ${w.cross >= 0 ? "left" : "right"}`;
+        sub.append(up, cr);
+      }
+    }
+    if (t) {
+      const info = document.createElement("span");
+      info.textContent = `${Math.round(t.elev)} m · ${Math.round(t.slope)}° ${facing(t)}`;
+      sub.append(info);
+    }
+    sub.append(tools);
+  }
+}
+
+function sharePins() {
+  const data = pins.map((p) => [p.name, +p.lat.toFixed(5), +p.lng.toFixed(5)]);
+  const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(data)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const url = new URL(location.href);
+  url.searchParams.set("pins", b64);
+  const fallback = () => prompt("Copy this link:", url.toString());
+  if (navigator.clipboard) navigator.clipboard.writeText(url.toString()).then(() => toast("Link with your pins copied."), fallback);
+  else fallback();
+}
+
+function importPins() {
+  const raw = q.get("pins");
+  if (!raw) return;
+  try {
+    const json = decodeURIComponent(escape(atob(raw.replace(/-/g, "+").replace(/_/g, "/"))));
+    const data = JSON.parse(json);
+    let n = 0;
+    for (const [name, lat, lng] of data) {
+      if (typeof name !== "string" || !Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      if (pins.some((p) => p.name === name && Math.abs(p.lat - lat) < 1e-4 && Math.abs(p.lng - lng) < 1e-4)) continue;
+      pins.push({ id: `${Date.now().toString(36)}${n}`, name: name.slice(0, 60), lat, lng });
+      n++;
+    }
+    savePins();
+    toast(n ? `Added ${n} pin${n === 1 ? "" : "s"} from the link.` : "Pins from the link were already here.");
+  } catch {
+    toast("That pin link couldn't be read.");
+  }
+  q.delete("pins");
+}
+
 // ------------------------------------------------------------------ params + legend
 function pushParams() {
   const meta = manifest?.terrain;
   layer.setParams({
     wbounds: manifest ? normBounds(manifest.grid) : null,
-    level: state.level, blend: BLEND,
+    level: state.level, blend: BLEND, comp: state.comp,
     elevEnc: meta ? [meta.encoding.elev_offset, meta.encoding.elev_step] : [0, 1],
     filt: [state.smin, state.smax, state.slmin, state.slmax], maxOff: state.maxOff,
     filter: state.filter, scale: state.scale, diffScale: state.scale / 2, opacity: state.opacity,
@@ -247,29 +556,41 @@ function renderLegend() {
   const L = $("legend");
   L.replaceChildren();
   const diff = state.compare === "diff";
+  const cross = state.comp === 1;
   const s = diff ? state.scale / 2 : state.scale;
   const ramp = document.createElement("div");
   ramp.className = "ramp";
   ramp.style.background = diff
     ? "linear-gradient(90deg, #0d8c4d, #cccccc 50%, #7338c7)"
-    : "linear-gradient(90deg, #1a63cc, #cccccc 50%, #db2b26)";
+    : cross
+      ? "linear-gradient(90deg, #00948c, #cccccc 50%, #ed7814)"
+      : "linear-gradient(90deg, #1a63cc, #cccccc 50%, #db2b26)";
   const labels = document.createElement("div");
   labels.className = "ramp-labels";
+  const what = cross ? "cross-slope" : "uphill";
   const names = diff
-    ? [`B more uphill −${s}`, "same", `+${s} A more uphill`]
-    : [`−${s} downhill`, "0", `+${s} uphill km/h`];
+    ? [`B more ${what} −${s}`, "same", `+${s} A more ${what}`]
+    : cross
+      ? [`${s} from right`, "0", `${s} from left km/h`]
+      : [`−${s} downhill`, "0", `+${s} uphill km/h`];
   for (const n of names) { const e = document.createElement("span"); e.textContent = n; labels.appendChild(e); }
   const note = document.createElement("div");
   note.className = "legend-note";
-  const flat = document.createElement("span");
-  flat.innerHTML = '<i class="swatch" style="background:#ccc"></i>';
-  flat.append(`flat < ${manifest?.terrain?.encoding.flat_deg ?? 2}°`);
-  note.appendChild(flat);
-  if (state.filter && !diff) {
-    const w = document.createElement("span");
-    w.innerHTML = '<i class="swatch" style="background:#eee;opacity:.5"></i>';
-    w.append("outside kite filter");
-    note.appendChild(w);
+  const add = (color, text, opacity) => {
+    const e = document.createElement("span");
+    const sw = document.createElement("i");
+    sw.className = "swatch";
+    sw.style.background = color;
+    if (opacity) sw.style.opacity = opacity;
+    e.append(sw, text);
+    note.appendChild(e);
+  };
+  add("#ccc", `flat < ${manifest?.terrain?.encoding.flat_deg ?? 2}°`);
+  if (state.filter && !diff) add("#eee", "outside kite filter", 0.5);
+  if (cross) {
+    const e = document.createElement("span");
+    e.textContent = "Left/right as you face uphill.";
+    note.appendChild(e);
   }
   if (diff) {
     const e = document.createElement("span");
@@ -281,65 +602,90 @@ function renderLegend() {
 
 // ------------------------------------------------------------------ point detail
 let chartApi = null;
-let point = null;
+let point = null;     // {lngLat, t, nx, ny, pin}
+let lastSeries = null;
 
-async function showPoint(lngLat) {
+function updatePointNow() {
+  const box = $("ptNow");
+  if (!point) return;
+  box.replaceChildren();
+  const w = windHere(point.nx, point.ny, point.t);
+  if (!w) { box.textContent = "No data at this time for the selected model."; return; }
+  const b = document.createElement("b");
+  b.textContent = `${Math.round(w.speed)} km/h from ${compass(w.from)}`;
+  box.append(arrowSvg((w.from + 180) % 360), b);
+  if (point.t.slope >= 2) {
+    const up = document.createElement("span");
+    up.className = w.up >= 0 ? "up" : "down";
+    up.textContent = `${signed(w.up)} ${w.up >= 0 ? "uphill" : "downhill"}`;
+    const cr = document.createElement("span");
+    cr.textContent = `cross ${Math.abs(Math.round(w.cross))} from ${w.cross >= 0 ? "left" : "right"}`;
+    box.append(up, cr);
+  }
+  const m = document.createElement("span");
+  m.style.color = "var(--text-2)";
+  m.textContent = manifest.models[state.a]?.label;
+  box.append(m);
+}
+
+function nearbyName(lngLat) {
+  const p = map.project(lngLat);
+  const layers = ["peaks", "huts", "label_village", "label_town", "label_other"].filter((id) => map.getLayer(id));
+  const feats = map.queryRenderedFeatures([[p.x - 40, p.y - 40], [p.x + 40, p.y + 40]], { layers });
+  let best = null, bd = Infinity;
+  for (const f of feats) {
+    const name = f.properties["name:en"] || f.properties.name;
+    if (!name || f.geometry.type !== "Point") continue;
+    const q2 = map.project(f.geometry.coordinates);
+    const d = Math.hypot(q2.x - p.x, q2.y - p.y);
+    if (d < bd) { bd = d; best = name; }
+  }
+  return best;
+}
+
+async function showPoint(lngLat, pin = null) {
   if (!manifest) return;
-  const R = 6378137;
-  const X = (R * lngLat.lng * Math.PI) / 180, Y = R * Math.log(Math.tan(Math.PI / 4 + (lngLat.lat * Math.PI) / 360));
-  const g = manifest.grid;
-  if (X < g.xmin || X > g.xmax || Y < g.ymin || Y > g.ymax) return;
-  point = lngLat;
-  const nx = (X + Math.PI * R) / (2 * Math.PI * R), ny = (Math.PI * R - Y) / (2 * Math.PI * R);
-  // best terrain available here: a loaded 30 m tile, else the 90 m overview
-  const meta = manifest.terrain;
-  let tile = null;
-  for (const v of fine.values()) {
-    const b = v.tileData?.bounds;
-    if (b && nx >= b[0] && nx < b[2] && ny >= b[1] && ny < b[3]) tile = v.tileData;
-  }
-  if (!tile) {
-    const L = meta.levels["30"];
-    const c = Math.floor(((X - g.xmin) / (g.xmax - g.xmin)) * L.nx / L.tile);
-    const r = Math.floor(((g.ymax - Y) / (g.ymax - g.ymin)) * L.ny / L.tile);
-    tile = await loadTile(meta, tileInfo(meta, "30", c, r)).catch(() => null);
-  }
-  if (!tile) return;
-  const tr = terrainAt(tile, meta.encoding, nx, ny);
-  const aspect = (Math.atan2(tr.de, tr.dn) * 180 / Math.PI + 360) % 360;
-  const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
-  $("ptTitle").textContent = `${lngLat.lat.toFixed(4)}, ${lngLat.lng.toFixed(4)}`;
-  $("ptInfo").textContent = ` · ${Math.round(tr.elev)} m · ${tr.slope.toFixed(0)}° ` +
-    (tr.slope < 2 ? "flat" : `${dirs[Math.round(aspect / 45) % 8]}-facing`) +
+  const [nx, ny] = toNorm(lngLat.lng, lngLat.lat);
+  const t = await terrainPoint(manifest.terrain, nx, ny);
+  if (!t) return; // outside the area
+  point = { lngLat, t, nx, ny, pin };
+  $("ptTitle").textContent = pin ? pin.name : `${lngLat.lat.toFixed(4)}, ${lngLat.lng.toFixed(4)}`;
+  $("ptInfo").textContent = ` · ${Math.round(t.elev)} m · ${t.slope.toFixed(0)}° ${facing(t)}` +
     ` · ${["10 m wind", "700 hPa wind", "blended wind"][state.level]}`;
+  $("pinForm").hidden = !!pin;
+  $("pinName").value = "";
+  $("pinName").placeholder = nearbyName(lngLat) || "Name this place";
   $("detail").hidden = false;
+  updatePointNow();
   const chart = $("chart");
   chart.style.opacity = 0.5;
-  const k = Math.min(1, Math.max(0, (tr.elev - BLEND[0]) / (BLEND[1] - BLEND[0])));
-  const w = state.level === 0 ? 0 : state.level === 1 ? 1 : k * k * (3 - 2 * k); // smoothstep, as in the shader
+  const w = blendWeight(state.level, t.elev, BLEND);
   const models = Object.keys(manifest.models).filter((m) => manifest.models[m].keys.length);
   let results = await Promise.all(models.map((m) => seriesAt(manifest, m, nx, ny).catch((e) => e)));
   if (results.some((r) => r?.message === "stale")) {
     manifest = await loadManifest();
     results = await Promise.all(models.map((m) => seriesAt(manifest, m, nx, ny).catch(() => null)));
   }
-  if (point !== lngLat) return;
+  if (point?.lngLat !== lngLat) return;
   const series = [];
   results.forEach((s, i) => {
     if (!s || s instanceof Error) return;
     const m = models[i];
-    const up = [], speed = [], from = [];
+    const o = { key: m, label: manifest.models[m].label, color: MODEL_COLORS[m] || "#9887ef", times: s.times, up: [], cross: [], speed: [], from: [] };
     s.times.forEach((_, j) => {
-      const u = (s.u10[j] * (1 - w) + s.u700[j] * w) * 3.6;
-      const v = (s.v10[j] * (1 - w) + s.v700[j] * w) * 3.6;
-      up.push(-(u * tr.de + v * tr.dn));
-      speed.push(Math.hypot(u, v));
-      from.push((Math.atan2(-u, -v) * 180 / Math.PI + 360) % 360);
+      const r = slopeWind([s.u10[j], s.v10[j], s.u700[j], s.v700[j]], w, t);
+      o.up.push(r.up); o.cross.push(r.cross); o.speed.push(r.speed); o.from.push(r.from);
     });
-    series.push({ key: m, label: manifest.models[m].label, color: MODEL_COLORS[m] || "#9887ef", times: s.times, up, speed, from });
+    series.push(o);
   });
   chart.style.opacity = 1;
-  chartApi = renderChart(chart, series, { now: Date.now(), current: state.t, onPick: setTime });
+  lastSeries = series;
+  drawChart();
+}
+
+function drawChart() {
+  if (!lastSeries) return;
+  chartApi = renderChart($("chart"), lastSeries, { now: Date.now(), current: state.t, onPick: setTime, mode: state.chartMode });
 }
 
 // ------------------------------------------------------------------ controls
@@ -360,26 +706,50 @@ function fillModels() {
   $("modelB").value = state.b;
 }
 
+function setCollapsed(c) {
+  $("panel").classList.toggle("collapsed", c);
+  $("collapse").setAttribute("aria-expanded", String(!c));
+  $("collapse").textContent = c ? "▸" : "▾";
+  $("collapse").title = c ? "Show panel" : "Hide panel";
+}
+
+function selectTab(which) {
+  const pinsTab = which === "pins";
+  $("tabMap").setAttribute("aria-selected", String(!pinsTab));
+  $("tabPins").setAttribute("aria-selected", String(pinsTab));
+  $("controls").hidden = pinsTab;
+  $("pins").hidden = !pinsTab;
+  setCollapsed(false);
+}
+
+function radios(name, get, set) {
+  for (const r of document.querySelectorAll(`input[name=${name}]`)) {
+    r.checked = String(get()) === r.value;
+    r.onchange = () => set(r.value);
+  }
+}
+
 function bindControls() {
   $("modelA").onchange = (e) => { state.a = e.target.value; refreshWind(); startPrefetch(); saveUrl(); };
   $("modelB").onchange = (e) => { state.b = e.target.value; refreshWind(); startPrefetch(); saveUrl(); };
-  for (const r of document.querySelectorAll('input[name=compare]')) {
-    r.checked = r.value === state.compare;
-    r.onchange = () => {
-      state.compare = r.value;
-      $("modelB").disabled = state.compare === "off";
-      $("swipe").hidden = state.compare !== "swipe";
-      $("filter").disabled = state.compare === "diff";
-      pushParams(); refreshWind(); startPrefetch();
-    };
-  }
-  $("modelB").disabled = state.compare === "off";
-  $("swipe").hidden = state.compare !== "swipe";
-  $("filter").disabled = state.compare === "diff";
-  for (const r of document.querySelectorAll('input[name=level]')) {
-    r.checked = +r.value === state.level;
-    r.onchange = () => { state.level = +r.value; pushParams(); if (point) showPoint(point); };
-  }
+  const compareUi = () => {
+    $("modelB").disabled = state.compare === "off";
+    $("swipe").hidden = state.compare !== "swipe";
+    $("filter").disabled = state.compare === "diff";
+  };
+  radios("compare", () => state.compare, (v) => { state.compare = v; compareUi(); pushParams(); refreshWind(); startPrefetch(); });
+  compareUi();
+  radios("comp", () => state.comp, (v) => { state.comp = +v; pushParams(); });
+  radios("level", () => state.level, (v) => {
+    state.level = +v; pushParams(); updateArrows(); updatePins();
+    if (point) showPoint(point.lngLat, point.pin);
+  });
+  radios("base", () => state.base, (v) => { state.base = v; applyBase(); saveUrl(); });
+  radios("chartMode", () => state.chartMode, (v) => { state.chartMode = v; drawChart(); });
+  $("labels").checked = state.labels;
+  $("labels").onchange = (e) => { state.labels = e.target.checked; applyBase(); saveUrl(); };
+  $("arrows").checked = state.arrows;
+  $("arrows").onchange = (e) => { state.arrows = e.target.checked; applyBase(); updateArrows(); saveUrl(); };
   $("blendLo").textContent = BLEND[0];
   $("blendHi").textContent = BLEND[1];
   const nums = { smin: "smin", smax: "smax", slmin: "slmin", slmax: "slmax", maxoff: "maxOff" };
@@ -412,16 +782,25 @@ function bindControls() {
     if (e.key === "ArrowLeft") setTime(state.t - HOUR);
     if (e.key === "ArrowRight") setTime(state.t + HOUR);
   });
-  const setCollapsed = (c) => {
-    $("panel").classList.toggle("collapsed", c);
-    $("collapse").setAttribute("aria-expanded", String(!c));
-    $("collapse").textContent = c ? "▸" : "▾";
-    $("collapse").title = c ? "Show controls" : "Hide controls";
-  };
   $("collapse").onclick = () => setCollapsed(!$("panel").classList.contains("collapsed"));
-  if (matchMedia("(max-width: 700px)").matches) setCollapsed(true);
-  $("ptClose").onclick = () => { $("detail").hidden = true; point = null; chartApi = null; };
+  if (!wide) setCollapsed(true);
+  $("tabMap").onclick = () => selectTab("map");
+  $("tabPins").onclick = () => selectTab("pins");
+  $("sharePins").onclick = sharePins;
+  $("pinForm").onsubmit = (e) => {
+    e.preventDefault();
+    if (!point) return;
+    const name = $("pinName").value.trim() || ($("pinName").placeholder !== "Name this place" ? $("pinName").placeholder : "");
+    if (!name) { $("pinName").focus(); return; }
+    const p = addPin(name, point.lngLat.lng, point.lngLat.lat);
+    point.pin = p;
+    $("ptTitle").textContent = p.name;
+    $("pinForm").hidden = true;
+    toast(`Pinned "${p.name}".`, 2500);
+  };
+  $("ptClose").onclick = () => { $("detail").hidden = true; point = null; chartApi = null; lastSeries = null; };
   map.on("click", (e) => showPoint(e.lngLat));
+  map.on("moveend", () => { updateTerrain(); updateArrows(); });
 
   // swipe handle
   const sw = $("swipe");
@@ -458,12 +837,12 @@ async function refreshManifest(first = false) {
   startPrefetch();
 }
 
+importPins();
 map.on("load", async () => {
-  addLayer();
+  addLayers();
   await refreshManifest(true);
+  renderPins();
+  saveUrl();
   await updateTerrain();
-  map.on("moveend", updateTerrain);
   setInterval(refreshManifest, 10 * 60e3);
 });
-// re-add if the basemap style is ever swapped
-map.on("styledata", () => { if (map.isStyleLoaded() && !map.getLayer(layer.id) && manifest) addLayer(); });

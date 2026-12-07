@@ -1,4 +1,5 @@
-// Point detail chart: upslope wind component (km/h) over time, one line per model.
+// Point detail chart: one wind quantity (km/h) over time, one line per model.
+// mode "up" (up/downhill component), "cross" (cross-slope component) or "speed".
 // One y-axis, thin lines, crosshair tooltip listing every model, table view.
 
 const NS = "http://www.w3.org/2000/svg";
@@ -18,10 +19,17 @@ function el(tag, attrs = {}, parent) {
 
 const compass = (deg) => ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(((deg % 360) + 360) % 360 / 45) % 8];
 
+const MODES = {
+  up: { field: "up", signed: true, top: "uphill km/h", bottom: "downhill", aria: "Up/downhill wind component" },
+  cross: { field: "cross", signed: true, top: "from left km/h", bottom: "from right (facing uphill)", aria: "Cross-slope wind component" },
+  speed: { field: "speed", signed: false, top: "wind speed km/h", bottom: "", aria: "Wind speed" },
+};
+
 /**
- * series: [{key, label, color, times: number[], up: number[], speed: number[], from: number[]}]
+ * series: [{key, label, color, times: number[], up, cross, speed, from: number[]}]
  */
-export function renderChart(root, series, { now, current, onPick }) {
+export function renderChart(root, series, { now, current, onPick, mode = "up" }) {
+  const M = MODES[mode] || MODES.up;
   root.replaceChildren();
   const all = series.flatMap((s) => s.times);
   if (!all.length) {
@@ -31,10 +39,11 @@ export function renderChart(root, series, { now, current, onPick }) {
   const W = root.clientWidth || 360, H = 190;
   const m = { l: 34, r: 10, t: 8, b: 22 };
   const t0 = Math.min(...all), t1 = Math.max(...all);
-  const vals = series.flatMap((s) => s.up);
+  const vals = series.flatMap((s) => s[M.field]);
   const lim = Math.max(10, Math.ceil(Math.max(...vals.map(Math.abs)) / 10) * 10);
+  const lo = M.signed ? -lim : 0;
   const x = (t) => m.l + ((t - t0) / (t1 - t0 || 1)) * (W - m.l - m.r);
-  const y = (v) => m.t + ((lim - v) / (2 * lim)) * (H - m.t - m.b);
+  const y = (v) => m.t + ((lim - v) / (lim - lo)) * (H - m.t - m.b);
 
   // legend: line keys, text in text colour
   const legend = document.createElement("div");
@@ -49,16 +58,16 @@ export function renderChart(root, series, { now, current, onPick }) {
   root.appendChild(legend);
 
   const svg = el("svg", { width: W, height: H, class: "chart", role: "img",
-    "aria-label": "Upslope wind component over time by model" }, root);
+    "aria-label": `${M.aria} over time by model` }, root);
 
   // grid + y labels
   const step = lim > 40 ? 20 : 10;
-  for (let v = -lim; v <= lim; v += step) {
+  for (let v = lo; v <= lim; v += step) {
     el("line", { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), class: v === 0 ? "zero" : "grid" }, svg);
     el("text", { x: m.l - 5, y: y(v) + 3, class: "tick", "text-anchor": "end" }, svg).textContent = v > 0 ? `+${v}` : v;
   }
-  el("text", { x: m.l + 4, y: y(lim) + 10, class: "tick" }, svg).textContent = "uphill km/h";
-  el("text", { x: m.l + 4, y: y(-lim) - 4, class: "tick" }, svg).textContent = "downhill";
+  el("text", { x: m.l + 4, y: y(lim) + 10, class: "tick" }, svg).textContent = M.top;
+  if (M.bottom) el("text", { x: m.l + 4, y: y(lo) - 4, class: "tick" }, svg).textContent = M.bottom;
   // days
   for (let t = Math.ceil(t0 / 3600e3) * 3600e3; t <= t1; t += 3600e3) {
     if (hourOf(t) !== 0) continue;
@@ -73,7 +82,7 @@ export function renderChart(root, series, { now, current, onPick }) {
     let d = "", prev = null;
     s.times.forEach((t, i) => {
       const gap = prev !== null && t - prev > 6 * 3600e3;
-      d += `${d && !gap ? "L" : "M"}${x(t).toFixed(1)},${y(s.up[i]).toFixed(1)}`;
+      d += `${d && !gap ? "L" : "M"}${x(t).toFixed(1)},${y(s[M.field][i]).toFixed(1)}`;
       prev = t;
     });
     el("path", { d, stroke: s.color, class: "series" }, svg);
@@ -119,9 +128,10 @@ export function renderChart(root, series, { now, current, onPick }) {
       const lab = document.createElement("span");
       if (i < 0) { val.textContent = "–"; lab.textContent = ` ${s.label}`; }
       else {
-        const u = s.up[i];
-        val.textContent = `${u > 0 ? "+" : ""}${u.toFixed(0)}`;
-        lab.textContent = ` ${s.label} · ${s.speed[i].toFixed(0)} km/h from ${compass(s.from[i])}`;
+        const u = s[M.field][i];
+        val.textContent = `${M.signed && u > 0 ? "+" : ""}${u.toFixed(0)}`;
+        lab.textContent = ` ${s.label} · ${s.speed[i].toFixed(0)} km/h from ${compass(s.from[i])}`
+          + ` · up ${s.up[i] > 0 ? "+" : ""}${s.up[i].toFixed(0)} · cross ${s.cross[i] > 0 ? "+" : ""}${s.cross[i].toFixed(0)}`;
       }
       row.append(key, val, lab);
       tip.appendChild(row);
@@ -145,7 +155,7 @@ export function renderChart(root, series, { now, current, onPick }) {
     if (!det.open || det.querySelector("table")) return;
     const tbl = document.createElement("table");
     const hr = tbl.createTHead().insertRow();
-    for (const h of ["Time", ...series.map((s) => `${s.label} upslope km/h`)]) {
+    for (const h of ["Time", ...series.map((s) => `${s.label} ${M.top.replace(" km/h", "")} km/h`)]) {
       const th = document.createElement("th"); th.textContent = h; hr.appendChild(th);
     }
     const body = tbl.createTBody();
@@ -155,7 +165,7 @@ export function renderChart(root, series, { now, current, onPick }) {
       r.insertCell().textContent = fmtFull.format(t);
       for (const s of series) {
         const i = s.times.indexOf(t);
-        r.insertCell().textContent = i < 0 ? "" : s.up[i].toFixed(0);
+        r.insertCell().textContent = i < 0 ? "" : s[M.field][i].toFixed(0);
       }
     }
     det.appendChild(tbl);

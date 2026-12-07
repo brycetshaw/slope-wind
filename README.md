@@ -1,13 +1,15 @@
 # slope-wind
 
 v1 of the slope-wind map: how hard the wind blows **up** (red) or **down** (blue) each
-slope in Kananaskis and the Bow Valley, hour by hour, for kite skiing and wind loading.
+slope, or **across** it, hour by hour, for kite skiing and wind loading. Area: 50.45–53.0°N,
+118.75–114.6°W (Revelstoke and the Monashees, Golden, Jasper, Banff, Kananaskis).
 Plan: "Slope-Wind Map & Backcountry Maps — Implementation Plan" (Claude Doc).
 
 ```
 upslope = -(u·dₑ + v·dₙ) × 3.6  km/h
 ```
 `(u, v)` is true-north model wind, `(dₑ, dₙ)` the 30 m downslope unit vector.
+Cross-slope mode shows `cross = −u·dₙ + v·dₑ` (+ = from your left as you face uphill).
 Grey = flat (< 2°). The kite filter (default wind 15–35 km/h, slope 5–25°, ≤ 60° off
 straight upslope) washes out everything else.
 
@@ -22,8 +24,8 @@ The server only stores small grids; the browser combines them:
 
 | file | what |
 |---|---|
-| `terrain/90/0_0.bin`, `terrain/30/{c}_{r}.bin` | 5 delta-coded uint8 planes: downslope e/n, slope, hillshade, elevation. 90 m overview (3.8 MB gz) + 30 m 512 px tiles loaded when zoomed in (42 tiles, 29 MB gz total) |
-| `wind/{model}/{YYYYMMDDHH}.bin` | int16 `[ny][nx][u10,v10,u700,v700]`, 0.01 m/s, 1 km grid (91×95), ~70 KB |
+| `terrain/{270,90,30}/{c}_{r}.bin` | 5 delta-coded uint8 planes: downslope e/n, slope, hillshade, elevation. A pyramid: 270 m overview (one tile), 90 m tiles from zoom 9, 30 m 512 px tiles from zoom 11; the browser loads only what's in view. Built tile by tile with a 1-pixel halo (seamless, small memory) |
+| `wind/{model}/{YYYYMMDDHH}.bin` | int16 `[ny][nx][u10,v10,u700,v700]`, 0.01 m/s, 2 km grid (143×142), ~160 KB raw |
 | `series/{model}/{bx}_{by}.bin` | the same for 8×8-cell blocks, every hour: one fetch per model for a point chart |
 | `manifest.json` | grid, terrain meta, and for every model/hour the run + lead it came from |
 
@@ -74,6 +76,15 @@ Settings are env vars (`SW_*`, see `ingest/slopewind/sources.py` and `ingest.py`
 Push to `main` builds `:latest`; tag `vX.Y.Z` builds `:X.Y.Z`. The homelab repo's
 `stacks/slope-wind` pins the version (Renovate bumps it) and Komodo deploys it.
 LAN only for now (`http://cube:8097`).
+
+## Map extras
+
+- Base map: OpenFreeMap (light) or OpenTopoMap (topo, contours, trails), plus an overlay
+  of peaks (with elevations), huts and trails from OpenStreetMap drawn above the wind colours.
+- Wind arrows (2 km grid, thinned by zoom).
+- Pins: saved in the browser (localStorage); "Copy link with pins" carries them to
+  another device in the URL. The pin list shows wind speed/direction and the up/down and
+  cross-slope components for the selected time and model; clicking flies there.
 
 ## Not in v1
 

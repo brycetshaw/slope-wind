@@ -42,6 +42,9 @@ def _parse(k: str) -> datetime:
 
 def load_manifest() -> dict:
     m = read_json(DATA / "manifest.json", {})
+    if m.get("grid") and m["grid"] != G.WIND.as_dict():
+        log.warning("wind grid changed: starting the archive over")
+        m = {}
     m.setdefault("models", {})
     return m
 

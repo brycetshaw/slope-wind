@@ -4,7 +4,7 @@ Both cover the same Web Mercator (EPSG:3857) rectangle, so the browser can
 sample the terrain and the wind with the same texture coordinates:
 
 * terrain grid: ~30 m on the ground (slope, downslope vector, hillshade, elevation)
-* wind grid:    ~1 km on the ground (u, v per model, level and hour)
+* wind grid:    ~2 km on the ground (u, v per model, level and hour)
 
 Mercator is conformal, so north is "up" in every cell and the x and y pixel
 sizes are equal on the ground; the ground size of a pixel is res * cos(lat).
@@ -18,15 +18,16 @@ from dataclasses import dataclass
 
 R = 6378137.0  # EPSG:3857 sphere radius
 
-# Kananaskis + Bow Valley spike box (from the plan). Overridable by env.
+# Kananaskis + Bow Valley, west past Golden to Revelstoke (Monashees included), north to Jasper. Overridable by env.
 BBOX = (
-    float(os.environ.get("SW_WEST", -115.9)),
+    float(os.environ.get("SW_WEST", -118.75)),
     float(os.environ.get("SW_SOUTH", 50.45)),
     float(os.environ.get("SW_EAST", -114.6)),
-    float(os.environ.get("SW_NORTH", 51.30)),
+    float(os.environ.get("SW_NORTH", 53.0)),
 )
 TERRAIN_GROUND_M = float(os.environ.get("SW_TERRAIN_M", 30))
-WIND_GROUND_M = float(os.environ.get("SW_WIND_M", 1000))
+# The source models are 2.5 km (HRDPS) or coarser, so 2 km loses nothing.
+WIND_GROUND_M = float(os.environ.get("SW_WIND_M", 2000))
 
 
 def merc_x(lon: float) -> float:
@@ -69,10 +70,11 @@ class Grid:
         ys = self.ymax - (np.arange(self.ny) + 0.5) * self.dy
         return np.meshgrid(xs, ys)
 
-    def row_lats(self):
+    def row_lats(self, rows=None):
         import numpy as np
 
-        ys = self.ymax - (np.arange(self.ny) + 0.5) * self.dy
+        rows = np.arange(self.ny) if rows is None else np.asarray(rows)
+        ys = self.ymax - (rows + 0.5) * self.dy
         return np.degrees(2 * np.arctan(np.exp(ys / R)) - np.pi / 2)
 
     def as_dict(self) -> dict:

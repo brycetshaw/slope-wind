@@ -2,9 +2,13 @@
 //
 //   upslope = -(u * de + v * dn) * 3.6   km/h
 //
-// (u, v) is true-north wind (m/s) sampled bilinearly from the 1 km wind grid,
+// (u, v) is true-north wind (m/s) sampled bilinearly from the 2 km wind grid,
 // (de, dn) the 30 m downslope unit vector. Red = wind blowing uphill,
 // blue = downhill (lee, where snow loads), grey = flat (< 2°).
+//
+// Cross-slope mode shows the component along the contour instead:
+//   cross = -u * dn + v * de   (+ = crossing from your left as you face uphill)
+// orange = from the left, teal = from the right.
 
 const VS = `#version 300 es
 in vec2 a_pos;
@@ -35,6 +39,7 @@ uniform sampler2D u_elev;
 uniform sampler2D u_windA;    // u10, v10, u700, v700 (m/s)
 uniform sampler2D u_windB;
 uniform int u_mode;           // 0 = field of A, 1 = A - B
+uniform int u_comp;           // 0 = up/down slope, 1 = cross-slope
 uniform int u_level;          // 0 = 10 m, 1 = 700 hPa, 2 = blend
 uniform vec2 u_blend;         // elevation (m) where blend goes 10 m -> 700 hPa
 uniform vec2 u_elevEnc;       // offset, step
@@ -57,6 +62,12 @@ const vec3 UP = vec3(0.86, 0.17, 0.15);     // red
 const vec3 DOWN = vec3(0.10, 0.39, 0.80);   // blue
 const vec3 MORE = vec3(0.45, 0.22, 0.78);   // violet: A more upslope than B
 const vec3 LESS = vec3(0.05, 0.55, 0.30);   // green: A less upslope than B
+const vec3 FROM_LEFT = vec3(0.93, 0.47, 0.08);  // orange
+const vec3 FROM_RIGHT = vec3(0.0, 0.58, 0.55);  // teal
+
+float comp(vec2 w, vec2 d) {
+  return u_comp == 1 ? -w.x * d.y + w.y * d.x : -dot(w, d);
+}
 
 vec3 diverge(float v, vec3 neg, vec3 pos) {
   float t = clamp(v / u_scale, -1.0, 1.0);
@@ -83,7 +94,9 @@ void main() {
   bool isFlat = slope < u_flat;
   if (u_mode == 1) {
     vec2 wb = windAt(u_windB, elev) * 3.6;
-    col = isFlat ? NEUTRAL : diverge(upA + dot(wb, d), LESS, MORE);
+    col = isFlat ? NEUTRAL : diverge(comp(wa, d) - comp(wb, d), LESS, MORE);
+  } else if (u_comp == 1) {
+    col = isFlat ? NEUTRAL : diverge(comp(wa, d), FROM_RIGHT, FROM_LEFT);
   } else {
     col = isFlat ? NEUTRAL : diverge(upA, DOWN, UP);
   }
@@ -159,11 +172,12 @@ export class SlopeWindLayer {
   }
 
   /** Upload a decoded terrain tile; returns a handle for setTiles(). */
-  addTile(tile, coarse = false) {
+  /** rank: 0 = coarsest; finer tiles are drawn later and cut holes in coarser ones. */
+  addTile(tile, rank = 0) {
     const gl = this.gl;
     return {
       key: tile.key,
-      coarse,
+      rank,
       bounds: tile.bounds,
       tex: this._tex(gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, tile.w, tile.h, tile.rgba, gl.LINEAR),
       etex: this._tex(gl.R8, gl.RED, gl.UNSIGNED_BYTE, tile.w, tile.h, tile.elev, gl.LINEAR),
@@ -221,6 +235,7 @@ export class SlopeWindLayer {
     gl.uniform1f(L.u_opacity, P.opacity);
     gl.uniform1f(L.u_flat, P.flat);
     gl.uniform1i(L.u_mode, diff ? 1 : 0);
+    gl.uniform1i(L.u_comp, P.comp || 0);
     gl.uniform1i(L.u_terrain, 0);
     gl.uniform1i(L.u_elev, 1);
     gl.uniform1i(L.u_windA, 2);
@@ -232,7 +247,9 @@ export class SlopeWindLayer {
       gl.activeTexture(gl.TEXTURE3);
       gl.bindTexture(gl.TEXTURE_2D, this.windB || windTex);
       for (const t of this.tiles) {
-        const holes = t.coarse ? this.tiles.filter((x) => !x.coarse).slice(0, 48) : [];
+        const b = t.bounds;
+        const holes = this.tiles.filter((x) => x.rank > t.rank
+          && x.bounds[0] < b[2] && x.bounds[2] > b[0] && x.bounds[1] < b[3] && x.bounds[3] > b[1]).slice(0, 48);
         gl.uniform1i(L.u_nholes, holes.length);
         if (holes.length) gl.uniform4fv(L["u_holes[0]"], holes.flatMap((x) => x.bounds));
         gl.activeTexture(gl.TEXTURE0);

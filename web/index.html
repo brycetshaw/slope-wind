@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Slope wind · Kananaskis & Bow Valley</title>
-  <meta name="description" content="Hourly map of wind blowing up or down each slope in Kananaskis and the Bow Valley, from HRDPS, RRFS and GDPS." />
+  <title>Slope wind · Rockies: Revelstoke to Jasper to Kananaskis</title>
+  <meta name="description" content="Hourly map of wind blowing up, down or across each slope from Revelstoke and Golden to Jasper, Banff and Kananaskis, from HRDPS, RRFS and GDPS." />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M2 28 13 8l6 10 3-5 8 15z' fill='%23d73027'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./src/style.css" />
 </head>
@@ -15,14 +15,28 @@
   <aside id="panel">
     <header>
       <h1>Slope wind</h1>
-      <button id="collapse" class="icon" aria-expanded="true" aria-controls="controls" title="Hide controls">▾</button>
+      <div class="tabs" role="tablist">
+        <button role="tab" id="tabMap" aria-selected="true" aria-controls="controls">Map</button>
+        <button role="tab" id="tabPins" aria-selected="false" aria-controls="pins">Pins <span id="pinCount"></span></button>
+      </div>
+      <button id="collapse" class="icon" aria-expanded="true" title="Hide panel">▾</button>
     </header>
-    <div id="controls">
-      <p class="lede">Wind blowing <b class="up">up</b> or <b class="down">down</b> each slope. Click the map for a forecast at that spot.</p>
+
+    <div id="controls" role="tabpanel" aria-labelledby="tabMap">
+      <p class="lede">Wind blowing <b class="up">up</b> or <b class="down">down</b> each slope, or <b class="xl">across</b> it. Click the map for a forecast at that spot.</p>
 
       <fieldset>
         <legend>Model</legend>
         <select id="modelA" aria-label="Model"></select>
+      </fieldset>
+
+      <fieldset>
+        <legend>Show</legend>
+        <div class="seg" role="radiogroup" id="comp">
+          <label><input type="radio" name="comp" value="0" checked />Up / down slope</label>
+          <label><input type="radio" name="comp" value="1" />Cross-slope</label>
+        </div>
+        <label class="row check"><input type="checkbox" id="arrows" /> Wind arrows</label>
       </fieldset>
 
       <fieldset>
@@ -70,7 +84,12 @@
       </fieldset>
 
       <fieldset>
-        <legend>Display</legend>
+        <legend>Base map</legend>
+        <div class="seg" role="radiogroup" id="base">
+          <label><input type="radio" name="base" value="light" />Light</label>
+          <label><input type="radio" name="base" value="topo" checked />Topo</label>
+        </div>
+        <label class="row check"><input type="checkbox" id="labels" checked /> Peaks, huts &amp; trails on top</label>
         <label class="row">Opacity <input type="range" id="opacity" min="0.2" max="1" step="0.05" /></label>
         <label class="row">Full colour at <input type="range" id="scale" min="10" max="80" step="5" /> <output id="scaleOut"></output></label>
       </fieldset>
@@ -86,6 +105,15 @@
         Check <a href="https://avalanche.ca/forecasts" target="_blank" rel="noopener">avalanche.ca</a> before you go.
       </p>
       <p class="updated" id="updated"></p>
+    </div>
+
+    <div id="pins" role="tabpanel" aria-labelledby="tabPins" hidden>
+      <p class="hint" id="pinHint">Click the map, then <b>Pin</b> in the forecast panel to save a place. Wind is for the time and model selected below.</p>
+      <ul id="pinList"></ul>
+      <div class="pin-actions">
+        <button id="sharePins" class="text">Copy link with pins</button>
+      </div>
+      <p class="hint">Pins are saved in this browser. The link carries them to another device.</p>
     </div>
   </aside>
 
@@ -103,9 +131,19 @@
 
   <section id="detail" hidden aria-label="Point forecast">
     <header>
-      <div><b id="ptTitle">Point</b> <span id="ptInfo"></span></div>
+      <div class="pt-head"><b id="ptTitle">Point</b> <span id="ptInfo"></span></div>
       <button id="ptClose" class="icon" title="Close">✕</button>
     </header>
+    <div id="ptNow"></div>
+    <form id="pinForm" class="pin-form">
+      <input id="pinName" maxlength="60" placeholder="Name this place" aria-label="Pin name" />
+      <button class="text" type="submit" id="pinBtn">📍 Pin</button>
+    </form>
+    <div class="seg small" role="radiogroup" id="chartMode">
+      <label><input type="radio" name="chartMode" value="up" checked />Up / down</label>
+      <label><input type="radio" name="chartMode" value="cross" />Cross-slope</label>
+      <label><input type="radio" name="chartMode" value="speed" />Speed</label>
+    </div>
     <div id="chart"></div>
   </section>
 
