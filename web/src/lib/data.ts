@@ -32,7 +32,7 @@ export function keyToMs(k: string): number {
   return Date.UTC(+k.slice(0, 4), +k.slice(4, 6) - 1, +k.slice(6, 8), +k.slice(8, 10));
 }
 
-async function bin(path: string): Promise<Uint8Array> {
+export async function bin(path: string): Promise<Uint8Array> {
   const r = await fetch(`${BASE}/${path}`, { cache: "no-cache" });
   if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
   return new Uint8Array(await r.arrayBuffer());
@@ -193,6 +193,13 @@ export function bracket(mm: Pick<ModelMeta, "times" | "keys" | "hours">, t: numb
   if (ts[hi] === t) return { a: mm.keys[hi], b: mm.keys[hi], f: 0, run: mm.hours[mm.keys[hi]] };
   if (ts[hi] - ts[lo] > MAX_GAP_H * HOUR) return null;
   return { a: mm.keys[lo], b: mm.keys[hi], f: (t - ts[lo]) / (ts[hi] - ts[lo]), run: mm.hours[mm.keys[lo]] };
+}
+
+/** The stored hour of a model at or before t (within MAX_GAP_H), or null. */
+export function bracketNearestBefore(mm: Pick<ModelMeta, "times" | "keys">, t: number): string | null {
+  let best: string | null = null;
+  mm.times.forEach((tt, i) => { if (tt <= t && t - tt <= MAX_GAP_H * HOUR) best = mm.keys[i]; });
+  return best;
 }
 
 /** Blend two int16 frames (weight f on B) and scale to m/s. */

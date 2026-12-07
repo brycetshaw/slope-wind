@@ -6,6 +6,7 @@ import { signed } from "../lib/format";
 import { weatherText } from "../lib/met";
 import { LEVEL_NAMES } from "../lib/point";
 import { agreementAt, agreementText, gustiness } from "../lib/spread";
+import { snowText, type SnowHere } from "../lib/snow";
 import type { Settings } from "../lib/settings";
 import { fmtObsWind, fmtStale, obsAt } from "../lib/stations";
 import type { ChartSeries, GlyphInfo, Pin, PointWx, Station, Terrain } from "../lib/types";
@@ -27,6 +28,8 @@ interface Props {
   station: Station | null;
   info: GlyphInfo;
   wx: PointWx | null;
+  /** Snow transport here, when the snow view is on. */
+  snow?: SnowHere | null;
   bearing: number;
   modelLabel: string;
   s: Settings;
@@ -101,7 +104,7 @@ function WxLine({ wx }: { wx: PointWx | null }) {
   );
 }
 
-export function Detail({ point, pin, station, info, wx, bearing, modelLabel, s, set, series, loading, setTime, onClose, onPin }: Props) {
+export function Detail({ point, pin, station, info, wx, snow, bearing, modelLabel, s, set, series, loading, setTime, onClose, onPin }: Props) {
   const gust = gustAt(series?.find((x) => x.key === s.a), Number.isFinite(s.t) ? s.t : Date.now());
   const header = useHeightVar("--hd-h", 6);
   const [name, setName] = useState("");
@@ -134,6 +137,7 @@ export function Detail({ point, pin, station, info, wx, bearing, modelLabel, s, 
       <NowLine info={info} bearing={bearing} modelLabel={modelLabel} gust={gust} />
       <AgreeLine series={series} t={now} />
       <WxLine wx={wx} />
+      {snow && <div id="ptSnow" className={snow.reverse ? "reverse" : snow.kind}>{snowText(snow)}</div>}
       {!pin && (
         <form id="pinForm" className="pin-form" onSubmit={submit}>
           <input id="pinName" maxLength={60} placeholder={point.placeholder} aria-label="Pin name" value={name} onChange={(e) => setName(e.target.value)} />

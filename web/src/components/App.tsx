@@ -5,11 +5,12 @@ import maplibregl from "maplibre-gl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMap } from "../hooks/useMap";
 import { usePins } from "../hooks/usePins";
-import { useManifest, usePinData, usePointSeries, useStations, useWeather, useWind } from "../hooks/queries";
+import { useManifest, usePinData, usePointSeries, useSnow, useStations, useWeather, useWind } from "../hooks/queries";
 import { useSettings } from "../hooks/useSettings";
 import type { PinView } from "./PinsTab";
 import { useTerrainPyramid } from "../hooks/useTerrain";
-import { HOUR, clampTime, hourlyTimes, normBounds, prefetch, terrainPoint, toNorm } from "../lib/data";
+import { HOUR, clampTime, hourlyTimes, normBounds, prefetch, sampleFrame, terrainPoint, toNorm } from "../lib/data";
+import { atLevel, classify } from "../lib/snow";
 import { thisHour } from "../lib/format";
 import { applyBase, arrowFeatures, nearbyName, setArrows } from "../lib/map";
 import { BLEND, describeRun, glyphInfo, type WindCtx } from "../lib/point";
@@ -80,10 +81,14 @@ export function App() {
   }, [manifest, times, set]);
 
   // ---------------------------------------------------------------- wind on the map
-  const wind = useWind(manifest, s.a, s.b, s.compare !== "off", s.t);
+  const snowView = s.comp === 2;
+  const wind = useWind(manifest, s.a, s.b, s.compare !== "off" && !snowView, s.t);
+  const snow = useSnow(manifest, s.a, s.t, snowView);
   useEffect(() => {
-    if (manifest && layer?.gl && ready && wind) layer.setWind(manifest.grid, wind.A?.data ?? null, wind.B?.data ?? null);
-  }, [manifest, layer, ready, wind]);
+    if (!manifest || !layer?.gl || !ready) return;
+    if (snowView) layer.setWind(manifest.grid, snow?.win ?? null, snow?.prior ?? null);
+    else if (wind) layer.setWind(manifest.grid, wind.A?.data ?? null, wind.B?.data ?? null);
+  }, [manifest, layer, ready, wind, snow, snowView]);
 
   const status = manifest && wind
     ? describeRun(manifest, s.a, wind.A) + (wind.needB ? `  vs  ${describeRun(manifest, s.b, wind.B)}` : "")
@@ -169,6 +174,13 @@ export function App() {
   const loading = seriesQ.isFetching;
 
   const pointInfo = useMemo(() => (point ? glyphInfo(windCtx, point.terrain, point.nx, point.ny) : null), [point, windCtx]);
+  const pointSnow = useMemo(() => {
+    if (!snowView || !snow || !point || !manifest) return null;
+    const g = manifest.grid;
+    const q = atLevel(sampleFrame(g, snow.win, point.nx, point.ny), s.level, point.terrain.elev, BLEND);
+    const p = atLevel(sampleFrame(g, snow.prior, point.nx, point.ny), s.level, point.terrain.elev, BLEND);
+    return classify(q, p, point.terrain);
+  }, [snowView, snow, point, manifest, s.level]);
   const pointWx = useWeather(manifest, s.a, point && { nx: point.nx, ny: point.ny, elev: point.terrain.elev }, s.t);
 
   const closeDetail = useCallback(() => setPoint(null), []);
@@ -253,7 +265,7 @@ export function App() {
       <TimeBar times={times} t={s.t} setTime={setTime} status={status} warn={statusWarn} />
 
       {point && pointInfo && (
-        <Detail key={point.id} point={point} pin={pin} station={station} info={pointInfo} wx={pointWx} bearing={bearing}
+        <Detail key={point.id} point={point} pin={pin} station={station} info={pointInfo} wx={pointWx} snow={pointSnow} bearing={bearing}
           modelLabel={label(s.a)} s={s} set={set} series={series} loading={loading} setTime={setTime}
           onClose={requestClose} onPin={addPin} />
       )}

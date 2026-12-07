@@ -4,7 +4,8 @@
 
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import { loadManifest, terrainPoint, toNorm, windAt, type Level } from "../lib/data";
+import { bin, loadManifest, terrainPoint, toNorm, windAt, type Level } from "../lib/data";
+import { snowAt, type SnowFrame } from "../lib/snow";
 import { pointSeries, weatherAt } from "../lib/point";
 import { loadStations } from "../lib/stations";
 import type { Manifest, Pin, PointWx, Station, Terrain } from "../lib/types";
@@ -137,4 +138,16 @@ export function usePinData(manifest: Manifest | null, pins: Pin[], model: string
     out.set(p.id, { terrain: terrain.get(p.id) ?? null, wx: wx?.get(p.id) ?? null });
   }
   return out;
+}
+
+/** Snow-transport frames of a model at time t (only fetched while the snow view is on). */
+export function useSnow(manifest: Manifest | null, model: string, t: number, on: boolean): SnowFrame | null {
+  return useQuery({
+    queryKey: ["snow", manifest?.updated, model, t],
+    queryFn: () => snowAt(manifest!, model, t, bin),
+    enabled: on && !!manifest && Number.isFinite(t),
+    placeholderData: keepPreviousData,
+    staleTime: Infinity,
+    gcTime: MIN,
+  }).data ?? null;
 }

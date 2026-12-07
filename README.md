@@ -155,6 +155,24 @@ total-wind chart shades the range from the lowest to the highest model, and the 
 whether the models agree at the selected time (speeds within 30 % or 8 km/h, directions within
 about 45°; direction ignored below 10 km/h), e.g. "3 models disagree: 12–40 km/h".
 
+## Snow transport (v2, an indicator, not an avalanche forecast)
+
+Map view "Snow transport" (Show → Snow transport). The ingest (`snow.py`) writes, for every stored hour
+of every model, `snow/{model}/{key}.bin`: int16 [ny][nx][8] (× `snow_scale`), the transport
+vector (where the snow went, east/north) over the 24 h before that hour for the 10 m and the
+700 hPa wind, then the same for the 7 days before that. Per model sample:
+`rate = (max(0, U − 15 km/h) / 35)³` × `available`, where `available = 0.15 + 0.85·min(1, new snow / 15 cm)`.
+New snow is the model's snowfall at ~2200 m, decaying over ~2 days and halved per warm (> 0 °C) hour.
+One unit = one hour of 50 km/h wind over loose snow.
+
+The browser blends 10 m and 700 hPa by elevation like the wind and compares the transport
+direction with each 30 m slope's downslope direction (slopes ≥ 15°): within 45° of downslope =
+**loading** (lee), within 45° of upslope = **scouring**, otherwise **cross-loading**. **Reverse
+loading** (yellow stripes) = loading now on a slope the week before scoured. The point panel says
+the same for the clicked slope (`lib/snow.ts`, mirrored in the shader in `lib/layer.ts`).
+Not modelled: deposition distance in very strong wind (snow carried well past the immediate lee
+above ~75 km/h), terrain features smaller than 30 m, the real snowpack.
+
 ## Not in v1
 
 HRDPS West 1 km (not public), offline mode, snow-transport hint.

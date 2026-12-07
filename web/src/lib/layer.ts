@@ -11,9 +11,14 @@
 // orange = from the left, teal = from the right.
 // Flat ground (below the flat threshold) is gold, scaled by total wind: lakes and
 // meadows kite in any direction, so the kite filter only checks wind speed there.
+//
+// Snow-transport mode (comp 2): windA/windB hold where snow was blown over the last 24 h and the
+// week before (see lib/snow.ts); slopes are loading (lee), cross-loading or scouring (windward),
+// and reverse loading (loaded now, scoured the week before) is striped yellow.
 
 import type { CustomLayerInterface, CustomRenderMethodInput, Map as MapLibreMap } from "maplibre-gl";
 import type { Level } from "./data";
+import { LEE_COS, PRIOR_MIN, SNOW_FULL, SNOW_MIN_SLOPE } from "./snow";
 import type { Grid, NormBounds, Tile } from "./types";
 
 const VS = `#version 300 es
@@ -45,7 +50,11 @@ uniform sampler2D u_elev;
 uniform sampler2D u_windA;    // u10, v10, u700, v700 (m/s)
 uniform sampler2D u_windB;
 uniform int u_mode;           // 0 = field of A, 1 = A - B
-uniform int u_comp;           // 0 = up/down slope, 1 = cross-slope
+uniform int u_comp;           // 0 = up/down slope, 1 = cross-slope, 2 = snow transport
+uniform float u_snowFull;     // snow transport units at full colour
+uniform float u_snowMinSlope;
+uniform float u_leeCos;
+uniform float u_priorMin;
 uniform int u_level;          // 0 = 10 m, 1 = 700 hPa, 2 = blend
 uniform vec2 u_blend;         // elevation (m) where blend goes 10 m -> 700 hPa
 uniform vec2 u_elevEnc;       // offset, step
@@ -71,6 +80,10 @@ const vec3 LESS = vec3(0.05, 0.55, 0.30);   // green: A less upslope than B
 const vec3 FROM_LEFT = vec3(0.93, 0.47, 0.08);  // orange
 const vec3 FROM_RIGHT = vec3(0.0, 0.58, 0.55);  // teal
 const vec3 FLAT = vec3(0.98, 0.76, 0.0);        // gold: flat ground, by total wind
+const vec3 LOAD = vec3(0.62, 0.10, 0.52);       // magenta-purple: loading (lee)
+const vec3 XLOAD = vec3(0.93, 0.60, 0.10);      // amber: cross-loading
+const vec3 SCOUR = vec3(0.45, 0.62, 0.80);      // pale steel blue: scouring (windward)
+const vec3 REVERSE = vec3(1.0, 0.86, 0.10);     // yellow stripes: reverse loading
 
 float comp(vec2 w, vec2 d) {
   return u_comp == 1 ? -w.x * d.y + w.y * d.x : -dot(w, d);
@@ -101,6 +114,23 @@ void main() {
   float spd = length(wa);
   // Flat ground (lakes, meadows, valley flats): direction doesn't matter, only total wind.
   bool isFlat = slope < u_flat;
+  if (u_comp == 2) {
+    vec2 q = windAt(u_windA, elev);             // transport units, not m/s
+    float m = length(q);
+    col = NEUTRAL;
+    if (slope >= u_snowMinSlope && m >= 0.1) {
+      float c = dot(q / m, d);
+      vec3 cls = c > u_leeCos ? LOAD : (c < -u_leeCos ? SCOUR : XLOAD);
+      col = mix(NEUTRAL, cls, sqrt(clamp(m / u_snowFull, 0.0, 1.0)));
+      vec2 qp = windAt(u_windB, elev);
+      float mp = length(qp);
+      if (c > u_leeCos && m >= 0.5 && mp >= u_priorMin && dot(qp / mp, d) < -0.3
+          && mod(gl_FragCoord.x + gl_FragCoord.y, 9.0) < 3.0) col = REVERSE;
+    }
+    col *= shade;
+    o = vec4(col * u_opacity, u_opacity);
+    return;
+  }
   if (u_mode == 1) {
     vec2 wb = windAt(u_windB, elev) * 3.6;
     col = isFlat ? diverge(spd - length(wb), LESS, MORE) : diverge(comp(wa, d) - comp(wb, d), LESS, MORE);
@@ -145,7 +175,7 @@ export interface LayerParams {
   wbounds: NormBounds | null;
   level: Level;
   blend: readonly [number, number];
-  comp: 0 | 1;
+  comp: 0 | 1 | 2;
   elevEnc: [number, number];
   filt: [number, number, number, number];
   maxOff: number;
@@ -256,8 +286,9 @@ export class SlopeWindLayer implements CustomLayerInterface {
   render(gl: WebGLRenderingContext | WebGL2RenderingContext, args: CustomRenderMethodInput): void {
     const P = this.params as LayerParams;
     if (!(gl instanceof WebGL2RenderingContext) || !this.tiles.length || !this.windA || !P.wbounds) return;
-    const swipe = P.compare === "swipe" && this.windB;
-    const diff = P.compare === "diff" && this.windB;
+    const snow = P.comp === 2;
+    const swipe = !snow && P.compare === "swipe" && this.windB;
+    const diff = !snow && P.compare === "diff" && this.windB;
     gl.useProgram(this.prog);
     gl.bindVertexArray(this.vao);
     gl.enable(gl.BLEND);
@@ -276,6 +307,10 @@ export class SlopeWindLayer implements CustomLayerInterface {
     gl.uniform1f(L.u_flat, P.flat);
     gl.uniform1i(L.u_mode, diff ? 1 : 0);
     gl.uniform1i(L.u_comp, P.comp || 0);
+    gl.uniform1f(L.u_snowFull, SNOW_FULL);
+    gl.uniform1f(L.u_snowMinSlope, SNOW_MIN_SLOPE);
+    gl.uniform1f(L.u_leeCos, LEE_COS);
+    gl.uniform1f(L.u_priorMin, PRIOR_MIN);
     gl.uniform1i(L.u_terrain, 0);
     gl.uniform1i(L.u_elev, 1);
     gl.uniform1i(L.u_windA, 2);
