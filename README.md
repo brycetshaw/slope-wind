@@ -1,0 +1,80 @@
+# slope-wind
+
+v1 of the slope-wind map: how hard the wind blows **up** (red) or **down** (blue) each
+slope in Kananaskis and the Bow Valley, hour by hour, for kite skiing and wind loading.
+Plan: "Slope-Wind Map & Backcountry Maps — Implementation Plan" (Claude Doc).
+
+```
+upslope = -(u·dₑ + v·dₙ) × 3.6  km/h
+```
+`(u, v)` is true-north model wind, `(dₑ, dₙ)` the 30 m downslope unit vector.
+Grey = flat (< 2°). The kite filter (default wind 15–35 km/h, slope 5–25°, ≤ 60° off
+straight upslope) washes out everything else.
+
+## Layout
+
+```
+ingest/   Python + GDAL (osgeo/gdal image). Downloads, trims, rotates, archives.
+web/      Vite + MapLibre GL JS. The browser's GPU does the per-pixel maths.
+```
+
+The server only stores small grids; the browser combines them:
+
+| file | what |
+|---|---|
+| `terrain/90/0_0.bin`, `terrain/30/{c}_{r}.bin` | 5 delta-coded uint8 planes: downslope e/n, slope, hillshade, elevation. 90 m overview (3.8 MB gz) + 30 m 512 px tiles loaded when zoomed in (42 tiles, 29 MB gz total) |
+| `wind/{model}/{YYYYMMDDHH}.bin` | int16 `[ny][nx][u10,v10,u700,v700]`, 0.01 m/s, 1 km grid (91×95), ~70 KB |
+| `series/{model}/{bx}_{by}.bin` | the same for 8×8-cell blocks, every hour: one fetch per model for a point chart |
+| `manifest.json` | grid, terrain meta, and for every model/hour the run + lead it came from |
+
+Both grids are EPSG:3857 over the same rectangle, so terrain and wind share texture
+coordinates. Gradients are computed on the mercator grid with the per-row ground
+scale `res·cos φ` (conformal, so north is up everywhere).
+
+## Models (confirmed by the spike, 2026-12-06)
+
+| model | source | grid | steps | notes |
+|---|---|---|---|---|
+| HRDPS | ECCC Datamart `/{date}/WXO-DD/model_hrdps/continental/2.5km/` (hpfx mirror keeps ~50 days) | rotated lat-lon, **grid-relative winds** | hourly to 48 h, 00/06/12/18Z | ~5.6 MB/hour |
+| RRFS | NOMADS `rrfs.{date}/{HH}/`: `2dfld_awipsubset.3km` (10 m), `prslev.13km` (700 mb), `.idx` byte ranges | rotated lat-lon, **grid-relative** (up to 3.9° here) | 3-hourly to 72 h | ~26 MB/hour; NOMADS needs HTTP/1.1 |
+| GDPS | ECCC Datamart `model_gdps/15km/`, `WindU`/`WindV` | lat-lon, earth-relative | 3-hourly to 7 days | ~5.6 MB/step |
+| HRDPS West 1 km | not on the public Datamart | | | not in v1 |
+
+The wind-direction trap: the ingest reads the GRIB2 section 3 component flag and, if
+winds are grid-relative, rotates each cell by the true bearing of the source grid's
+x axis. `python -m slopewind check` compares HRDPS's rotated 10 m wind with HRDPS's own
+direction field: median error 0.12° (0.36° unrotated, since HRDPS turns ≤ 1° here).
+
+Each valid hour keeps the newest run that covers it, so past hours come from each
+run's first leads and the archive builds itself. Only complete runs are ingested.
+Temporal gaps (RRFS/GDPS are 3-hourly) are interpolated in the browser, up to 6 h.
+
+## Measured (local, Apple silicon, Docker)
+
+- Terrain build: ~70 s, mostly reading the MRDEM COG over HTTP.
+- HRDPS full run (49 h): ~6 min, 295 MB download. RRFS: ~26 MB/hour. GDPS: ~5.4 MB/step.
+- Peak RSS ~450 MB. Steady-state download ≈ 3 GB/day at the default cycles.
+
+## Commands
+
+```bash
+docker build -t sw-ingest ingest
+docker run --rm -v $PWD/data:/data sw-ingest python3 -m slopewind selftest   # offline maths checks
+docker run --rm -v $PWD/data:/data sw-ingest python3 -m slopewind probe      # what runs exist
+docker run --rm -v $PWD/data:/data sw-ingest python3 -m slopewind terrain
+docker run --rm -v $PWD/data:/data sw-ingest python3 -m slopewind check      # rotation vs HRDPS WDIR
+docker run --rm -v $PWD/data:/data sw-ingest python3 -m slopewind once --models hrdps --max-hours 6
+cd web && npm ci && SW_DATA_DIR=$PWD/../data npm run dev
+```
+
+Settings are env vars (`SW_*`, see `ingest/slopewind/sources.py` and `ingest.py`).
+
+## Deploy
+
+Push to `main` builds `:latest`; tag `vX.Y.Z` builds `:X.Y.Z`. The homelab repo's
+`stacks/slope-wind` pins the version (Renovate bumps it) and Komodo deploys it.
+LAN only for now (`http://cube:8097`).
+
+## Not in v1
+
+Gusts (v2), HRDPS West 1 km (not public), offline mode, snow-transport hint.

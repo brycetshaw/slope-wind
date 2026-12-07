@@ -1,0 +1,162 @@
+"""python -m slopewind <command>
+
+  selftest   offline checks of the maths (no network)
+  probe      which runs exist per model, how far back, file sizes
+  terrain    build terrain textures from MRDEM (once; --force to rebuild)
+  check      compare HRDPS rotated winds with HRDPS's own wind-direction field
+  once       one ingest pass (optionally: --models hrdps,gdps --max-hours N)
+  loop       terrain if missing, then ingest every SW_INTERVAL_MIN minutes
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import sys
+import tempfile
+import time
+from datetime import timedelta
+from pathlib import Path
+
+import numpy as np
+
+from . import grib, ingest, terrain
+from . import grid as G
+from .sources import ECCC_HOSTS, MODELS, Http, NotAvailable, utcnow
+
+
+def selftest() -> int:
+    ok = True
+
+    def check(name, cond, detail=""):
+        nonlocal ok
+        ok &= bool(cond)
+        print(f"{'PASS' if cond else 'FAIL'}  {name} {detail}")
+
+    # 1. A plane rising to the west at 20°: faces east, downslope = (+1, 0).
+    g = G.Grid(G.TERRAIN.xmin, G.TERRAIN.ymax - 50 * G.TERRAIN.dy, G.TERRAIN.xmin + 50 * G.TERRAIN.dx,
+               G.TERRAIN.ymax, 50, 50)
+    ground = g.dx * np.cos(np.radians(g.row_lats()))[:, None]
+    x_m = np.cumsum(np.broadcast_to(ground, (50, 50)), axis=1)
+    z = 2000 - np.tan(np.radians(20)) * x_m
+    de, dn, slope, hs, _ = terrain.derive(z, g)
+    c = (slice(5, -5), slice(5, -5))
+    check("plane slope", abs(slope[c].mean() - 20) < 0.05, f"{slope[c].mean():.3f}°")
+    check("plane downslope east", abs(de[c].mean() - 1) < 1e-3 and abs(dn[c]).max() < 1e-3,
+          f"({de[c].mean():.3f}, {dn[c].mean():.3f})")
+    # 2. Upslope formula: a west wind (blowing east) hitting a west-facing slope blows uphill.
+    u, v = 10.0, 0.0           # m/s towards the east
+    d_e, d_n = -1.0, 0.0       # west-facing slope: downslope points west
+    up = -(u * d_e + v * d_n) * 3.6
+    check("west wind on west face is upslope", up > 0, f"{up:+.1f} km/h")
+    # 3. Encode / decode round trip.
+    rgba, elev = terrain.encode(de, dn, slope, hs, np.full_like(de, 2345.0))
+    check("encode slope", abs(rgba[c][..., 2].mean() / 255 * 90 - 20) < 0.4)
+    check("encode elev", abs(terrain.ELEV_OFFSET + elev.mean() * terrain.ELEV_STEP - 2345) < terrain.ELEV_STEP)
+    # 4. Rotation: a plain lat/lon grid's x axis is due east; UTM 11N is rotated by convergence.
+    from osgeo import osr
+    s = osr.SpatialReference()
+    s.ImportFromEPSG(4326)
+    th = grib.axis_bearing(s.ExportToWkt())
+    check("lat/lon x axis is east", np.abs(np.degrees(th)).max() < 0.01)
+    s.ImportFromEPSG(32611)
+    th = np.degrees(grib.axis_bearing(s.ExportToWkt()))
+    lat0 = np.mean(G.BBOX[1::2])
+    expect = -(np.mean(G.BBOX[0::2]) - -117) * np.sin(np.radians(lat0))  # east of the CM grid north is east of true north, so grid x turns clockwise
+    check("UTM 11N convergence", abs(th.mean() - expect) < 0.1, f"{th.mean():.2f}° vs {expect:.2f}°")
+    uu, vv = grib.rotate(np.array([1.0]), np.array([0.0]), np.array([np.pi / 2]))
+    check("rotate 90°", abs(uu[0]) < 1e-9 and abs(vv[0] - 1) < 1e-9)
+    print(f"terrain grid {G.TERRAIN.nx}x{G.TERRAIN.ny}, wind grid {G.WIND.nx}x{G.WIND.ny}")
+    return 0 if ok else 1
+
+
+def probe() -> int:
+    http = Http()
+    now = utcnow()
+    out = {}
+    for key, m in MODELS.items():
+        runs = m.recent_runs(now, 24 * 8)
+        found = []
+        for r in runs:
+            if m.complete(http, r):
+                found.append(r.strftime("%Y%m%d%H"))
+        out[key] = {"complete_runs": found, "oldest": found[-1] if found else None, "newest": found[0] if found else None}
+        print(f"{key}: {len(found)} complete runs in last 8 days; newest {out[key]['newest']} oldest {out[key]['oldest']}")
+    print(json.dumps({"requests": http.requests}))
+    return 0
+
+
+def check_rotation() -> int:
+    """HRDPS 10 m wind direction from our rotated u/v vs HRDPS's own WDIR field."""
+    http, m = Http(), MODELS["hrdps"]
+    run = next(r for r in m.recent_runs(utcnow(), 48) if m.complete(http, r))
+    lead = 6
+    tmp = Path(tempfile.mkdtemp())
+    up, vp = m.fetch(http, run, lead, "10m", tmp)
+    u, v, info = grib.load_uv(str(up), str(vp))
+    wp = tmp / "wdir.grib2"
+    for h in ECCC_HOSTS:
+        try:
+            wp.write_bytes(http.get(m.wdir_url(h, run, lead)))
+            break
+        except NotAvailable:
+            continue
+    wdir, _ = grib.warp(str(wp))
+    raw_u, _ = grib.warp(str(up))
+    raw_v, _ = grib.warp(str(vp))
+
+    def err(uu, vv):
+        frm = (np.degrees(np.arctan2(-uu, -vv)) + 360) % 360  # meteorological "from" direction
+        d = np.abs((frm - wdir + 180) % 360 - 180)
+        spd = np.hypot(uu, vv)
+        return float(np.median(d[spd > 2]))
+
+    e_rot, e_raw = err(u, v), err(raw_u, raw_v)
+    print(json.dumps({"run": run.strftime("%Y%m%d%H"), "lead": lead, **info,
+                      "median_dir_error_rotated_deg": round(e_rot, 2),
+                      "median_dir_error_unrotated_deg": round(e_raw, 2)}))
+    ok = e_rot < 5
+    print("PASS rotation matches HRDPS WDIR" if ok else "FAIL rotation does not match HRDPS WDIR")
+    return 0 if ok else 1
+
+
+def loop() -> int:
+    every = float(os.environ.get("SW_INTERVAL_MIN", 15)) * 60
+    terrain.build()
+    while True:
+        t0 = time.time()
+        try:
+            ingest.run_once()
+        except Exception:
+            logging.exception("ingest pass failed")
+        time.sleep(max(60, every - (time.time() - t0)))
+
+
+def main(argv=None) -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    p = argparse.ArgumentParser(prog="slopewind")
+    p.add_argument("cmd", choices=["selftest", "probe", "terrain", "check", "once", "loop"])
+    p.add_argument("--force", action="store_true")
+    p.add_argument("--models")
+    p.add_argument("--max-hours", type=int)
+    a = p.parse_args(argv)
+    if a.cmd == "selftest":
+        return selftest()
+    if a.cmd == "probe":
+        return probe()
+    if a.cmd == "terrain":
+        print(json.dumps(terrain.build(a.force), indent=1))
+        return 0
+    if a.cmd == "check":
+        return check_rotation()
+    if a.cmd == "once":
+        r = ingest.run_once(a.models.split(",") if a.models else None, a.max_hours)
+        print(json.dumps(r, indent=1))
+        return 0
+    return loop()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

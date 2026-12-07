@@ -1,0 +1,40 @@
+"""Point time series without a server API.
+
+The wind grid is cut into BLOCK x BLOCK cell blocks. For each model, block
+file series/{model}/{bx}_{by}.bin holds every stored hour for those cells:
+int16 [hour][row-in-block][col-in-block][u10, v10, u700, v700], hours in the
+order of the manifest's sorted keys. A click fetches one small file per model.
+"""
+
+from __future__ import annotations
+
+import logging
+
+import numpy as np
+
+from . import grid as G
+from .store import DATA, write_bin
+
+log = logging.getLogger(__name__)
+BLOCK = 8
+
+
+def rebuild(model: str, keys: list[str]):
+    g = G.WIND
+    if not keys:
+        return
+    cube = np.zeros((len(keys), g.ny, g.nx, 4), "<i2")
+    for i, k in enumerate(keys):
+        p = DATA / "wind" / model / f"{k}.bin"
+        try:
+            cube[i] = np.frombuffer(p.read_bytes(), "<i2").reshape(g.ny, g.nx, 4)
+        except (FileNotFoundError, ValueError):
+            log.warning("series: missing %s", p)
+    out = DATA / "series" / model
+    for by in range(0, g.ny, BLOCK):
+        for bx in range(0, g.nx, BLOCK):
+            blk = np.zeros((len(keys), BLOCK, BLOCK, 4), "<i2")
+            part = cube[:, by:by + BLOCK, bx:bx + BLOCK]
+            blk[:, :part.shape[1], :part.shape[2]] = part
+            write_bin(out / f"{bx // BLOCK}_{by // BLOCK}.bin", blk.tobytes())
+    log.info("series %s: %d hours", model, len(keys))

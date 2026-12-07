@@ -1,0 +1,163 @@
+"""Scheduled ingest: newest complete runs first, newest run wins per valid hour.
+
+For each model, look at complete runs inside the lookback window, newest first.
+For each lead, skip it if that valid hour is already stored from a run at least
+as new. So the first pass fills the forecast from the latest run, and older runs
+only add past hours (their first few leads) that newer runs don't cover. That is
+the archive: every downloaded hour is kept until it is older than HISTORY_DAYS.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import resource
+import shutil
+import tempfile
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import numpy as np
+
+from . import grib, series
+from . import grid as G
+from .sources import ENABLED, LEVELS, MODELS, Http, NotAvailable, utcnow
+from .store import DATA, WIND_SCALE, read_json, remove, write_bin, write_json
+
+log = logging.getLogger(__name__)
+
+LOOKBACK_H = int(os.environ.get("SW_LOOKBACK_HOURS", 72))
+HISTORY_DAYS = float(os.environ.get("SW_HISTORY_DAYS", 7))
+FMT = "%Y%m%d%H"
+
+
+def _key(t: datetime) -> str:
+    return t.strftime(FMT)
+
+
+def _parse(k: str) -> datetime:
+    return datetime.strptime(k, FMT).replace(tzinfo=timezone.utc)
+
+
+def load_manifest() -> dict:
+    m = read_json(DATA / "manifest.json", {})
+    m.setdefault("models", {})
+    return m
+
+
+def save_manifest(m: dict):
+    m["grid"] = G.WIND.as_dict()
+    m["series_block"] = series.BLOCK
+    m["wind_scale"] = WIND_SCALE
+    m["updated"] = utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+    m["terrain"] = read_json(DATA / "terrain" / "meta.json", None)
+    write_json(DATA / "manifest.json", m)
+
+
+def store_hour(model: str, valid: datetime, u10, v10, u7, v7):
+    a = np.stack([u10, v10, u7, v7], axis=-1)  # ny, nx, 4
+    q = np.clip(np.rint(a * WIND_SCALE), -32767, 32767).astype("<i2")
+    write_bin(DATA / "wind" / model / f"{_key(valid)}.bin", q.tobytes())
+
+
+def prune(m: dict, now: datetime) -> set[str]:
+    cutoff = now - timedelta(days=HISTORY_DAYS)
+    changed = set()
+    for key, mm in m["models"].items():
+        for k in [k for k in mm["hours"] if _parse(k) < cutoff]:
+            del mm["hours"][k]
+            remove(DATA / "wind" / key / f"{k}.bin")
+            changed.add(key)
+    return changed
+
+
+def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: int | None = None) -> dict:
+    model = MODELS[model_key]
+    mm = m["models"].setdefault(model_key, {"hours": {}})
+    mm.update(label=model.label, note=model.grid_note)
+    hours = mm["hours"]
+    failed = set(read_json(DATA / "state" / f"failed-{model_key}.json", []))
+    stats = {"hours": 0, "runs_checked": 0, "skipped_incomplete": [], "rotation": None}
+    cutoff = now - timedelta(days=HISTORY_DAYS)
+    tmp = Path(tempfile.mkdtemp(prefix=f"sw-{model_key}-"))
+    try:
+        for run in model.recent_runs(now, LOOKBACK_H):
+            stats["runs_checked"] += 1
+            rk = _key(run)
+            todo = []
+            for lead in model.leads:
+                valid = run + timedelta(hours=lead)
+                have = hours.get(_key(valid))
+                if valid < cutoff or (have and have[0] >= rk) or f"{rk}f{lead}" in failed:
+                    continue
+                todo.append(lead)
+            if not todo:
+                continue
+            if not model.complete(http, run):
+                stats["skipped_incomplete"].append(rk)
+                continue
+            log.info("%s run %s: %d leads to fetch", model_key, rk, len(todo))
+            for lead in todo:
+                valid = run + timedelta(hours=lead)
+                try:
+                    uv = {}
+                    for level in LEVELS:
+                        up, vp = model.fetch(http, run, lead, level, tmp)
+                        u, v, info = grib.load_uv(str(up), str(vp))
+                        uv[level] = (u, v)
+                        stats["rotation"] = stats["rotation"] or {}
+                        stats["rotation"][level] = info
+                except NotAvailable as e:
+                    log.warning("%s %s f%03d: %s", model_key, rk, lead, e)
+                    failed.add(f"{rk}f{lead}")  # a complete run missing a file won't grow it later
+                    continue
+                store_hour(model_key, valid, *uv["10m"], *uv["700"])
+                hours[_key(valid)] = [rk, lead]
+                stats["hours"] += 1
+                if max_hours and stats["hours"] >= max_hours:
+                    return stats
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+        keep = _key(now - timedelta(hours=LOOKBACK_H + 24))
+        p = DATA / "state" / f"failed-{model_key}.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(__import__("json").dumps(sorted(k for k in failed if k[:10] >= keep)))
+    return stats
+
+
+def run_once(models=None, max_hours: int | None = None) -> dict:
+    t0 = time.time()
+    now = utcnow()
+    m = load_manifest()
+    http = Http()
+    report = {"started": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "models": {}}
+    pruned = prune(m, now)
+    for key in models or ENABLED:
+        t1, b1 = time.time(), http.bytes
+        try:
+            st = ingest_model(key, m, http, now, max_hours)
+        except Exception as e:  # keep the other models going
+            log.exception("%s failed", key)
+            st = {"error": str(e)}
+        st["seconds"] = round(time.time() - t1, 1)
+        st["download_mb"] = round((http.bytes - b1) / 1e6, 1)
+        report["models"][key] = st
+        if st.get("hours") or key in pruned or not (DATA / "series" / key).exists():
+            series.rebuild(key, sorted(m["models"].get(key, {}).get("hours", {})))
+        save_manifest(m)  # after each model, so the site updates early
+    report["seconds"] = round(time.time() - t0, 1)
+    report["download_mb"] = round(http.bytes / 1e6, 1)
+    report["requests"] = http.requests
+    report["peak_rss_mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)
+    log.info("ingest done: %s", report)
+    _append_metrics(report)
+    return report
+
+
+def _append_metrics(report: dict):
+    p = DATA / "state" / "metrics.json"
+    hist = read_json(p, [])
+    hist.append(report)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(__import__("json").dumps(hist[-200:], indent=1))
