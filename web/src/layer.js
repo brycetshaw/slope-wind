@@ -9,6 +9,8 @@
 // Cross-slope mode shows the component along the contour instead:
 //   cross = -u * dn + v * de   (+ = crossing from your left as you face uphill)
 // orange = from the left, teal = from the right.
+// Flat ground (below the flat threshold) is gold, scaled by total wind: lakes and
+// meadows kite in any direction, so the kite filter only checks wind speed there.
 
 const VS = `#version 300 es
 in vec2 a_pos;
@@ -64,6 +66,7 @@ const vec3 MORE = vec3(0.45, 0.22, 0.78);   // violet: A more upslope than B
 const vec3 LESS = vec3(0.05, 0.55, 0.30);   // green: A less upslope than B
 const vec3 FROM_LEFT = vec3(0.93, 0.47, 0.08);  // orange
 const vec3 FROM_RIGHT = vec3(0.0, 0.58, 0.55);  // teal
+const vec3 FLAT = vec3(0.98, 0.76, 0.0);        // gold: flat ground, by total wind
 
 float comp(vec2 w, vec2 d) {
   return u_comp == 1 ? -w.x * d.y + w.y * d.x : -dot(w, d);
@@ -91,20 +94,24 @@ void main() {
   vec2 wa = windAt(u_windA, elev) * 3.6;
   float upA = -dot(wa, d);
   vec3 col;
+  float spd = length(wa);
+  // Flat ground (lakes, meadows, valley flats): direction doesn't matter, only total wind.
   bool isFlat = slope < u_flat;
   if (u_mode == 1) {
     vec2 wb = windAt(u_windB, elev) * 3.6;
-    col = isFlat ? NEUTRAL : diverge(comp(wa, d) - comp(wb, d), LESS, MORE);
+    col = isFlat ? diverge(spd - length(wb), LESS, MORE) : diverge(comp(wa, d) - comp(wb, d), LESS, MORE);
+  } else if (isFlat) {
+    col = mix(NEUTRAL, FLAT, pow(clamp(spd / u_scale, 0.0, 1.0), 0.75));
   } else if (u_comp == 1) {
-    col = isFlat ? NEUTRAL : diverge(comp(wa, d), FROM_RIGHT, FROM_LEFT);
+    col = diverge(comp(wa, d), FROM_RIGHT, FROM_LEFT);
   } else {
-    col = isFlat ? NEUTRAL : diverge(upA, DOWN, UP);
+    col = diverge(upA, DOWN, UP);
   }
   float alpha = u_opacity;
   if (u_filter == 1 && u_mode == 0) {
-    float spd = length(wa);
-    bool ok = !isFlat && spd >= u_filt.x && spd <= u_filt.y && slope >= u_filt.z && slope <= u_filt.w
-              && spd > 0.0 && upA / spd >= u_cosOff;
+    bool windOk = spd >= u_filt.x && spd <= u_filt.y;
+    bool ok = isFlat ? windOk
+            : windOk && slope >= u_filt.z && slope <= u_filt.w && spd > 0.0 && upA / spd >= u_cosOff;
     if (!ok) { col = mix(col, vec3(0.93), 0.82); alpha *= 0.55; }
   }
   col *= shade;

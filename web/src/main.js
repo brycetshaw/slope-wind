@@ -4,6 +4,7 @@ import {
   HOUR, blendWeight, compass, keyToMs, loadManifest, loadTile, normBounds, prefetch, sampleFrame, seriesAt,
   slopeWind, terrainAt, terrainPoint, tileInfo, windAt,
 } from "./data.js";
+import { glyphMarkerEl, glyphSvg } from "./glyph.js";
 import { SlopeWindLayer } from "./layer.js";
 
 const TZ = "America/Edmonton";
@@ -46,9 +47,9 @@ const state = {
   smin: num("smin", 15), smax: num("smax", 35),
   slmin: num("slmin", 5), slmax: num("slmax", 25),
   maxOff: num("off", 60),
+  flatDeg: num("flat", 4),
   opacity: num("op", 0.75),
   scale: num("sc", 40),
-  chartMode: "up",
   t: q.has("t") ? Date.parse(q.get("t")) : NaN,
 };
 
@@ -57,7 +58,7 @@ function saveUrl() {
     m: state.a, cmp: state.compare, lv: state.level, comp: state.comp, arr: state.arrows ? 1 : 0,
     base: state.base, lbl: state.labels ? 1 : 0, f: state.filter ? 1 : 0,
     smin: state.smin, smax: state.smax, slmin: state.slmin, slmax: state.slmax, off: state.maxOff,
-    op: state.opacity, sc: state.scale,
+    flat: state.flatDeg, op: state.opacity, sc: state.scale,
   });
   if (state.compare !== "off") p.set("b", state.b);
   if (Number.isFinite(state.t)) p.set("t", new Date(state.t).toISOString().slice(0, 13) + ":00Z");
@@ -388,19 +389,6 @@ function addPin(name, lng, lat) {
   return p;
 }
 
-function arrowSvg(toDeg) {
-  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  s.setAttribute("viewBox", "0 0 24 24");
-  s.setAttribute("class", "pin-arrow");
-  s.setAttribute("aria-hidden", "true");
-  const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  p.setAttribute("d", "M12 2 19 11 14 10 14 22 10 22 10 10 5 11Z");
-  p.setAttribute("fill", "currentColor");
-  p.setAttribute("transform", `rotate(${toDeg} 12 12)`);
-  s.appendChild(p);
-  return s;
-}
-
 function terrainFor(p) {
   if (!pinTerrain.has(p.id) && manifest?.terrain) {
     const [nx, ny] = toNorm(p.lng, p.lat);
@@ -419,18 +407,11 @@ function renderPins() {
   $("pinCount").textContent = pins.length ? `(${pins.length})` : "";
   for (const [id, m] of markers) if (!pins.find((p) => p.id === id)) { m.marker.remove(); markers.delete(id); }
   for (const p of pins) {
-    if (markers.has(p.id)) { markers.get(p.id).name.textContent = p.name; continue; }
-    const el = document.createElement("div");
-    el.className = "pin-marker";
-    const dot = document.createElement("span"); dot.className = "dot";
-    const lbl = document.createElement("span"); lbl.className = "lbl";
-    const name = document.createElement("span"); name.textContent = p.name;
-    const wind = document.createElement("small");
-    lbl.append(name, wind);
-    el.append(dot, lbl);
+    if (markers.has(p.id)) continue;
+    const el = glyphMarkerEl("pin", p.name);
     el.addEventListener("click", (e) => { e.stopPropagation(); flyToPin(p); });
-    const marker = new maplibregl.Marker({ element: el, anchor: "left", offset: [-6, 0] }).setLngLat([p.lng, p.lat]).addTo(map);
-    markers.set(p.id, { marker, name, wind });
+    const marker = new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat([p.lng, p.lat]).addTo(map);
+    markers.set(p.id, { marker, el });
   }
   const ul = $("pinList");
   ul.replaceChildren();
@@ -450,13 +431,17 @@ function renderPins() {
     ren.onclick = (e) => {
       e.stopPropagation();
       const n = prompt("Rename pin", p.name);
-      if (n && n.trim()) { p.name = n.trim().slice(0, 60); savePins(); renderPins(); }
+      if (n && n.trim()) {
+        p.name = n.trim().slice(0, 60); savePins(); renderPins();
+        if (point?.pin === p) $("ptTitle").textContent = p.name;
+      }
     };
     del.onclick = (e) => {
       e.stopPropagation();
       if (!confirm(`Delete pin "${p.name}"?`)) return;
       pins = pins.filter((x) => x !== p);
       savePins(); renderPins();
+      if (point?.pin === p) { point.pin = null; $("pinForm").hidden = false; updatePointNow(); }
     };
     li.onclick = () => flyToPin(p);
     li.onkeydown = (e) => { if (e.key === "Enter") flyToPin(p); };
@@ -472,10 +457,10 @@ async function updatePins() {
   for (const p of pins) {
     const t = await terrainFor(p);
     const [nx, ny] = toNorm(p.lng, p.lat);
-    const w = windHere(nx, ny, t);
+    const info = glyphInfo(t, nx, ny);
+    const w = info.wind;
+    markers.get(p.id)?.el.update(info, map.getBearing(), p.name);
     const li = $("pinList").querySelector(`li[data-id="${p.id}"]`);
-    const mk = markers.get(p.id);
-    if (mk) mk.wind.textContent = w ? `${Math.round(w.speed)} ${compass(w.from)}` : "";
     if (!li) continue;
     const windEl = li.querySelector(".pin-wind");
     const sub = li.querySelector(".pin-sub");
@@ -487,8 +472,8 @@ async function updatePins() {
     } else {
       const b = document.createElement("b");
       b.textContent = `${Math.round(w.speed)}`;
-      windEl.append(arrowSvg((w.from + 180) % 360), b, ` km/h from ${compass(w.from)}`);
-      if (t && t.slope >= 2) {
+      windEl.append(glyphSvg(info, map.getBearing(), 34), b, ` km/h ${compass(w.from)}`);
+      if (!info.flat) {
         const up = document.createElement("span");
         up.className = w.up >= 0 ? "up" : "down";
         up.textContent = `${w.up >= 0 ? "↑" : "↓"} ${signed(w.up)} ${w.up >= 0 ? "uphill" : "downhill"}`;
@@ -498,9 +483,9 @@ async function updatePins() {
       }
     }
     if (t) {
-      const info = document.createElement("span");
-      info.textContent = `${Math.round(t.elev)} m · ${Math.round(t.slope)}° ${facing(t)}`;
-      sub.append(info);
+      const info2 = document.createElement("span");
+      info2.textContent = `${Math.round(t.elev)} m · ${info.flat ? "flat ground" : `${Math.round(t.slope)}° ${facing(t)}`}`;
+      sub.append(info2);
     }
     sub.append(tools);
   }
@@ -546,7 +531,7 @@ function pushParams() {
     elevEnc: meta ? [meta.encoding.elev_offset, meta.encoding.elev_step] : [0, 1],
     filt: [state.smin, state.smax, state.slmin, state.slmax], maxOff: state.maxOff,
     filter: state.filter, scale: state.scale, diffScale: state.scale / 2, opacity: state.opacity,
-    flat: meta?.encoding.flat_deg ?? 2, compare: state.compare,
+    flat: state.flatDeg, compare: state.compare,
   });
   renderLegend();
   saveUrl();
@@ -585,7 +570,15 @@ function renderLegend() {
     e.append(sw, text);
     note.appendChild(e);
   };
-  add("#ccc", `flat < ${manifest?.terrain?.encoding.flat_deg ?? 2}°`);
+  if (!diff) {
+    const e = document.createElement("span");
+    const sw = document.createElement("i");
+    sw.className = "swatch";
+    sw.style.background = "linear-gradient(90deg, #ccc, #fac200)";
+    sw.style.width = "22px";
+    e.append(sw, `flat ground (< ${state.flatDeg}°): total wind`);
+    note.appendChild(e);
+  }
   if (state.filter && !diff) add("#eee", "outside kite filter", 0.5);
   if (cross) {
     const e = document.createElement("span");
@@ -605,22 +598,50 @@ let chartApi = null;
 let point = null;     // {lngLat, t, nx, ny, pin}
 let lastSeries = null;
 
+/** Everything the slope cursor shows, for a terrain sample and the current wind there. */
+function glyphInfo(t, nx, ny) {
+  const flat = !t || t.slope < state.flatDeg;
+  return {
+    slope: t?.slope ?? 0, elev: t?.elev ?? 0, flat,
+    aspect: t ? (Math.atan2(t.de, t.dn) * 180) / Math.PI : 0,
+    wind: windHere(nx, ny, t),
+  };
+}
+
+let cursor = null; // maplibregl.Marker with a glyph element
+
 function updatePointNow() {
-  const box = $("ptNow");
   if (!point) return;
+  const info = glyphInfo(point.t, point.nx, point.ny);
+  if (!cursor) {
+    const el = glyphMarkerEl("cursor");
+    el.addEventListener("click", (e) => e.stopPropagation());
+    cursor = new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat(point.lngLat).addTo(map);
+  }
+  cursor.setLngLat(point.lngLat);
+  cursor.getElement().update(info, map.getBearing(), point.pin?.name ?? null);
+  cursor.getElement().hidden = !!point.pin; // a pin already draws the same icon here
+
+  const box = $("ptNow");
   box.replaceChildren();
-  const w = windHere(point.nx, point.ny, point.t);
+  const w = info.wind;
   if (!w) { box.textContent = "No data at this time for the selected model."; return; }
+  box.append(glyphSvg(info, map.getBearing(), 40));
   const b = document.createElement("b");
   b.textContent = `${Math.round(w.speed)} km/h from ${compass(w.from)}`;
-  box.append(arrowSvg((w.from + 180) % 360), b);
-  if (point.t.slope >= 2) {
+  box.append(b);
+  if (!info.flat) {
     const up = document.createElement("span");
     up.className = w.up >= 0 ? "up" : "down";
     up.textContent = `${signed(w.up)} ${w.up >= 0 ? "uphill" : "downhill"}`;
     const cr = document.createElement("span");
     cr.textContent = `cross ${Math.abs(Math.round(w.cross))} from ${w.cross >= 0 ? "left" : "right"}`;
     box.append(up, cr);
+  } else {
+    const f = document.createElement("span");
+    f.className = "flat";
+    f.textContent = "flat ground: any direction";
+    box.append(f);
   }
   const m = document.createElement("span");
   m.style.color = "var(--text-2)";
@@ -650,7 +671,7 @@ async function showPoint(lngLat, pin = null) {
   if (!t) return; // outside the area
   point = { lngLat, t, nx, ny, pin };
   $("ptTitle").textContent = pin ? pin.name : `${lngLat.lat.toFixed(4)}, ${lngLat.lng.toFixed(4)}`;
-  $("ptInfo").textContent = ` · ${Math.round(t.elev)} m · ${t.slope.toFixed(0)}° ${facing(t)}` +
+  $("ptInfo").textContent = ` · ${Math.round(t.elev)} m · ${t.slope < state.flatDeg ? "flat ground" : `${t.slope.toFixed(0)}° ${facing(t)}`}` +
     ` · ${["10 m wind", "700 hPa wind", "blended wind"][state.level]}`;
   $("pinForm").hidden = !!pin;
   $("pinName").value = "";
@@ -685,7 +706,10 @@ async function showPoint(lngLat, pin = null) {
 
 function drawChart() {
   if (!lastSeries) return;
-  chartApi = renderChart($("chart"), lastSeries, { now: Date.now(), current: state.t, onPick: setTime, mode: state.chartMode });
+  chartApi = renderChart($("chart"), lastSeries, {
+    now: Date.now(), current: state.t, onPick: setTime,
+    flat: !!point && point.t.slope < state.flatDeg, band: state.filter ? [state.smin, state.smax] : null,
+  });
 }
 
 // ------------------------------------------------------------------ controls
@@ -745,17 +769,22 @@ function bindControls() {
     if (point) showPoint(point.lngLat, point.pin);
   });
   radios("base", () => state.base, (v) => { state.base = v; applyBase(); saveUrl(); });
-  radios("chartMode", () => state.chartMode, (v) => { state.chartMode = v; drawChart(); });
   $("labels").checked = state.labels;
   $("labels").onchange = (e) => { state.labels = e.target.checked; applyBase(); saveUrl(); };
   $("arrows").checked = state.arrows;
   $("arrows").onchange = (e) => { state.arrows = e.target.checked; applyBase(); updateArrows(); saveUrl(); };
   $("blendLo").textContent = BLEND[0];
   $("blendHi").textContent = BLEND[1];
-  const nums = { smin: "smin", smax: "smax", slmin: "slmin", slmax: "slmax", maxoff: "maxOff" };
+  const nums = { smin: "smin", smax: "smax", slmin: "slmin", slmax: "slmax", maxoff: "maxOff", flatdeg: "flatDeg" };
   for (const [id, key] of Object.entries(nums)) {
     $(id).value = state[key];
-    $(id).oninput = (e) => { if (e.target.value !== "") { state[key] = +e.target.value; pushParams(); } };
+    $(id).oninput = (e) => {
+      if (e.target.value === "") return;
+      state[key] = +e.target.value;
+      pushParams();
+      if (key === "flatDeg") { updatePins(); updatePointNow(); drawChart(); }
+      if (key === "smin" || key === "smax") drawChart();
+    };
   }
   $("filter").checked = state.filter;
   $("filter").onchange = (e) => { state.filter = e.target.checked; pushParams(); };
@@ -796,9 +825,14 @@ function bindControls() {
     point.pin = p;
     $("ptTitle").textContent = p.name;
     $("pinForm").hidden = true;
+    updatePointNow();
     toast(`Pinned "${p.name}".`, 2500);
   };
-  $("ptClose").onclick = () => { $("detail").hidden = true; point = null; chartApi = null; lastSeries = null; };
+  $("ptClose").onclick = () => {
+    $("detail").hidden = true; point = null; chartApi = null; lastSeries = null;
+    cursor?.remove(); cursor = null;
+  };
+  map.on("rotate", () => { updatePointNow(); updatePins(); });
   map.on("click", (e) => showPoint(e.lngLat));
   map.on("moveend", () => { updateTerrain(); updateArrows(); });
 

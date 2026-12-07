@@ -23,7 +23,7 @@
     </header>
 
     <div id="controls" role="tabpanel" aria-labelledby="tabMap">
-      <p class="lede">Wind blowing <b class="up">up</b> or <b class="down">down</b> each slope, or <b class="xl">across</b> it. Click the map for a forecast at that spot.</p>
+      <p class="lede">Wind blowing <b class="up">up</b> or <b class="down">down</b> each slope, or <b class="xl">across</b> it; <b class="fl">flat ground</b> by total wind. Click the map for a forecast at that spot.</p>
 
       <fieldset>
         <legend>Model</legend>
@@ -76,11 +76,16 @@
           <span>°</span>
         </div>
         <div class="range2">
+          <span>Flat ground below</span>
+          <input type="number" id="flatdeg" min="0" max="15" step="1" aria-label="Flat ground threshold degrees" />
+          <span>°</span>
+        </div>
+        <div class="range2">
           <span>Off upslope ≤</span>
           <input type="number" id="maxoff" min="0" max="180" step="5" aria-label="Maximum angle off straight upslope" />
           <span>°</span>
         </div>
-        <p class="hint">Slopes outside these limits are washed out.</p>
+        <p class="hint">Slopes outside these limits are washed out. Flat ground (lakes, meadows) kites in any direction, so it only needs the wind range.</p>
       </fieldset>
 
       <fieldset>
@@ -139,11 +144,6 @@
       <input id="pinName" maxlength="60" placeholder="Name this place" aria-label="Pin name" />
       <button class="text" type="submit" id="pinBtn">📍 Pin</button>
     </form>
-    <div class="seg small" role="radiogroup" id="chartMode">
-      <label><input type="radio" name="chartMode" value="up" checked />Up / down</label>
-      <label><input type="radio" name="chartMode" value="cross" />Cross-slope</label>
-      <label><input type="radio" name="chartMode" value="speed" />Speed</label>
-    </div>
     <div id="chart"></div>
   </section>
 
