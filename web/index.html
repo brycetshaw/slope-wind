@@ -18,6 +18,7 @@
       <div class="tabs" role="tablist">
         <button role="tab" id="tabMap" aria-selected="true" aria-controls="controls">Map</button>
         <button role="tab" id="tabPins" aria-selected="false" aria-controls="pins">Pins <span id="pinCount"></span></button>
+        <button role="tab" id="tabStations" aria-selected="false" aria-controls="stationsTab">Stations</button>
       </div>
       <button id="collapse" class="icon" aria-expanded="true" title="Hide panel">▾</button>
     </header>
@@ -128,6 +129,13 @@
       </div>
       <p class="hint">Pins are shared: everyone using this map sees the same list, and anyone can add, rename or delete them.</p>
     </div>
+    <div id="stationsTab" role="tabpanel" aria-labelledby="tabStations" hidden>
+      <input id="stationFilter" type="search" placeholder="Filter stations" aria-label="Filter stations" />
+      <p class="hint" id="stationHint"></p>
+      <ul id="stationList" class="pin-list"></ul>
+      <p class="hint">Measured by Parks Canada, BC Ministry of Transportation &amp; Infrastructure and Kananaskis Country, via
+        <a href="https://avalanche.ca/weather/stations" target="_blank" rel="noopener">Avalanche Canada</a>. Wind is average–gust.</p>
+    </div>
   </aside>
 
   <div id="timebar">
@@ -148,10 +156,15 @@
       <button id="ptClose" class="icon" title="Close">✕</button>
     </header>
     <div id="ptNow"></div>
+    <div id="ptWx"></div>
     <form id="pinForm" class="pin-form">
       <input id="pinName" maxlength="60" placeholder="Name this place" aria-label="Pin name" />
       <button class="text" type="submit" id="pinBtn">📍 Pin</button>
     </form>
+    <div class="seg small" role="radiogroup" id="chartView">
+      <label><input type="radio" name="chartView" value="wind" checked />Wind</label>
+      <label><input type="radio" name="chartView" value="weather" />Temp, precip &amp; freezing level</label>
+    </div>
     <div id="chart"></div>
   </section>
 

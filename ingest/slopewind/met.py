@@ -1,0 +1,101 @@
+"""Weather fields next to the wind: temperature profile and precipitation.
+
+Per stored hour, met/{model}/{YYYYMMDDHH}.bin is int16 [ny][nx][4] on the wind grid:
+    t2    2 m temperature at the model's ground, °C x 100
+    t700  700 hPa temperature, °C x 100
+    z700  700 hPa height, m
+    prate precipitation rate over the model step ending at this hour, mm/h x 100
+and met/{model}/hgt.bin is int16 [ny][nx], the model's ground height in m (from the
+model, or our DEM smoothed to the model's resolution when the model doesn't publish one).
+
+The browser turns these into temperature at the slope's real elevation, the freezing
+level and rain vs snow (see web/src/met.js): the profile is linear between the model
+ground (t2) and 700 hPa, with a standard 6.5 °C/km lapse rate beyond either end.
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+import numpy as np
+from osgeo import gdal
+
+from . import grib
+from . import grid as G
+from .store import DATA, write_bin
+
+log = logging.getLogger(__name__)
+
+K = 273.15
+SCALE_T = 100
+SCALE_P = 100
+
+
+def _field(path) -> np.ndarray:
+    a, _ = grib.warp(str(path))
+    return a
+
+
+def _celsius(a: np.ndarray) -> np.ndarray:
+    """GDAL normalises GRIB temperatures to °C by default (GRIB_NORMALIZE_UNITS); accept K too."""
+    med = float(np.median(a))
+    if 150 < med < 350:
+        return a - K
+    if -90 < med < 60:
+        return a
+    raise ValueError(f"temperature median {med} is neither °C nor K")
+
+
+def load(paths: dict) -> np.ndarray:
+    """GRIB paths from Model.fetch_met -> int16 [ny][nx][4]."""
+    t2, t7 = _celsius(_field(paths["t2"])), _celsius(_field(paths["t700"]))
+    z7 = _field(paths["z700"])
+    pr = np.zeros_like(t2)
+    ap = paths.get("apcp")
+    if ap:
+        if len(ap) == 3:  # RRFS: total since start, minus the previous step's total
+            now, hours, prev = ap
+            acc = _field(now) - (_field(prev) if prev else 0.0)
+        else:
+            path, hours = ap
+            acc = _field(path)
+        pr = np.maximum(acc, 0.0) / hours
+    a = np.stack([t2 * SCALE_T, t7 * SCALE_T, z7, pr * SCALE_P], axis=-1)
+    return np.clip(np.rint(a), -32767, 32767).astype("<i2")
+
+
+def store(model: str, key: str, a: np.ndarray) -> None:
+    write_bin(DATA / "met" / model / f"{key}.bin", a.tobytes())
+
+
+def hgt_path(model: str) -> Path:
+    return DATA / "met" / model / "hgt.bin"
+
+
+def store_hgt(model: str, z: np.ndarray, source: str) -> None:
+    write_bin(hgt_path(model), np.clip(np.rint(z), -500, 9000).astype("<i2").tobytes())
+    log.info("%s ground height from %s: %.0f..%.0f m", model, source, float(z.min()), float(z.max()))
+
+
+def _gauss(a: np.ndarray, sigma: float) -> np.ndarray:
+    if sigma < 0.3:
+        return a
+    r = int(3 * sigma + 0.5)
+    k = np.exp(-0.5 * (np.arange(-r, r + 1) / sigma) ** 2)
+    k /= k.sum()
+    p = np.pad(a, r, mode="edge")
+    p = np.apply_along_axis(lambda v: np.convolve(v, k, mode="valid"), 1, p)
+    return np.apply_along_axis(lambda v: np.convolve(v, k, mode="valid"), 0, p)
+
+
+def dem_height(res_km: float) -> np.ndarray:
+    """Our DEM averaged onto the wind grid, then smoothed to about the model's resolution."""
+    src = DATA / "terrain" / "dem270.tif"
+    g = G.WIND
+    ds = gdal.Warp("", str(src), format="MEM", dstSRS="EPSG:3857",
+                   outputBounds=(g.xmin, g.ymin, g.xmax, g.ymax), width=g.nx, height=g.ny,
+                   resampleAlg="average", outputType=gdal.GDT_Float32)
+    z = ds.GetRasterBand(1).ReadAsArray().astype(np.float32)
+    cell_km = G.WIND_GROUND_M / 1000
+    return _gauss(z, 0.5 * res_km / cell_km)

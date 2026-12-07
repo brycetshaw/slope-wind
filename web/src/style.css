@@ -32,7 +32,7 @@ button, input, select { font: inherit; color: inherit; }
 .tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 4px 8px; cursor: pointer; color: var(--text-2); }
 .tabs button[aria-selected=true] { color: var(--text); border-bottom-color: var(--accent); }
 #panel.collapsed .tabs { display: none; }
-#panel.collapsed #pins { display: none; }
+#panel.collapsed #pins, #panel.collapsed #stationsTab { display: none; }
 #panel h1 { font-size: 16px; margin: 0; letter-spacing: .02em; }
 #controls { padding: 0 12px 12px; }
 #panel.collapsed #controls { display: none; }
@@ -137,10 +137,10 @@ svg.chart rect:focus { outline: none; }
 }
 
 /* ---------- pins */
-#pins { padding: 4px 12px 12px; }
-#pinList { list-style: none; margin: 6px 0; padding: 0; }
-#pinList li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 7px 6px; border-bottom: 1px solid var(--line); cursor: pointer; border-radius: 6px; }
-#pinList li:hover, #pinList li:focus-visible { background: var(--surface-2); outline: none; }
+#pins, #stationsTab { padding: 4px 12px 12px; }
+#pinList, #stationList { list-style: none; margin: 6px 0; padding: 0; }
+#pinList li, #stationList li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 7px 6px; border-bottom: 1px solid var(--line); cursor: pointer; border-radius: 6px; }
+#pinList li:hover, #pinList li:focus-visible, #stationList li:hover, #stationList li:focus-visible { background: var(--surface-2); outline: none; }
 .pin-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pin-wind { display: flex; align-items: center; gap: 6px; justify-self: end; white-space: nowrap; }
 .pin-wind b { font-size: 15px; }
@@ -179,3 +179,13 @@ svg.chart rect:focus { outline: none; }
 .station-label .age { color: #f2a65a; }
 .station-marker:hover { z-index: 5; }
 svg.chart path.series.obs { stroke-width: 2.25; }
+
+/* weather */
+#ptWx { font-size: 12.5px; margin: 4px 0 2px; color: var(--text-2); }
+#ptWx b.cold { color: #8cc4ff; } #ptWx b.warm { color: #f2a65a; }
+.pin-wx { color: var(--text-2); }
+.pin-sub .age { color: #f2a65a; }
+svg.chart .ref { stroke: #fac200; stroke-dasharray: 4 3; stroke-width: 1.25; }
+#stationFilter { width: 100%; box-sizing: border-box; margin: 2px 0 6px; padding: 5px 8px; border-radius: 6px; border: 1px solid #555; background: var(--surface-2); color: var(--text); }
+#stationList { list-style: none; margin: 0; padding: 0; }
+.pin-wind.muted { color: var(--text-2); font-size: 12px; }

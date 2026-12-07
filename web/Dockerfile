@@ -4,6 +4,8 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY index.html vite.config.js ./
 COPY src ./src
+COPY test ./test
+RUN node test/met.test.mjs
 RUN npm run build
 
 FROM nginx:1.29-alpine

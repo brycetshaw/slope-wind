@@ -1,12 +1,14 @@
 import maplibregl from "maplibre-gl";
-import { renderChart } from "./chart.js";
+import { renderChart, WEATHER_PANELS, WIND_PANELS } from "./chart.js";
+import { atTime, pointWeather, snowFraction, totals, weatherText } from "./met.js";
 import {
+  metSeriesAt,
   HOUR, blendWeight, compass, keyToMs, loadManifest, loadTile, normBounds, prefetch, sampleFrame, seriesAt,
   slopeWind, terrainAt, terrainPoint, tileInfo, windAt,
 } from "./data.js";
 import { glyphMarkerEl, glyphSvg } from "./glyph.js";
 import { SlopeWindLayer } from "./layer.js";
-import { loadStations, stationMarkerEl, stationSeries } from "./stations.js";
+import { loadStations, obsAt, stationMarkerEl, stationSeries } from "./stations.js";
 
 const TZ = "America/Edmonton";
 const BASEMAP = import.meta.env.VITE_BASEMAP || "https://tiles.openfreemap.org/styles/positron";
@@ -43,6 +45,7 @@ const state = {
   comp: num("comp", 0) === 1 ? 1 : 0,
   arrows: q.get("arr") === "1",
   stations: q.get("st") !== "0",
+  chartView: q.get("cv") === "weather" ? "weather" : "wind",
   base: q.get("base") === "light" ? "light" : "topo",
   labels: q.get("lbl") !== "0",
   filter: q.get("f") !== "0",
@@ -57,7 +60,7 @@ const state = {
 
 function saveUrl() {
   const p = new URLSearchParams({
-    m: state.a, cmp: state.compare, lv: state.level, comp: state.comp, arr: state.arrows ? 1 : 0, st: state.stations ? 1 : 0,
+    m: state.a, cmp: state.compare, lv: state.level, comp: state.comp, arr: state.arrows ? 1 : 0, st: state.stations ? 1 : 0, cv: state.chartView,
     base: state.base, lbl: state.labels ? 1 : 0, f: state.filter ? 1 : 0,
     smin: state.smin, smax: state.smax, slmin: state.slmin, slmax: state.slmax, off: state.maxOff,
     flat: state.flatDeg, op: state.opacity, sc: state.scale,
@@ -345,7 +348,85 @@ async function refreshStations() {
   if (point?.station) showPoint(point.lngLat, point.pin, stationMarkers.get(point.station.id)?.st);
 }
 
+const fmtAgo = (ms) => { const h = ms / HOUR; return h < 1.5 ? "now" : h < 48 ? `${Math.round(h)} h earlier` : `${Math.round(h / 24)} d earlier`; };
+
+/** Snow-height change (cm) over the `hours` before report i, from the nearest earlier report. */
+function hsChange(st, i, hours) {
+  if (st.hs?.[i] == null) return null;
+  const target = st.times[i] - hours * HOUR;
+  for (let j = i; j >= 0; j--) {
+    if (st.times[j] <= target + 1.5 * HOUR) {
+      if (st.hs[j] == null || st.times[j] < target - 3 * HOUR) return null;
+      const d = st.hs[i] - st.hs[j];
+      return d > 80 || d < -40 ? null : d; // larger changes are sensor glitches
+    }
+  }
+  return null;
+}
+
+function renderStationList() {
+  const ul = $("stationList");
+  if (!stationData) { ul.replaceChildren(); $("stationHint").textContent = "Loading stations…"; return; }
+  const qtxt = $("stationFilter").value.trim().toLowerCase();
+  const t = Number.isFinite(state.t) ? state.t : Date.now();
+  const c = map.getCenter();
+  const dist = (st) => Math.hypot((st.lat - c.lat) * 111, (st.lng - c.lng) * 111 * Math.cos((c.lat * Math.PI) / 180));
+  const list = stationData.stations
+    .filter((st) => !qtxt || `${st.name} ${st.network}`.toLowerCase().includes(qtxt))
+    .sort((a, b) => dist(a) - dist(b));
+  $("stationHint").textContent = `${list.length} stations, nearest to the map centre first. Observations for the selected time; updated ${fmtTime.format(Date.parse(stationData.updated)).replace(/\.$/, "")}.`;
+  ul.replaceChildren();
+  for (const st of list) {
+    const o = obsAt(st, t);
+    const li = document.createElement("li");
+    li.tabIndex = 0;
+    const name = document.createElement("span"); name.className = "pin-name"; name.textContent = st.name;
+    const wind = document.createElement("span"); wind.className = "pin-wind";
+    const sub = document.createElement("div"); sub.className = "pin-sub";
+    if (o) {
+      const i = o.i;
+      if (st.spd[i] != null) {
+        const b = document.createElement("b");
+        b.textContent = `${Math.round(st.spd[i])}${st.gust[i] != null ? `–${Math.round(st.gust[i])}` : ""}`;
+        wind.append(b, ` km/h ${st.dir[i] != null ? compass(st.dir[i]) : ""}`);
+      } else {
+        wind.textContent = "no wind sensor";
+        wind.classList.add("muted");
+      }
+      const bits = [];
+      if (st.temp?.[i] != null) bits.push(`${st.temp[i].toFixed(1)} °C`);
+      if (st.hs?.[i] != null) bits.push(`snow ${Math.round(st.hs[i])} cm`);
+      const d24 = hsChange(st, i, 24);
+      if (d24 != null && Math.abs(d24) >= 1) bits.push(`${d24 > 0 ? "+" : ""}${Math.round(d24)} cm in 24 h`);
+      const w = document.createElement("span");
+      w.textContent = bits.join(" · ");
+      sub.append(w);
+      if (o.stale) {
+        const age = document.createElement("span");
+        age.className = "age";
+        age.textContent = `latest report, ${fmtAgo(o.stale)}`;
+        sub.append(age);
+      }
+    } else {
+      wind.textContent = "no report";
+    }
+    const meta = document.createElement("span");
+    meta.textContent = `${st.elev} m · ${st.network}`;
+    sub.append(meta);
+    const go = () => {
+      map.flyTo({ center: [st.lng, st.lat], zoom: Math.max(map.getZoom(), 12) });
+      showPoint(new maplibregl.LngLat(st.lng, st.lat), null, st);
+      if (!wide) setCollapsed(true);
+    };
+    li.onclick = go;
+    li.onkeydown = (e) => { if (e.key === "Enter") go(); };
+    li.append(name, wind, sub);
+    ul.appendChild(li);
+  }
+}
+
 function updateStations() {
+  if (!$("stationsTab").hidden) renderStationList();
   for (const { marker, el, st } of stationMarkers.values()) {
     if (!state.stations) { marker.remove(); continue; }
     if (!marker._map) marker.addTo(map);
@@ -366,6 +447,35 @@ function windHere(nx, ny, t) {
   if (!lastA || !manifest) return null;
   const uv = sampleFrame(manifest.grid, lastA.data, nx, ny);
   return slopeWind(uv, blendWeight(state.level, t?.elev ?? 2000, BLEND), t);
+}
+
+// ------------------------------------------------------------------ weather at a point (model A)
+const metCache = new Map(); // `${updated}|${model}|${nx},${ny}` -> Promise<met series | null>
+
+function metFor(model, nx, ny) {
+  const k = `${manifest.updated}|${model}|${nx.toFixed(7)},${ny.toFixed(7)}`;
+  if (!metCache.has(k)) {
+    if (metCache.size > 300) metCache.delete(metCache.keys().next().value);
+    metCache.set(k, metSeriesAt(manifest, model, nx, ny).catch(() => null));
+  }
+  return metCache.get(k);
+}
+
+/** {temp, fzl, inversion, prate, snowNow, rain24, snow24, covered} at state.t for model A, or null. */
+async function weatherHere(nx, ny, elev) {
+  if (!manifest) return null;
+  const met = await metFor(state.a, nx, ny);
+  if (!met) return null;
+  const w = pointWeather(met, elev);
+  const t = state.t;
+  const temp = atTime(w.times, w.temp, t);
+  if (temp == null) return null;
+  const tot = totals(w, t, 24);
+  return {
+    temp, fzl: atTime(w.times, w.fzl, t), inversion: atTime(w.times, w.inversion, t), below: atTime(w.times, w.below, t),
+    prate: atTime(w.times, w.prate, t), snowFrac: snowFraction(temp),
+    rain24: tot.rain, snow24: tot.snow, covered: tot.covered,
+  };
 }
 
 // ------------------------------------------------------------------ wind arrows
@@ -553,6 +663,7 @@ async function updatePins() {
     const [nx, ny] = toNorm(p.lng, p.lat);
     const info = glyphInfo(t, nx, ny);
     const w = info.wind;
+    info.wx = t ? await weatherHere(nx, ny, t.elev) : null;
     markers.get(p.id)?.el.update(info, map.getBearing(), p.name);
     const li = $("pinList").querySelector(`li[data-id="${p.id}"]`);
     if (!li) continue;
@@ -580,6 +691,13 @@ async function updatePins() {
       const info2 = document.createElement("span");
       info2.textContent = `${Math.round(t.elev)} m · ${info.flat ? "flat ground" : `${Math.round(t.slope)}° ${facing(t)}`}`;
       sub.append(info2);
+    }
+    const wxt = weatherText(info.wx);
+    if (wxt) {
+      const wxEl = document.createElement("span");
+      wxEl.className = "pin-wx";
+      wxEl.textContent = wxt.join(" · ");
+      sub.append(wxEl);
     }
     sub.append(tools);
   }
@@ -702,6 +820,24 @@ function updatePointNow() {
   cursor.setLngLat(point.lngLat);
   cursor.getElement().update(info, map.getBearing(), point.pin?.name ?? null);
   cursor.getElement().hidden = !!point.pin; // a pin already draws the same icon here
+  const at = point;
+  weatherHere(point.nx, point.ny, point.t.elev).then((wx) => {
+    if (point !== at) return;
+    info.wx = wx;
+    cursor?.getElement().update(info, map.getBearing(), point.pin?.name ?? null);
+    const line = $("ptWx");
+    line.replaceChildren();
+    const txt = weatherText(wx);
+    if (!txt) { line.textContent = "No weather data at this time for the selected model."; return; }
+    const tmp = document.createElement("b");
+    tmp.textContent = txt[0];
+    tmp.className = wx.temp <= 0 ? "cold" : "warm";
+    const rest = document.createElement("span");
+    rest.textContent = ` · ${txt.slice(1).join(" · ")}`;
+    const now = document.createElement("span");
+    if (wx.prate >= 0.05) now.textContent = ` · now ${wx.prate.toFixed(1)} mm/h ${wx.snowFrac >= 0.9 ? "snow" : wx.snowFrac <= 0.1 ? "rain" : "mixed"}`;
+    line.append(tmp, rest, now);
+  });
 
   const box = $("ptNow");
   box.replaceChildren();
@@ -763,6 +899,7 @@ async function showPoint(lngLat, pin = null, station = null) {
   chart.style.opacity = 0.5;
   const w = blendWeight(state.level, t.elev, BLEND);
   const models = Object.keys(manifest.models).filter((m) => manifest.models[m].keys.length);
+  const metsP = Promise.all(models.map((m) => metFor(m, nx, ny)));
   let results = await Promise.all(models.map((m) => seriesAt(manifest, m, nx, ny).catch((e) => e)));
   if (results.some((r) => r?.message === "stale")) {
     manifest = await loadManifest();
@@ -780,6 +917,18 @@ async function showPoint(lngLat, pin = null, station = null) {
     });
     series.push(o);
   });
+  const mets = await metsP;
+  if (point?.lngLat !== lngLat) return;
+  models.forEach((m, i) => {
+    if (!mets[i]) return;
+    const w = pointWeather(mets[i], t.elev);
+    let o = series.find((x) => x.key === m);
+    if (!o) {
+      o = { key: m, label: manifest.models[m].label, color: MODEL_COLORS[m] || "#9887ef", times: [] };
+      series.push(o);
+    }
+    Object.assign(o, { wtimes: w.times, temp: w.temp, precip: w.prate, fzl: w.fzl, snowFrac: w.temp.map(snowFraction) });
+  });
   if (station) {
     // only the part that overlaps the forecasts (plus a day before), so the time axis stays readable
     const start = Math.min(...series.map((x) => x.times[0] ?? Infinity)) - 24 * HOUR;
@@ -796,6 +945,7 @@ function drawChart() {
   chartApi = renderChart($("chart"), lastSeries, {
     now: Date.now(), current: state.t, onPick: setTime,
     flat: !!point && point.t.slope < state.flatDeg, band: state.filter ? [state.smin, state.smax] : null,
+    panels: state.chartView === "weather" ? WEATHER_PANELS : WIND_PANELS, ref: { elev: point?.t.elev },
   });
 }
 
@@ -825,12 +975,12 @@ function setCollapsed(c) {
 }
 
 function selectTab(which) {
-  const pinsTab = which === "pins";
-  $("tabMap").setAttribute("aria-selected", String(!pinsTab));
-  $("tabPins").setAttribute("aria-selected", String(pinsTab));
-  $("controls").hidden = pinsTab;
-  $("pins").hidden = !pinsTab;
-  setCollapsed(false);
+  for (const [tab, panel, key] of [["tabMap", "controls", "map"], ["tabPins", "pins", "pins"], ["tabStations", "stationsTab", "stations"]]) {
+    $(tab).setAttribute("aria-selected", String(which === key));
+    $(panel).hidden = which !== key;
+  }
+  if (which === "stations") renderStationList();
+  if ($("panel").classList.contains("collapsed")) setCollapsed(false);
 }
 
 function radios(name, get, set) {
@@ -902,6 +1052,9 @@ function bindControls() {
   if (!wide) setCollapsed(true);
   $("tabMap").onclick = () => selectTab("map");
   $("tabPins").onclick = () => selectTab("pins");
+  $("tabStations").onclick = () => selectTab("stations");
+  $("stationFilter").oninput = renderStationList;
+  map.on("moveend", () => { if (!$("stationsTab").hidden) renderStationList(); });
   $("uploadLocal").onclick = uploadLocal;
   $("discardLocal").onclick = () => {
     if (!confirm("Forget the pins saved only in this browser?")) return;
@@ -931,6 +1084,7 @@ function bindControls() {
   };
   map.on("rotate", () => { updatePointNow(); updatePins(); updateStations(); });
   map.on("zoomend", () => map.getContainer().classList.toggle("st-labels", map.getZoom() >= 10.5));
+  radios("chartView", () => state.chartView, (v) => { state.chartView = v; saveUrl(); drawChart(); });
   $("stations").checked = state.stations;
   $("stations").onchange = (e) => { state.stations = e.target.checked; saveUrl(); updateStations(); };
   map.on("click", (e) => showPoint(e.lngLat));

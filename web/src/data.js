@@ -27,6 +27,8 @@ export async function loadManifest() {
   for (const mm of Object.values(m.models)) {
     mm.keys = Object.keys(mm.hours).sort();
     mm.times = mm.keys.map(keyToMs);
+    mm.metKeys = Object.keys(mm.met || {}).sort();
+    mm.metTimes = mm.metKeys.map(keyToMs);
   }
   return m;
 }
@@ -185,21 +187,24 @@ export async function prefetch(manifest, model, t, signal, windowH = 24) {
 // ---------------------------------------------------------------- point series
 
 /** Bilinear wind series at a normalized mercator point: {times, u10,v10,u700,v700} (m/s). */
-export async function seriesAt(manifest, model, nx, ny) {
-  const g = manifest.grid;
-  const mm = manifest.models[model];
-  const B = manifest.series_block;
+/** Bilinear cell position of a normalized mercator point on the wind grid. */
+function cellPos(g, nx, ny) {
   const [x0, y0, x1, y1] = normBounds(g);
   const fx = ((nx - x0) / (x1 - x0)) * g.nx - 0.5;
   const fy = ((ny - y0) / (y1 - y0)) * g.ny - 0.5;
   const cx = Math.max(0, Math.min(g.nx - 2, Math.floor(fx)));
   const cy = Math.max(0, Math.min(g.ny - 2, Math.floor(fy)));
-  const wx = Math.min(1, Math.max(0, fx - cx));
-  const wy = Math.min(1, Math.max(0, fy - cy));
-  const T = mm.keys.length;
+  return { cx, cy, wx: Math.min(1, Math.max(0, fx - cx)), wy: Math.min(1, Math.max(0, fy - cy)) };
+}
+
+/** 4-channel int16 time series at a point from series/{model}/{prefix}{bx}_{by}.bin. */
+async function blockSeries(manifest, model, nx, ny, prefix, T) {
+  const g = manifest.grid;
+  const B = manifest.series_block;
+  const { cx, cy, wx, wy } = cellPos(g, nx, ny);
   const blocks = new Map();
   const cell = async (x, y) => {
-    const id = `${Math.floor(x / B)}_${Math.floor(y / B)}`;
+    const id = `${prefix}${Math.floor(x / B)}_${Math.floor(y / B)}`;
     if (!blocks.has(id)) blocks.set(id, bin(`series/${model}/${id}.bin`));
     const b = await blocks.get(id);
     if (b.length !== T * B * B * 8) throw new Error("stale");
@@ -210,16 +215,48 @@ export async function seriesAt(manifest, model, nx, ny) {
   const [c00, c10, c01, c11] = await Promise.all([
     cell(cx, cy), cell(cx + 1, cy), cell(cx, cy + 1), cell(cx + 1, cy + 1),
   ]);
-  const s = 1 / manifest.wind_scale;
-  const out = { times: mm.times, u10: [], v10: [], u700: [], v700: [] };
-  const comps = ["u10", "v10", "u700", "v700"];
+  const out = [[], [], [], []];
   for (let t = 0; t < T; t++) {
     for (let k = 0; k < 4; k++) {
-      const v = (c00(t, k) * (1 - wx) + c10(t, k) * wx) * (1 - wy) + (c01(t, k) * (1 - wx) + c11(t, k) * wx) * wy;
-      out[comps[k]].push(v * s);
+      out[k].push((c00(t, k) * (1 - wx) + c10(t, k) * wx) * (1 - wy) + (c01(t, k) * (1 - wx) + c11(t, k) * wx) * wy);
     }
   }
   return out;
+}
+
+export async function seriesAt(manifest, model, nx, ny) {
+  const mm = manifest.models[model];
+  const s = 1 / manifest.wind_scale;
+  const [u10, v10, u700, v700] = await blockSeries(manifest, model, nx, ny, "", mm.keys.length);
+  const sc = (a) => a.map((v) => v * s);
+  return { times: mm.times, u10: sc(u10), v10: sc(v10), u700: sc(u700), v700: sc(v700) };
+}
+
+const hgtCache = new Map();
+/** Model ground height (m) at a point, from met/{model}/hgt.bin. */
+export async function modelHeightAt(manifest, model, nx, ny) {
+  if (!hgtCache.has(model)) {
+    hgtCache.set(model, bin(`met/${model}/hgt.bin`).then((b) => new Int16Array(b.buffer, b.byteOffset, b.length / 2)));
+  }
+  const a = await hgtCache.get(model);
+  const g = manifest.grid;
+  const { cx, cy, wx, wy } = cellPos(g, nx, ny);
+  const z = (x, y) => a[y * g.nx + x];
+  return (z(cx, cy) * (1 - wx) + z(cx + 1, cy) * wx) * (1 - wy) + (z(cx, cy + 1) * (1 - wx) + z(cx + 1, cy + 1) * wx) * wy;
+}
+
+/** Weather at a point: {times, t2, t700, z700 (m), prate (mm/h), hgt (model ground, m)}. */
+export async function metSeriesAt(manifest, model, nx, ny) {
+  const mm = manifest.models[model];
+  if (!mm.metKeys?.length) return null;
+  const [[t2, t700, z700, pr], hgt] = await Promise.all([
+    blockSeries(manifest, model, nx, ny, "m", mm.metKeys.length),
+    modelHeightAt(manifest, model, nx, ny),
+  ]);
+  return {
+    times: mm.metTimes, hgt, z700,
+    t2: t2.map((v) => v / 100), t700: t700.map((v) => v / 100), prate: pr.map((v) => Math.max(0, v / 100)),
+  };
 }
 
 /** Bilinear sample of a wind frame (Float32 [ny][nx][4]) at a normalized mercator point. */

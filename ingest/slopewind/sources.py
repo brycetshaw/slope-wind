@@ -15,6 +15,9 @@ NOMADS sends a malformed HTTP/2 content-length; urllib speaks HTTP/1.1, which is
 
 from __future__ import annotations
 
+import re
+from typing import ClassVar
+
 import logging
 import os
 import time
@@ -113,25 +116,70 @@ class Model:
     def fetch(self, http: Http, run: datetime, lead: int, level: str, tmp: Path) -> tuple[Path, Path]:
         raise NotImplementedError
 
+    # weather fields (temperature profile + precipitation) -------------------
+    # fetch_met returns paths for t2 (K), t700 (K), z700 (m or gpm), and precip:
+    # ("apcp", path, hours) = accumulation over the `hours` ending at the lead (mm),
+    # or None at lead 0. fetch_hgt returns the model's surface height file, or None
+    # if the model doesn't publish one (then the DEM smoothed to the model's resolution is used).
+    # Class-level settings (ClassVar, so the dataclass doesn't turn them into fields
+    # whose defaults would override the subclasses' values).
+    met_res_km: ClassVar[float] = 10.0
+    has_hgt: ClassVar[bool] = False  # publishes a surface-height field
+
+    def fetch_met(self, http: Http, run: datetime, lead: int, tmp: Path) -> dict:
+        raise NotImplementedError
+
+    def fetch_hgt(self, http: Http, run: datetime, lead: int, tmp: Path) -> Path | None:
+        return None
+
 
 class _Eccc(Model):
     path: str = ""
     names: dict = {}
 
-    def url(self, host: str, run: datetime, lead: int, comp: str, level: str) -> str:
-        d, hh = run.strftime("%Y%m%d"), run.strftime("%H")
-        var, lev = self.names[comp], self.names[level]
-        return (f"{host}/{d}/WXO-DD/{self.path}/{hh}/{lead:03d}/"
-                f"{d}T{hh}Z_MSC_{self.tag}_{var}_{lev}_{self.grid}_PT{lead:03d}H.grib2")
+    met_names: ClassVar[dict] = {}
+    hgt_name: ClassVar[str | None] = None
 
-    def _get(self, http: Http, run, lead, comp, level) -> bytes:
+    def url_field(self, host: str, run: datetime, lead: int, field: str) -> str:
+        d, hh = run.strftime("%Y%m%d"), run.strftime("%H")
+        return (f"{host}/{d}/WXO-DD/{self.path}/{hh}/{lead:03d}/"
+                f"{d}T{hh}Z_MSC_{self.tag}_{field}_{self.grid}_PT{lead:03d}H.grib2")
+
+    def url(self, host: str, run: datetime, lead: int, comp: str, level: str) -> str:
+        return self.url_field(host, run, lead, f"{self.names[comp]}_{self.names[level]}")
+
+    def _get_field(self, http: Http, run, lead, field) -> bytes:
         last = None
         for host in ECCC_HOSTS:
             try:
-                return http.get(self.url(host, run, lead, comp, level))
+                return http.get(self.url_field(host, run, lead, field))
             except NotAvailable as e:
                 last = e
         raise last
+
+    def _get(self, http: Http, run, lead, comp, level) -> bytes:
+        return self._get_field(http, run, lead, f"{self.names[comp]}_{self.names[level]}")
+
+    def fetch_met(self, http, run, lead, tmp):
+        out = {}
+        for k in ("t2", "t700", "z700"):
+            p = tmp / f"{self.key}_{k}.grib2"
+            p.write_bytes(self._get_field(http, run, lead, self.met_names[k]))
+            out[k] = p
+        field, hours = self.met_names["apcp"]
+        out["apcp"] = None
+        if lead >= hours:
+            p = tmp / f"{self.key}_apcp.grib2"
+            p.write_bytes(self._get_field(http, run, lead, field))
+            out["apcp"] = (p, hours)
+        return out
+
+    def fetch_hgt(self, http, run, lead, tmp):
+        if not self.hgt_name:
+            return None
+        p = tmp / f"{self.key}_hgt.grib2"
+        p.write_bytes(self._get_field(http, run, lead, self.hgt_name))
+        return p
 
     def complete(self, http: Http, run: datetime) -> bool:
         return any(http.exists(self.url(h, run, self.leads[-1], "v", "700")) for h in ECCC_HOSTS)
@@ -148,6 +196,11 @@ class _Eccc(Model):
 class Hrdps(_Eccc):
     path, tag, grid = "model_hrdps/continental/2.5km", "HRDPS", "RLatLon0.0225"
     names = {"u": "UGRD", "v": "VGRD", "10m": "AGL-10m", "700": "ISBL_0700"}
+    met_names = {"t2": "TMP_AGL-2m", "t700": "TMP_ISBL_0700", "z700": "HGT_ISBL_0700",
+                 "apcp": ("APCP-Accum1h_Sfc", 1)}
+    hgt_name = "HGT_Sfc"
+    has_hgt = True
+    met_res_km = 2.5
 
     def wdir_url(self, host, run, lead):
         d, hh = run.strftime("%Y%m%d"), run.strftime("%H")
@@ -158,6 +211,9 @@ class Hrdps(_Eccc):
 class Gdps(_Eccc):
     path, tag, grid = "model_gdps/15km", "GDPS", "LatLon0.15"
     names = {"u": "WindU", "v": "WindV", "10m": "AGL-10m", "700": "IsbL-0700"}
+    met_names = {"t2": "AirTemp_AGL-2m", "t700": "AirTemp_IsbL-0700", "z700": "GeopotentialHeight_IsbL-0700",
+                 "apcp": ("Precip-Accum3h_Sfc", 3)}
+    met_res_km = 15.0  # no surface-height field: DEM smoothed to this resolution
 
 
 class Rrfs(Model):
@@ -169,6 +225,74 @@ class Rrfs(Model):
 
     def complete(self, http, run):
         return http.exists(self.url(run, self.leads[-1], "10m") + ".idx")
+
+    met_res_km = 13.0
+    has_hgt = True
+    MET = {  # (file, variable, level) from the 13 km files, one consistent grid
+        "t2": ("2dfld.13km", "TMP", "2 m above ground"),
+        "hgt": ("2dfld.13km", "HGT", "surface"),
+        "t700": ("prslev.13km", "TMP", "700 mb"),
+        "z700": ("prslev.13km", "HGT", "700 mb"),
+    }
+
+    def _url(self, run: datetime, lead: int, file: str) -> str:
+        d, hh = run.strftime("%Y%m%d"), run.strftime("%H")
+        return f"{NOMADS}/rrfs.{d}/{hh}/rrfs.t{hh}z.{file}.f{lead:03d}.na.grib2"
+
+    def _ranges(self, http, url: str, want) -> dict:
+        """Byte-range fetch of idx records matching want(var, level, kind) -> name."""
+        lines = [l for l in http.get(url + ".idx").decode().splitlines() if l.strip()]
+        offs = [int(l.split(":")[1]) for l in lines]
+        out = {}
+        for i, line in enumerate(lines):
+            parts = line.split(":")
+            name = want(parts[3], parts[4], parts[5])
+            if name and name not in out:
+                end = offs[i + 1] - 1 if i + 1 < len(offs) else None
+                out[name] = http.get(url, rng=(offs[i], end))
+        return out
+
+    def _met_get(self, http, run, lead, tmp, names) -> dict:
+        out = {}
+        for file in {self.MET[n][0] for n in names}:
+            sel = {(self.MET[n][1], self.MET[n][2]): n for n in names if self.MET[n][0] == file}
+            got = self._ranges(http, self._url(run, lead, file), lambda v, l, k: sel.get((v, l)))
+            for n, data in got.items():
+                p = tmp / f"rrfs_{n}.grib2"
+                p.write_bytes(data)
+                out[n] = p
+        missing = set(names) - set(out)
+        if missing:
+            raise NotAvailable(f"rrfs f{lead:03d}: {sorted(missing)} not in idx")
+        return out
+
+    @staticmethod
+    def _acc_hours(kind: str) -> int | None:
+        """'0-6 hour acc fcst' -> 6, '0-1 day acc fcst' -> 24; None if not a from-start total."""
+        m = re.match(r"^0-(\d+) (hour|day) acc", kind)
+        return None if not m else int(m.group(1)) * (24 if m.group(2) == "day" else 1)
+
+    def _apcp_total(self, http, run, lead, tmp, tag) -> Path:
+        got = self._ranges(http, self._url(run, lead, "2dfld.13km"),
+                           lambda v, l, k: "apcp" if v == "APCP" and l == "surface" and self._acc_hours(k) == lead else None)
+        if "apcp" not in got:
+            raise NotAvailable(f"rrfs f{lead:03d}: APCP 0-{lead} h total not in idx")
+        p = tmp / f"rrfs_apcp_{tag}.grib2"
+        p.write_bytes(got["apcp"])
+        return p
+
+    def fetch_met(self, http, run, lead, tmp):
+        out = self._met_get(http, run, lead, tmp, ["t2", "t700", "z700"])
+        out["apcp"] = None
+        step = self.leads[1] - self.leads[0] if len(self.leads) > 1 else 3
+        if lead >= step:
+            now = self._apcp_total(http, run, lead, tmp, "now")
+            prev = self._apcp_total(http, run, lead - step, tmp, "prev") if lead - step > 0 else None
+            out["apcp"] = (now, step, prev)  # accumulation = now - prev
+        return out
+
+    def fetch_hgt(self, http, run, lead, tmp):
+        return self._met_get(http, run, lead, tmp, ["hgt"])["hgt"]
 
     def fetch(self, http, run, lead, level, tmp):
         url = self.url(run, lead, level)

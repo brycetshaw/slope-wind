@@ -21,15 +21,16 @@ export function obsAt(st, t) {
   if (!n) return null;
   let lo = 0, hi = n - 1;
   while (lo < hi) { const m = (lo + hi) >> 1; if (st.times[m] < t) lo = m + 1; else hi = m; }
+  const has = (i) => st.spd[i] != null || st.temp?.[i] != null || st.hs?.[i] != null;
   let best = -1, bd = Infinity;
   for (const i of [lo - 1, lo]) {
-    if (i < 0 || i >= n || st.spd[i] == null) continue;
+    if (i < 0 || i >= n || !has(i)) continue;
     const d = Math.abs(st.times[i] - t);
     if (d < bd) { bd = d; best = i; }
   }
   if (best >= 0 && bd <= 1.5 * HOUR) return { i: best, stale: 0 };
   if (t > st.times[n - 1]) {
-    for (let i = n - 1; i >= 0 && i >= n - 12; i--) if (st.spd[i] != null) return { i, stale: t - st.times[i] };
+    for (let i = n - 1; i >= 0 && i >= n - 12; i--) if (has(i)) return { i, stale: t - st.times[i] };
   }
   return null;
 }
@@ -65,7 +66,7 @@ export function stationMarkerEl(st, onClick) {
     label.appendChild(nm);
     if (o) {
       const spd = st.spd[o.i], dir = st.dir[o.i], gust = st.gust[o.i];
-      if (dir != null && spd >= 1) {
+      if (spd != null && dir != null && spd >= 1) {
         const to = ((dir + 180 - bearing) * Math.PI) / 180;
         const dx = Math.sin(to), dy = -Math.cos(to);
         const L = 9;
@@ -76,7 +77,11 @@ export function stationMarkerEl(st, onClick) {
         svgEl("circle", { cx: 18, cy: 18, r: 2.5, fill: "#fff" }, svg);
       }
       const line = document.createElement("div");
-      line.textContent = `${Math.round(spd)}${gust != null ? `–${Math.round(gust)}` : ""} km/h ${dir != null ? compass(dir) : ""}`;
+      const temp = st.temp?.[o.i];
+      line.textContent = [
+        spd != null ? `${Math.round(spd)}${gust != null ? `–${Math.round(gust)}` : ""} km/h ${dir != null ? compass(dir) : ""}`.trim() : null,
+        temp != null ? `${temp.toFixed(0)} °C` : null,
+      ].filter(Boolean).join(" · ") || "no wind or temperature";
       label.appendChild(line);
       if (o.stale) {
         const age = document.createElement("div");
@@ -101,7 +106,7 @@ export function stationMarkerEl(st, onClick) {
  */
 export function stationSeries(st, t, from = -Infinity) {
   const o = { key: "obs", label: "Observed", color: "#e8e8e8", dashed: false,
-    times: [], up: [], cross: [], speed: [], from: [], gust: [] };
+    times: [], up: [], cross: [], speed: [], from: [], gust: [], temp: [] };
   st.times.forEach((time, i) => {
     const spd = st.spd[i], dir = st.dir[i];
     if (spd == null || dir == null || time < from) return;
@@ -111,8 +116,10 @@ export function stationSeries(st, t, from = -Infinity) {
     o.speed.push(spd);
     o.from.push(dir);
     o.gust.push(st.gust[i]);
+    o.temp.push(st.temp?.[i] ?? null);
     o.up.push(t ? -(u * t.de + v * t.dn) : 0);
     o.cross.push(t ? -u * t.dn + v * t.de : 0);
   });
+  o.wtimes = o.times;
   return o;
 }

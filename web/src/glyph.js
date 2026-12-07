@@ -7,6 +7,7 @@
 // Drawn north-up, then turned by the map's bearing so it stays true when the map rotates.
 
 import { compass } from "./data.js";
+import { weatherText } from "./met.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const S = 72, C = S / 2;
@@ -81,6 +82,8 @@ export function glyphText(info) {
     }
     lines.push(parts.join(" · "));
   }
+  const wx = weatherText(info.wx);
+  if (wx) lines.push(`${wx[0]} · ${wx[2].replace("next 24 h: ", "24 h: ")}`);
   return lines;
 }
 

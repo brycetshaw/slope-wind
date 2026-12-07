@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import grib, series, stations
+from . import grib, met, series, stations
 from . import grid as G
 from .sources import ENABLED, LEVELS, MODELS, Http, NotAvailable, utcnow
 from .store import DATA, WIND_SCALE, read_json, remove, write_bin, write_json
@@ -72,6 +72,10 @@ def prune(m: dict, now: datetime) -> set[str]:
             del mm["hours"][k]
             remove(DATA / "wind" / key / f"{k}.bin")
             changed.add(key)
+        for k in [k for k in mm.get("met", {}) if _parse(k) < cutoff]:
+            del mm["met"][k]
+            remove(DATA / "met" / key / f"{k}.bin")
+            changed.add(key)
     return changed
 
 
@@ -80,8 +84,14 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
     mm = m["models"].setdefault(model_key, {"hours": {}})
     mm.update(label=model.label, note=model.grid_note)
     hours = mm["hours"]
+    methours = mm.setdefault("met", {})
     failed = set(read_json(DATA / "state" / f"failed-{model_key}.json", []))
-    stats = {"hours": 0, "runs_checked": 0, "skipped_incomplete": [], "rotation": None}
+    stats = {"hours": 0, "met_hours": 0, "runs_checked": 0, "skipped_incomplete": [], "rotation": None}
+    if not met.hgt_path(model_key).exists() and not model.has_hgt:
+        try:
+            met.store_hgt(model_key, met.dem_height(model.met_res_km), "DEM")
+        except Exception:
+            log.exception("%s: DEM ground height failed", model_key)
     cutoff = now - timedelta(days=HISTORY_DAYS)
     tmp = Path(tempfile.mkdtemp(prefix=f"sw-{model_key}-"))
     try:
@@ -91,18 +101,37 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
             todo = []
             for lead in model.leads:
                 valid = run + timedelta(hours=lead)
-                have = hours.get(_key(valid))
-                if valid < cutoff or (have and have[0] >= rk) or f"{rk}f{lead}" in failed:
+                if valid < cutoff:
                     continue
-                todo.append(lead)
+                have, hm = hours.get(_key(valid)), methours.get(_key(valid))
+                need_w = not (have and have[0] >= rk) and f"{rk}f{lead}" not in failed
+                need_m = not (hm and hm[0] >= rk) and f"{rk}f{lead}m" not in failed
+                if need_w or need_m:
+                    todo.append((lead, need_w, need_m))
             if not todo:
                 continue
             if not model.complete(http, run):
                 stats["skipped_incomplete"].append(rk)
                 continue
             log.info("%s run %s: %d leads to fetch", model_key, rk, len(todo))
-            for lead in todo:
+            for lead, need_w, need_m in todo:
                 valid = run + timedelta(hours=lead)
+                if need_m:
+                    try:
+                        if not met.hgt_path(model_key).exists():
+                            hp = model.fetch_hgt(http, run, lead, tmp)
+                            if hp:
+                                met.store_hgt(model_key, grib.warp(str(hp))[0], "model")
+                        met.store(model_key, _key(valid), met.load(model.fetch_met(http, run, lead, tmp)))
+                        methours[_key(valid)] = [rk, lead]
+                        stats["met_hours"] += 1
+                    except NotAvailable as e:
+                        log.warning("%s %s f%03d met: %s", model_key, rk, lead, e)
+                        failed.add(f"{rk}f{lead}m")
+                    except ValueError as e:
+                        log.warning("%s %s f%03d met: %s", model_key, rk, lead, e)
+                if not need_w:
+                    continue
                 try:
                     uv = {}
                     for level in LEVELS:
@@ -152,8 +181,11 @@ def run_once(models=None, max_hours: int | None = None) -> dict:
         st["seconds"] = round(time.time() - t1, 1)
         st["download_mb"] = round((http.bytes - b1) / 1e6, 1)
         report["models"][key] = st
+        mm = m["models"].get(key, {})
         if st.get("hours") or key in pruned or not (DATA / "series" / key).exists():
-            series.rebuild(key, sorted(m["models"].get(key, {}).get("hours", {})))
+            series.rebuild(key, sorted(mm.get("hours", {})))
+        if st.get("met_hours") or key in pruned or not (DATA / "series" / key / "m0_0.bin").exists():
+            series.rebuild(key, sorted(mm.get("met", {})), kind="met")
         save_manifest(m)  # after each model, so the site updates early
     report["seconds"] = round(time.time() - t0, 1)
     report["download_mb"] = round(http.bytes / 1e6, 1)

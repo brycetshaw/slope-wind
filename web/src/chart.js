@@ -13,6 +13,25 @@ const hourOf = (t) => +new Intl.DateTimeFormat("en-CA", { timeZone: TZ, hour: "n
 const compass = (deg) => ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(((deg % 360) + 360) % 360 / 45) % 8];
 const sg = (v) => `${v > 0 ? "+" : ""}${Math.round(v)}`;
 
+function fmtVal(field, v, s, i) {
+  switch (field) {
+    case "speed": {
+      const g = s.gust?.[i];
+      return `${Math.round(v)}${g != null ? `–${Math.round(g)}` : ""} km/h ${s.from?.[i] != null ? compass(s.from[i]) : ""}`.trim();
+    }
+    case "up": return `up ${sg(v)}`;
+    case "cross": return `cross ${sg(v)}`;
+    case "temp": return `${v.toFixed(1)} °C`;
+    case "precip": {
+      const sn = s.snowFrac?.[i];
+      if (v < 0.05) return "dry";
+      return `${v.toFixed(1)} mm/h ${sn == null ? "" : sn >= 0.9 ? "snow" : sn <= 0.1 ? "rain" : "mixed"}`.trim();
+    }
+    case "fzl": return `FZL ${Math.round(v / 10) * 10} m`;
+    default: return String(Math.round(v));
+  }
+}
+
 function el(tag, attrs = {}, parent) {
   const e = document.createElementNS(NS, tag);
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
@@ -20,25 +39,36 @@ function el(tag, attrs = {}, parent) {
   return e;
 }
 
-const PANELS = [
-  { field: "speed", title: "Total wind", signed: false, top: "", bottom: "" },
-  { field: "up", title: "Up / down slope", signed: true, top: "uphill", bottom: "downhill" },
-  { field: "cross", title: "Cross-slope (facing uphill)", signed: true, top: "from left", bottom: "from right" },
+// range: "zero" = 0..max, "sym" = -lim..lim, "auto" = min..max (padded). times: which time array.
+export const WIND_PANELS = [
+  { field: "speed", title: "Total wind, km/h", range: "zero", band: true },
+  { field: "up", title: "Up / down slope, km/h", range: "sym", top: "uphill", bottom: "downhill", slope: true },
+  { field: "cross", title: "Cross-slope (facing uphill), km/h", range: "sym", top: "from left", bottom: "from right", slope: true },
+];
+export const WEATHER_PANELS = [
+  { field: "temp", times: "wtimes", title: "Temperature at this elevation, °C", range: "auto", zero: true },
+  { field: "precip", times: "wtimes", title: "Precipitation, mm/h water (≈ cm/h snow when cold)", range: "zero", step: true },
+  { field: "fzl", times: "wtimes", title: "Freezing level, m", range: "auto", refKey: "elev", refLabel: "this spot" },
 ];
 
 /**
  * series: [{key, label, color, times: number[], up, cross, speed, from: number[]}]
  * opts: {now, current, onPick, flat, band: [min, max] kite wind range}
  */
-export function renderChart(root, series, { now, current, onPick, flat = false, band = null }) {
+export function renderChart(root, series, { now, current, onPick, flat = false, band = null, panels: which = WIND_PANELS, ref = {} }) {
   root.replaceChildren();
-  const all = series.flatMap((s) => s.times);
+  const panels = which.filter((P) => !(flat && P.slope) && series.some((s) => s[P.field]?.length));
+  const tk = (s, P) => s[P.times || "times"] || [];
+  const all = panels.flatMap((P) => series.flatMap((s) => (s[P.field]?.length ? tk(s, P) : [])));
   if (!all.length) {
     root.textContent = "No model data at this point.";
     return null;
   }
-  const panels = flat ? PANELS.slice(0, 1) : PANELS;
-  const W = root.clientWidth || 360, PH = flat ? 130 : 96, GAP = 18;
+  if (!panels.length) {
+    root.textContent = "No data for this view yet.";
+    return null;
+  }
+  const W = root.clientWidth || 360, PH = panels.length === 1 ? 130 : 96, GAP = 18;
   const m = { l: 34, r: 10, t: 4, b: 20 };
   const H = m.t + panels.length * PH + (panels.length - 1) * GAP + m.b;
   const t0 = Math.min(...all), t1 = Math.max(...all);
@@ -47,7 +77,7 @@ export function renderChart(root, series, { now, current, onPick, flat = false, 
   // legend: line keys, text in text colour
   const legend = document.createElement("div");
   legend.className = "legend-row";
-  for (const s of series) {
+  for (const s of series.filter((x) => panels.some((P) => x[P.field]?.length))) {
     const item = document.createElement("span");
     const key = document.createElement("i");
     key.style.background = s.color;
@@ -57,38 +87,63 @@ export function renderChart(root, series, { now, current, onPick, flat = false, 
   root.appendChild(legend);
 
   const svg = el("svg", { width: W, height: H, class: "chart", role: "img",
-    "aria-label": `Total, up/down-slope and cross-slope wind over time by model` }, root);
+    "aria-label": `${panels.map((P) => P.title).join("; ")}, over time by model` }, root);
 
   panels.forEach((P, pi) => {
     const top = m.t + pi * (PH + GAP);
-    const vals = series.flatMap((s) => s[P.field]);
-    const raw = Math.max(10, ...vals.map(Math.abs));
-    const step = raw > 80 ? 50 : raw > 40 ? 20 : 10;
-    const lim = Math.ceil(raw / step) * step;
-    const lo = P.signed ? -lim : 0;
-    const y = (v) => top + 12 + ((lim - v) / (lim - lo)) * (PH - 12);
-    el("text", { x: m.l, y: top + 8, class: "ptitle" }, svg).textContent = `${P.title}, km/h`;
-    if (P.field === "speed" && band) {
-      const y0 = y(Math.min(band[1], lim)), y1 = y(Math.max(band[0], 0));
+    const vals = series.flatMap((s) => s[P.field] || []).filter((v) => v != null && Number.isFinite(v));
+    const refV = P.refKey ? ref[P.refKey] : null;
+    if (refV != null) vals.push(refV);
+    let lo, hi, step;
+    const nice = (span) => [1, 2, 5, 10, 20, 50, 100, 200, 250, 500, 1000, 2000].find((x) => span / x <= 4) || 5000;
+    if (P.range === "auto") {
+      const a = Math.min(...vals, P.zero ? 0 : Infinity), b = Math.max(...vals, P.zero ? 0 : -Infinity);
+      step = nice(Math.max(b - a, 1));
+      lo = Math.floor(a / step) * step; hi = Math.ceil(b / step) * step;
+      if (hi === lo) hi = lo + step;
+    } else {
+      const raw = Math.max(P.range === "zero" && P.field === "precip" ? 1 : 10, ...vals.map(Math.abs));
+      step = nice(raw);
+      hi = Math.ceil(raw / step) * step;
+      lo = P.range === "sym" ? -hi : 0;
+    }
+    const y = (v) => top + 12 + ((hi - v) / (hi - lo)) * (PH - 12);
+    el("text", { x: m.l, y: top + 8, class: "ptitle" }, svg).textContent = P.title;
+    if (P.band && band) {
+      const y0 = y(Math.min(band[1], hi)), y1 = y(Math.max(band[0], 0));
       if (y1 > y0) el("rect", { x: m.l, y: y0, width: W - m.l - m.r, height: y1 - y0, class: "band" }, svg);
     }
-    for (let v = lo; v <= lim; v += step) {
-      el("line", { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), class: v === 0 && P.signed ? "zero" : "grid" }, svg);
-      el("text", { x: m.l - 5, y: y(v) + 3, class: "tick", "text-anchor": "end" }, svg).textContent = P.signed && v > 0 ? `+${v}` : v;
+    for (let v = lo; v <= hi + 1e-9; v += step) {
+      const isZero = v === 0 && (P.range === "sym" || P.zero);
+      el("line", { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), class: isZero ? "zero" : "grid" }, svg);
+      el("text", { x: m.l - 5, y: y(v) + 3, class: "tick", "text-anchor": "end" }, svg).textContent =
+        P.range === "sym" && v > 0 ? `+${v}` : Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(v % 1000 ? 1 : 0)}k` : v;
     }
-    if (P.top) el("text", { x: W - m.r - 2, y: y(lim) + 10, class: "tick", "text-anchor": "end" }, svg).textContent = P.top;
+    if (P.top) el("text", { x: W - m.r - 2, y: y(hi) + 10, class: "tick", "text-anchor": "end" }, svg).textContent = P.top;
     if (P.bottom) el("text", { x: W - m.r - 2, y: y(lo) - 4, class: "tick", "text-anchor": "end" }, svg).textContent = P.bottom;
+    if (refV != null) {
+      el("line", { x1: m.l, x2: W - m.r, y1: y(refV), y2: y(refV), class: "ref" }, svg);
+      el("text", { x: W - m.r - 2, y: y(refV) - 3, class: "tick", "text-anchor": "end" }, svg).textContent = `${P.refLabel} ${Math.round(refV)} m`;
+    }
     for (const s of series) {
+      const vs = s[P.field];
+      if (!vs?.length) continue;
+      const ts = tk(s, P);
       let d = "", prev = null;
-      s.times.forEach((t, i) => {
-        const gap = prev !== null && t - prev > (s.key === "obs" ? 3 : 6) * 3600e3;
-        d += `${d && !gap ? "L" : "M"}${x(t).toFixed(1)},${y(s[P.field][i]).toFixed(1)}`;
+      ts.forEach((t, i) => {
+        if (vs[i] == null || !Number.isFinite(vs[i])) { prev = null; d += ""; return; }
+        const gap = prev === null || t - prev > (s.key === "obs" ? 3 : 6) * 3600e3;
+        if (P.step && !gap) {
+          d += `L${x(prev).toFixed(1)},${y(vs[i]).toFixed(1)}L${x(t).toFixed(1)},${y(vs[i]).toFixed(1)}`;
+        } else {
+          d += `${gap ? "M" : "L"}${x(t).toFixed(1)},${y(vs[i]).toFixed(1)}`;
+        }
         prev = t;
       });
       el("path", { d, stroke: s.color, class: s.key === "obs" ? "series obs" : "series" }, svg);
     }
   });
-  if (band && panels.length) {
+  if (band && panels.some((P) => P.band)) {
     el("text", { x: W - m.r - 2, y: m.t + 8, class: "tick", "text-anchor": "end" }, svg).textContent = "shaded: kite range";
   }
 
@@ -113,9 +168,9 @@ export function renderChart(root, series, { now, current, onPick, flat = false, 
   tip.className = "tip";
   tip.hidden = true;
   root.appendChild(tip);
-  const nearest = (s, t) => {
+  const nearest = (ts, t) => {
     let best = -1, bd = Infinity;
-    s.times.forEach((tt, i) => { const d = Math.abs(tt - t); if (d < bd) { bd = d; best = i; } });
+    ts.forEach((tt, i) => { const d = Math.abs(tt - t); if (d < bd) { bd = d; best = i; } });
     return bd <= 3 * 3600e3 ? best : -1;
   };
   const tAt = (px) => {
@@ -132,19 +187,21 @@ export function renderChart(root, series, { now, current, onPick, flat = false, 
     h.textContent = fmtFull.format(t);
     tip.appendChild(h);
     for (const s of series) {
-      const i = nearest(s, t);
+      const parts = [];
+      for (const P of panels) {
+        const vs = s[P.field];
+        if (!vs?.length) continue;
+        const i = nearest(tk(s, P), t);
+        if (i < 0 || vs[i] == null) continue;
+        parts.push(fmtVal(P.field, vs[i], s, i));
+      }
+      if (!parts.length) continue;
       const row = document.createElement("div");
       const key = document.createElement("i");
       key.style.background = s.color;
-      const val = document.createElement("b");
       const lab = document.createElement("span");
-      if (i < 0) { val.textContent = "–"; lab.textContent = ` ${s.label}`; }
-      else {
-        const g = s.gust?.[i];
-        val.textContent = `${Math.round(s.speed[i])}${g != null ? `–${Math.round(g)}` : ""} ${compass(s.from[i])}`;
-        lab.textContent = flat ? ` ${s.label}` : ` ${s.label} · up ${sg(s.up[i])} · cross ${sg(s.cross[i])}`;
-      }
-      row.append(key, val, lab);
+      lab.textContent = ` ${s.label}: ${parts.join(" · ")}`;
+      row.append(key, lab);
       tip.appendChild(row);
     }
     tip.hidden = false;
@@ -167,20 +224,16 @@ export function renderChart(root, series, { now, current, onPick, flat = false, 
     const tbl = document.createElement("table");
     const hr = tbl.createTHead().insertRow();
     const cols = ["Time"];
-    for (const s of series) {
-      cols.push(`${s.label} km/h`, `${s.label} from`);
-      if (!flat) cols.push(`${s.label} up`, `${s.label} cross`);
-    }
+    const shown = series.flatMap((s) => panels.filter((P) => s[P.field]?.length).map((P) => [s, P]));
+    for (const [s, P] of shown) cols.push(`${s.label} ${P.title.split(",")[0].toLowerCase()}`);
     for (const h of cols) { const th = document.createElement("th"); th.textContent = h; hr.appendChild(th); }
     const body = tbl.createTBody();
     for (const t of [...new Set(all)].sort((a, b) => a - b)) {
       const r = body.insertRow();
       r.insertCell().textContent = fmtFull.format(t);
-      for (const s of series) {
-        const i = s.times.indexOf(t);
-        const cells = i < 0 ? (flat ? ["", ""] : ["", "", "", ""])
-          : [Math.round(s.speed[i]), compass(s.from[i]), ...(flat ? [] : [sg(s.up[i]), sg(s.cross[i])])];
-        for (const c of cells) r.insertCell().textContent = c;
+      for (const [s, P] of shown) {
+        const i = tk(s, P).indexOf(t);
+        r.insertCell().textContent = i < 0 || s[P.field][i] == null ? "" : fmtVal(P.field, s[P.field][i], s, i);
       }
     }
     det.appendChild(tbl);

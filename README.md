@@ -87,6 +87,18 @@ LAN only for now (`http://cube:8097`).
   (`weather.prod.avalanche.ca/stations`) is the one their map uses, not a documented API,
   so requests are kept light (one pass per 30 min, 0.5 s apart).
 - Default model: RRFS 3 km.
+- Weather: temperature, precipitation (rain vs snow) and freezing level per model.
+  The ingest stores 2 m temperature, 700 hPa temperature and height, and the precipitation
+  rate per step (`met/{model}/*.bin`, plus `hgt.bin`, the model's ground height; GDPS has
+  none published, so it uses our DEM smoothed to 15 km). The browser interpolates the
+  temperature to the slope's real elevation (linear between the model ground and 700 hPa,
+  6.5 °C/km beyond), finds the freezing level from the same profile (flagging inversions
+  and "freezing to the valley floor"), and splits precipitation into rain and snow by that
+  temperature (all snow ≤ -0.5 °C, all rain ≥ +1.5 °C; 10:1 snow). Shown in the point
+  panel, the "Temp, precip & freezing level" chart, the cursor and the pin list.
+  `node web/test/met.test.mjs` checks the maths (run in the image build).
+- Stations tab: every station, nearest first, with observed wind (avg–gust), temperature,
+  snow height and its 24 h change (changes > 80 cm or < -40 cm are treated as sensor glitches).
 
 - Base map: OpenFreeMap (light) or OpenTopoMap (topo, contours, trails), plus an overlay
   of peaks (with elevations), huts and trails from OpenStreetMap drawn above the wind colours.

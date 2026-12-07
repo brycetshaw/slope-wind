@@ -19,13 +19,15 @@ log = logging.getLogger(__name__)
 BLOCK = 8
 
 
-def rebuild(model: str, keys: list[str]):
+def rebuild(model: str, keys: list[str], kind: str = "wind"):
+    """kind "wind" -> {bx}_{by}.bin; kind "met" -> m{bx}_{by}.bin (t2, t700, z700, prate)."""
     g = G.WIND
     if not keys:
         return
+    prefix = "m" if kind == "met" else ""
     cube = np.zeros((len(keys), g.ny, g.nx, 4), "<i2")
     for i, k in enumerate(keys):
-        p = DATA / "wind" / model / f"{k}.bin"
+        p = DATA / kind / model / f"{k}.bin"
         try:
             cube[i] = np.frombuffer(p.read_bytes(), "<i2").reshape(g.ny, g.nx, 4)
         except (FileNotFoundError, ValueError):
@@ -36,5 +38,5 @@ def rebuild(model: str, keys: list[str]):
             blk = np.zeros((len(keys), BLOCK, BLOCK, 4), "<i2")
             part = cube[:, by:by + BLOCK, bx:bx + BLOCK]
             blk[:, :part.shape[1], :part.shape[2]] = part
-            write_bin(out / f"{bx // BLOCK}_{by // BLOCK}.bin", blk.tobytes())
-    log.info("series %s: %d hours", model, len(keys))
+            write_bin(out / f"{prefix}{bx // BLOCK}_{by // BLOCK}.bin", blk.tobytes())
+    log.info("series %s %s: %d hours", model, kind, len(keys))
