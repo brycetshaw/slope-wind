@@ -366,3 +366,18 @@ export const aspectOf = (t: Pick<Terrain, "de" | "dn">): number => (Math.atan2(t
 
 /** "NE-facing", or "flat" below 2°. */
 export const facing = (t: Terrain): string => (t.slope < 2 ? "flat" : `${compass(aspectOf(t))}-facing`);
+
+/** Every hour from the earliest to the latest time of any model. */
+export function hourlyTimes(manifest: Manifest | null): number[] {
+  if (!manifest) return [];
+  const all = Object.values(manifest.models).flatMap((m) => m.times);
+  if (!all.length) return [];
+  const t0 = Math.min(...all), t1 = Math.max(...all);
+  const out: number[] = [];
+  for (let t = t0; t <= t1; t += HOUR) out.push(t);
+  return out;
+}
+
+/** t clamped to the first and last of times (unchanged if times is empty). */
+export const clampTime = (times: readonly number[], t: number): number =>
+  times.length ? Math.min(times[times.length - 1], Math.max(times[0], t)) : t;

@@ -3,16 +3,14 @@
 // One y-axis per panel, thin lines, one crosshair across all panels, a tooltip with
 // every model's values, and a table view. On flat ground only the total is shown.
 
+import { TZ, hourOf } from "./format";
 import type { ChartSeries } from "./types";
 
-const NS = "http://www.w3.org/2000/svg";
-const TZ = "America/Edmonton";
 const fmtDay = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, weekday: "short", day: "numeric" });
 const fmtFull = new Intl.DateTimeFormat("en-CA", {
   timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
 });
 const fmtShort = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, weekday: "short", hour: "numeric", minute: "2-digit" });
-export const hourOf = (t: number): number => +new Intl.DateTimeFormat("en-CA", { timeZone: TZ, hour: "numeric", hourCycle: "h23" }).format(t);
 const compass = (deg: number): string => ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(((deg % 360) + 360) % 360 / 45) % 8];
 const sg = (v: number): string => `${v > 0 ? "+" : ""}${Math.round(v)}`;
 
@@ -91,12 +89,6 @@ export function fmtCell(field: Field, v: number, s: ChartSeries, i: number): str
 // the time is moved by the time slider, or by tapping / dragging sideways on the chart.
 export const TOUCH_QUERY = "(max-width: 700px), (hover: none)";
 
-function el(tag: string, attrs: Record<string, string | number> = {}, parent?: Element): SVGElement {
-  const e = document.createElementNS(NS, tag);
-  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
-  parent?.appendChild(e);
-  return e;
-}
 
 // range: "zero" = 0..max, "sym" = -lim..lim, "auto" = min..max (padded). times: which time array.
 export const WIND_PANELS: Panel[] = [
@@ -218,180 +210,6 @@ export function dayTicks(t0: number, t1: number): number[] {
   return out;
 }
 
-// ---------------------------------------------------------------- DOM
-
-export interface ChartOptions {
-  now: number;
-  current: number;
-  onPick?: (t: number) => void;
-  flat?: boolean;
-  /** Kite wind range [min, max], shaded on the total-wind panel. */
-  band?: [number, number] | null;
-  panels?: Panel[];
-  ref?: { elev?: number };
-}
-
-export function renderChart(root: HTMLElement, series: ChartSeries[],
-  { now, current, onPick, flat = false, band = null, panels: which = WIND_PANELS, ref = {} }: ChartOptions): { setCurrent: (t: number) => void } | null {
-  root.replaceChildren();
-  const panels = visiblePanels(which, series, flat);
-  const all = allTimes(panels, series);
-  if (!all.length) {
-    root.textContent = "No model data at this point.";
-    return null;
-  }
-  const W = root.clientWidth || 360, PH = panels.length === 1 ? 130 : 96, GAP = 18;
-  const m = { l: 34, r: 10, t: 4, b: 20 };
-  const H = m.t + panels.length * PH + (panels.length - 1) * GAP + m.b;
-  const t0 = Math.min(...all), t1 = Math.max(...all);
-  const x = (t: number) => m.l + ((t - t0) / (t1 - t0 || 1)) * (W - m.l - m.r);
-  const shownSeries = series.filter((s) => panels.some((P) => has(s, P)));
-
-  // legend: line keys, text in text colour
-  const legend = document.createElement("div");
-  legend.className = "legend-row";
-  for (const s of shownSeries) {
-    const item = document.createElement("span");
-    const key = document.createElement("i");
-    key.style.background = s.color;
-    item.append(key, document.createTextNode(s.label));
-    legend.appendChild(item);
-  }
-  root.appendChild(legend);
-
-  const touch = matchMedia(TOUCH_QUERY).matches;
-
-  // fixed readout at the selected time (shown on touch screens, see style.css)
-  const ro = document.createElement("table");
-  ro.className = "readout";
-  const roHead = ro.createTHead().insertRow();
-  const roTime = document.createElement("th");
-  roTime.className = "ro-time";
-  roHead.appendChild(roTime);
-  for (const P of panels) {
-    const th = document.createElement("th");
-    th.textContent = P.short || P.title.split(",")[0];
-    roHead.appendChild(th);
-  }
-  const roBody = ro.createTBody();
-  const roCells = shownSeries.map((s) => {
-    const r = roBody.insertRow();
-    const name = r.insertCell();
-    const key = document.createElement("i");
-    key.style.background = s.color;
-    name.append(key, document.createTextNode(s.label));
-    return panels.map(() => r.insertCell());
-  });
-  root.appendChild(ro);
-
-  const svg = el("svg", { width: W, height: H, class: "chart", role: "img",
-    "aria-label": `${panels.map((P) => P.title).join("; ")}, over time by model` }, root);
-
-  panels.forEach((P, pi) => {
-    const top = m.t + pi * (PH + GAP);
-    const refV = P.refKey ? ref[P.refKey] ?? null : null;
-    const axis = panelAxis(P, series.flatMap((s) => valuesOf(s, P.field) || []), refV);
-    const { lo, hi } = axis;
-    const y = (v: number) => top + 12 + ((hi - v) / (hi - lo)) * (PH - 12);
-    el("text", { x: m.l, y: top + 8, class: "ptitle" }, svg).textContent = P.title;
-    if (P.band && band) {
-      const y0 = y(Math.min(band[1], hi)), y1 = y(Math.max(band[0], 0));
-      if (y1 > y0) el("rect", { x: m.l, y: y0, width: W - m.l - m.r, height: y1 - y0, class: "band" }, svg);
-    }
-    for (const v of axisTicks(axis)) {
-      const isZero = v === 0 && (P.range === "sym" || P.zero);
-      el("line", { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), class: isZero ? "zero" : "grid" }, svg);
-      el("text", { x: m.l - 5, y: y(v) + 3, class: "tick", "text-anchor": "end" }, svg).textContent = tickLabel(P, v);
-    }
-    if (P.top) el("text", { x: W - m.r - 2, y: y(hi) + 10, class: "tick", "text-anchor": "end" }, svg).textContent = P.top;
-    if (P.bottom) el("text", { x: W - m.r - 2, y: y(lo) - 4, class: "tick", "text-anchor": "end" }, svg).textContent = P.bottom;
-    if (refV != null) {
-      el("line", { x1: m.l, x2: W - m.r, y1: y(refV), y2: y(refV), class: "ref" }, svg);
-      el("text", { x: W - m.r - 2, y: y(refV) - 3, class: "tick", "text-anchor": "end" }, svg).textContent = `${P.refLabel} ${Math.round(refV)} m`;
-    }
-    for (const s of series) {
-      const vs = valuesOf(s, P.field);
-      if (!vs?.length) continue;
-      const d = linePath(timesOf(s, P), vs, x, y, s.key === "obs" ? 3 : 6, P.step);
-      el("path", { d, stroke: s.color, class: s.key === "obs" ? "series obs" : "series" }, svg);
-    }
-  });
-  if (band && panels.some((P) => P.band)) {
-    el("text", { x: W - m.r - 2, y: m.t + 8, class: "tick", "text-anchor": "end" }, svg).textContent = "shaded: kite range";
-  }
-
-  // shared time axis
-  const yb = H - m.b;
-  for (const t of dayTicks(t0, t1)) {
-    el("line", { x1: x(t), x2: x(t), y1: m.t + 12, y2: yb, class: "grid" }, svg);
-    el("text", { x: x(t) + 3, y: H - 6, class: "tick" }, svg).textContent = fmtDayTick(t);
-  }
-  if (now >= t0 && now <= t1) el("line", { x1: x(now), x2: x(now), y1: m.t + 12, y2: yb, class: "now" }, svg);
-  const cur = el("line", { y1: m.t + 12, y2: yb, class: "current" }, svg);
-  const placeCur = (t: number) => {
-    cur.setAttribute("visibility", t >= t0 && t <= t1 ? "visible" : "hidden");
-    cur.setAttribute("x1", String(x(t))); cur.setAttribute("x2", String(x(t)));
-    roTime.textContent = fmtReadoutTime(t);
-    shownSeries.forEach((s, si) => panels.forEach((P, pi) => {
-      roCells[si][pi].textContent = valueAt(s, P, t, fmtCell) ?? "–";
-    }));
-  };
-  placeCur(current);
-
-  // crosshair + tooltip
-  const hair = el("line", { y1: m.t + 12, y2: yb, class: "hair", visibility: "hidden" }, svg);
-  const tip = document.createElement("div");
-  tip.className = "tip";
-  tip.hidden = true;
-  root.appendChild(tip);
-  const tAt = (clientX: number) => {
-    const px = clientX - svg.getBoundingClientRect().left;
-    const t = t0 + ((px - m.l) / (W - m.l - m.r)) * (t1 - t0);
-    return Math.round(Math.min(t1, Math.max(t0, t)) / 3600e3) * 3600e3;
-  };
-  const hit = el("rect", { x: m.l, y: 0, width: W - m.l - m.r, height: H, fill: "transparent", tabindex: 0 }, svg);
-  if (touch) {
-    // tap, or drag sideways, to move the selected time; vertical drags still scroll the panel
-    let last: number | null = null;
-    const pick = (e: PointerEvent) => { const t = tAt(e.clientX); if (t !== last) { last = t; onPick?.(t); } };
-    hit.addEventListener("pointerdown", (e) => { last = null; hit.setPointerCapture(e.pointerId); pick(e); });
-    hit.addEventListener("pointermove", (e) => { if (hit.hasPointerCapture(e.pointerId)) pick(e); });
-    root.appendChild(tableView(series, panels, all));
-    return { setCurrent: placeCur };
-  }
-  const show = (t: number) => {
-    hair.setAttribute("x1", String(x(t))); hair.setAttribute("x2", String(x(t)));
-    hair.setAttribute("visibility", "visible");
-    tip.replaceChildren();
-    const h = document.createElement("div");
-    h.className = "tip-time";
-    h.textContent = fmtTipTime(t);
-    tip.appendChild(h);
-    for (const s of series) {
-      const parts = panels.map((P) => valueAt(s, P, t, fmtVal)).filter((v): v is string => v != null);
-      if (!parts.length) continue;
-      const row = document.createElement("div");
-      const key = document.createElement("i");
-      key.style.background = s.color;
-      const lab = document.createElement("span");
-      lab.textContent = ` ${s.label}: ${parts.join(" · ")}`;
-      row.append(key, lab);
-      tip.appendChild(row);
-    }
-    tip.hidden = false;
-    const left = x(t) > W / 2 ? x(t) - tip.offsetWidth - 8 : x(t) + 8;
-    tip.style.left = `${Math.max(0, left)}px`;
-  };
-  hit.addEventListener("pointermove", (e) => show(tAt(e.clientX)));
-  hit.addEventListener("pointerleave", () => { hair.setAttribute("visibility", "hidden"); tip.hidden = true; });
-  hit.addEventListener("click", (e) => onPick?.(tAt(e.clientX)));
-  hit.addEventListener("focus", () => show(current));
-  hit.addEventListener("blur", () => { tip.hidden = true; hair.setAttribute("visibility", "hidden"); });
-
-  root.appendChild(tableView(series, panels, all));
-  return { setCurrent: placeCur };
-}
-
 /** Rows of the "Table" view: one per time, one column per series × panel with data. */
 export function tableRows(series: ChartSeries[], panels: Panel[], all: number[]): { head: string[]; rows: string[][] } {
   const shown = series.flatMap((s) => panels.filter((P) => has(s, P)).map((P) => [s, P] as const));
@@ -405,26 +223,4 @@ export function tableRows(series: ChartSeries[], panels: Panel[], all: number[])
     }),
   ]);
   return { head, rows };
-}
-
-/** "Table" disclosure listing every hour. */
-function tableView(series: ChartSeries[], panels: Panel[], all: number[]): HTMLDetailsElement {
-  const det = document.createElement("details");
-  const sum = document.createElement("summary");
-  sum.textContent = "Table";
-  det.appendChild(sum);
-  det.addEventListener("toggle", () => {
-    if (!det.open || det.querySelector("table")) return;
-    const { head, rows } = tableRows(series, panels, all);
-    const tbl = document.createElement("table");
-    const hr = tbl.createTHead().insertRow();
-    for (const h of head) { const th = document.createElement("th"); th.textContent = h; hr.appendChild(th); }
-    const body = tbl.createTBody();
-    for (const row of rows) {
-      const r = body.insertRow();
-      for (const c of row) r.insertCell().textContent = c;
-    }
-    det.appendChild(tbl);
-  });
-  return det;
 }

@@ -1,0 +1,82 @@
+import type { PinView } from "../hooks/usePointData";
+import type { PinsApi } from "../hooks/usePins";
+import { compass, facing } from "../lib/data";
+import { signed } from "../lib/format";
+import { weatherText } from "../lib/met";
+import type { Pin } from "../lib/types";
+import { Glyph } from "./Glyph";
+
+interface Props {
+  hidden: boolean;
+  api: PinsApi;
+  views: Map<string, PinView>;
+  bearing: number;
+  onOpen: (p: Pin) => void;
+  toast: (msg: string) => void;
+}
+
+function PinRow({ p, view, bearing, onOpen, onRename, onDelete }: {
+  p: Pin; view: PinView | undefined; bearing: number; onOpen: () => void; onRename: () => void; onDelete: () => void;
+}) {
+  const t = view?.terrain ?? null;
+  const info = view?.info;
+  const w = info?.wind;
+  const wxt = weatherText(info?.wx);
+  return (
+    <li tabIndex={0} data-id={p.id} onClick={onOpen} onKeyDown={(e) => { if (e.key === "Enter") onOpen(); }}>
+      <span className="pin-name">{p.name}</span>
+      <span className="pin-wind">
+        {!view ? "–" : !w ? (t ? "no data" : "outside area") : (
+          <><Glyph info={info!} bearing={bearing} size={34} /><b>{Math.round(w.speed)}</b> km/h {compass(w.from)}</>
+        )}
+      </span>
+      <div className="pin-sub">
+        {w && !info!.flat && (
+          <>
+            <span className={w.up >= 0 ? "up" : "down"}>{w.up >= 0 ? "↑" : "↓"} {signed(w.up)} {w.up >= 0 ? "uphill" : "downhill"}</span>
+            <span>cross {Math.abs(Math.round(w.cross))} from {w.cross >= 0 ? "left" : "right"}</span>
+          </>
+        )}
+        {t && <span>{Math.round(t.elev)} m · {info!.flat ? "flat ground" : `${Math.round(t.slope)}° ${facing(t)}`}</span>}
+        {wxt && <span className="pin-wx">{wxt.join(" · ")}</span>}
+        <span className="pin-tools">
+          <button title="Rename (for everyone)" onClick={(e) => { e.stopPropagation(); onRename(); }}>✎</button>
+          <button title="Delete (for everyone)" onClick={(e) => { e.stopPropagation(); onDelete(); }}>✕</button>
+        </span>
+      </div>
+    </li>
+  );
+}
+
+export function PinsTab({ hidden, api, views, bearing, onOpen, toast }: Props) {
+  const { pins, ok, local, uploading } = api;
+  const rename = async (p: Pin) => {
+    const n = prompt("Rename this pin for everyone", p.name);
+    if (!n || !n.trim() || n.trim() === p.name) return;
+    try { await api.rename(p, n); } catch (err) { toast((err as Error).message); }
+  };
+  const remove = async (p: Pin) => {
+    if (!confirm(`Delete "${p.name}" from the shared list? Everyone will lose it.`)) return;
+    try { await api.remove(p); } catch (err) { toast((err as Error).message); }
+  };
+  return (
+    <div id="pins" role="tabpanel" aria-labelledby="tabPins" hidden={hidden}>
+      <p className="hint" id="pinHint" hidden={pins.length > 0}>No pins yet. Click the map, then <b>Pin</b> in the forecast panel to add a place. Wind is for the time and model selected below.</p>
+      <p className="hint warn" id="pinError" hidden={ok}>Couldn't reach the pin server; showing the last list.</p>
+      <ul id="pinList">
+        {pins.map((p) => (
+          <PinRow key={p.id} p={p} view={views.get(p.id)} bearing={bearing}
+            onOpen={() => onOpen(p)} onRename={() => rename(p)} onDelete={() => remove(p)} />
+        ))}
+      </ul>
+      <div className="local-pins" id="localPins" hidden={local.length === 0}>
+        <p><span id="localCount">{local.length} pin{local.length === 1 ? " is" : "s are"}</span> saved only in this browser (from before pins were shared).</p>
+        <div className="pin-actions">
+          <button id="uploadLocal" className="text" disabled={uploading} onClick={api.uploadLocal}>Add to the shared list</button>
+          <button id="discardLocal" className="text" onClick={() => { if (confirm("Forget the pins saved only in this browser?")) api.discardLocal(); }}>Forget them</button>
+        </div>
+      </div>
+      <p className="hint">Pins are shared: everyone using this map sees the same list, and anyone can add, rename or delete them.</p>
+    </div>
+  );
+}

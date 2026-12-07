@@ -1,10 +1,13 @@
 /// <reference types="vitest/config" />
 import fs from "node:fs";
 import path from "node:path";
+import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 
-// Dev only: serve ingest output from SW_DATA_DIR at /data (production: nginx).
+// Dev only: serve ingest output from SW_DATA_DIR at /data (production: nginx),
+// or proxy /data and /api to a running site with SW_PROXY=https://wind.example.org.
 const dataDir = process.env.SW_DATA_DIR;
+const proxyTo = process.env.SW_PROXY;
 
 const swData: Plugin = {
   name: "sw-data",
@@ -21,9 +24,12 @@ const swData: Plugin = {
 
 export default defineConfig({
   base: "./",
-  server: { allowedHosts: ["host.docker.internal"] },
+  server: {
+    allowedHosts: ["host.docker.internal"],
+    proxy: proxyTo ? { "/data": { target: proxyTo, changeOrigin: true }, "/api": { target: proxyTo, changeOrigin: true } } : undefined,
+  },
   build: { target: "es2022", chunkSizeWarningLimit: 1500 },
-  plugins: [swData],
+  plugins: [react(), swData],
   test: {
     include: ["src/**/*.spec.{ts,tsx}"],
     environment: "node",

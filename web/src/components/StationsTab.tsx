@@ -1,0 +1,72 @@
+import { useState } from "react";
+import { compass } from "../lib/data";
+import { fmtAgo, fmtTime } from "../lib/format";
+import { hsChange, obsAt } from "../lib/stations";
+import type { Station, StationsFile } from "../lib/types";
+
+interface Props {
+  hidden: boolean;
+  data: StationsFile | null;
+  t: number;
+  /** Map centre, for sorting nearest first. */
+  center: { lng: number; lat: number } | null;
+  onOpen: (st: Station) => void;
+}
+
+/** Approximate km between a station and a point. */
+const distKm = (st: Station, c: { lng: number; lat: number }) =>
+  Math.hypot((st.lat - c.lat) * 111, (st.lng - c.lng) * 111 * Math.cos((c.lat * Math.PI) / 180));
+
+function StationRow({ st, t, onOpen }: { st: Station; t: number; onOpen: () => void }) {
+  const o = obsAt(st, t);
+  const i = o?.i ?? -1;
+  const bits: string[] = [];
+  if (o) {
+    const temp = st.temp?.[i], hs = st.hs?.[i];
+    if (temp != null) bits.push(`${temp.toFixed(1)} °C`);
+    if (hs != null) bits.push(`snow ${Math.round(hs)} cm`);
+    const d24 = hsChange(st, i, 24);
+    if (d24 != null && Math.abs(d24) >= 1) bits.push(`${d24 > 0 ? "+" : ""}${Math.round(d24)} cm in 24 h`);
+  }
+  const spd = o ? st.spd[i] : null, dir = o ? st.dir[i] : null, gust = o ? st.gust[i] : null;
+  return (
+    <li tabIndex={0} onClick={onOpen} onKeyDown={(e) => { if (e.key === "Enter") onOpen(); }}>
+      <span className="pin-name">{st.name}</span>
+      {!o ? <span className="pin-wind">no report</span>
+        : spd != null
+          ? <span className="pin-wind"><b>{Math.round(spd)}</b> km/h{dir != null ? ` ${compass(dir)}` : ""}{gust != null ? `, gust ${Math.round(gust)}` : ""}</span>
+          : <span className="pin-wind muted">no wind sensor</span>}
+      <div className="pin-sub">
+        {o && <span>{bits.join(" · ")}</span>}
+        {o && o.stale > 0 && <span className="age">latest report, {fmtAgo(o.stale)}</span>}
+        <span>
+          {st.elev} m · {st.network}
+          {st.url && <> · <a href={st.url} target="_blank" rel="noopener" onClick={(e) => e.stopPropagation()}>source</a></>}
+        </span>
+      </div>
+    </li>
+  );
+}
+
+export function StationsTab({ hidden, data, t, center, onOpen }: Props) {
+  const [filter, setFilter] = useState("");
+  const q = filter.trim().toLowerCase();
+  const list = hidden || !data ? [] : data.stations
+    .filter((st) => !q || `${st.name} ${st.network}`.toLowerCase().includes(q))
+    .sort((a, b) => (center ? distKm(a, center) - distKm(b, center) : 0));
+  return (
+    <div id="stationsTab" role="tabpanel" aria-labelledby="tabStations" hidden={hidden}>
+      <input id="stationFilter" type="search" placeholder="Filter stations" aria-label="Filter stations" value={filter} onChange={(e) => setFilter(e.target.value)} />
+      <p className="hint" id="stationHint">
+        {!data ? "Loading stations…"
+          : `${list.length} stations, nearest to the map centre first. Observations for the selected time; updated ${fmtTime(Date.parse(data.updated)).replace(/\.$/, "")}.`}
+      </p>
+      <ul id="stationList" className="pin-list">
+        {list.map((st) => <StationRow key={st.id} st={st} t={t} onOpen={() => onOpen(st)} />)}
+      </ul>
+      <p className="hint">Measured by Parks Canada, BC Ministry of Transportation &amp; Infrastructure and Kananaskis Country, via{" "}
+        <a href="https://avalanche.ca/weather/stations" target="_blank" rel="noopener">Avalanche Canada</a>, and by{" "}
+        <a href="https://weather.gc.ca/" target="_blank" rel="noopener">Environment Canada</a> (hourly). Wind is average and gust.</p>
+    </div>
+  );
+}
