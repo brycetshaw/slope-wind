@@ -1,6 +1,6 @@
 import maplibregl from "maplibre-gl";
 import { renderChart, WEATHER_PANELS, WIND_PANELS } from "./chart.js";
-import { atTime, pointWeather, snowFraction, totals, weatherText } from "./met.js";
+import { accumulate, atTime, pointWeather, snowFraction, totals, weatherText } from "./met.js";
 import {
   metSeriesAt,
   HOUR, blendWeight, compass, keyToMs, loadManifest, loadTile, normBounds, prefetch, sampleFrame, seriesAt,
@@ -927,7 +927,9 @@ async function showPoint(lngLat, pin = null, station = null) {
       o = { key: m, label: manifest.models[m].label, color: MODEL_COLORS[m] || "#9887ef", times: [] };
       series.push(o);
     }
-    Object.assign(o, { wtimes: w.times, temp: w.temp, precip: w.prate, fzl: w.fzl, snowFrac: w.temp.map(snowFraction) });
+    const acc = accumulate(w, Math.floor(Date.now() / HOUR) * HOUR);
+    Object.assign(o, { wtimes: w.times, temp: w.temp, fzl: w.fzl,
+      ptimes: acc.times, precip: acc.total, prain: acc.rain, psnow: acc.snow });
   });
   if (station) {
     // only the part that overlaps the forecasts (plus a day before), so the time axis stays readable

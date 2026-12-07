@@ -1,5 +1,5 @@
 // Run: node test/met.test.mjs (also run by the Dockerfile build).
-import { freezingLevel, pointWeather, snowFraction, tempAt, totals } from "../src/met.js";
+import { accumulate, freezingLevel, pointWeather, snowFraction, tempAt, totals } from "../src/met.js";
 
 let failed = 0;
 const ok = (name, cond, detail = "") => {
@@ -20,4 +20,7 @@ const met = { times: [0, 3, 6, 9].map((h) => t0 + h * H), hgt: 1398, t2: [-3, -3
   t700: [-12, -12, -12, -12], z700: [3000, 3000, 3000, 3000], prate: [0, 1, 2, 0] };
 const tot = totals(pointWeather(met, 2000), t0, 6);
 ok("3-hourly totals (rates over the step ending at each time)", Math.abs(tot.snow - 9) < 1e-9 && tot.rain === 0);
+const acc = accumulate(pointWeather(met, 2000), t0 + 4 * H);
+ok("running total from a time mid-step", acc.times[0] === t0 + 4 * H && acc.total[0] === 0
+  && Math.abs(acc.total[1] - 4) < 1e-9 && Math.abs(acc.snow.at(-1) - 4) < 1e-9 && acc.total.length === 3);
 if (failed) process.exit(1);

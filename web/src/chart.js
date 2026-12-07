@@ -23,9 +23,12 @@ function fmtVal(field, v, s, i) {
     case "cross": return `cross ${sg(v)}`;
     case "temp": return `${v.toFixed(1)} °C`;
     case "precip": {
-      const sn = s.snowFrac?.[i];
-      if (v < 0.05) return "dry";
-      return `${v.toFixed(1)} mm/h ${sn == null ? "" : sn >= 0.9 ? "snow" : sn <= 0.1 ? "rain" : "mixed"}`.trim();
+      if (v < 0.05) return "dry so far";
+      const sn = s.psnow?.[i] ?? 0, rn = s.prain?.[i] ?? 0;
+      const p = [];
+      if (sn >= 0.05) p.push(`${sn.toFixed(sn < 10 ? 1 : 0)} cm snow`);
+      if (rn >= 0.05) p.push(`${rn.toFixed(1)} mm rain`);
+      return `total ${p.join(" + ")}`;
     }
     case "fzl": return `FZL ${Math.round(v / 10) * 10} m`;
     default: return String(Math.round(v));
@@ -47,7 +50,7 @@ export const WIND_PANELS = [
 ];
 export const WEATHER_PANELS = [
   { field: "temp", times: "wtimes", title: "Temperature at this elevation, °C", range: "auto", zero: true },
-  { field: "precip", times: "wtimes", title: "Precipitation, mm/h water (≈ cm/h snow when cold)", range: "zero", step: true },
+  { field: "precip", times: "ptimes", title: "Precipitation from now, total mm water (≈ cm snow when cold)", range: "zero" },
   { field: "fzl", times: "wtimes", title: "Freezing level, m", range: "auto", refKey: "elev", refLabel: "this spot" },
 ];
 

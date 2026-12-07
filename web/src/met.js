@@ -71,6 +71,28 @@ export function totals(w, t0, hours) {
   return { rain, snow, covered: w.times.length > 0 && w.times[w.times.length - 1] >= t1 };
 }
 
+/**
+ * Running precipitation total from t0 on: {times, total (mm water), rain (mm), snow (cm)}.
+ * Starts at 0 at t0 (or the first model time after it); each step's rate covers
+ * (times[i-1], times[i]], so the total is exact at each model time and linear between.
+ */
+export function accumulate(w, t0) {
+  const out = { times: [], total: [], rain: [], snow: [] };
+  if (!w.times.length) return out;
+  let rain = 0, snow = 0;
+  const start = Math.max(t0, w.times[0]);
+  if (start > w.times[w.times.length - 1]) return out;
+  out.times.push(start); out.total.push(0); out.rain.push(0); out.snow.push(0);
+  for (let i = 1; i < w.times.length; i++) {
+    if (w.times[i] <= start) continue;
+    const h = (w.times[i] - Math.max(w.times[i - 1], start)) / 3600e3;
+    rain += w.rain[i] * h;
+    snow += w.snow[i] * h;
+    out.times.push(w.times[i]); out.total.push(rain + snow); out.rain.push(rain); out.snow.push(snow);
+  }
+  return out;
+}
+
 /** Value nearest in time (within maxGap ms), or null. */
 export function atTime(times, arr, t, maxGap = 3 * 3600e3) {
   let best = -1, bd = Infinity;

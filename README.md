@@ -95,7 +95,9 @@ LAN only for now (`http://cube:8097`).
   6.5 °C/km beyond), finds the freezing level from the same profile (flagging inversions
   and "freezing to the valley floor"), and splits precipitation into rain and snow by that
   temperature (all snow ≤ -0.5 °C, all rain ≥ +1.5 °C; 10:1 snow). Shown in the point
-  panel, the "Temp, precip & freezing level" chart, the cursor and the pin list.
+  panel, the "Temp, precip & freezing level" chart, the cursor and the pin list. The chart's
+  precipitation panel is a running total from the current hour (mm water, ≈ cm snow when
+  cold); its tooltip splits it into cm snow and mm rain.
   `node web/test/met.test.mjs` checks the maths (run in the image build).
 - Stations tab: every station, nearest first, with observed wind (avg–gust), temperature,
   snow height and its 24 h change (changes > 80 cm or < -40 cm are treated as sensor glitches).
