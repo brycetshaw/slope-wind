@@ -373,20 +373,74 @@ function updateArrows() {
 }
 
 // ------------------------------------------------------------------ pins
-const PIN_KEY = "slopewind.pins";
+// Shared by everyone: stored by the pins API (/api/pins), refreshed every minute.
+// Pins saved by older versions in this browser (localStorage, ?pins= links) are kept
+// aside as "local" until the user adds them to the shared list.
+const API = "api/pins";
+const LOCAL_KEY = "slopewind.pins";
 let pins = [];
-try { pins = JSON.parse(localStorage.getItem(PIN_KEY) || "[]").filter((p) => p && p.name && Number.isFinite(p.lat)); } catch { pins = []; }
+let pinsOk = true;
+let localPins = [];
+try { localPins = JSON.parse(localStorage.getItem(LOCAL_KEY) || "[]").filter((p) => p && p.name && Number.isFinite(p.lat)); } catch { localPins = []; }
+const saveLocal = () => {
+  if (localPins.length) localStorage.setItem(LOCAL_KEY, JSON.stringify(localPins.map(({ id, name, lng, lat }) => ({ id, name, lng, lat }))));
+  else localStorage.removeItem(LOCAL_KEY);
+};
 const pinTerrain = new Map(); // id -> Promise<terrain>
-const markers = new Map();    // id -> {marker, name, wind}
+const markers = new Map();    // id -> {marker, el}
 
-const savePins = () => localStorage.setItem(PIN_KEY, JSON.stringify(pins.map(({ id, name, lng, lat }) => ({ id, name, lng, lat }))));
+async function api(method, path = "", body) {
+  const r = await fetch(API + path, {
+    method, cache: "no-store",
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `The pin server said ${r.status}.`);
+  return data;
+}
 
-function addPin(name, lng, lat) {
-  const p = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: name.trim().slice(0, 60), lng, lat };
-  pins.push(p);
-  savePins();
+async function loadPins() {
+  try {
+    const list = await api("GET");
+    pinsOk = true;
+    const same = list.length === pins.length && list.every((p, i) => p.id === pins[i].id && p.name === pins[i].name);
+    pins = list;
+    if (point?.pin) {
+      point.pin = pins.find((p) => p.id === point.pin.id) || null;
+      $("ptTitle").textContent = point.pin ? point.pin.name : $("ptTitle").textContent;
+      $("pinForm").hidden = !!point.pin;
+    }
+    if (!same) renderPins();
+  } catch {
+    if (pinsOk) { pinsOk = false; renderPins(); }
+  }
+}
+
+async function addPin(name, lng, lat) {
+  const p = await api("POST", "", { name: name.trim().slice(0, 60), lat, lng });
+  if (!pins.some((x) => x.id === p.id)) pins.push(p);
   renderPins();
   return p;
+}
+
+async function uploadLocal() {
+  const btn = $("uploadLocal");
+  btn.disabled = true;
+  let n = 0;
+  try {
+    for (const p of [...localPins]) {
+      await addPin(p.name, p.lng, p.lat);
+      localPins = localPins.filter((x) => x !== p);
+      saveLocal();
+      n++;
+    }
+    toast(`Added ${n} pin${n === 1 ? "" : "s"} to the shared list.`);
+  } catch (e) {
+    toast(`${n ? `Added ${n}, then: ` : ""}${e.message}`);
+  }
+  btn.disabled = false;
+  renderPins();
 }
 
 function terrainFor(p) {
@@ -409,14 +463,20 @@ function renderPins() {
   for (const p of pins) {
     if (markers.has(p.id)) continue;
     const el = glyphMarkerEl("pin", p.name);
-    el.addEventListener("click", (e) => { e.stopPropagation(); flyToPin(p); });
+    el.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const cur = pins.find((x) => x.id === p.id);
+      if (cur) flyToPin(cur);
+    });
     const marker = new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat([p.lng, p.lat]).addTo(map);
     markers.set(p.id, { marker, el });
   }
   const ul = $("pinList");
   ul.replaceChildren();
   $("pinHint").hidden = pins.length > 0;
-  $("sharePins").hidden = pins.length === 0;
+  $("pinError").hidden = pinsOk;
+  $("localPins").hidden = localPins.length === 0;
+  $("localCount").textContent = `${localPins.length} pin${localPins.length === 1 ? " is" : "s are"}`;
   for (const p of pins) {
     const li = document.createElement("li");
     li.tabIndex = 0;
@@ -425,23 +485,28 @@ function renderPins() {
     const wind = document.createElement("span"); wind.className = "pin-wind"; wind.textContent = "–";
     const sub = document.createElement("div"); sub.className = "pin-sub";
     const tools = document.createElement("span"); tools.className = "pin-tools";
-    const ren = document.createElement("button"); ren.textContent = "✎"; ren.title = "Rename";
-    const del = document.createElement("button"); del.textContent = "✕"; del.title = "Delete";
+    const ren = document.createElement("button"); ren.textContent = "✎"; ren.title = "Rename (for everyone)";
+    const del = document.createElement("button"); del.textContent = "✕"; del.title = "Delete (for everyone)";
     tools.append(ren, del);
-    ren.onclick = (e) => {
+    ren.onclick = async (e) => {
       e.stopPropagation();
-      const n = prompt("Rename pin", p.name);
-      if (n && n.trim()) {
-        p.name = n.trim().slice(0, 60); savePins(); renderPins();
-        if (point?.pin === p) $("ptTitle").textContent = p.name;
-      }
+      const n = prompt("Rename this pin for everyone", p.name);
+      if (!n || !n.trim() || n.trim() === p.name) return;
+      try {
+        Object.assign(p, await api("PATCH", `/${p.id}`, { name: n.trim().slice(0, 60) }));
+        renderPins();
+        if (point?.pin?.id === p.id) $("ptTitle").textContent = p.name;
+      } catch (err) { toast(err.message); }
     };
-    del.onclick = (e) => {
+    del.onclick = async (e) => {
       e.stopPropagation();
-      if (!confirm(`Delete pin "${p.name}"?`)) return;
-      pins = pins.filter((x) => x !== p);
-      savePins(); renderPins();
-      if (point?.pin === p) { point.pin = null; $("pinForm").hidden = false; updatePointNow(); }
+      if (!confirm(`Delete "${p.name}" from the shared list? Everyone will lose it.`)) return;
+      try {
+        await api("DELETE", `/${p.id}`);
+        pins = pins.filter((x) => x.id !== p.id);
+        renderPins();
+        if (point?.pin?.id === p.id) { point.pin = null; $("pinForm").hidden = false; updatePointNow(); }
+      } catch (err) { toast(err.message); }
     };
     li.onclick = () => flyToPin(p);
     li.onkeydown = (e) => { if (e.key === "Enter") flyToPin(p); };
@@ -491,31 +556,18 @@ async function updatePins() {
   }
 }
 
-function sharePins() {
-  const data = pins.map((p) => [p.name, +p.lat.toFixed(5), +p.lng.toFixed(5)]);
-  const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(data)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  const url = new URL(location.href);
-  url.searchParams.set("pins", b64);
-  const fallback = () => prompt("Copy this link:", url.toString());
-  if (navigator.clipboard) navigator.clipboard.writeText(url.toString()).then(() => toast("Link with your pins copied."), fallback);
-  else fallback();
-}
-
+/** Old share links (?pins=...) from before pins were shared: keep them as local pins to upload. */
 function importPins() {
   const raw = q.get("pins");
   if (!raw) return;
   try {
     const json = decodeURIComponent(escape(atob(raw.replace(/-/g, "+").replace(/_/g, "/"))));
-    const data = JSON.parse(json);
-    let n = 0;
-    for (const [name, lat, lng] of data) {
+    for (const [name, lat, lng] of JSON.parse(json)) {
       if (typeof name !== "string" || !Number.isFinite(lat) || !Number.isFinite(lng)) continue;
-      if (pins.some((p) => p.name === name && Math.abs(p.lat - lat) < 1e-4 && Math.abs(p.lng - lng) < 1e-4)) continue;
-      pins.push({ id: `${Date.now().toString(36)}${n}`, name: name.slice(0, 60), lat, lng });
-      n++;
+      if (localPins.some((p) => p.name === name && Math.abs(p.lat - lat) < 1e-4 && Math.abs(p.lng - lng) < 1e-4)) continue;
+      localPins.push({ id: `${Date.now().toString(36)}${localPins.length}`, name: name.slice(0, 60), lat, lng });
     }
-    savePins();
-    toast(n ? `Added ${n} pin${n === 1 ? "" : "s"} from the link.` : "Pins from the link were already here.");
+    saveLocal();
   } catch {
     toast("That pin link couldn't be read.");
   }
@@ -815,13 +867,23 @@ function bindControls() {
   if (!wide) setCollapsed(true);
   $("tabMap").onclick = () => selectTab("map");
   $("tabPins").onclick = () => selectTab("pins");
-  $("sharePins").onclick = sharePins;
-  $("pinForm").onsubmit = (e) => {
+  $("uploadLocal").onclick = uploadLocal;
+  $("discardLocal").onclick = () => {
+    if (!confirm("Forget the pins saved only in this browser?")) return;
+    localPins = []; saveLocal(); renderPins();
+  };
+  $("pinForm").onsubmit = async (e) => {
     e.preventDefault();
     if (!point) return;
     const name = $("pinName").value.trim() || ($("pinName").placeholder !== "Name this place" ? $("pinName").placeholder : "");
     if (!name) { $("pinName").focus(); return; }
-    const p = addPin(name, point.lngLat.lng, point.lngLat.lat);
+    const at = point;
+    $("pinBtn").disabled = true;
+    let p;
+    try { p = await addPin(name, at.lngLat.lng, at.lngLat.lat); }
+    catch (err) { toast(err.message); return; }
+    finally { $("pinBtn").disabled = false; }
+    if (point !== at) return;
     point.pin = p;
     $("ptTitle").textContent = p.name;
     $("pinForm").hidden = true;
@@ -872,6 +934,9 @@ async function refreshManifest(first = false) {
 }
 
 importPins();
+loadPins();
+setInterval(() => { if (!document.hidden) loadPins(); }, 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) loadPins(); });
 map.on("load", async () => {
   addLayers();
   await refreshManifest(true);

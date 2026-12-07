@@ -113,12 +113,17 @@
     </div>
 
     <div id="pins" role="tabpanel" aria-labelledby="tabPins" hidden>
-      <p class="hint" id="pinHint">Click the map, then <b>Pin</b> in the forecast panel to save a place. Wind is for the time and model selected below.</p>
+      <p class="hint" id="pinHint">No pins yet. Click the map, then <b>Pin</b> in the forecast panel to add a place. Wind is for the time and model selected below.</p>
+      <p class="hint warn" id="pinError" hidden>Couldn't reach the pin server; showing the last list.</p>
       <ul id="pinList"></ul>
-      <div class="pin-actions">
-        <button id="sharePins" class="text">Copy link with pins</button>
+      <div class="local-pins" id="localPins" hidden>
+        <p><span id="localCount"></span> saved only in this browser (from before pins were shared).</p>
+        <div class="pin-actions">
+          <button id="uploadLocal" class="text">Add to the shared list</button>
+          <button id="discardLocal" class="text">Forget them</button>
+        </div>
       </div>
-      <p class="hint">Pins are saved in this browser. The link carries them to another device.</p>
+      <p class="hint">Pins are shared: everyone using this map sees the same list, and anyone can add, rename or delete them.</p>
     </div>
   </aside>
 

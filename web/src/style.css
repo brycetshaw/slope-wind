@@ -163,3 +163,8 @@ svg.chart rect:focus { outline: none; }
 #ptNow svg.glyph { flex: none; }
 .seg.small { margin: 6px 0 4px; font-size: 12.5px; }
 .pt-head { min-width: 0; }
+
+.hint.warn { color: #f2a65a; }
+.local-pins { border: 1px dashed #666; border-radius: 6px; padding: 6px 10px; margin: 8px 0; font-size: 13px; }
+.local-pins p { margin: 0 0 6px; }
+.local-pins .pin-actions { display: flex; gap: 8px; }

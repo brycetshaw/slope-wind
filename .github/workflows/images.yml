@@ -12,6 +12,7 @@ on:
 env:
   INGEST_IMAGE: ghcr.io/${{ github.repository_owner }}/slope-wind-ingest
   WEB_IMAGE: ghcr.io/${{ github.repository_owner }}/slope-wind-web
+  PINS_IMAGE: ghcr.io/${{ github.repository_owner }}/slope-wind-pins
 
 jobs:
   build:
@@ -41,6 +42,7 @@ jobs:
           fi
           echo "ingest=${INGEST_IMAGE}:${V},${INGEST_IMAGE}:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
           echo "web=${WEB_IMAGE}:${V},${WEB_IMAGE}:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "pins=${PINS_IMAGE}:${V},${PINS_IMAGE}:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
       # The ingest Dockerfile runs `slopewind selftest`, so a broken wind/terrain maths fails the build.
       - uses: docker/build-push-action@v6
@@ -60,3 +62,13 @@ jobs:
           tags: ${{ steps.tags.outputs.web }}
           cache-from: type=gha,scope=web
           cache-to: type=gha,mode=max,scope=web
+
+      # The pins Dockerfile runs the API tests.
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./pins
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.tags.outputs.pins }}
+          cache-from: type=gha,scope=pins
+          cache-to: type=gha,mode=max,scope=pins

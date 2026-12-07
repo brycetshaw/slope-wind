@@ -82,8 +82,13 @@ LAN only for now (`http://cube:8097`).
 - Base map: OpenFreeMap (light) or OpenTopoMap (topo, contours, trails), plus an overlay
   of peaks (with elevations), huts and trails from OpenStreetMap drawn above the wind colours.
 - Wind arrows (2 km grid, thinned by zoom).
-- Pins: saved in the browser (localStorage); "Copy link with pins" carries them to
-  another device in the URL. The pin list shows wind speed/direction and the up/down and
+- Pins: one shared list for everyone, stored by the `pins` service (SQLite,
+  `pins/server.py`, proxied by nginx at `/api/pins`). Anyone can add, rename or delete;
+  deletes are soft, every change is logged with a salted IP hash, writes are rate limited
+  (nginx 20/min per IP, the service 60/hour), names are 1-60 characters and positions must
+  be in the map area. Restore a deleted pin with
+  `sqlite3 pins.db "UPDATE pins SET deleted = NULL WHERE id = '...'"`.
+  Pins saved in a browser by older versions are offered for upload in the Pins tab. The pin list shows wind speed/direction and the up/down and
   cross-slope components for the selected time and model; clicking flies there.
 
 ## Not in v1
