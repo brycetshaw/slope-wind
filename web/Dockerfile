@@ -2,10 +2,10 @@ FROM node:24-alpine AS build
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci
-COPY index.html vite.config.js ./
+COPY index.html vite.config.ts tsconfig.json tsconfig.node.json ./
 COPY src ./src
-COPY test ./test
-RUN node test/met.test.mjs
+# type errors or failing tests fail the image build
+RUN npm run typecheck && npm test
 RUN npm run build
 
 FROM nginx:1.29-alpine

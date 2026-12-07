@@ -6,23 +6,31 @@
 // showing where the wind blows to and the average speed. For times after the last report
 // it shows the latest report, faded, with its age.
 
-import { compass } from "./data.js";
+import { compass } from "./data";
+import type { ChartSeries, Station, StationsFile, Terrain } from "./types";
 
 const HOUR = 3600e3;
 
-export async function loadStations() {
+export async function loadStations(): Promise<StationsFile> {
   const r = await fetch("data/stations.json", { cache: "no-cache" });
   if (!r.ok) throw new Error(`stations ${r.status}`);
   return r.json();
 }
 
-/** The report for time t: {i, stale (ms after the report, if t is past the last one)} or null. */
-export function obsAt(st, t) {
+export interface ObsRef {
+  /** Index of the report. */
+  i: number;
+  /** ms after the report, if t is past the last one; else 0. */
+  stale: number;
+}
+
+/** The report for time t, or null. */
+export function obsAt(st: Station, t: number): ObsRef | null {
   const n = st.times.length;
   if (!n) return null;
   let lo = 0, hi = n - 1;
   while (lo < hi) { const m = (lo + hi) >> 1; if (st.times[m] < t) lo = m + 1; else hi = m; }
-  const has = (i) => st.spd[i] != null || st.temp?.[i] != null || st.hs?.[i] != null;
+  const has = (i: number) => st.spd[i] != null || st.temp?.[i] != null || st.hs?.[i] != null;
   let best = -1, bd = Infinity;
   for (const i of [lo - 1, lo]) {
     if (i < 0 || i >= n || !has(i)) continue;
@@ -37,22 +45,72 @@ export function obsAt(st, t) {
 }
 
 /** "17 km/h SW, gust 37": average and gust as separate numbers, not a range. */
-export function fmtObsWind(spd, dir, gust) {
+export function fmtObsWind(spd: number | null | undefined, dir: number | null | undefined, gust: number | null | undefined): string | null {
   if (spd == null) return null;
   return `${Math.round(spd)} km/h${dir != null ? ` ${compass(dir)}` : ""}${gust != null ? `, gust ${Math.round(gust)}` : ""}`;
 }
 
+/** "5 h" or "3 d": how long before t the shown report is. */
+export function fmtStale(ms: number): string {
+  const h = Math.round(ms / HOUR);
+  return h < 48 ? `${h} h` : `${Math.round(h / 24)} d`;
+}
+
+/** Snow-height change (cm) over the `hours` before report i, from the nearest earlier report. */
+export function hsChange(st: Station, i: number, hours: number): number | null {
+  const hs = st.hs;
+  if (hs?.[i] == null) return null;
+  const target = st.times[i] - hours * HOUR;
+  for (let j = i; j >= 0; j--) {
+    if (st.times[j] <= target + 1.5 * HOUR) {
+      const before = hs[j];
+      if (before == null || st.times[j] < target - 3 * HOUR) return null;
+      const d = hs[i]! - before;
+      return d > 80 || d < -40 ? null : d; // larger changes are sensor glitches
+    }
+  }
+  return null;
+}
+
+/**
+ * Chart series for a station: observed average wind, with gusts for the tooltip.
+ * up / cross use the terrain at the station's spot (t: terrain sample or null).
+ */
+export function stationSeries(st: Station, t: Pick<Terrain, "de" | "dn"> | null, from = -Infinity): ChartSeries {
+  const o = {
+    key: "obs", label: "Observed", color: "#e8e8e8",
+    times: [] as number[], up: [] as number[], cross: [] as number[], speed: [] as number[], from: [] as number[],
+    gust: [] as (number | null)[], temp: [] as (number | null)[],
+  };
+  st.times.forEach((time, i) => {
+    const spd = st.spd[i], dir = st.dir[i];
+    if (spd == null || dir == null || time < from) return;
+    const r = (dir * Math.PI) / 180;
+    const u = -spd * Math.sin(r), v = -spd * Math.cos(r);
+    o.times.push(time);
+    o.speed.push(spd);
+    o.from.push(dir);
+    o.gust.push(st.gust[i]);
+    o.temp.push(st.temp?.[i] ?? null);
+    o.up.push(t ? -(u * t.de + v * t.dn) : 0);
+    o.cross.push(t ? -u * t.dn + v * t.de : 0);
+  });
+  return { ...o, wtimes: o.times };
+}
+
 const NS = "http://www.w3.org/2000/svg";
-function svgEl(tag, attrs, parent) {
+function svgEl(tag: string, attrs: Record<string, string | number>, parent?: Element): SVGElement {
   const e = document.createElementNS(NS, tag);
-  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
   parent?.appendChild(e);
   return e;
 }
 
-/** Marker element; call el.update(station, t, bearing). */
-export function stationMarkerEl(st, onClick) {
-  const root = document.createElement("div");
+export type StationMarkerEl = HTMLDivElement & { update: (t: number, bearing: number) => void };
+
+/** Marker element; call el.update(t, bearing). */
+export function stationMarkerEl(st: Station, onClick: (st: Station) => void): StationMarkerEl {
+  const root = document.createElement("div") as StationMarkerEl;
   root.className = "station-marker";
   root.title = `${st.name} (${st.elev} m) · ${st.network} weather station`;
   const icon = document.createElement("div");
@@ -93,8 +151,7 @@ export function stationMarkerEl(st, onClick) {
       if (o.stale) {
         const age = document.createElement("div");
         age.className = "age";
-        const h = Math.round(o.stale / HOUR);
-        age.textContent = `latest report, ${h < 48 ? `${h} h` : `${Math.round(h / 24)} d`} before this time`;
+        age.textContent = `latest report, ${fmtStale(o.stale)} before this time`;
         label.appendChild(age);
       }
     } else {
@@ -105,28 +162,4 @@ export function stationMarkerEl(st, onClick) {
     icon.replaceChildren(svg);
   };
   return root;
-}
-
-/**
- * Chart series for a station: observed average wind, with gusts for the tooltip.
- * up / cross use the terrain at the station's spot (t: terrain sample or null).
- */
-export function stationSeries(st, t, from = -Infinity) {
-  const o = { key: "obs", label: "Observed", color: "#e8e8e8", dashed: false,
-    times: [], up: [], cross: [], speed: [], from: [], gust: [], temp: [] };
-  st.times.forEach((time, i) => {
-    const spd = st.spd[i], dir = st.dir[i];
-    if (spd == null || dir == null || time < from) return;
-    const r = (dir * Math.PI) / 180;
-    const u = -spd * Math.sin(r), v = -spd * Math.cos(r);
-    o.times.push(time);
-    o.speed.push(spd);
-    o.from.push(dir);
-    o.gust.push(st.gust[i]);
-    o.temp.push(st.temp?.[i] ?? null);
-    o.up.push(t ? -(u * t.de + v * t.dn) : 0);
-    o.cross.push(t ? -u * t.dn + v * t.de : 0);
-  });
-  o.wtimes = o.times;
-  return o;
 }

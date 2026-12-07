@@ -1,14 +1,14 @@
 import maplibregl from "maplibre-gl";
-import { CLOUD_PANELS, renderChart, WEATHER_PANELS, WIND_PANELS } from "./chart.js";
-import { accumulate, atTime, pointWeather, snowFraction, totals, weatherText } from "./met.js";
+import { CLOUD_PANELS, renderChart, WEATHER_PANELS, WIND_PANELS } from "./lib/chart";
+import { accumulate, atTime, pointWeather, snowFraction, totals, weatherText } from "./lib/met";
 import {
   cloudSeriesAt, metSeriesAt,
   HOUR, blendWeight, compass, keyToMs, loadManifest, loadTile, normBounds, prefetch, sampleFrame, seriesAt,
   slopeWind, terrainAt, terrainPoint, tileInfo, windAt,
-} from "./data.js";
-import { glyphMarkerEl, glyphSvg } from "./glyph.js";
-import { SlopeWindLayer } from "./layer.js";
-import { fmtObsWind, loadStations, obsAt, stationMarkerEl, stationSeries } from "./stations.js";
+} from "./lib/data";
+import { glyphMarkerEl, glyphSvg } from "./lib/glyph";
+import { SlopeWindLayer } from "./lib/layer";
+import { fmtObsWind, loadStations, obsAt, stationMarkerEl, stationSeries } from "./lib/stations";
 
 const TZ = "America/Edmonton";
 const BASEMAP = import.meta.env.VITE_BASEMAP || "https://tiles.openfreemap.org/styles/positron";

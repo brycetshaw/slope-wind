@@ -6,26 +6,24 @@
 //
 // Drawn north-up, then turned by the map's bearing so it stays true when the map rotates.
 
-import { compass } from "./data.js";
-import { weatherText } from "./met.js";
+import { compass } from "./data";
+import { weatherText } from "./met";
+import type { GlyphInfo } from "./types";
 
 const NS = "http://www.w3.org/2000/svg";
 const S = 72, C = S / 2;
 
-function el(tag, attrs, parent) {
+function el(tag: string, attrs: Record<string, string | number>, parent?: Element): SVGElement {
   const e = document.createElementNS(NS, tag);
-  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
   parent?.appendChild(e);
   return e;
 }
 
-const dir = (deg) => [Math.sin((deg * Math.PI) / 180), -Math.cos((deg * Math.PI) / 180)];
+const dir = (deg: number): [number, number] => [Math.sin((deg * Math.PI) / 180), -Math.cos((deg * Math.PI) / 180)];
 
-/**
- * info: {slope, aspect (deg, downhill), flat (bool), wind: {speed, from, up, cross} | null}
- * mapBearing: map rotation in degrees.
- */
-export function glyphSvg(info, mapBearing = 0, size = S) {
+/** The slope cursor icon; mapBearing is the map rotation in degrees. */
+export function glyphSvg(info: GlyphInfo, mapBearing = 0, size = S): SVGElement {
   const svg = el("svg", { viewBox: `0 0 ${S} ${S}`, width: size, height: size, class: "glyph", "aria-hidden": "true" });
   const RR = 22;
   el("circle", { cx: C, cy: C, r: RR, fill: "rgba(255,255,255,.85)", stroke: "#1b1b1b", "stroke-width": 1.5 }, svg);
@@ -68,8 +66,8 @@ export function glyphSvg(info, mapBearing = 0, size = S) {
 }
 
 /** Text lines for the cursor / pin label. */
-export function glyphText(info) {
-  const lines = [];
+export function glyphText(info: GlyphInfo): string[] {
+  const lines: string[] = [];
   const w = info.wind;
   lines.push(w ? `${Math.round(w.speed)} km/h from ${compass(w.from)}` : "no wind data");
   if (info.flat) {
@@ -88,8 +86,10 @@ export function glyphText(info) {
 }
 
 /** A map-marker element: glyph centred on the point, label underneath. */
-export function glyphMarkerEl(className, title) {
-  const root = document.createElement("div");
+export type GlyphMarkerEl = HTMLDivElement & { update: (info: GlyphInfo, bearing: number, name?: string | null) => void };
+
+export function glyphMarkerEl(className: string, title?: string): GlyphMarkerEl {
+  const root = document.createElement("div") as GlyphMarkerEl;
   root.className = `glyph-marker ${className}`;
   const icon = document.createElement("div");
   icon.className = "glyph-icon";
@@ -99,9 +99,10 @@ export function glyphMarkerEl(className, title) {
   root.update = (info, bearing, name) => {
     icon.replaceChildren(glyphSvg(info, bearing));
     label.replaceChildren();
-    if (name ?? title) {
+    const shown = name ?? title;
+    if (shown) {
       const b = document.createElement("b");
-      b.textContent = name ?? title;
+      b.textContent = shown;
       label.appendChild(b);
     }
     for (const line of glyphText(info)) {
