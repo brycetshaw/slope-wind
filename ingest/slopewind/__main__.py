@@ -83,6 +83,18 @@ def selftest() -> int:
     valley = walls[:]
     valley[0], valley[8] = 0, 0
     check("valley", gap.classify(valley)["kind"] == "valley")
+    class _Dem:  # synthetic terrain in metres east (x) / north (y) of 51N 115W
+        def __init__(self, f): self.f = f
+        def at(self, lat, lon):
+            import numpy as _np
+            y = (_np.asarray(lat, float) - 51) * 111320.0
+            x = (_np.asarray(lon, float) + 115) * 111320.0 * 0.6293
+            return self.f(x, y).astype(_np.float32)
+    saddle = _Dem(lambda x, y: 2000 - 0.06 * abs(x) + 0.15 * abs(y))     # E-W pass between walls
+    trough = _Dem(lambda x, y: 2000 + 0.0 * x + 0.15 * abs(y))            # flat-floored valley
+    check("pass: walls by fan", gap.wall_rise(saddle, 51, -115, 0, 2000) > 300)
+    check("pass found", gap.is_saddle(saddle, 51, -115, 90, 2000))
+    check("valley is not a pass", not gap.is_saddle(trough, 51, -115, 90, 2000))
     check("smooth factor", 1.3 < gap.SMOOTH_MAX < 1.6 and gap.smooth_factor(0) == 1, f"{gap.SMOOTH_MAX:.2f}")
     fr = gap.froude(15.0, -10.0, -8.0, 3000.0, 1400.0, 800.0)
     check("stable layer gives a Froude number", fr is not None and 0.1 < fr < 5, f"{fr}")

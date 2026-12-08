@@ -209,9 +209,10 @@ Burstall Lakes, Ptarmigan Lake). The models can't resolve those valleys but do g
 so the ingest stores every model's mean-sea-level pressure (`mslp/{model}/*.bin`, int16 (hPa − 1000) × 100;
 HRDPS `PRMSL_MSL`, RDPS/GDPS `Pressure_MSL`, RRFS `MSLET`, ECMWF `msl`; ~100 MB/day) and `gap.py` builds:
 
-- `gap/sites.json`: per pin and station, from the DEM, the valley axis, wall heights, a 16-direction
-  rise and flat-fetch profile, and the class: **valley**, **basin** (one open outlet; the head is
-  opposite), bowl or open.
+- `gap/sites.json`: per pin and station, from the DEM, the valley axis, wall heights (median over a
+  ±45° fan of lines per side), a 16-direction rise and flat-fetch profile, and the class: **valley**,
+  **basin** (one open outlet; the head is opposite), **pass** (walled across, ground falling away both
+  ways along the axis: Ptarmigan Lake/Boulder Pass, Highwood, Bow-Crow, Sunwapta), bowl or open.
 - `gap/site/{pin_<id>|st_<id>}.json`: per model and hour, the pressure difference along the axis
   (points ±20 km), the gap-flow estimate `k·√(2Δp/ρ)` (k = 0.17, `SW_GAP_K`), its direction (from the
   high-pressure end), the 700 hPa wind along the axis and a Froude number from the 2 m / 700 hPa
@@ -227,6 +228,16 @@ along-valley speed-up at these sites: a mass-consistent solver from one uniform 
 difference to drive gap flow. The point view shows a "Gap flow" line, a dashed estimate on the
 total-wind chart (toggle "Gap-flow estimate"), and flags for wind well above the model's, flow
 toward a basin head, and downslope-windstorm conditions (Froude 0.6–1.6, strong flow along the axis).
+
+## Point view (0.15.0)
+
+The point view shows the wind big (104 px slope glyph, speed, gust, up/cross slope) and, under it, how
+that number was made, one row per step with before → after: the model's 10 m (or 700 hPa) wind, the
+height blend toward 700 hPa (1,600–2,600 m), then WindNinja's terrain factor (toggle), plus the
+gap-flow estimate as a separate row (toggle; dashed on the chart). WindNinja's ratio and turn apply to
+the wind shown at that height, not only to the 10 m wind: before 0.15.0, turning WindNinja on at a
+high pin silently dropped the 700 hPa share (Ptarmigan Lake, 2,325 m: 64 → 29 km/h). Verification
+still scores WindNinja on the 10 m wind, which is the same below 1,600 m where the stations mostly are.
 
 ## Not in v1
 

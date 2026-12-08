@@ -46,6 +46,16 @@ export function wnAdjust(u: number, v: number, table: WnTable): { u: number; v: 
   return { u: -s * ratio * Math.sin(f2), v: -s * ratio * Math.cos(f2), ratio };
 }
 
+/**
+ * The level-blended wind ([u10, v10, u700, v700], 700 hPa weight w) reshaped by the terrain table,
+ * as a 4-vector with the 700 hPa weight then 0. WindNinja's factor is a terrain shape factor: it
+ * applies to whichever wind the map is showing at this height, not only to the 10 m wind.
+ */
+export function wnOnBlend(uv: readonly number[], w: number, table: WnTable): [number, number, number, number] {
+  const a = wnAdjust(uv[0] * (1 - w) + uv[2] * w, uv[1] * (1 - w) + uv[3] * w, table);
+  return [a.u, a.v, a.u, a.v];
+}
+
 /** The table for a pin or station, if the worker has finished one. */
 export function wnTableFor(file: WnFile | null, pinId: string | null, stationId: string | null): WnTable | null {
   if (!file) return null;

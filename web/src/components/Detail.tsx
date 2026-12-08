@@ -4,10 +4,11 @@ import { CLOUD_PANELS, WEATHER_PANELS, WIND_PANELS } from "../lib/chart";
 import { compass, facing } from "../lib/data";
 import { signed } from "../lib/format";
 import { weatherText } from "../lib/met";
-import { LEVEL_NAMES } from "../lib/point";
 import { agreementAt, agreementText, gustiness } from "../lib/spread";
 import { snowText, type SnowHere } from "../lib/snow";
-import { gapAt, gapText, type GapFile } from "../lib/gap";
+import { gapAt, gapPlace, gapText, type GapFile } from "../lib/gap";
+import { shownStep, windSteps, type WindStep } from "../lib/steps";
+import type { WnTable } from "../lib/windninja";
 import type { Settings } from "../lib/settings";
 import { fmtObsWind, fmtStale, obsAt } from "../lib/stations";
 import type { ChartSeries, GlyphInfo, Pin, PointWx, Station, Terrain } from "../lib/types";
@@ -31,8 +32,10 @@ interface Props {
   wx: PointWx | null;
   /** Snow transport here, when the snow view is on. */
   snow?: SnowHere | null;
-  /** A WindNinja terrain table exists for this pin or station. */
-  wnAvail?: boolean;
+  /** WindNinja terrain table for this pin or station, if there is one. */
+  wnTable?: WnTable | null;
+  /** The selected model's [u10, v10, u700, v700] (m/s) here now. */
+  uv?: number[] | null;
   /** Gap-flow file, when this pin or station sits in a valley or basin. */
   gap?: GapFile | null;
   bearing: number;
@@ -77,33 +80,77 @@ function AgreeLine({ series, t }: { series: ChartSeries[] | null; t: number }) {
   return <div id="ptAgree" className={a!.agree ? "agree" : "disagree"}>{txt}</div>;
 }
 
-function NowLine({ info, bearing, modelLabel, gust }: { info: GlyphInfo; bearing: number; modelLabel: string; gust: ReturnType<typeof gustAt> }) {
+/** The wind here now, big: the slope glyph, speed and direction, gust, and what it does on this slope. */
+function WindCard({ info, bearing, gust }: { info: GlyphInfo; bearing: number; gust: ReturnType<typeof gustAt> }) {
   const w = info.wind;
   if (!w) return <div id="ptNow">No data at this time for the selected model.</div>;
   return (
     <div id="ptNow">
-      <Glyph info={info} bearing={bearing} size={40} />
-      <b>{Math.round(w.speed)} km/h from {compass(w.from)}{gust && `, gust ${Math.round(gust.gust)}`}</b>
-      {gust?.gf != null && gust.gf >= 1.5 && <span className="gusty">{gustiness(gust.gf)} (×{gust.gf.toFixed(1)})</span>}
-      {!info.flat ? (
-        <>
-          <span className={w.up >= 0 ? "up" : "down"}>{signed(w.up)} {w.up >= 0 ? "uphill" : "downhill"}</span>
-          <span>cross {Math.abs(Math.round(w.cross))} from {w.cross >= 0 ? "left" : "right"}</span>
-        </>
-      ) : <span className="flat">flat ground: any direction</span>}
-      <span style={{ color: "var(--text-2)" }}>{modelLabel} forecast</span>
+      <Glyph info={info} bearing={bearing} size={104} />
+      <div className="pw-main">
+        <div className="pw-big"><b>{Math.round(w.speed)}</b> km/h <span>from {compass(w.from)}</span></div>
+        {gust && (
+          <div className="pw-gust">gust {Math.round(gust.gust)}{gust.gf != null && gust.gf >= 1.5 && <span className="gusty"> · {gustiness(gust.gf)} (×{gust.gf.toFixed(1)})</span>}</div>
+        )}
+        {!info.flat ? (
+          <div className="pw-slope">
+            <span className={w.up >= 0 ? "up" : "down"}>{w.up >= 0 ? "↑" : "↓"} {signed(w.up)} {w.up >= 0 ? "uphill" : "downhill"}</span>
+            <span>cross {Math.abs(Math.round(w.cross))} from {w.cross >= 0 ? "left" : "right"}</span>
+          </div>
+        ) : <div className="pw-slope"><span className="flat">flat ground: any direction</span></div>}
+      </div>
     </div>
   );
 }
 
-function GapLine({ gap, model, modelLabel, t, model10 }: { gap: GapFile; model: string; modelLabel: string; t: number; model10: number | null }) {
-  const g = gapAt(gap, model, t);
-  if (!g) return null;
-  const [first, ...flags] = gapText(gap, g, model, modelLabel, model10);
+const kmh = (x: number) => Math.round(x);
+
+/** How the number above was made: one row per step, each showing what it changed. */
+function Steps({ steps, s, set, gap, model, modelLabel, now }: {
+  steps: WindStep[]; s: Settings; set: SetSettings; gap: GapFile | null; model: string; modelLabel: string; now: number;
+}) {
+  const shown = shownStep(steps);
+  const g = gap ? gapAt(gap, model, now) : null;
+  const gt = g && gap ? gapText(gap, g, model, modelLabel, shown.speed) : null;
+  let prev: WindStep | null = null;
   return (
-    <div id="ptGap" title="Valley channelling: the model's pressure difference along this valley or basin drives a wind its grid can't resolve (k·√(2Δp/ρ), fitted on HRDPS at Bow Valley and Banff). An indicator; see How it all works.">
-      {first}{flags.map((f) => <span key={f} className="gap-flag"> · {f}</span>)}
-    </div>
+    <ol id="ptSteps" aria-label="How this wind was worked out">
+      {steps.map((st) => {
+        const before = prev;
+        if (st.on !== false) prev = st;
+        const d = before ? kmh(st.speed) - kmh(before.speed) : 0;
+        const off = st.on === false;
+        return (
+          <li key={st.key} className={off ? "off" : ""}>
+            <div className="st-row">
+              {st.key === "wn" ? (
+                <label className="st-label" title="WindNinja (US Forest Service) reshaped the wind around the terrain here on a 100 m mesh, for 16 directions. No thermal, drainage or gap flow.">
+                  <input type="checkbox" checked={s.wn} onChange={(e) => set({ wn: e.target.checked })} /> {st.label}
+                </label>
+              ) : <span className="st-label">{st.label}</span>}
+              <span className="st-val">
+                {before && <span className="st-from">{kmh(before.speed)} → </span>}
+                <b>{kmh(st.speed)}</b> {compass(st.from)}
+                {before && Math.abs(d) >= 1 && <span className={d > 0 ? "st-d up" : "st-d down"}> {d > 0 ? "+" : "−"}{Math.abs(d)}</span>}
+              </span>
+            </div>
+            <div className="st-detail">{off ? `off · would give ${kmh(st.speed)}: ` : ""}{st.detail}</div>
+          </li>
+        );
+      })}
+      {gap && g && gt && (
+        <li className={s.gap ? "gap" : "gap off"}>
+          <div className="st-row">
+            <label className="st-label" title="Valleys, basins and passes narrower than the model grid channel wind down the model's pressure difference along them: k·√(2Δp/ρ), fitted on HRDPS at Bow Valley and Banff. A separate estimate, not added to the wind above.">
+              <input type="checkbox" checked={s.gap} onChange={(e) => set({ gap: e.target.checked })} /> Gap flow ({gapPlace(gap.site)})
+            </label>
+            <span className="st-val"><b>~{kmh(g.est)}</b> {compass(g.frm)}</span>
+          </div>
+          <div className="st-detail">{gt.detail} · a separate estimate, dashed on the chart</div>
+          {s.gap && gt.flags.map((f) => <div key={f} className="st-flag">{f}</div>)}
+        </li>
+      )}
+    </ol>
   );
 }
 
@@ -120,7 +167,7 @@ function WxLine({ wx }: { wx: PointWx | null }) {
   );
 }
 
-export function Detail({ point, pin, station, info, wx, snow, wnAvail = false, gap = null, bearing, modelLabel, s, set, series, loading, setTime, onClose, onPin }: Props) {
+export function Detail({ point, pin, station, info, wx, snow, wnTable = null, uv = null, gap = null, bearing, modelLabel, s, set, series, loading, setTime, onClose, onPin }: Props) {
   const gust = gustAt(series?.find((x) => x.key === s.a), Number.isFinite(s.t) ? s.t : Date.now());
   const header = useHeightVar("--hd-h", 6);
   const [name, setName] = useState("");
@@ -129,6 +176,7 @@ export function Detail({ point, pin, station, info, wx, snow, wnAvail = false, g
   const title = pin ? pin.name : station ? `${station.name} station` : `${point.lat.toFixed(4)}, ${point.lng.toFixed(4)}`;
   const flat = t.slope < s.flatDeg;
   const now = Number.isFinite(s.t) ? s.t : Date.now();
+  const steps = uv ? windSteps(uv, t.elev, s.level, modelLabel, wnTable, s.wn) : null;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -145,14 +193,14 @@ export function Detail({ point, pin, station, info, wx, snow, wnAvail = false, g
       <header ref={header as React.RefObject<HTMLElement>}>
         <div className="pt-head">
           <b id="ptTitle">{title}</b>{" "}
-          <span id="ptInfo"> · {Math.round(t.elev)} m · {flat ? "flat ground" : `${t.slope.toFixed(0)}° ${facing(t)}`} · {wnAvail && s.wn ? "10 m wind, WindNinja terrain-adjusted" : LEVEL_NAMES[s.level]}</span>
+          <span id="ptInfo"> · {Math.round(t.elev)} m · {flat ? "flat ground" : `${t.slope.toFixed(0)}° ${facing(t)}`} · {modelLabel}</span>
         </div>
         <button id="ptClose" className="icon" title="Close" onClick={onClose}>✕</button>
       </header>
       {station && <Observed st={station} t={now} />}
-      <NowLine info={info} bearing={bearing} modelLabel={modelLabel} gust={gust} />
+      <WindCard info={info} bearing={bearing} gust={gust} />
+      {steps && info.wind && <Steps steps={steps} s={s} set={set} gap={gap} model={s.a} modelLabel={modelLabel} now={now} />}
       <AgreeLine series={series} t={now} />
-      {gap && s.gap && <GapLine gap={gap} model={s.a} modelLabel={modelLabel} t={now} model10={info.wind?.speed ?? null} />}
       <WxLine wx={wx} />
       {snow && <div id="ptSnow" className={snow.reverse ? "reverse" : snow.kind}>{snowText(snow)}</div>}
       {!pin && (
@@ -160,16 +208,6 @@ export function Detail({ point, pin, station, info, wx, snow, wnAvail = false, g
           <input id="pinName" maxLength={60} placeholder={point.placeholder} aria-label="Pin name" value={name} onChange={(e) => setName(e.target.value)} />
           <button className="text" type="submit" id="pinBtn" disabled={busy}>📍 Pin</button>
         </form>
-      )}
-      {wnAvail && (
-        <label className="row check wn-toggle" title="WindNinja (US Forest Service) reshaped each model's 10 m wind around the terrain here (100 m mesh, 16 directions). No thermal or drainage (katabatic) winds.">
-          <input type="checkbox" checked={s.wn} onChange={(e) => set({ wn: e.target.checked })} /> Terrain-adjusted (WindNinja)
-        </label>
-      )}
-      {gap && (
-        <label className="row check wn-toggle" title="A wind estimate from the model's pressure difference along this valley or basin (gap flow), for valleys narrower than the model grid.">
-          <input type="checkbox" checked={s.gap} onChange={(e) => set({ gap: e.target.checked })} /> Gap-flow estimate
-        </label>
       )}
       <Seg name="chartView" className="seg small" value={s.chartView} onChange={(chartView) => set({ chartView })}
         options={[["wind", "Wind"], ["weather", "Temp, precip & FZL"], ["cloud", "Cloud"]]} />

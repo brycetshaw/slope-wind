@@ -24,11 +24,13 @@ describe("gap flow", () => {
 
   it("flags flow from a basin's outlet toward its head, and wind far above the model's", () => {
     const g = gapAt(file(), "hrdps", 4600e3)!;
-    const txt = gapText(file(), g, "hrdps", "HRDPS", 6).join(" | ");
+    const txt = gapText(file(), g, "hrdps", "HRDPS", 6).flags.join(" | ");
     expect(txt).toMatch(/toward the basin head \(ENE\)/);
     expect(txt).toMatch(/channelled wind likely/);
     expect(txt).toMatch(/Froude 1\.0/);
-    expect(gapText(file(), g, "rdps", "RDPS", null)[0]).toMatch(/uncalibrated for RDPS/);
+    expect(gapText(file(), g, "rdps", "RDPS", null).detail).toMatch(/uncalibrated for RDPS/);
+    const pass = file({ kind: "pass", outlet: null, head: null });
+    expect(gapText(pass, g, "hrdps", "HRDPS", 30).flags.join(" ")).toMatch(/through the pass/);
   });
 
   it("names files like the ingest", () => {

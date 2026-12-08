@@ -23,12 +23,14 @@ One calm-ish week: the verification table `gap` refits it per station as data co
 Per site (every pin and station: windninja/tables.json and stations.json), in gap/sites.json:
   axis     valley direction (0-180°) from the DEM: the line through the site with the lowest mean
            ground over ±AXIS_HALF_M
-  walls    the highest rise within WALL_REACH_M on each side across the axis (m); wall = the smaller
+  walls    the rise within WALL_REACH_M on each side across the axis (m): the median of the highest
+           rise along 7 lines in a ±45° fan, so a side gap or a lone peak doesn't decide it; wall = the smaller
   chan     "channelled" (wall ≥ WALL_M), "partly" (≥ WALL_PART_M) or "open"
   rise16   the highest rise within RISE_REACH_M in 16 directions (0, 22.5, ... °), from the 30 m DEM (m)
   kind     "valley" (open both ways along an axis), "basin" (one open outlet sector; head = the
-           opposite bearing, where flow driven in from the outlet is forced up the headwall), "bowl",
-           "open"; outlet / head bearings for basins (a basin's axis runs outlet to head)
+           opposite bearing, where flow driven in from the outlet is forced up the headwall), "pass"
+           (walled across, ground falling away both ways along the axis: flow is fastest at the col),
+           "bowl", "open"; outlet / head bearings for basins (a basin's axis runs outlet to head)
   fetch16  run of flat (< 2°) ground from the site in 16 directions (m): the smooth fetch for a flow
            arriving from that direction
   smooth16 wind factor for a flow from each direction: the log law with a smooth snow or
@@ -79,7 +81,7 @@ RHO = 1.05                                  # kg/m³, air around 1500 m in winte
 GAP_K = float(os.environ.get("SW_GAP_K", 0.17))
 MSLP_OFFSET, MSLP_SCALE = 1000.0, 100.0     # int16 = (hPa - 1000) * 100
 FMT = "%Y%m%d%H"
-GEOM_VERSION = 4
+GEOM_VERSION = 5
 FLAT_DEG = 2.0
 Z0_SMOOTH, Z0_MODEL, BLEND_H = 0.0005, 0.5, 100.0   # m
 FETCH_FULL_M = 3000.0
@@ -194,6 +196,26 @@ def offset(lat: float, lon: float, bearing: float, dist_m):
     return lat + d * math.cos(b) / 111320.0, lon + d * math.sin(b) / (111320.0 * math.cos(math.radians(lat)))
 
 
+def _rise(dem: Dem, lat: float, lon: float, bearing: float, dist, z0: float, fn=np.nanmax) -> float:
+    z = dem.at(*offset(lat, lon, bearing, dist))
+    return float(fn(z)) - z0 if np.isfinite(z).any() else 0.0
+
+
+def wall_rise(dem: Dem, lat: float, lon: float, bearing: float, z0: float) -> float:
+    """The rise on one side of the axis: the median over a ±45° fan of lines, so one line up a side
+    gap (Deception Pass beside Ptarmigan Lake) or over one peak doesn't decide it."""
+    reach = np.arange(250.0, WALL_REACH_M + 1, 250.0)
+    return float(np.median([max(0.0, _rise(dem, lat, lon, bearing + d, reach, z0)) for d in range(-45, 46, 15)]))
+
+
+def is_saddle(dem: Dem, lat: float, lon: float, axis: float, z0: float) -> bool:
+    """A pass: along the axis the ground rises less than OPEN_M within 2.5 km and falls 100 m or more
+    within AXIS_HALF_M, both ways."""
+    near, far = np.arange(250.0, 2501.0, 250.0), np.arange(250.0, AXIS_HALF_M + 1, 250.0)
+    return all(_rise(dem, lat, lon, axis + e, near, z0) < OPEN_M and _rise(dem, lat, lon, axis + e, far, z0, np.nanmin) <= -100
+               for e in (0, 180))
+
+
 def site_geometry(dem: Dem, lat: float, lon: float, dem30: Dem30 | None = None) -> dict:
     s = np.arange(-AXIS_HALF_M, AXIS_HALF_M + 1, 250.0)
     z0 = float(np.nanmean(dem.at(*offset(lat, lon, 0, np.array([-150.0, 0.0, 150.0])))))
@@ -202,13 +224,14 @@ def site_geometry(dem: Dem, lat: float, lon: float, dem30: Dem30 | None = None) 
         m = float(np.nanmean(dem.at(*offset(lat, lon, b, s))))
         if m < best_mean:
             best, best_mean = float(b), m
-    reach = np.arange(250.0, WALL_REACH_M + 1, 250.0)
-    walls = [max(0.0, float(np.nanmax(dem.at(*offset(lat, lon, best + side, reach)))) - z0) for side in (90, 270)]
+    walls = [wall_rise(dem, lat, lon, best + side, z0) for side in (90, 270)]
     wall = min(walls)
     prof = dem30.profiles(lat, lon) if dem30 else {"z": round(z0), "rise16": [0] * 16, "fetch16": [0] * 16}
     cls = classify(prof["rise16"])
     if cls["kind"] == "basin":           # the basin's own axis: outlet to head
         best = cls["outlet"] % 180
+    elif wall >= WALL_PART_M and max(walls) >= WALL_M and is_saddle(dem, lat, lon, best, z0):
+        cls = {"kind": "pass", "outlet": None, "head": None}
     ends = [offset(lat, lon, best + e, ENDS_M) for e in (0, 180)]
     site_flat = prof["fetch16"].count(0) < 16
     return {"v": GEOM_VERSION, "axis": best, "walls": [round(w) for w in walls], "wall": round(wall),

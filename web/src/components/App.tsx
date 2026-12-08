@@ -15,7 +15,7 @@ import { HOUR, clampTime, hourlyTimes, normBounds, prefetch, sampleFrame, terrai
 import { atLevel, classify } from "../lib/snow";
 import { thisHour } from "../lib/format";
 import { applyBase, arrowFeatures, nearbyName, setArrows } from "../lib/map";
-import { BLEND, describeRun, glyphInfo, type WindCtx } from "../lib/point";
+import { BLEND, describeRun, glyphInfo, uvHere, type WindCtx } from "../lib/point";
 import type { Pin, Station, Terrain } from "../lib/types";
 import { Controls } from "./Controls";
 import { Detail } from "./Detail";
@@ -189,6 +189,7 @@ export function App() {
     return g ? [...baseSeries, g] : baseSeries;
   }, [baseSeries, gapFile, s.gap, s.a, manifest]);
 
+  const pointUv = useMemo(() => (point ? uvHere(windCtx, point.nx, point.ny) : null), [point, windCtx]);
   const pointInfo = useMemo(() => (point ? glyphInfo(windCtx, point.terrain, point.nx, point.ny, wn) : null), [point, windCtx, wn]);
   const pointSnow = useMemo(() => {
     if (!snowView || !snow || !point || !manifest) return null;
@@ -281,7 +282,7 @@ export function App() {
       <TimeBar times={times} t={s.t} setTime={setTime} status={status} warn={statusWarn} />
 
       {point && pointInfo && (
-        <Detail key={point.id} point={point} pin={pin} station={station} info={pointInfo} wx={pointWx} snow={pointSnow} wnAvail={!!wnAvail} gap={gapFile} bearing={bearing}
+        <Detail key={point.id} point={point} pin={pin} station={station} info={pointInfo} wx={pointWx} snow={pointSnow} wnTable={wnAvail} uv={pointUv} gap={gapFile} bearing={bearing}
           modelLabel={label(s.a)} s={s} set={set} series={series} loading={loading} setTime={setTime}
           onClose={requestClose} onPin={addPin} />
       )}
