@@ -43,12 +43,14 @@ export function parseSettings(search: string): Settings {
     return v != null && v !== "" && !Number.isNaN(+v) ? +v : d;
   };
   const oneOf = <T extends string>(k: string, opts: readonly T[], d: T): T => (opts as readonly string[]).includes(q.get(k) ?? "") ? q.get(k) as T : d;
-  const lv = num("lv", 2);
+  // 10 m by default: against stations the blend ran +20 to +35 km/h high above 2,200 m (Dec 2026).
+  // The key changed from "lv" with that, so old links (which all carried lv=2) get the new default.
+  const lv = num("lev", 0);
   return {
     a: q.get("m") || "rrfs",
     b: q.get("b") || "hrdps",
     compare: oneOf("cmp", ["off", "swipe", "diff"], "off"),
-    level: lv === 0 || lv === 1 || lv === 2 ? lv : 2,
+    level: lv === 0 || lv === 1 || lv === 2 ? lv : 0,
     comp: ([0, 1, 2] as const).find((c) => c === num("comp", 0)) ?? 0,
     arrows: q.get("arr") === "1",
     stations: q.get("st") !== "0",
@@ -71,7 +73,7 @@ export function parseSettings(search: string): Settings {
 /** The query string for a set of settings (without "?"). */
 export function settingsQuery(s: Settings): string {
   const p = new URLSearchParams({
-    m: s.a, cmp: s.compare, lv: String(s.level), comp: String(s.comp), arr: s.arrows ? "1" : "0",
+    m: s.a, cmp: s.compare, lev: String(s.level), comp: String(s.comp), arr: s.arrows ? "1" : "0",
     st: s.stations ? "1" : "0", cv: s.chartView, base: s.base, lbl: s.labels ? "1" : "0", f: s.filter ? "1" : "0",
     smin: String(s.smin), smax: String(s.smax), slmin: String(s.slmin), slmax: String(s.slmax), off: String(s.maxOff),
     flat: String(s.flatDeg), op: String(s.opacity), sc: String(s.scale),

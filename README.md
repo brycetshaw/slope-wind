@@ -234,10 +234,15 @@ toward a basin head, and downslope-windstorm conditions (Froude 0.6–1.6, stron
 The point view shows the wind big (104 px slope glyph, speed, gust, up/cross slope) and, under it, how
 that number was made, one row per step with before → after: the model's 10 m (or 700 hPa) wind, the
 height blend toward 700 hPa (1,600–2,600 m), then WindNinja's terrain factor (toggle), plus the
-gap-flow estimate as a separate row (toggle; dashed on the chart). WindNinja's ratio and turn apply to
-the wind shown at that height, not only to the 10 m wind: before 0.15.0, turning WindNinja on at a
-high pin silently dropped the 700 hPa share (Ptarmigan Lake, 2,325 m: 64 → 29 km/h). Verification
-still scores WindNinja on the 10 m wind, which is the same below 1,600 m where the stations mostly are.
+gap-flow estimate as a separate row (toggle; dashed on the chart). WindNinja's ratio applies to the 10 m wind and
+replaces the height blend (0.15.0 multiplied the blend instead, which counts the ridge twice: Lookout
++61 km/h bias vs −5 for 10 m × WindNinja; reverted in 0.15.1).
+
+Default level is 10 m since 0.15.1 (URL key `lev`; the old `lv` is ignored so old links, which all
+carried `lv=2`, get it). Verification, HRDPS first 24 h, stations ≥ 2,200 m: bias 10 m −5, 10 m ×
+WindNinja −3, blend +26, 700 hPa +31 km/h. Sheltered high stations: 10 m within 3, blend +30.
+Exposed ridgetops (Nakiska, Bosworth Upper, Tangle, Lookout): 10 m × WindNinja 10–20 low, blend
+15–30 high. Next: fit a per-site blend from verification (exposure-dependent).
 
 ## Not in v1
 

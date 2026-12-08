@@ -4,14 +4,16 @@ import { shownStep, windSteps } from "./steps";
 const wn = Object.fromEntries(Array.from({ length: 16 }, (_, i) => [String(i * 22.5), [i === 12 ? 1.5 : 0.5, 0] as [number, number]]));
 
 describe("wind steps", () => {
-  it("blends toward 700 hPa by height, then applies WindNinja to the blended wind", () => {
+  it("applies WindNinja to the 10 m wind, in place of the height blend", () => {
     // 10 m: 5 m/s from the west; 700 hPa: 20 m/s from the west; at 2600 m the blend is all 700 hPa
     const s = windSteps([5, 0, 20, 0], 2600, 2, "HRDPS", wn, true);
     expect(s.map((x) => x.key)).toEqual(["model", "height", "wn"]);
-    expect(s[0].speed).toBeCloseTo(18);
+    expect(s[1].on).toBe(false);
     expect(s[1].speed).toBeCloseTo(72);
-    expect(s[2].speed).toBeCloseTo(108); // ×1.5 for wind from 270
+    expect(s[2].speed).toBeCloseTo(27); // 18 × 1.5 for wind from 270, not 72 × 1.5
     expect(shownStep(s).key).toBe("wn");
+    const off = windSteps([5, 0, 20, 0], 2600, 2, "HRDPS", wn, false);
+    expect(shownStep(off).key).toBe("height");
   });
 
   it("shows what an off step would do, but the wind before it", () => {

@@ -47,12 +47,13 @@ export function wnAdjust(u: number, v: number, table: WnTable): { u: number; v: 
 }
 
 /**
- * The level-blended wind ([u10, v10, u700, v700], 700 hPa weight w) reshaped by the terrain table,
- * as a 4-vector with the 700 hPa weight then 0. WindNinja's factor is a terrain shape factor: it
- * applies to whichever wind the map is showing at this height, not only to the 10 m wind.
+ * The model's 10 m wind ([u10, v10, ...]) reshaped by the terrain table, as a 4-vector for slopeWind
+ * with weight 0. WindNinja's ratio is the terrain's speed-up of the surface wind, so it replaces the
+ * height blend rather than multiplying it: on the 700 hPa wind it counts the ridge twice (0.15.0 did,
+ * and overshot Lookout by +61 km/h on average where 10 m × WindNinja was −5).
  */
-export function wnOnBlend(uv: readonly number[], w: number, table: WnTable): [number, number, number, number] {
-  const a = wnAdjust(uv[0] * (1 - w) + uv[2] * w, uv[1] * (1 - w) + uv[3] * w, table);
+export function wn10(uv: readonly number[], table: WnTable): [number, number, number, number] {
+  const a = wnAdjust(uv[0], uv[1], table);
   return [a.u, a.v, a.u, a.v];
 }
 
