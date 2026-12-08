@@ -7,7 +7,7 @@ import { weatherText } from "../lib/met";
 import { agreementAt, agreementText, gustiness } from "../lib/spread";
 import { snowText, type SnowHere } from "../lib/snow";
 import { gapAt, gapPlace, gapText, type GapFile } from "../lib/gap";
-import { shownStep, windSteps, type WindStep } from "../lib/steps";
+import { shownStep, stepNote, windSteps, type WindStep } from "../lib/steps";
 import type { WnTable } from "../lib/windninja";
 import type { Settings } from "../lib/settings";
 import { fmtObsWind, fmtStale, obsAt } from "../lib/stations";
@@ -134,7 +134,7 @@ function Steps({ steps, s, set, gap, model, modelLabel, now }: {
                 {before && Math.abs(d) >= 1 && <span className={d > 0 ? "st-d up" : "st-d down"}> {d > 0 ? "+" : "−"}{Math.abs(d)}</span>}
               </span>
             </div>
-            <div className="st-detail">{off ? `off · would give ${kmh(st.speed)}: ` : ""}{st.detail}</div>
+            <div className="st-detail">{stepNote(st) || (off ? `off · would give ${kmh(st.speed)}: ` : "")}{st.detail}</div>
           </li>
         );
       })}

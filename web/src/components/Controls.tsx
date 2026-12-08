@@ -78,7 +78,7 @@ export function Controls({ s, set, manifest, hidden }: { s: Settings; set: SetSe
       <fieldset>
         <legend>Wind level</legend>
         <Seg name="level" value={s.level} onChange={(level) => set({ level })} options={[[0, "10 m"], [1, "700 hPa"], [2, "Blend"]]} />
-        <p className="hint">Blend: 10 m wind on valley floors, 700 hPa (~3000 m) on ridges, mixed between {BLEND[0]}–{BLEND[1]} m.</p>
+        <p className="hint">10 m is closest at the stations, sheltered or not. Blend: 10 m on valley floors, 700 hPa (~3000 m) on ridges, mixed between {BLEND[0]}–{BLEND[1]} m; it ran 15–35 km/h high at high stations, so read it as an upper bound on exposed ridgetops.</p>
       </fieldset>
 
       <fieldset>

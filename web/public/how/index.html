@@ -371,6 +371,7 @@ wind = (1 − w)·wind₁₀ + w·wind₇₀₀</div>
  </div>
  <h3>Is the blend right? The first scores say: too eager</h3>
  <p>The 1,600–2,600 m numbers were a guess. After the first day of verification, the raw 700 hPa wind is biased high by 30–37 km/h at the stations, and the blend by about +9 to +10 km/h, while plain 10 m wind is within a few km/h. Most stations sit in sheltered spots or below treeline, so this mostly says the stations aren't ridgetops; but at the true ridge sites (Nakiska Ridgetop, Bosworth Upper) the WindNinja spike found 700 hPa or the blend beat raw 10 m. The plan is to tune the blend per station type once a few weeks of data exist, not after one day.</p>
+ <p>Three days later the picture held. Above 2,200 m the blend averaged +26 km/h (HRDPS, first 24 h), the 700 hPa wind +31, plain 10 m −5 and 10 m × WindNinja −3. At sheltered high stations (Aster Lake, Burstall Pass, Highwood Pass) 10 m was within 3 km/h and the blend 30 high; at exposed ridgetops (Nakiska, Bosworth Upper, Tangle Ridge, Lookout) the truth fell between, 10 m × WindNinja 10–20 low and the blend 15–30 high. So the map now opens on the <b>10 m</b> wind, and the blend is best read as an upper bound on an exposed ridge.</p>
  <p class="code-ref">In the code: <code>BLEND</code> in <code>web/src/lib/point.ts</code> and <code>ingest/slopewind/verify.py</code> (they must match), shader <code>windAt()</code> in <code>layer.ts</code>.</p>
  <div class="check"><h3>Check yourself</h3>
   <details class="q"><summary>Which level would you trust for a kite session on a frozen lake at 1,100 m?</summary><p>10 m. The lake is far below the blend band, and it is flat open ground, which is what the 10 m diagnostic is built for. Watch for cold-air pooling, though: on a calm clear morning the lake may sit under an inversion with almost no wind while 700 hPa howls.</p></details>
@@ -475,7 +476,7 @@ wind = (1 − w)·wind₁₀ + w·wind₇₀₀</div>
   <li>For each pin or station: clip 12 × 12 km of MRDEM around it, mesh at 100 m.</li>
   <li>Run 16 times, wind from 0°, 22.5°, … at 10 m/s (10 m height, "domain average" start, grass roughness).</li>
   <li>Keep, at the site, the <b>speed ratio</b> (output ÷ 10 m/s) and the <b>turn</b> (degrees). About 25 s per site in total.</li>
-  <li>In the browser, the wind shown at that height (10 m, 700 hPa or the blend between them, Lesson 7) is multiplied by the ratio for its direction (interpolated between table entries) and turned. Because the solver is linear, one reference speed serves all speeds. The point view lists each step (the model's wind, the height blend, WindNinja) with what it changed, and WindNinja can be switched off there.</li>
+  <li>In the browser, the model's 10 m wind at any hour is multiplied by the ratio for its direction (interpolated between table entries) and turned. Because the solver is linear, one reference speed serves all speeds. It replaces the height blend (Lesson 7) rather than multiplying it: the ratio is the terrain's speed-up of the surface wind, and applied to the 700 hPa wind it counts the ridge twice (version 0.15.0 briefly did, and put Lookout at 120 km/h against 23 measured). The point view lists each step with what it changed, and WindNinja can be switched off there.</li>
  </ol>
  <figure>
   <div class="chips" id="wchips"></div>
@@ -734,7 +735,7 @@ transport = Σ rate · available · hours  (as a vector, downwind)</div>
    <ol>
     <li>Check the agreement line. If the models disagree, plan for the range, not the middle.</li>
     <li>Look at HRDPS hourly for timing, then ECMWF and GDPS for whether the big picture holds.</li>
-    <li>Pick the level by elevation: 10 m on lakes and valley flats, blend on shoulders, and treat ridges as somewhere between blend and WindNinja.</li>
+    <li>Start from 10 m (the default). On an exposed ridgetop, expect somewhere between 10 m × WindNinja and the blend.</li>
     <li>Click a pin: the WindNinja line shows what terrain does at that spot. On lee sides, discount its speed-up.</li>
     <li>In a valley, basin or pass, read the gap-flow line: a big pressure difference along the valley beats a calm model wind.</li>
     <li>Check the gust factor; 1.5+ means a harder day on the kite than the mean suggests.</li>
