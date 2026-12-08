@@ -475,7 +475,7 @@ wind = (1 − w)·wind₁₀ + w·wind₇₀₀</div>
   <li>For each pin or station: clip 12 × 12 km of MRDEM around it, mesh at 100 m.</li>
   <li>Run 16 times, wind from 0°, 22.5°, … at 10 m/s (10 m height, "domain average" start, grass roughness).</li>
   <li>Keep, at the site, the <b>speed ratio</b> (output ÷ 10 m/s) and the <b>turn</b> (degrees). About 25 s per site in total.</li>
-  <li>In the browser, any model's 10 m wind at any hour is multiplied by the ratio for its direction (interpolated between table entries) and turned. Because the solver is linear, one reference speed serves all speeds.</li>
+  <li>In the browser, the wind shown at that height (10 m, 700 hPa or the blend between them, Lesson 7) is multiplied by the ratio for its direction (interpolated between table entries) and turned. Because the solver is linear, one reference speed serves all speeds. The point view lists each step (the model's wind, the height blend, WindNinja) with what it changed, and WindNinja can be switched off there.</li>
  </ol>
  <figure>
   <div class="chips" id="wchips"></div>
@@ -612,7 +612,7 @@ g = 9.81 m/s²,  Δθ = surface cooling (K),  θ ≈ 270 K,  h = cold-layer dept
  <p>At Bow Valley the observed wind averaged 2.5 km/h when the pressure difference was under 0.5 hPa and 16 km/h when it was over 2 hPa. At Banff, where HRDPS's valley is nearly calm, the pressure difference alone cut the error from 7.7 to 2.1 km/h. It was a quiet week (the strongest hour was 36 km/h), so the fit will move as windy days come in.</p>
  <h3>What the app does</h3>
  <ol>
-  <li><b>Once per pin and station</b>, from the DEM: the valley axis (the line through the spot with the lowest ground), how high the walls rise on each side, and a 16-direction profile of rise and flat fetch. A spot with one open sector is a <b>basin</b>, with its outlet and its head opposite; open both ways along an axis, a <b>valley</b>.</li>
+  <li><b>Once per pin and station</b>, from the DEM: the valley axis (the line through the spot with the lowest ground), how high the walls rise on each side (the median over a fan of lines, so a side valley or one peak doesn't decide it), and a 16-direction profile of rise and flat fetch. A spot with one open sector is a <b>basin</b>, with its outlet and its head opposite; open both ways along an axis, a <b>valley</b>; walled across with the ground falling away both ways along the axis, a <b>pass</b> (Ptarmigan Lake in Boulder Pass, Highwood Pass, Bow-Crow Pass), where flow is fastest at the col and just past it.</li>
   <li><b>Every model and hour</b>: the sea-level pressure difference between points 20 km up and down the axis, the gap-flow estimate, the direction it comes from (the high-pressure end), the wind aloft along the axis, and a Froude number from the model's 2 m and 700 hPa temperatures.</li>
   <li><b>In the point view</b> of a pin or station in a valley or basin: a "Gap flow" line, a dashed estimate on the total-wind chart, and flags when the estimate is well above the model's wind, when flow runs from a basin's outlet toward its head, or when conditions favour a downslope windstorm.</li>
   <li><b>Verification</b> scores the estimate at every station, alone and as a floor under the 10 m wind, so k can be refitted per station and per model.</li>

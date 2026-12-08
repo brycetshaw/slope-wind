@@ -8,7 +8,7 @@ import {
 import { fmtRun, thisHour } from "./format";
 import { accumulate, atTime, pointWeather, snowFraction, totals } from "./met";
 import { stationSeries } from "./stations";
-import { wnAdjust, type WnTable } from "./windninja";
+import { wnAdjust, wnOnBlend, type WnTable } from "./windninja";
 import type {
   Bracket, ChartSeries, CloudSeries, GlyphInfo, Manifest, MetSeries, PointWx, SlopeWind, Station, Terrain, WindFrame,
 } from "./types";
@@ -31,15 +31,17 @@ export interface WindCtx {
   flatDeg: number;
 }
 
-/** Wind at a point now (current frame and level), or null. With a WindNinja table: its 10 m wind reshaped by the terrain. */
+/** The model's [u10, v10, u700, v700] (m/s) at a point in the current frame, or null. */
+export function uvHere(ctx: WindCtx, nx: number, ny: number): number[] | null {
+  return ctx.frame && ctx.manifest ? Array.from(sampleFrame(ctx.manifest.grid, ctx.frame.data, nx, ny)) : null;
+}
+
+/** Wind at a point now (current frame and level), or null. With a WindNinja table: that wind reshaped by the terrain. */
 export function windHere(ctx: WindCtx, nx: number, ny: number, t: Terrain | null, wn: WnTable | null = null): SlopeWind | null {
-  if (!ctx.frame || !ctx.manifest) return null;
-  const uv = sampleFrame(ctx.manifest.grid, ctx.frame.data, nx, ny);
-  if (wn) {
-    const a = wnAdjust(uv[0], uv[1], wn);
-    return slopeWind([a.u, a.v, a.u, a.v], 0, t);
-  }
-  return slopeWind(uv, blendWeight(ctx.level, t?.elev ?? 2000, BLEND), t);
+  const uv = uvHere(ctx, nx, ny);
+  if (!uv) return null;
+  const w = blendWeight(ctx.level, t?.elev ?? 2000, BLEND);
+  return wn ? slopeWind(wnOnBlend(uv, w, wn), 0, t) : slopeWind(uv, w, t);
 }
 
 /** Everything the slope cursor shows, for a terrain sample and the current wind there. */
@@ -137,8 +139,8 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
     if (s instanceof Error) return;
     const o = { ...base(models[i]), times: s.times, up: [] as number[], cross: [] as number[], speed: [] as number[], from: [] as number[] };
     s.times.forEach((_, j) => {
-      const a = wn && wnAdjust(s.u10[j], s.v10[j], wn);
-      const r = a ? slopeWind([a.u, a.v, a.u, a.v], 0, t) : slopeWind([s.u10[j], s.v10[j], s.u700[j], s.v700[j]], w, t);
+      const uv = [s.u10[j], s.v10[j], s.u700[j], s.v700[j]];
+      const r = wn ? slopeWind(wnOnBlend(uv, w, wn), 0, t) : slopeWind(uv, w, t);
       o.up.push(r.up); o.cross.push(r.cross); o.speed.push(r.speed); o.from.push(r.from);
     });
     series.push(o);

@@ -13,7 +13,7 @@ const HOUR = 3600e3;
 export interface GapSite {
   name?: string;
   axis: number;
-  kind: "valley" | "basin" | "bowl" | "open";
+  kind: "valley" | "basin" | "pass" | "bowl" | "open";
   chan: "channelled" | "partly" | "open";
   outlet: number | null;
   head: number | null;
@@ -71,24 +71,29 @@ export function gapAt(file: GapFile | null, model: string, t: number): GapNow | 
 }
 
 /** Whether the indicator means something here: a walled valley or basin. */
-export const gapRelevant = (site: GapSite): boolean => site.kind === "valley" || site.kind === "basin" || site.chan !== "open";
+export const gapRelevant = (site: GapSite): boolean => site.kind === "valley" || site.kind === "basin" || site.kind === "pass" || site.chan !== "open";
 
 const angle = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
 
-/** Header lines for the point view. */
-export function gapText(file: GapFile, g: GapNow, model: string, modelLabel: string, model10: number | null): string[] {
+/** What kind of place this is, for labels: "valley", "basin" or "pass". */
+export const gapPlace = (s: GapSite): string => (s.kind === "basin" || s.kind === "pass" ? s.kind : "valley");
+
+/** The point view's gap-flow row: what the estimate is made of, and warnings. */
+export function gapText(file: GapFile, g: GapNow, model: string, modelLabel: string, shown: number | null): { detail: string; flags: string[] } {
   const s = file.site;
   const axis = `${compass(s.axis % 180 + 180)}–${compass(s.axis % 180)}`;
-  const where = s.kind === "basin" ? "this basin" : `the ${axis} valley`;
-  const out = [`Gap flow: ${g.dp.toFixed(1)} hPa along ${where} → ~${Math.round(g.est)} km/h from ${compass(g.frm)}`
-    + (g.smooth >= 1.05 ? ` (incl. ×${g.smooth.toFixed(2)} over the smooth flat upwind)` : "")
-    + (GAP_CALIBRATED.has(model) ? "" : ` · uncalibrated for ${modelLabel}`)];
-  if (model10 != null && g.est >= 15 && g.est >= 1.5 * model10) out.push(`well above the model's wind here (${Math.round(model10)}): channelled wind likely`);
+  const where = s.kind === "basin" || s.kind === "pass" ? `this ${s.kind} (${axis})` : `the ${axis} valley`;
+  const detail = `${g.dp.toFixed(1)} hPa along ${where}`
+    + (g.smooth >= 1.05 ? `, ×${g.smooth.toFixed(2)} for the smooth flat upwind` : "")
+    + (GAP_CALIBRATED.has(model) ? "" : `; uncalibrated for ${modelLabel}`);
+  const out: string[] = [];
+  if (shown != null && g.est >= 15 && g.est >= 1.5 * shown) out.push(`well above the wind above (${Math.round(shown)}): channelled wind likely`);
+  if (s.kind === "pass" && g.est >= 10) out.push("flowing through the pass: fastest at the col and just past it");
   if (s.kind === "basin" && s.outlet != null && s.head != null && angle(g.frm, s.outlet) <= 45 && g.est >= 10)
     out.push(`flowing in from the outlet toward the basin head (${compass(s.head)}): expect it to speed up toward and up the headwall`);
   if (g.fr != null && g.fr >= 0.6 && g.fr <= 1.6 && g.along >= 30)
     out.push(`stable layer with strong flow along the valley (Froude ${g.fr.toFixed(1)}): downslope-windstorm conditions`);
-  return out;
+  return { detail, flags: out };
 }
 
 /** The selected model's gap-flow estimate as an extra (non-model) line for the total-wind chart. */
