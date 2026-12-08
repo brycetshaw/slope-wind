@@ -205,6 +205,15 @@ export interface GlyphInfo {
   wx?: PointWx | null;
 }
 
+export type VariantKey = "10m" | "wn" | "blend" | "700";
+export interface WindVariant {
+  speed: number[];
+  from: number[];
+  up: number[];
+  cross: number[];
+  gust?: (number | null)[];
+}
+
 /** One line in the point chart: a model or a station, with whichever fields it has. */
 export interface ChartSeries {
   key: string;
@@ -213,6 +222,10 @@ export interface ChartSeries {
   times: number[];
   /** Not a model (e.g. the gap-flow estimate): drawn, but left out of the model range and agreement. */
   extra?: boolean;
+  /** Line style: "dash" for an estimate drawn dashed (gap flow). */
+  dash?: boolean;
+  /** Models only: the wind at `times` at every level and correction, for the chart's corrections view. */
+  variants?: Partial<Record<VariantKey, WindVariant>>;
   up?: number[];
   cross?: number[];
   speed?: number[];

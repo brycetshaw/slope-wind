@@ -162,7 +162,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
                 const vs = valuesOf(s, P.field);
                 if (!vs?.length) return null;
                 return <path key={s.key} d={linePath(timesOf(s, P), vs, x, y, s.key === "obs" ? 3 : 6, P.step)}
-                  stroke={s.color} className={s.key === "obs" ? "series obs" : s.extra ? "series extra" : "series"} />;
+                  stroke={s.color} className={s.key === "obs" ? "series obs" : s.dash ? "series extra" : "series"} />;
               })}
             </g>
           );

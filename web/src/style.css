@@ -95,6 +95,8 @@ output { min-width: 56px; color: var(--text-2); font-size: 12px; }
 #detail header { display: flex; justify-content: space-between; align-items: start; gap: 8px; margin-bottom: 6px; }
 #ptInfo { color: var(--text-2); font-size: 12.5px; }
 #chart { position: relative; }
+.chart-lines { margin: 6px 0 2px; }
+.chart-lines .hint { margin: 4px 0 0; font-size: 12px; }
 .legend-row { display: flex; gap: 14px; font-size: 12px; color: var(--text-2); margin-bottom: 4px; flex-wrap: wrap; }
 .legend-row i, .tip i { display: inline-block; width: 14px; height: 2px; vertical-align: middle; margin-right: 5px; }
 svg.chart { display: block; overflow: visible; }

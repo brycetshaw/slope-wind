@@ -101,7 +101,7 @@ export function gapSeries(file: GapFile, model: string, label: string, color: st
   const m = file.models[model];
   if (!m?.t.length) return null;
   return {
-    key: "gap", label: `Gap-flow estimate (${label})`, color, extra: true,
+    key: "gap", label: `Gap-flow estimate (${label})`, color, extra: true, dash: true,
     times: m.t.map((s) => s * 1000),
     speed: m.est.map((e, i) => e * at16(file.site.smooth16, m.frm[i])),
     from: m.frm,

@@ -244,6 +244,11 @@ WindNinja −3, blend +26, 700 hPa +31 km/h. Sheltered high stations: 10 m withi
 Exposed ridgetops (Nakiska, Bosworth Upper, Tangle, Lookout): 10 m × WindNinja 10–20 low, blend
 15–30 high. Next: fit a per-site blend from verification (exposure-dependent).
 
+The point chart's wind view has two line sets (URL `ln=corr`): **All models** at the chosen level, or
+**every correction** of the selected model: 10 m, 10 m × WindNinja, the blend (left out where it
+equals 10 m or 700 hPa), 700 hPa and the gap-flow estimate, with the station's observations, on the
+total, up/down and cross panels. The reader judges which fits the spot.
+
 ## Not in v1
 
 HRDPS West 1 km (not public), offline mode, snow-transport hint.
