@@ -133,6 +133,7 @@ export function Controls({ s, set, manifest, hidden }: { s: Settings; set: SetSe
         <br /><b>Model output, not observations, and not an avalanche forecast.</b>{" "}
         Check <a href="https://avalanche.ca/forecasts" target="_blank" rel="noopener">avalanche.ca</a> before you go.
       </p>
+      <p className="how"><a href="/how/">How it all works</a></p>
       <p className="updated" id="updated">{manifest ? `Data updated ${fmtTime(Date.parse(manifest.updated))}` : ""}</p>
     </div>
   );
