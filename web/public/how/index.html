@@ -113,7 +113,7 @@ footer a{color:#8fd6ee}
   <p class="back"><a href="/">← Back to the map</a></p>
   <div class="lede">
    <h1>How the slope-wind map works, and where it can be wrong</h1>
-   <p>A course in seventeen short lessons on everything behind the map: the weather models, the ingest, the terrain maths, the corrections, katabatic flow, verification, and what would make it better. Steer the wind below: this is the app's own formula, running on a made-up massif.</p>
+   <p>A course in eighteen short lessons on everything behind the map: the weather models, the ingest, the terrain maths, the corrections, katabatic flow, verification, and what would make it better. Steer the wind below: this is the app's own formula, running on a made-up massif.</p>
   </div>
   <div class="map" id="hmap"><canvas id="hcv" role="img" aria-label="Shaded terrain coloured red where the wind blows uphill, blue where it blows downhill, gold on flat valley floors"></canvas></div>
   <p class="readout" id="hread" aria-live="polite">Move over the terrain to read a slope.</p>
@@ -169,7 +169,7 @@ cross   = −u·dₙ + v·dₑ               + = from your left as you face uphi
  <p class="code-ref">In the code: <code>web/src/lib/layer.ts</code> (the fragment shader), <code>web/src/lib/data.ts</code> <code>slopeWind()</code>, defaults in <code>web/src/lib/settings.ts</code>.</p>
  <div class="check"><h3>Check yourself</h3>
   <details class="q"><summary>A 20 km/h wind from the south hits a north-facing slope. Red or blue?</summary><p>Blue. A north-facing slope falls toward the north, so its downslope vector points north. A south wind also blows toward the north, i.e. down the slope: upslope = −(0 + v·1) with v &gt; 0, so negative. On the opposite, south-facing slope the same wind is red.</p></details>
-  <details class="q"><summary>Why can two neighbouring 30 m pixels be bright red and deep blue when the wind is identical over both?</summary><p>Because the wind is the same but the slope direction flips, e.g. either side of a ridge crest or gully. The colour is geometry multiplied by a smooth wind. That is also its main weakness: real wind is not the same on both sides of a ridge (Lessons 12 and 15).</p></details>
+  <details class="q"><summary>Why can two neighbouring 30 m pixels be bright red and deep blue when the wind is identical over both?</summary><p>Because the wind is the same but the slope direction flips, e.g. either side of a ridge crest or gully. The colour is geometry multiplied by a smooth wind. That is also its main weakness: real wind is not the same on both sides of a ridge (Lessons 12 and 16).</p></details>
  </div>
 </div>
 </section>
@@ -506,6 +506,7 @@ wind = (1 − w)·wind₁₀ + w·wind₇₀₀</div>
   <li><b>Symmetric under reversal.</b> The mass-consistent equations are linear, so reversing the inflow reverses the output exactly: a crest gets the same speed-up from a westerly as from an easterly. Real lee slopes are sheltered; WindNinja's aren't.</li>
   <li><b>No flow separation.</b> Lee eddies, rotors and the reversed flow on a steep lee face need momentum (inertia), which this solver doesn't have.</li>
   <li><b>Neutral stability only.</b> No cold-air pooling, no drainage, no daytime upslope flow. The diurnal option was off in the spike.</li>
+  <li><b>No gap flow.</b> Started from one uniform wind it has no along-valley pressure difference, so it can't speed wind up along a valley: its Lac des Arcs table slows the wind for every direction (Lesson 14).</li>
   <li><b>Garbage in.</b> If the model's synoptic wind or direction is wrong, the adjusted wind is wrong too, just more confidently shaped.</li>
  </ul>
  <p class="code-ref">In the code: <code>windninja/spike.py</code> (<code>table_for</code>), <code>windninja/worker.py</code>, <code>web/src/lib/windninja.ts</code> (<code>wnLookup</code>, <code>wnAdjust</code>), scored as <code>windninja</code> in <code>verify.py</code>.</p>
@@ -566,9 +567,70 @@ g = 9.81 m/s²,  Δθ = surface cooling (K),  θ ≈ 270 K,  h = cold-layer dept
 </div>
 </section>
 
-<section class="band lesson" id="l14" data-t="Snow transport">
+<section class="band lesson" id="l13b" data-t="Gap winds">
 <div class="wrap">
  <div class="lnum">Lesson 14</div>
+ <div class="lhead"><h2>Gap winds: valleys and passes that blow far harder than the models</h2></div>
+ <p class="key">Some valleys, basins and passes run wind much faster than any model's 10 m forecast: Lac des Arcs in the Bow gap, Chester and Burstall Lakes, Ptarmigan Lake by Deception Pass. The models can't resolve those valleys, but they do get the pressure field right, and the pressure difference along a valley is what drives the flow. So the app estimates the valley wind from that.</p>
+ <h3>The mechanisms</h3>
+ <ul>
+  <li><b>Forced channelling.</b> Wind aloft with any component along a valley is turned to follow it. At Bow Valley, beside Lac des Arcs, the strongest hours of the first week came from 245–260°, along the valley, while the wind aloft was 265–285° and HRDPS's 10 m wind was turned to about 225°.</li>
+  <li><b>Pressure-driven gap flow.</b> When the pressure differs between the two ends of a valley or the two sides of a pass, air accelerates down that difference through the gap, nearly regardless of the wind aloft. The upper limit is Bernoulli's: u = √(2Δp/ρ), about 50 km/h for 1 hPa. Friction and mixing leave a fraction of it. Forecasters predict the Columbia River Gorge's winds from the Portland to The Dalles pressure difference in exactly this way.</li>
+  <li><b>Constrictions.</b> Where a valley narrows, as the Bow does where it leaves the Front Ranges at Lac des Arcs, the same flow must speed up.</li>
+  <li><b>Basin heads.</b> Flow driven into a basin from its outlet has nowhere to go at the headwall but up, and the cross-section shrinks, so it speeds up toward the head and over the col. Pass flow does the same: with lower pressure beyond the col, air accelerates as it climbs and is fastest at or just past the crest. Sunny afternoons add thermal up-valley flow converging on the headwall, and in strong flow over the main ridge a lee rotor can blow <i>up</i> a headwall against the wind aloft.</li>
+  <li><b>Smooth surfaces.</b> A frozen, snow-covered lake (roughness about 0.5 mm) drags far less than forest or broken ground (0.3–1 m), the surface a model cell stands for. Under the same wind 100 m up, the log law gives about 1.4 times the 10 m wind over the lake, building over a few kilometres of fetch. Lac des Arcs lies along its valley, so a gap wind gets its full fetch.</li>
+  <li><b>Downslope windstorms.</b> Strong cross-barrier flow over a stable layer near ridge height can bring fast air down into the lee (the Chinook-type windstorm). The Froude number, U / (N·H), says when: near 1, with U the wind, N the stability and H the barrier height.</li>
+ </ul>
+ <figure>
+  <div class="cols">
+   <div>
+    <div class="ctrl" style="margin-top:0;flex-direction:column;align-items:flex-start;gap:4px">
+     <label>Pressure difference along the valley <input type="range" id="gdp" min="0" max="8" step="0.1" value="3"><output id="gdpO"></output></label>
+     <label>Fitted fraction k <input type="range" id="gk" min="0.05" max="0.6" step="0.01" value="0.17"><output id="gkO"></output></label>
+     <label>Smooth fetch upwind (lake, snowy flat) <input type="range" id="gf" min="0" max="4000" step="100" value="1800"><output id="gfO"></output></label>
+    </div>
+   </div>
+   <div>
+    <p class="small" style="margin-top:0">Gap-flow estimate</p>
+    <p class="result" id="gres"></p>
+    <p id="gread" class="small"></p>
+   </div>
+  </div>
+  <figcaption>The app's estimate: k·√(2Δp/ρ), times the smooth-surface factor for the flat fetch upwind (up to ×1.43 after 3 km). k = 0.17 is the fit from one week at Bow Valley and Banff; Bernoulli's frictionless limit is k = 1.</figcaption>
+ </figure>
+ <h3>Does it work? The first week</h3>
+ <p>One week of HRDPS sea-level pressure, back-filled from ECCC's archive, compared along each valley axis (20 km each way) with the two valley stations:</p>
+ <div class="scroll">
+ <table>
+  <thead><tr><th>Station</th><th class="n">Observed mean</th><th class="n">HRDPS 10 m mean</th><th class="n">Correlation with √Δp</th><th class="n">with HRDPS 10 m</th><th class="n">MAE, Δp fit</th><th class="n">MAE, HRDPS 10 m</th></tr></thead>
+  <tbody>
+   <tr><td>Bow Valley (Lac des Arcs)</td><td class="n">12.4</td><td class="n">15.0</td><td class="n"><b class="best">0.75</b></td><td class="n">0.65</td><td class="n"><b class="best">4.2</b></td><td class="n">4.3</td></tr>
+   <tr><td>Banff</td><td class="n">10.5</td><td class="n">4.1</td><td class="n">0.69</td><td class="n">0.70</td><td class="n"><b class="best">2.1</b></td><td class="n">7.7</td></tr>
+  </tbody>
+ </table>
+ </div>
+ <p>At Bow Valley the observed wind averaged 2.5 km/h when the pressure difference was under 0.5 hPa and 16 km/h when it was over 2 hPa. At Banff, where HRDPS's valley is nearly calm, the pressure difference alone cut the error from 7.7 to 2.1 km/h. It was a quiet week (the strongest hour was 36 km/h), so the fit will move as windy days come in.</p>
+ <h3>What the app does</h3>
+ <ol>
+  <li><b>Once per pin and station</b>, from the DEM: the valley axis (the line through the spot with the lowest ground), how high the walls rise on each side, and a 16-direction profile of rise and flat fetch. A spot with one open sector is a <b>basin</b>, with its outlet and its head opposite; open both ways along an axis, a <b>valley</b>.</li>
+  <li><b>Every model and hour</b>: the sea-level pressure difference between points 20 km up and down the axis, the gap-flow estimate, the direction it comes from (the high-pressure end), the wind aloft along the axis, and a Froude number from the model's 2 m and 700 hPa temperatures.</li>
+  <li><b>In the point view</b> of a pin or station in a valley or basin: a "Gap flow" line, a dashed estimate on the total-wind chart, and flags when the estimate is well above the model's wind, when flow runs from a basin's outlet toward its head, or when conditions favour a downslope windstorm.</li>
+  <li><b>Verification</b> scores the estimate at every station, alone and as a floor under the 10 m wind, so k can be refitted per station and per model.</li>
+ </ol>
+ <h3>Why WindNinja doesn't fix this</h3>
+ <p>A spike at these five sites with a 30 km domain and with stable air (WindNinja's alpha set for flow around rather than over terrain) found no along-valley speed-up at all: ratios of 0.5 to 1.1 along the valleys, and stable air only blocked cross-valley wind harder. Started from one uniform wind, a mass-consistent solver has no pressure difference to push air down a valley. WindNinja stays the tool for crest speed-ups; the pressure difference is the tool for gaps.</p>
+ <div class="warn"><b>Limits.</b> Sea-level pressure is reduced through the ground, and each model does it differently: RRFS and RDPS gave about twice HRDPS's differences on the same day, so only HRDPS is calibrated so far. Valleys bend while the two pressure points lie on a straight line. The flat fetch comes from the DEM, which can't tell a frozen lake from a forested flat (a land-cover map would). Chester Lake, Burstall Lakes and Ptarmigan Lake have no station, so their estimates rest on the valley stations' fit until someone logs readings there.</div>
+ <p class="code-ref">In the code: <code>ingest/slopewind/gap.py</code>, MSLP in <code>sources.py</code> (<code>fetch_mslp</code>), scores in <code>verify.py</code> (table <code>gap</code>), browser <code>web/src/lib/gap.ts</code>.</p>
+ <div class="check"><h3>Check yourself</h3>
+  <details class="q"><summary>The models show 8 km/h of westerly at Lac des Arcs, but HRDPS has 4 hPa of pressure difference along the valley. What would you expect?</summary><p>A channelled wind well above the forecast: 0.17 × √(2 × 400 / 1.05) × 3.6 ≈ 17 km/h on the valley fit, more over the lake's smooth fetch, and gusty. The model's own valley is too wide and shallow to channel it, but the pressure difference that drives it is in the model.</p></details>
+  <details class="q"><summary>Why does flow into Chester Lake's basin from the Smith-Dorrien side speed up near the headwall?</summary><p>The basin narrows and closes, so air entering from the outlet converges and is forced up the headwall: the same mass through a smaller cross-section must move faster. If pressure is lower beyond the ridge, it keeps accelerating to the col.</p></details>
+ </div>
+</div>
+</section>
+
+<section class="band lesson" id="l14" data-t="Snow transport">
+<div class="wrap">
+ <div class="lnum">Lesson 15</div>
  <div class="lhead"><h2>Snow transport: where the wind put the snow</h2></div>
  <p class="key">The snow-transport view adds up, for every model and hour, how much loose snow the wind could have moved over the last 24 hours and in which direction, then classes each steep 30 m slope as loading, cross-loading or scouring. It is an indicator, not an avalanche forecast.</p>
  <div class="cols">
@@ -597,7 +659,7 @@ transport = Σ rate · available · hours  (as a vector, downwind)</div>
 
 <section class="band lesson" id="l15" data-t="Why it's wrong">
 <div class="wrap">
- <div class="lnum">Lesson 15</div>
+ <div class="lnum">Lesson 16</div>
  <div class="lhead"><h2>Every way the map can be wrong</h2></div>
  <p class="key">Errors stack up from the atmosphere down to your skis. Knowing which layer a miss came from tells you what to look at next time.</p>
  <div class="scroll">
@@ -608,6 +670,7 @@ transport = Σ rate · available · hours  (as a vector, downwind)</div>
    <tr><td><b>Lead time</b></td><td>Errors grow with time; small-scale detail is unpredictable beyond ~1–2 days</td><td>Day-3 wind looks precise but isn't</td><td>Lead buckets in verification; coarse models for trend only</td></tr>
    <tr><td><b>Resolution</b></td><td>Terrain smaller than 5–7 grid cells is invisible; ridges too low, valleys too shallow</td><td>Ridge wind too low, valley wind too high</td><td>Blend by elevation; WindNinja; station elevation mismatch tracked</td></tr>
    <tr><td><b>Boundary layer</b></td><td>Turbulence and drag are parameterised; poor in stable, cold, calm air</td><td>Night and inversion winds wrong</td><td>Score by day/night and cloud; katabatic term (planned)</td></tr>
+   <tr><td><b>Gap flow</b></td><td>Valleys and passes narrower than the grid channel and accelerate wind down the pressure difference; lakes add a smooth fetch</td><td>Lac des Arcs, Chester, Burstall far windier than forecast</td><td>Gap-flow estimate from the models' pressure (Lesson 14), refitted per station</td></tr>
    <tr><td><b>Thermal flows</b></td><td>Katabatic, glacier, anabatic and valley winds absent or too weak</td><td>Downslope wind where the map shows red, or calm</td><td>Lesson 13 plan; user wind readings</td></tr>
    <tr><td><b>Gust diagnostic</b></td><td>Each centre estimates gusts differently</td><td>Gust biases of opposite sign</td><td>Gust scores per model; trust the best one</td></tr>
    <tr><td><b>Interpolation</b></td><td>Bilinear in space onto 2 km; linear in time up to 6 h</td><td>Peaks between steps clipped</td><td>Prefer hourly HRDPS for timing</td></tr>
@@ -628,7 +691,7 @@ transport = Σ rate · available · hours  (as a vector, downwind)</div>
 
 <section class="band lesson" id="l16" data-t="Making it better">
 <div class="wrap">
- <div class="lnum">Lesson 16</div>
+ <div class="lnum">Lesson 17</div>
  <div class="lhead"><h2>What would make it better</h2></div>
  <p class="key">The roadmap follows one rule: measure first, then correct only where there is a score, and tell the user where the score came from.</p>
  <h3>Using the scores (after 3–4 weeks of archive)</h3>
@@ -641,6 +704,7 @@ transport = Σ rate · available · hours  (as a vector, downwind)</div>
  <h3>Better physics at a point</h3>
  <ul>
   <li><b>WindNinja's diurnal option</b> (slope and valley flow) and its <b>momentum solver</b>, which conserves momentum and so produces lee sheltering and flow separation, at a much higher compute cost per table.</li>
+  <li><b>Gap flow</b>: refit k per station and model as windy weeks come in; a land-cover map for real lake and forest roughness; pressure points that follow the valley instead of a straight line; WindNinja's momentum solver or model-gridded start for gap sites.</li>
   <li><b>The katabatic term</b> of Lesson 13, with flow accumulation and a glacier mask.</li>
   <li><b>Snow transport ridge term</b>: a topographic position index so deposits land just below ridges and in gullies, not evenly on lee faces.</li>
  </ul>
@@ -662,7 +726,7 @@ transport = Σ rate · available · hours  (as a vector, downwind)</div>
 
 <section class="band lesson" id="l17" data-t="Field guide">
 <div class="wrap">
- <div class="lnum">Lesson 17</div>
+ <div class="lnum">Lesson 18</div>
  <div class="lhead"><h2>Field guide and glossary</h2></div>
  <div class="cols">
   <div>
@@ -672,6 +736,7 @@ transport = Σ rate · available · hours  (as a vector, downwind)</div>
     <li>Look at HRDPS hourly for timing, then ECMWF and GDPS for whether the big picture holds.</li>
     <li>Pick the level by elevation: 10 m on lakes and valley flats, blend on shoulders, and treat ridges as somewhere between blend and WindNinja.</li>
     <li>Click a pin: the WindNinja line shows what terrain does at that spot. On lee sides, discount its speed-up.</li>
+    <li>In a valley, basin or pass, read the gap-flow line: a big pressure difference along the valley beats a calm model wind.</li>
     <li>Check the gust factor; 1.5+ means a harder day on the kite than the mean suggests.</li>
     <li>Check cloud and the inversion flag: clear, calm and cold means drainage on snow until the sun works.</li>
     <li>Click the nearest stations to see how the models did there in the last hours.</li>

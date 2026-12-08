@@ -211,6 +211,8 @@ export interface ChartSeries {
   label: string;
   color: string;
   times: number[];
+  /** Not a model (e.g. the gap-flow estimate): drawn, but left out of the model range and agreement. */
+  extra?: boolean;
   up?: number[];
   cross?: number[];
   speed?: number[];

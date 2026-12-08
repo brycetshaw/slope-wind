@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import grib, met, series, snow, stations, verify
+from . import gap, grib, met, series, snow, stations, verify
 from . import grid as G
 from .sources import ENABLED, LEVELS, MODELS, Http, NotAvailable, utcnow
 from .store import DATA, WIND_SCALE, read_json, remove, write_bin, write_json
@@ -73,6 +73,15 @@ def store_gust(model: str, valid: datetime, g):
     write_bin(DATA / "gust" / model / f"{_key(valid)}.bin", q.tobytes())
 
 
+def store_mslp(model: str, valid: datetime, a):
+    """Mean-sea-level pressure as int16 (hPa - 1000) * 100; accepts Pa or hPa."""
+    hpa = a / 100.0 if float(np.nanmedian(a)) > 2000 else a
+    if not 850 < float(np.nanmedian(hpa)) < 1100:
+        raise ValueError(f"MSLP median {float(np.nanmedian(hpa))} hPa is implausible")
+    q = np.clip(np.rint((hpa - gap.MSLP_OFFSET) * gap.MSLP_SCALE), -32767, 32767).astype("<i2")
+    write_bin(DATA / "mslp" / model / f"{_key(valid)}.bin", q.tobytes())
+
+
 def _read_hgt(model: str):
     try:
         return np.frombuffer(met.hgt_path(model).read_bytes(), "<i2").reshape(G.WIND.ny, G.WIND.nx).astype(float)
@@ -88,7 +97,7 @@ def prune(m: dict, now: datetime) -> set[str]:
             del mm["hours"][k]
             remove(DATA / "wind" / key / f"{k}.bin")
             changed.add(key)
-        for kind in ("met", "cloud", "gust"):
+        for kind in ("met", "cloud", "gust", "mslp"):
             for k in [k for k in mm.get(kind, {}) if _parse(k) < cutoff]:
                 del mm[kind][k]
                 remove(DATA / kind / key / f"{k}.bin")
@@ -104,6 +113,7 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
     methours = mm.setdefault("met", {})
     cloudhours = mm.setdefault("cloud", {})
     gusthours = mm.setdefault("gust", {})
+    mslphours = mm.setdefault("mslp", {})
     if model_key in NO_GUST and gusthours:  # switched off: drop what we have, so no half-filled lines
         for k in list(gusthours):
             remove(DATA / "gust" / model_key / f"{k}.bin")
@@ -111,7 +121,7 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
         for p in (DATA / "series" / model_key).glob("g*.bin"):
             remove(p)
     failed = set(read_json(DATA / "state" / f"failed-{model_key}.json", []))
-    stats = {"hours": 0, "met_hours": 0, "cloud_hours": 0, "gust_hours": 0, "runs_checked": 0, "skipped_incomplete": [], "rotation": None}
+    stats = {"hours": 0, "met_hours": 0, "cloud_hours": 0, "gust_hours": 0, "mslp_hours": 0, "runs_checked": 0, "skipped_incomplete": [], "rotation": None}
     if not met.hgt_path(model_key).exists() and not model.has_hgt:
         try:
             met.store_hgt(model_key, met.dem_height(model.met_res_km), "DEM")
@@ -138,17 +148,27 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
                 need_c = not (hc and hc[0] >= rk) and f"{rk}f{lead}c" not in failed
                 hg = gusthours.get(_key(valid))
                 need_g = model_key not in NO_GUST and not (hg and hg[0] >= rk) and f"{rk}f{lead}g" not in failed
-                if need_w or need_m or need_c or need_g:
-                    todo.append((lead, need_w, need_m, need_c, need_g))
+                hp = mslphours.get(_key(valid))
+                need_p = not (hp and hp[0] >= rk) and f"{rk}f{lead}p" not in failed
+                if need_w or need_m or need_c or need_g or need_p:
+                    todo.append((lead, need_w, need_m, need_c, need_g, need_p))
             if not todo:
                 continue
             if not model.complete(http, run):
                 stats["skipped_incomplete"].append(rk)
                 continue
             log.info("%s run %s: %d leads to fetch", model_key, rk, len(todo))
-            for lead, need_w, need_m, need_c, need_g in todo:
+            for lead, need_w, need_m, need_c, need_g, need_p in todo:
                 valid = run + timedelta(hours=lead)
                 gust = None
+                if need_p:
+                    try:
+                        store_mslp(model_key, valid, grib.warp(str(model.fetch_mslp(http, run, lead, tmp)))[0])
+                        mslphours[_key(valid)] = [rk, lead]
+                        stats["mslp_hours"] += 1
+                    except (NotAvailable, ValueError, RuntimeError) as e:
+                        log.warning("%s %s f%03d mslp: %s", model_key, rk, lead, e)
+                        failed.add(f"{rk}f{lead}p")
                 if need_g:
                     try:
                         gust = grib.warp(str(model.fetch_gust(http, run, lead, tmp)))[0]
@@ -258,6 +278,11 @@ def run_once(models=None, max_hours: int | None = None) -> dict:
             except Exception:  # an indicator; never block the forecast
                 log.exception("%s snow transport failed", key)
         save_manifest(m)  # after each model, so the site updates early
+    try:
+        with closing(verify.connect()) as c:
+            report["gap"] = gap.build(m, c)
+    except Exception:  # an indicator; never block the forecast
+        log.exception("gap flow failed")
     try:
         with closing(verify.connect()) as c, c:
             verify.prune_fc(c)

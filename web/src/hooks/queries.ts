@@ -7,6 +7,7 @@ import { useEffect, useRef } from "react";
 import { bin, loadManifest, terrainPoint, toNorm, windAt, type Level } from "../lib/data";
 import { snowAt, type SnowFrame } from "../lib/snow";
 import { loadWindNinja, type WnFile, type WnTable } from "../lib/windninja";
+import { loadGap, type GapFile } from "../lib/gap";
 import { pointSeries, weatherAt } from "../lib/point";
 import { loadStations } from "../lib/stations";
 import type { Manifest, Pin, PointWx, Station, Terrain } from "../lib/types";
@@ -151,6 +152,11 @@ export function useSnow(manifest: Manifest | null, model: string, t: number, on:
     staleTime: Infinity,
     gcTime: MIN,
   }).data ?? null;
+}
+
+/** Gap-flow file for a pin ("pin:<id>") or station ("st:<id>"), or null. */
+export function useGap(key: string | null): GapFile | null {
+  return useQuery({ queryKey: ["gap", key], queryFn: () => loadGap(key!), enabled: !!key, refetchInterval: 15 * MIN, staleTime: 10 * MIN }).data ?? null;
 }
 
 /** WindNinja terrain tables for pins and stations (null until the worker has written any). */

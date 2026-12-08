@@ -5,7 +5,8 @@ import maplibregl from "maplibre-gl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMap } from "../hooks/useMap";
 import { usePins } from "../hooks/usePins";
-import { useManifest, usePinData, usePointSeries, useSnow, useStations, useWeather, useWind, useWindNinja } from "../hooks/queries";
+import { useGap, useManifest, usePinData, usePointSeries, useSnow, useStations, useWeather, useWind, useWindNinja } from "../hooks/queries";
+import { gapRelevant, gapSeries } from "../lib/gap";
 import { wnTableFor } from "../lib/windninja";
 import { useSettings } from "../hooks/useSettings";
 import type { PinView } from "./PinsTab";
@@ -176,8 +177,17 @@ export function App() {
   const wnAvail = point ? wnTableFor(wnFile, point.pinId, point.stationId == null ? null : String(point.stationId)) : null;
   const wn = s.wn ? wnAvail : null;
   const seriesQ = usePointSeries(manifest, point, s.level, station, wn);
-  const series = point ? seriesQ.data ?? null : null;
+  const baseSeries = point ? seriesQ.data ?? null : null;
   const loading = seriesQ.isFetching;
+  // gap flow (valley channelling) at an opened pin or station in a valley or basin
+  const gapKey = point ? (point.pinId ? `pin:${point.pinId}` : point.stationId != null ? `st:${point.stationId}` : null) : null;
+  const gapFileAll = useGap(gapKey);
+  const gapFile = gapFileAll && gapRelevant(gapFileAll.site) ? gapFileAll : null;
+  const series = useMemo(() => {
+    if (!baseSeries || !gapFile || !s.gap) return baseSeries;
+    const g = gapSeries(gapFile, s.a, manifest?.models[s.a]?.label ?? s.a, "var(--gap-line)");
+    return g ? [...baseSeries, g] : baseSeries;
+  }, [baseSeries, gapFile, s.gap, s.a, manifest]);
 
   const pointInfo = useMemo(() => (point ? glyphInfo(windCtx, point.terrain, point.nx, point.ny, wn) : null), [point, windCtx, wn]);
   const pointSnow = useMemo(() => {
@@ -271,7 +281,7 @@ export function App() {
       <TimeBar times={times} t={s.t} setTime={setTime} status={status} warn={statusWarn} />
 
       {point && pointInfo && (
-        <Detail key={point.id} point={point} pin={pin} station={station} info={pointInfo} wx={pointWx} snow={pointSnow} wnAvail={!!wnAvail} bearing={bearing}
+        <Detail key={point.id} point={point} pin={pin} station={station} info={pointInfo} wx={pointWx} snow={pointSnow} wnAvail={!!wnAvail} gap={gapFile} bearing={bearing}
           modelLabel={label(s.a)} s={s} set={set} series={series} loading={loading} setTime={setTime}
           onClose={requestClose} onPin={addPin} />
       )}

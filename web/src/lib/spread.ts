@@ -33,7 +33,7 @@ export function agreement(vals: { speed: number; from: number }[]): Agreement | 
   return { n: vals.length, lo, hi, from, dirSpread, agree };
 }
 
-const models = (series: ChartSeries[]) => series.filter((s) => s.key !== "obs" && s.speed?.length);
+const models = (series: ChartSeries[]) => series.filter((s) => s.key !== "obs" && !s.extra && s.speed?.length);
 
 /** Each model's speed at t, linear between its steps up to gapH hours apart; direction of the nearer step. */
 function valuesAt(series: ChartSeries[], t: number, gapH = 6) {
