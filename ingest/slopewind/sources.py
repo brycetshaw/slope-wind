@@ -146,6 +146,10 @@ class Model:
     def fetch_gust(self, http: Http, run: datetime, lead: int, tmp: Path) -> Path:
         raise NotAvailable(f"{self.key}: no gust")
 
+    # mean-sea-level pressure (Pa or hPa), for the gap-flow indicator (gap.py)
+    def fetch_mslp(self, http: Http, run: datetime, lead: int, tmp: Path) -> Path:
+        raise NotAvailable(f"{self.key}: no MSLP")
+
 
 class _Eccc(Model):
     path: str = ""
@@ -155,6 +159,7 @@ class _Eccc(Model):
     hgt_name: ClassVar[str | None] = None
     cloud_name: ClassVar[str | None] = None  # total cloud cover only: neither model publishes layers
     gust_name: ClassVar[str | None] = None
+    mslp_name: ClassVar[str | None] = None
 
     def url_field(self, host: str, run: datetime, lead: int, field: str) -> str:
         d, hh = run.strftime("%Y%m%d"), run.strftime("%H")
@@ -211,6 +216,13 @@ class _Eccc(Model):
         p.write_bytes(self._get_field(http, run, lead, self.gust_name))
         return p
 
+    def fetch_mslp(self, http, run, lead, tmp):
+        if not self.mslp_name:
+            return super().fetch_mslp(http, run, lead, tmp)
+        p = tmp / f"{self.key}_mslp.grib2"
+        p.write_bytes(self._get_field(http, run, lead, self.mslp_name))
+        return p
+
     def complete(self, http: Http, run: datetime) -> bool:
         return any(http.exists(self.url(h, run, self.leads[-1], "v", "700")) for h in ECCC_HOSTS)
 
@@ -231,6 +243,7 @@ class Hrdps(_Eccc):
     hgt_name = "HGT_Sfc"
     cloud_name = "TCDC_Sfc"
     gust_name = "GUST_AGL-10m"
+    mslp_name = "PRMSL_MSL"
     has_hgt = True
     met_res_km = 2.5
 
@@ -247,6 +260,7 @@ class Gdps(_Eccc):
                  "apcp": ("Precip-Accum3h_Sfc", 3)}
     cloud_name = "TotalCloudCover_Sfc"
     gust_name = "WindGust_AGL-10m"
+    mslp_name = "Pressure_MSL"
     met_res_km = 15.0  # no surface-height field: DEM smoothed to this resolution
 
 
@@ -258,6 +272,7 @@ class Rdps(_Eccc):
     hgt_name = "GeopotentialHeight_Sfc"  # only published at lead 0
     cloud_name = "TotalCloudCover_Sfc"
     gust_name = "WindGust_AGL-10m"
+    mslp_name = "Pressure_MSL"
     has_hgt = True
     met_res_km = 10.0
 
@@ -370,6 +385,16 @@ class Rrfs(Model):
     def fetch_hgt(self, http, run, lead, tmp):
         return self._met_get(http, run, lead, tmp, ["hgt"])["hgt"]
 
+    def fetch_mslp(self, http, run, lead, tmp):
+        # MSLET (Eta-model reduction) from the 13 km file; the 3 km file has it too but is much bigger
+        got = self._ranges(http, self._url(run, lead, "2dfld.13km"),
+                           lambda v, l, k: "mslp" if v == "MSLET" and l == "mean sea level" else None)
+        if "mslp" not in got:
+            raise NotAvailable(f"rrfs f{lead:03d}: MSLET not in idx")
+        p = tmp / "rrfs_mslp.grib2"
+        p.write_bytes(got["mslp"])
+        return p
+
     def fetch(self, http, run, lead, level, tmp):
         url = self.url(run, lead, level)
         lines = http.get(url + ".idx").decode().splitlines()
@@ -461,6 +486,9 @@ class Ecmwf(Model):
 
     def fetch_cloud(self, http, run, lead, tmp):
         return self._get(http, run, lead, tmp, {"total": ("tcc", None)})
+
+    def fetch_mslp(self, http, run, lead, tmp):
+        return self._get(http, run, lead, tmp, {"mslp": ("msl", None)})["mslp"]
 
     def fetch_gust(self, http, run, lead, tmp):
         if lead == 0:

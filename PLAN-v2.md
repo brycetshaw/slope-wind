@@ -3,6 +3,8 @@
 Drafted 2026-12-07, after v0.8.0. Status: in progress. Shipped: 0.9.0 (verification archive, gusts, spread), 0.10.0 (RDPS, ECMWF),
 0.11.0 (snow transport map view, first version: no ridge/TPI term yet),
 0.12.0 (WindNinja terrain tables at pins and stations; spike results in the README).
+0.14.0 (gap flow: valley channelling from the models' pressure difference along each valley, basin heads,
+smooth lake fetch, Froude flag; MSLP archived for all models; scored in verification. See README.)
 
 Decisions (Bryce, 2026-12-07): snow transport goes straight onto the public site (few users);
 the ECMWF CC-BY-4.0 credit line is fine; ensembles wait for v3 (the model spread is enough for now);
@@ -111,6 +113,16 @@ and our 30 m downslope vectors.
   deposits form just below ridges and in gullies, not uniformly on a lee face.
 - Clear label: "wind-transport indicator, check avalanche.ca". Link to the Avalanche Canada forecast
   for the region.
+
+## Gap flow follow-ups (after 0.14.0)
+
+- Refit k per station and per model once windy weeks are in the `gap` table (`verify` prints `MAE gap`);
+  RRFS/RDPS/GDPS/ECMWF need their own k (different sea-level reductions).
+- Land cover (NRCan 2020, 30 m) for real roughness: lakes vs forested flats, and for the smooth-fetch factor.
+- Pressure points that follow the valley floor (flow path on the DEM) instead of a straight line.
+- Lac des Arcs has no station: Bow Valley (3 km east, at the gap exit) stands in; user readings at
+  Chester, Burstall and Ptarmigan Lakes would give those basins their own fit.
+- WindNinja's momentum solver or gridded-model initialisation at gap sites (the mass-consistent spike found none).
 
 ## v3 and later
 

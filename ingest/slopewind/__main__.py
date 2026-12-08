@@ -69,6 +69,24 @@ def selftest() -> int:
     check("UTM 11N convergence", abs(th.mean() - expect) < 0.1, f"{th.mean():.2f}° vs {expect:.2f}°")
     uu, vv = grib.rotate(np.array([1.0]), np.array([0.0]), np.array([np.pi / 2]))
     check("rotate 90°", abs(uu[0]) < 1e-9 and abs(vv[0] - 1) < 1e-9)
+    # 4b. Gap flow: Bernoulli speed, site classes, stability.
+    from . import gap
+    check("gap estimate 1 hPa", abs(gap.estimate(1.0) - gap.GAP_K * (200 / gap.RHO) ** 0.5 * 3.6) < 1e-9,
+          f"{gap.estimate(1.0):.1f} km/h")
+    check("gap estimate grows with sqrt dp", abs(gap.estimate(4.0) / gap.estimate(1.0) - 2) < 1e-9)
+    walls = [500] * 16
+    check("bowl", gap.classify(walls)["kind"] == "bowl")
+    basin = walls[:]
+    basin[3:6] = [0, 0, 0]  # open to 67.5-112.5: outlet east, head west
+    cb = gap.classify(basin)
+    check("basin outlet and head", cb["kind"] == "basin" and cb["outlet"] == 90 and cb["head"] == 270, str(cb))
+    valley = walls[:]
+    valley[0], valley[8] = 0, 0
+    check("valley", gap.classify(valley)["kind"] == "valley")
+    check("smooth factor", 1.3 < gap.SMOOTH_MAX < 1.6 and gap.smooth_factor(0) == 1, f"{gap.SMOOTH_MAX:.2f}")
+    fr = gap.froude(15.0, -10.0, -8.0, 3000.0, 1400.0, 800.0)
+    check("stable layer gives a Froude number", fr is not None and 0.1 < fr < 5, f"{fr}")
+    check("unstable layer gives none", gap.froude(15.0, 10.0, -20.0, 3000.0, 1400.0, 800.0) is None)
     # 5. Tiles read with a 1-pixel halo give exactly the whole-grid gradients (no seams).
     from osgeo import gdal
     rng = np.random.default_rng(1)

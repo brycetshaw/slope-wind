@@ -202,7 +202,19 @@ function kcalc(){
 for(const id of['kdt','kh','ka','kc','ks','kk'])$(id).addEventListener('input',kcalc);
 kcalc();
 
-/* ---------- lesson 14: snow transport rate ---------- */
+/* ---------- lesson 14: gap-flow estimate ---------- */
+const SMAX=(Math.log(10/0.0005)/Math.log(100/0.0005))*(Math.log(100/0.5)/Math.log(10/0.5));
+function gcalc(){
+ const dp=+$('gdp').value,k=+$('gk').value,fe=+$('gf').value;
+ const lim=Math.sqrt(2*dp*100/1.05)*3.6,sm=1+(SMAX-1)*Math.min(1,fe/3000),est=k*lim*sm;
+ $('gdpO').textContent=`${dp.toFixed(1)} hPa`;$('gkO').textContent=k.toFixed(2);$('gfO').textContent=`${(fe/1000).toFixed(1)} km`;
+ $('gres').textContent=`${Math.round(est)} km/h along the valley`;
+ $('gread').textContent=`Bernoulli limit ${Math.round(lim)} km/h × k ${k.toFixed(2)} = ${Math.round(k*lim)} km/h, × ${sm.toFixed(2)} for the smooth fetch.`;
+}
+for(const id of['gdp','gk','gf'])$(id).addEventListener('input',gcalc);
+gcalc();
+
+/* ---------- lesson 15: snow transport rate ---------- */
 function sdraw(){
  const s=$('ssvg'),W=s.clientWidth,Hh=s.clientHeight;if(!W)return;
  const ns=+$('snew').value,av=0.15+0.85*Math.min(1,ns/15),f=U=>((Math.max(0,U-15)/35)**3)*av;

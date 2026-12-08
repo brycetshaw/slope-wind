@@ -43,6 +43,8 @@ CREATE TABLE IF NOT EXISTS fc(model TEXT, run INTEGER, lead INTEGER, station TEX
                               u10 REAL, v10 REAL, u7 REAL, v7 REAL, gust REAL, hgt REAL,
                               PRIMARY KEY(model, run, lead, station)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS fc_valid ON fc(station, run, lead);
+CREATE TABLE IF NOT EXISTS gap(model TEXT, t INTEGER, station TEXT, dp REAL, frm REAL, est REAL, along REAL,
+                               fr REAL, PRIMARY KEY(model, t, station)) WITHOUT ROWID;
 """
 
 
@@ -110,6 +112,7 @@ def record_fc(conn: sqlite3.Connection, sampler: Sampler, model: str, run: datet
 
 def prune_fc(conn: sqlite3.Connection):
     conn.execute("DELETE FROM fc WHERE run < ?", (int(time.time()) - KEEP_DAYS * 86400,))
+    conn.execute("DELETE FROM gap WHERE t < ?", (int(time.time()) - KEEP_DAYS * 86400,))
 
 
 # ---------- scores ----------
@@ -147,10 +150,11 @@ def wn_tables() -> dict:
 def pairs(conn: sqlite3.Connection, since: int):
     """Forecast/observation pairs: obs within 30 min of the forecast's valid time."""
     q = """SELECT f.model, f.lead, f.station, s.elev, f.u10, f.v10, f.u7, f.v7, f.gust, f.hgt,
-                  o.spd, o.gust, o.dir
+                  o.spd, o.gust, o.dir, g.est
            FROM fc f JOIN station s ON s.id = f.station
            JOIN obs o ON o.station = f.station AND o.t BETWEEN f.run + f.lead*3600 - 1800
                                                       AND f.run + f.lead*3600 + 1800
+           LEFT JOIN gap g ON g.model = f.model AND g.station = f.station AND g.t = f.run + f.lead*3600
            WHERE f.run >= ? AND o.spd IS NOT NULL"""
     return conn.execute(q, (since,)).fetchall()
 
@@ -180,7 +184,7 @@ def scores(days: float = 30, conn: sqlite3.Connection | None = None) -> dict:
     cols = list(zip(*rows))
     model, lead, station = np.array(cols[0]), np.array(cols[1]), np.array(cols[2])
     f = lambda i: np.array([np.nan if v is None else v for v in cols[i]], float)  # noqa: E731
-    elev, u10, v10, u7, v7, fg, hgt, ospd, ogust, odir = (f(i) for i in range(3, 13))
+    elev, u10, v10, u7, v7, fg, hgt, ospd, ogust, odir, gest = (f(i) for i in range(3, 14))
     w = np.array([blend_weight(None if np.isnan(e) else e) for e in elev])
     s10, s7 = np.hypot(u10, v10) * 3.6, np.hypot(u7, v7) * 3.6
     ub, vb = u10 + (u7 - u10) * w, v10 + (v7 - v10) * w
@@ -201,6 +205,10 @@ def scores(days: float = 30, conn: sqlite3.Connection | None = None) -> dict:
         mw = m & ~np.isnan(swn)
         if mw.any():
             d["windninja"] = _stats(swn[mw], ospd[mw])
+        mg = m & ~np.isnan(gest)
+        if mg.any():  # gap-flow indicator alone, and as a floor under the 10 m wind
+            d["gap"] = _stats(gest[mg], ospd[mg])
+            d["gap_max"] = _stats(np.fmax(s10[mg], gest[mg]), ospd[mg])
         g = m & ~np.isnan(fg) & ~np.isnan(ogust)
         if g.any():
             d["gust"] = _stats(fg[g] * 3.6, ogust[g])
@@ -239,11 +247,11 @@ def report(days: float = 30) -> str:
     if not s["models"]:
         return lines[0] + "\n  no forecast/observation pairs yet"
     lines.append(f"{'model':8} {'lead h':8} {'n':>6} | {'MAE 10m':>8} {'MAE 700':>8} {'MAE blend':>9} "
-                 f"{'bias blend':>10} {'MAE WN':>7} | {'gust MAE':>8} {'gust bias':>9} | {'dir MAE':>7}")
+                 f"{'bias blend':>10} {'MAE WN':>7} {'MAE gap':>7} | {'gust MAE':>8} {'gust bias':>9} | {'dir MAE':>7}")
     for mk, v in s["models"].items():
         for lk, d in [("all", v["all"]), *v["by_lead"].items()]:
             g = d.get("gust", {})
             lines.append(f"{mk:8} {lk:8} {d['blend']['n']:>6} | {d['10m']['mae']:>8} {d['700']['mae']:>8} "
-                         f"{d['blend']['mae']:>9} {d['blend']['bias']:>10} {d.get('windninja', {}).get('mae', '-'):>7} | {g.get('mae', '-'):>8} "
+                         f"{d['blend']['mae']:>9} {d['blend']['bias']:>10} {d.get('windninja', {}).get('mae', '-'):>7} {d.get('gap', {}).get('mae', '-'):>7} | {g.get('mae', '-'):>8} "
                          f"{g.get('bias', '-'):>9} | {d.get('dir_mae', '-'):>7}")
     return "\n".join(lines)

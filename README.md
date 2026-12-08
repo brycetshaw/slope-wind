@@ -202,6 +202,32 @@ Limits: neutral stability only (no thermal, drainage or katabatic flow), and the
 solution is symmetric under reversing the wind (0° and 180° give the same speed-up: no lee-side
 flow separation).
 
+## Gap flow (v2.x): valleys, basins and passes
+
+Some valleys run wind far above any model's 10 m wind (Lac des Arcs in the Bow gap, Chester and
+Burstall Lakes, Ptarmigan Lake). The models can't resolve those valleys but do get the pressure field,
+so the ingest stores every model's mean-sea-level pressure (`mslp/{model}/*.bin`, int16 (hPa − 1000) × 100;
+HRDPS `PRMSL_MSL`, RDPS/GDPS `Pressure_MSL`, RRFS `MSLET`, ECMWF `msl`; ~100 MB/day) and `gap.py` builds:
+
+- `gap/sites.json`: per pin and station, from the DEM, the valley axis, wall heights, a 16-direction
+  rise and flat-fetch profile, and the class: **valley**, **basin** (one open outlet; the head is
+  opposite), bowl or open.
+- `gap/site/{pin_<id>|st_<id>}.json`: per model and hour, the pressure difference along the axis
+  (points ±20 km), the gap-flow estimate `k·√(2Δp/ρ)` (k = 0.17, `SW_GAP_K`), its direction (from the
+  high-pressure end), the 700 hPa wind along the axis and a Froude number from the 2 m / 700 hPa
+  potential temperatures. The browser multiplies the estimate by a smooth-surface factor (log law,
+  frozen lake / snow z0 0.5 mm vs 0.5 m, up to ×1.43 after 3 km of flat fetch upwind).
+- verification table `gap` (stations), scored as `gap` and `gap_max` (max of 10 m wind and estimate).
+
+Fit (2026-12-07, one week of HRDPS MSLP back-filled from the ECCC mirror): observed wind correlates
+0.75 (Bow Valley, by Lac des Arcs) and 0.69 (Banff) with √Δp; a Δp fit gives MAE 4.2 and 2.1 km/h
+vs HRDPS 10 m 4.3 and 7.7. Only HRDPS is calibrated: RRFS and RDPS reduce pressure differently
+(about twice HRDPS's differences). A WindNinja spike (30 km domain, stable alpha) gave no
+along-valley speed-up at these sites: a mass-consistent solver from one uniform wind has no pressure
+difference to drive gap flow. The point view shows a "Gap flow" line, a dashed estimate on the
+total-wind chart (toggle "Gap-flow estimate"), and flags for wind well above the model's, flow
+toward a basin head, and downslope-windstorm conditions (Froude 0.6–1.6, strong flow along the axis).
+
 ## Not in v1
 
 HRDPS West 1 km (not public), offline mode, snow-transport hint.

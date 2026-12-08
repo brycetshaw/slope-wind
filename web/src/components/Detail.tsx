@@ -7,6 +7,7 @@ import { weatherText } from "../lib/met";
 import { LEVEL_NAMES } from "../lib/point";
 import { agreementAt, agreementText, gustiness } from "../lib/spread";
 import { snowText, type SnowHere } from "../lib/snow";
+import { gapAt, gapText, type GapFile } from "../lib/gap";
 import type { Settings } from "../lib/settings";
 import { fmtObsWind, fmtStale, obsAt } from "../lib/stations";
 import type { ChartSeries, GlyphInfo, Pin, PointWx, Station, Terrain } from "../lib/types";
@@ -32,6 +33,8 @@ interface Props {
   snow?: SnowHere | null;
   /** A WindNinja terrain table exists for this pin or station. */
   wnAvail?: boolean;
+  /** Gap-flow file, when this pin or station sits in a valley or basin. */
+  gap?: GapFile | null;
   bearing: number;
   modelLabel: string;
   s: Settings;
@@ -93,6 +96,17 @@ function NowLine({ info, bearing, modelLabel, gust }: { info: GlyphInfo; bearing
   );
 }
 
+function GapLine({ gap, model, modelLabel, t, model10 }: { gap: GapFile; model: string; modelLabel: string; t: number; model10: number | null }) {
+  const g = gapAt(gap, model, t);
+  if (!g) return null;
+  const [first, ...flags] = gapText(gap, g, model, modelLabel, model10);
+  return (
+    <div id="ptGap" title="Valley channelling: the model's pressure difference along this valley or basin drives a wind its grid can't resolve (k·√(2Δp/ρ), fitted on HRDPS at Bow Valley and Banff). An indicator; see How it all works.">
+      {first}{flags.map((f) => <span key={f} className="gap-flag"> · {f}</span>)}
+    </div>
+  );
+}
+
 function WxLine({ wx }: { wx: PointWx | null }) {
   const txt = weatherText(wx);
   if (!wx || !txt) return <div id="ptWx">No weather data at this time for the selected model.</div>;
@@ -106,7 +120,7 @@ function WxLine({ wx }: { wx: PointWx | null }) {
   );
 }
 
-export function Detail({ point, pin, station, info, wx, snow, wnAvail = false, bearing, modelLabel, s, set, series, loading, setTime, onClose, onPin }: Props) {
+export function Detail({ point, pin, station, info, wx, snow, wnAvail = false, gap = null, bearing, modelLabel, s, set, series, loading, setTime, onClose, onPin }: Props) {
   const gust = gustAt(series?.find((x) => x.key === s.a), Number.isFinite(s.t) ? s.t : Date.now());
   const header = useHeightVar("--hd-h", 6);
   const [name, setName] = useState("");
@@ -138,6 +152,7 @@ export function Detail({ point, pin, station, info, wx, snow, wnAvail = false, b
       {station && <Observed st={station} t={now} />}
       <NowLine info={info} bearing={bearing} modelLabel={modelLabel} gust={gust} />
       <AgreeLine series={series} t={now} />
+      {gap && s.gap && <GapLine gap={gap} model={s.a} modelLabel={modelLabel} t={now} model10={info.wind?.speed ?? null} />}
       <WxLine wx={wx} />
       {snow && <div id="ptSnow" className={snow.reverse ? "reverse" : snow.kind}>{snowText(snow)}</div>}
       {!pin && (
@@ -149,6 +164,11 @@ export function Detail({ point, pin, station, info, wx, snow, wnAvail = false, b
       {wnAvail && (
         <label className="row check wn-toggle" title="WindNinja (US Forest Service) reshaped each model's 10 m wind around the terrain here (100 m mesh, 16 directions). No thermal or drainage (katabatic) winds.">
           <input type="checkbox" checked={s.wn} onChange={(e) => set({ wn: e.target.checked })} /> Terrain-adjusted (WindNinja)
+        </label>
+      )}
+      {gap && (
+        <label className="row check wn-toggle" title="A wind estimate from the model's pressure difference along this valley or basin (gap flow), for valleys narrower than the model grid.">
+          <input type="checkbox" checked={s.gap} onChange={(e) => set({ gap: e.target.checked })} /> Gap-flow estimate
         </label>
       )}
       <Seg name="chartView" className="seg small" value={s.chartView} onChange={(chartView) => set({ chartView })}
