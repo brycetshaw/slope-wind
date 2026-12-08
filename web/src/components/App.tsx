@@ -7,6 +7,7 @@ import { useMap } from "../hooks/useMap";
 import { usePins } from "../hooks/usePins";
 import { useGap, useManifest, usePinData, usePointSeries, useSnow, useStations, useWeather, useWind, useWindNinja } from "../hooks/queries";
 import { gapRelevant, gapSeries } from "../lib/gap";
+import { correctionSeries } from "../lib/corrections";
 import { wnTableFor } from "../lib/windninja";
 import { useSettings } from "../hooks/useSettings";
 import type { PinView } from "./PinsTab";
@@ -176,7 +177,7 @@ export function App() {
   // WindNinja terrain table for an opened pin or station (when the worker has made one)
   const wnAvail = point ? wnTableFor(wnFile, point.pinId, point.stationId == null ? null : String(point.stationId)) : null;
   const wn = s.wn ? wnAvail : null;
-  const seriesQ = usePointSeries(manifest, point, s.level, station, wn);
+  const seriesQ = usePointSeries(manifest, point, s.level, station, wn, wnAvail);
   const baseSeries = point ? seriesQ.data ?? null : null;
   const loading = seriesQ.isFetching;
   // gap flow (valley channelling) at an opened pin or station in a valley or basin
@@ -188,6 +189,12 @@ export function App() {
     const g = gapSeries(gapFile, s.a, manifest?.models[s.a]?.label ?? s.a, "var(--gap-line)");
     return g ? [...baseSeries, g] : baseSeries;
   }, [baseSeries, gapFile, s.gap, s.a, manifest]);
+  // the corrections view: the selected model at every level and correction, with observations
+  const corrSeries = useMemo(() => {
+    if (!baseSeries || !point) return null;
+    const g = gapFile ? gapSeries(gapFile, s.a, manifest?.models[s.a]?.label ?? s.a, "var(--gap-line)") : null;
+    return correctionSeries(baseSeries, s.a, point.terrain.elev, g);
+  }, [baseSeries, gapFile, s.a, manifest, point]);
 
   const pointUv = useMemo(() => (point ? uvHere(windCtx, point.nx, point.ny) : null), [point, windCtx]);
   const pointInfo = useMemo(() => (point ? glyphInfo(windCtx, point.terrain, point.nx, point.ny, wn) : null), [point, windCtx, wn]);
@@ -283,7 +290,7 @@ export function App() {
 
       {point && pointInfo && (
         <Detail key={point.id} point={point} pin={pin} station={station} info={pointInfo} wx={pointWx} snow={pointSnow} wnTable={wnAvail} uv={pointUv} gap={gapFile} bearing={bearing}
-          modelLabel={label(s.a)} s={s} set={set} series={series} loading={loading} setTime={setTime}
+          modelLabel={label(s.a)} s={s} set={set} series={series} corrSeries={corrSeries} loading={loading} setTime={setTime}
           onClose={requestClose} onPin={addPin} />
       )}
 

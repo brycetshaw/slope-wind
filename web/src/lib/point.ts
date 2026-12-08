@@ -10,7 +10,7 @@ import { accumulate, atTime, pointWeather, snowFraction, totals } from "./met";
 import { stationSeries } from "./stations";
 import { wn10, wnAdjust, type WnTable } from "./windninja";
 import type {
-  Bracket, ChartSeries, CloudSeries, GlyphInfo, Manifest, MetSeries, PointWx, SlopeWind, Station, Terrain, WindFrame,
+  Bracket, ChartSeries, CloudSeries, VariantKey, WindVariant, GlyphInfo, Manifest, MetSeries, PointWx, SlopeWind, Station, Terrain, WindFrame,
 } from "./types";
 
 /** Elevations (m) where the blended wind goes from 10 m to 700 hPa. */
@@ -120,7 +120,7 @@ export interface PointSeriesResult {
  * observations if the spot is a station.
  */
 export async function pointSeries(manifest: Manifest, nx: number, ny: number, t: Terrain, level: Level,
-  station: Station | null, wn: WnTable | null = null): Promise<PointSeriesResult> {
+  station: Station | null, wn: WnTable | null = null, wnTable: WnTable | null = wn): Promise<PointSeriesResult> {
   let m = manifest;
   let reloaded: Manifest | undefined;
   const w = blendWeight(level, t.elev, BLEND);
@@ -138,6 +138,22 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
   results.forEach((s, i) => {
     if (s instanceof Error) return;
     const o = { ...base(models[i]), times: s.times, up: [] as number[], cross: [] as number[], speed: [] as number[], from: [] as number[] };
+    // every level and correction, for the corrections view (WindNinja whenever a table exists)
+    const wb = blendWeight(2, t.elev, BLEND);
+    const vk: [VariantKey, (uv: number[]) => SlopeWind][] = [
+      ["10m", (uv) => slopeWind(uv, 0, t)], ["blend", (uv) => slopeWind(uv, wb, t)], ["700", (uv) => slopeWind(uv, 1, t)],
+      ...(wnTable ? [["wn", (uv: number[]) => slopeWind(wn10(uv, wnTable), 0, t)] as [VariantKey, (uv: number[]) => SlopeWind]] : []),
+    ];
+    const variants: Partial<Record<VariantKey, WindVariant>> = {};
+    for (const [k] of vk) variants[k] = { speed: [], from: [], up: [], cross: [] };
+    s.times.forEach((_, j) => {
+      const uvj = [s.u10[j], s.v10[j], s.u700[j], s.v700[j]];
+      for (const [k, f] of vk) {
+        const r = f(uvj), d = variants[k]!;
+        d.speed.push(r.speed); d.from.push(r.from); d.up.push(r.up); d.cross.push(r.cross);
+      }
+    });
+    (o as ChartSeries).variants = variants;
     s.times.forEach((_, j) => {
       const uv = [s.u10[j], s.v10[j], s.u700[j], s.v700[j]];
       const r = wn ? slopeWind(wn10(uv, wn), 0, t) : slopeWind(uv, w, t);
@@ -154,6 +170,12 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
     o.gust = o.times.map((tt, j) => {
       const g0 = at.get(tt) ?? null;
       return g0 == null || !wn ? g0 : g0 * wnAdjust(s.u10[j], s.v10[j], wn).ratio;
+    });
+    // the model's gust belongs with its 10 m wind; scaled with WindNinja's terrain factor on that line
+    if (o.variants?.["10m"]) o.variants["10m"].gust = o.times.map((tt) => at.get(tt) ?? null);
+    if (o.variants?.wn && wnTable) o.variants.wn.gust = o.times.map((tt, j) => {
+      const g0 = at.get(tt) ?? null;
+      return g0 == null ? null : g0 * wnAdjust(s.u10[j], s.v10[j], wnTable).ratio;
     });
     // gust factor against the 10 m mean (the gust is a 10 m diagnostic whatever level is shown)
     o.gf = o.times.map((_, j) => {

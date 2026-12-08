@@ -43,6 +43,8 @@ interface Props {
   s: Settings;
   set: SetSettings;
   series: ChartSeries[] | null;
+  /** The selected model at every level and correction (chart's corrections view). */
+  corrSeries?: ChartSeries[] | null;
   loading: boolean;
   setTime: (t: number) => void;
   onClose: () => void;
@@ -167,7 +169,7 @@ function WxLine({ wx }: { wx: PointWx | null }) {
   );
 }
 
-export function Detail({ point, pin, station, info, wx, snow, wnTable = null, uv = null, gap = null, bearing, modelLabel, s, set, series, loading, setTime, onClose, onPin }: Props) {
+export function Detail({ point, pin, station, info, wx, snow, wnTable = null, uv = null, gap = null, bearing, modelLabel, s, set, series, corrSeries = null, loading, setTime, onClose, onPin }: Props) {
   const gust = gustAt(series?.find((x) => x.key === s.a), Number.isFinite(s.t) ? s.t : Date.now());
   const header = useHeightVar("--hd-h", 6);
   const [name, setName] = useState("");
@@ -211,9 +213,18 @@ export function Detail({ point, pin, station, info, wx, snow, wnTable = null, uv
       )}
       <Seg name="chartView" className="seg small" value={s.chartView} onChange={(chartView) => set({ chartView })}
         options={[["wind", "Wind"], ["weather", "Temp, precip & FZL"], ["cloud", "Cloud"]]} />
+      {s.chartView === "wind" && corrSeries && (
+        <div className="chart-lines">
+          <Seg name="lines" className="seg small" value={s.lines} onChange={(lines) => set({ lines })}
+            options={[["models", "All models"], ["corr", `${modelLabel}: every correction`]]} />
+          {s.lines === "corr" && (
+            <p className="hint">One model, every way of reading it{station ? ", against what the station measured" : ""}. At the stations 10 m was closest in sheltered spots; on exposed ridgetops the truth fell between 10 m × WindNinja and the blend.</p>
+          )}
+        </div>
+      )}
       <div id="chart" style={{ opacity: loading ? 0.5 : 1 }}>
         {series && (
-          <Chart series={series} panels={PANELS[s.chartView]} now={Date.now()} current={now} onPick={setTime}
+          <Chart series={s.chartView === "wind" && s.lines === "corr" && corrSeries ? corrSeries : series} panels={PANELS[s.chartView]} now={Date.now()} current={now} onPick={setTime}
             flat={flat} band={s.filter ? [s.smin, s.smax] : null} elev={t.elev} />
         )}
       </div>

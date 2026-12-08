@@ -78,13 +78,13 @@ export interface SpotQuery {
 }
 
 /** All models' series for the point chart (and the station's observations, if it's a station). */
-export function usePointSeries(manifest: Manifest | null, spot: SpotQuery | null, level: Level, station: Station | null, wn: WnTable | null = null) {
+export function usePointSeries(manifest: Manifest | null, spot: SpotQuery | null, level: Level, station: Station | null, wn: WnTable | null = null, wnTable: WnTable | null = wn) {
   const client = useQueryClient();
   const last = station?.times[station.times.length - 1];
   return useQuery({
-    queryKey: ["series", manifest?.updated, spot?.id, level, station?.id, last, wn ? JSON.stringify(wn) : null],
+    queryKey: ["series", manifest?.updated, spot?.id, level, station?.id, last, wn ? JSON.stringify(wn) : null, wnTable ? JSON.stringify(wnTable) : null],
     queryFn: async () => {
-      const r = await pointSeries(manifest!, spot!.nx, spot!.ny, spot!.terrain, level, station, wn);
+      const r = await pointSeries(manifest!, spot!.nx, spot!.ny, spot!.terrain, level, station, wn, wnTable);
       if (r.manifest) client.setQueryData(keys.manifest, r.manifest); // the data changed under us
       return r.series;
     },
