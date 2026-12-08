@@ -252,3 +252,7 @@ total, up/down and cross panels. The reader judges which fits the spot.
 ## Not in v1
 
 HRDPS West 1 km (not public), offline mode, snow-transport hint.
+
+## Thanks
+
+[Andrew Loeppky](https://github.com/AndrewLoeppky).
