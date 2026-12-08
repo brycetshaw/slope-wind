@@ -1,0 +1,701 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slope-Wind Course</title>
+<meta name="description" content="A self-paced course explaining how a slope-wind map for kite skiing works: weather models, data ingest, wind rotation, terrain slopes, blending heights, verification against stations, WindNinja terrain correction, katabatic winds and snow transport. Lessons with interactive figures, real verification numbers and self-check questions. Similar to a field course workbook or a technical explainer.">
+<link rel="stylesheet" href="/how/fonts/fonts.css">
+<style>
+/* VOICE everyday learning, technical but plain: a field course for one curious kite skier
+   IDEA a mountain-weather course workbook: each lesson a chapter with a working figure and a self-check
+   PICTURE the app's own maths running live: a massif coloured red (upslope) and blue (downslope) under a wind you steer
+   COLOUR white ground, deep glacier navy bands, the app's red/blue/gold as the working colours, model colours from the app
+   TYPE Red Hat Display 800 + Red Hat Text, Red Hat Mono for formulas
+   LAYOUT navy hero: title across the top, live map full width under it, controls beneath; then a lesson row and 17 lessons in one 1100px column; phones stack */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1620);--ink:light-dark(#13202a,#e6edf2);--mut:light-dark(#4f606d,#9db0be);--line:light-dark(#dae2e8,#243747);--panel:light-dark(#f1f5f8,#112230);--navy:#0f2536;--up:light-dark(#c8261f,#ff6b5e);--down:light-dark(#1a5fc4,#64a6ff);--gold:light-dark(#b88600,#f2c230);--acc:light-dark(#0f6d8c,#55c3e3);--hrdps:#338ced;--rrfs:#e76624;--gdps:#00a888;--rdps:#d28e05;--ecmwf:#e24d8b}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.6 "Red Hat Text",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Red Hat Display",system-ui,sans-serif;line-height:1.08;letter-spacing:-.02em;text-wrap:balance;margin:0}
+h1{font-size:clamp(34px,5vw,52px);font-weight:800}
+h2{font-size:clamp(27px,3.4vw,36px);font-weight:800}
+h3{font-size:20px;font-weight:700;margin:28px 0 6px}
+p,li{max-width:70ch}
+a{color:var(--acc)}
+code,.mono{font-family:"Red Hat Mono",ui-monospace,monospace;font-size:.92em}
+code{overflow-wrap:anywhere}
+.band{padding-block:clamp(28px,4vw,60px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1100px;margin:0 auto}
+.hero{background:var(--navy);color:#eef4f8}
+.hero p{color:#c9d7e2;font-size:17.5px}
+.hero .lede{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:20px 48px;align-items:end;margin-bottom:22px}
+.hero .lede p{margin:0}
+.map{position:relative;width:100%;aspect-ratio:3/2;border-radius:10px;overflow:hidden;background:#1b3347;touch-action:none}
+.map canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
+.readout{min-height:3.2em;margin:10px 0 0;font-size:15px;color:#dce8f0}
+.ctrl{display:flex;flex-wrap:wrap;gap:14px 26px;align-items:center;margin-top:14px}
+.ctrl label{display:flex;gap:10px;align-items:center;font-size:15px;white-space:nowrap}
+.ctrl output{font-weight:700;min-width:5.2em;font-variant-numeric:tabular-nums}
+input[type=range]{width:180px;height:44px;accent-color:var(--acc);background:transparent}
+.hero input[type=range]{accent-color:#55c3e3}
+input[type=number]{font:16px "Red Hat Text",sans-serif;width:5.5em;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+select,button.chip{font:15px "Red Hat Text",sans-serif;min-height:44px;padding:0 14px;border-radius:22px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.hero select,.hero button.chip{background:#16324a;color:#eef4f8;border-color:#2f5470}
+button.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.hero button.chip[aria-pressed=true]{background:#eef4f8;color:#0f2536}
+button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.legend{display:flex;flex-wrap:wrap;gap:8px 22px;font-size:14px;color:#c9d7e2;margin-top:12px;align-items:center}
+.ramp{width:220px;height:12px;border-radius:6px;background:linear-gradient(90deg,#1a63cc,#cccccc,#db2b26)}
+.sw{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:6px}
+nav.toc{border-bottom:1px solid var(--line);background:var(--bg);z-index:5}
+nav.toc .scroll{display:flex;gap:6px;padding:10px max(5vw,16px);max-width:1200px;margin:0 auto}
+nav.toc a{flex:none;text-decoration:none;color:var(--ink);font-size:14px;padding:8px 12px;border-radius:18px;border:1px solid var(--line);white-space:nowrap}
+nav.toc a.done{background:var(--panel);color:var(--mut)}
+nav.toc a.done::before{content:"✓ ";color:var(--acc);font-weight:700}
+@media(min-width:900px){nav.toc{position:sticky;top:0}}
+.scroll{overflow-x:auto}
+.lesson{border-top:1px solid var(--line)}
+.lesson:nth-of-type(even){background:var(--panel)}
+.lhead{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:10px 20px;margin-bottom:10px}
+.lnum{font:700 15px "Red Hat Display",sans-serif;color:var(--acc);margin-bottom:6px}
+.done-btn{font:14px "Red Hat Text",sans-serif;min-height:40px;padding:0 14px;border-radius:20px;border:1px solid var(--line);background:transparent;color:var(--mut);cursor:pointer}
+.done-btn[aria-pressed=true]{background:var(--acc);color:var(--bg);border-color:var(--acc)}
+.key{font-size:18px;color:var(--ink);border-left:4px solid var(--acc);padding:2px 0 2px 16px;margin:14px 0 18px;max-width:66ch}
+.code-ref{font-size:14px;color:var(--mut);margin-top:18px}
+.formula{font-family:"Red Hat Mono",monospace;font-size:16px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px 16px;overflow-x:auto;white-space:pre;max-width:100%}
+.lesson:nth-of-type(even) .formula{background:var(--bg)}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 40px}
+figure{margin:22px 0}
+figcaption{font-size:14.5px;color:var(--mut);margin-top:8px;max-width:76ch}
+.fig{position:relative;min-height:320px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{font:13px "Red Hat Text",sans-serif;fill:currentColor;paint-order:stroke;stroke:var(--bg);stroke-width:4px;stroke-linejoin:round}
+.lesson:nth-of-type(even) svg text{stroke:var(--panel)}
+.static svg{width:100%;height:auto;display:block}
+.static svg text{stroke:none}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px}
+.result{font:800 clamp(30px,4vw,44px)/1.05 "Red Hat Display",sans-serif;font-variant-numeric:tabular-nums}
+.small{font-size:14.5px;color:var(--mut)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:700;font-size:14px;color:var(--mut)}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td b.best{color:var(--acc)}
+.bars{display:grid;gap:4px;margin:10px 0}
+.bar{display:grid;grid-template-columns:8.5em minmax(0,1fr) 4.2em;gap:10px;align-items:center;font-size:14.5px}
+.bar i{display:block;height:16px;border-radius:3px;background:var(--mut)}
+.bar span:last-child{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.bgrp{margin:16px 0 4px;font-weight:700}
+details.q{border:1px solid var(--line);border-radius:8px;padding:0 14px;margin:8px 0;background:var(--bg);max-width:76ch}
+details.q summary{cursor:pointer;padding:12px 0;font-weight:500;min-height:44px}
+details.q p{margin:0 0 12px;color:var(--mut)}
+.check{margin-top:26px}
+.check h3{margin-top:0}
+.warn{border:1px solid var(--line);border-radius:8px;padding:12px 16px;background:var(--bg);max-width:76ch;font-size:15.5px}
+.lesson:nth-of-type(odd) .warn{background:var(--panel)}
+footer{background:var(--navy);color:#c9d7e2;font-size:14.5px}
+footer a{color:#8fd6ee}
+.back{margin:0 0 18px;font-size:15px}
+.back a{color:#8fd6ee;text-decoration:none}
+.back a:hover{text-decoration:underline}
+@media(max-width:820px){.hero .lede,.cols{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0}.stack td::before{content:attr(data-l);color:var(--mut);flex:none;max-width:45%}input[type=range]{width:140px}.bar{grid-template-columns:6.5em minmax(0,1fr) 3.8em}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+
+<header class="band hero">
+ <div class="wrap">
+  <p class="back"><a href="/">← Back to the map</a></p>
+  <div class="lede">
+   <h1>How the slope-wind map works, and where it can be wrong</h1>
+   <p>A course in seventeen short lessons on everything behind the map: the weather models, the ingest, the terrain maths, the corrections, katabatic flow, verification, and what would make it better. Steer the wind below: this is the app's own formula, running on a made-up massif.</p>
+  </div>
+  <div class="map" id="hmap"><canvas id="hcv" role="img" aria-label="Shaded terrain coloured red where the wind blows uphill, blue where it blows downhill, gold on flat valley floors"></canvas></div>
+  <p class="readout" id="hread" aria-live="polite">Move over the terrain to read a slope.</p>
+  <div class="ctrl">
+   <label>Wind from <input type="range" id="hdir" min="0" max="355" step="5" value="250"><output id="hdirO"></output></label>
+   <label>Speed <input type="range" id="hspd" min="0" max="80" step="1" value="28"><output id="hspdO"></output></label>
+   <label>Show <select id="hmode"><option value="up">Up / down slope</option><option value="cross">Cross-slope</option></select></label>
+   <button class="chip" id="hfilt" aria-pressed="false">Kite filter</button>
+  </div>
+  <div class="legend" id="hleg"></div>
+ </div>
+</header>
+
+<nav class="toc" aria-label="Lessons"><div class="scroll" id="toc"></div></nav>
+
+<main>
+
+<section class="band lesson" id="l1" data-t="The question">
+<div class="wrap">
+ <div class="lnum">Lesson 1</div>
+ <div class="lhead"><h2>The question: is the wind going up this slope?</h2></div>
+ <p class="key">A forecast gives wind as a speed and direction. A kite skier needs something else: how much of that wind blows straight up (or down) the particular slope under their skis. The whole app is built around one dot product.</p>
+ <p>Weather models store wind as two numbers per point: <b>u</b>, the speed toward the east, and <b>v</b>, the speed toward the north (m/s). Meteorologists then say where wind comes <i>from</i>: "a westerly" blows from the west toward the east, so it has a positive u. Keep the two conventions apart; most direction bugs in weather code come from mixing them.</p>
+ <p>The terrain gives a second vector at every 30 m pixel: the <b>downslope unit vector</b> (d<sub>e</sub>, d<sub>n</sub>), the direction a ball would roll. The part of the wind along the slope is the projection of the wind onto that vector:</p>
+ <div class="formula">upslope = −(u·dₑ + v·dₙ) × 3.6        km/h, + = blowing uphill (red), − = downhill (blue)
+cross   = −u·dₙ + v·dₑ               + = from your left as you face uphill</div>
+ <figure class="static">
+  <svg viewBox="0 0 640 230" style="max-width:640px" role="img" aria-label="A wind vector split into an upslope part along the fall line and a cross-slope part across it">
+   <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+   <g fill="none" stroke="currentColor" opacity=".35"><path d="M40 200 Q170 60 300 30"/><path d="M60 215 Q200 90 330 55"/><path d="M90 225 Q230 120 360 85"/></g>
+   <line x1="250" y1="150" x2="140" y2="205" stroke="var(--down)" stroke-width="3" marker-end="url(#ah)"/>
+   <text x="70" y="190" fill="var(--down)">downslope d</text>
+   <line x1="250" y1="150" x2="310" y2="30" stroke="currentColor" stroke-width="3.5" marker-end="url(#ah)"/>
+   <text x="298" y="22" text-anchor="end">wind (u, v)</text>
+   <line x1="250" y1="150" x2="346" y2="102" stroke="var(--up)" stroke-width="3" stroke-dasharray="6 4" marker-end="url(#ah)"/>
+   <text x="356" y="124" fill="var(--up)">upslope part</text>
+   <line x1="346" y1="102" x2="310" y2="30" stroke="var(--gold)" stroke-width="3" stroke-dasharray="6 4"/>
+   <text x="340" y="56" fill="var(--gold)">cross-slope part</text>
+   <text x="455" y="170">upslope = wind · (−d)</text>
+   <text x="455" y="192">cross = what is left over</text>
+  </svg>
+  <figcaption>The wind splits into a part along the fall line (red if uphill) and a part across it. A 30 km/h wind 45° off the fall line still gives 21 km/h of upslope push.</figcaption>
+ </figure>
+ <h3>What the colours mean</h3>
+ <ul>
+  <li><b>Red</b>: the wind pushes uphill along the fall line. For kite skiing uphill this is what you want.</li>
+  <li><b>Blue</b>: downslope. Fine for skiing down with a kite, but also the sign of katabatic or lee flow.</li>
+  <li><b>Gold</b>: ground under 2° (lakes, meadows, valley flats). Direction doesn't matter there, so gold is lit by the total wind.</li>
+  <li><b>Cross-slope view</b>: orange when the wind comes from your left facing uphill, teal from your right. Useful for traversing and for cross-loading.</li>
+  <li><b>The kite filter</b> washes out everything except wind 15–35 km/h on slopes of 5–25° within 60° of straight upslope (the defaults; all adjustable).</li>
+ </ul>
+ <p>The server never computes a map of colours. It ships two small kinds of grid, 30 m terrain tiles and 2 km wind frames, and the browser's GPU does the dot product for every screen pixel in a shader. That is why the map responds instantly to the time slider and why the colours are sharp at 30 m even though the wind is only known every 2 km.</p>
+ <p class="code-ref">In the code: <code>web/src/lib/layer.ts</code> (the fragment shader), <code>web/src/lib/data.ts</code> <code>slopeWind()</code>, defaults in <code>web/src/lib/settings.ts</code>.</p>
+ <div class="check"><h3>Check yourself</h3>
+  <details class="q"><summary>A 20 km/h wind from the south hits a north-facing slope. Red or blue?</summary><p>Blue. A north-facing slope falls toward the north, so its downslope vector points north. A south wind also blows toward the north, i.e. down the slope: upslope = −(0 + v·1) with v &gt; 0, so negative. On the opposite, south-facing slope the same wind is red.</p></details>
+  <details class="q"><summary>Why can two neighbouring 30 m pixels be bright red and deep blue when the wind is identical over both?</summary><p>Because the wind is the same but the slope direction flips, e.g. either side of a ridge crest or gully. The colour is geometry multiplied by a smooth wind. That is also its main weakness: real wind is not the same on both sides of a ridge (Lessons 12 and 15).</p></details>
+ </div>
+</div>
+</section>
+
+<section class="band lesson" id="l2" data-t="Weather models">
+<div class="wrap">
+ <div class="lnum">Lesson 2</div>
+ <div class="lhead"><h2>How a weather model makes wind</h2></div>
+ <p class="key">A numerical weather prediction (NWP) model is the laws of fluid motion solved on a grid of boxes, stepped forward a few seconds at a time. Everything smaller than the boxes is guessed by rules called parameterisations, and surface wind in the mountains is mostly made of those guesses.</p>
+ <h3>The recipe</h3>
+ <ol>
+  <li><b>Analysis.</b> Millions of observations (satellites, radiosondes, aircraft, surface stations, radar) are blended with the previous forecast to estimate the current state of the atmosphere. This is <i>data assimilation</i>. The mountains of western Canada are thinly observed, so the starting state is less certain here than over the prairies.</li>
+  <li><b>Integration.</b> The equations of motion, heat and moisture are solved on a 3D grid. The horizontal spacing (Δx) is the "2.5 km" or "15 km" in a model's name; there are also 60 to 140 vertical levels.</li>
+  <li><b>Parameterisation.</b> Turbulence, surface drag, convection, cloud microphysics and radiation happen at scales smaller than a box. They are represented by formulas tuned on average conditions. The <i>planetary boundary layer</i> scheme decides how fast the wind is near the ground; it does worst in stable, cold, clear nights, exactly when katabatic flow happens.</li>
+  <li><b>Output.</b> Fields are written every hour (or 3 or 6) of <i>lead time</i>, as GRIB2 files. A <i>run</i> (or cycle) is named by its start time in UTC: "12Z run, +7 h" is valid at 19:00 UTC.</li>
+ </ol>
+ <h3>Effective resolution is coarser than the grid</h3>
+ <p>A model cannot represent a feature with one or two grid points: it needs roughly 5 to 7 of them to resolve a wave or a valley. So a 2.5 km model "sees" valleys about 12–18 km across, and a 15 km model sees features only around 100 km across. The model's <b>own terrain</b> is smoothed accordingly: ridges are lower, valleys are higher and shallower than reality (Lesson 3 draws this). A station on a 2,700 m ridge may sit in a model box whose ground is at 2,100 m.</p>
+ <h3>Deterministic versus ensemble</h3>
+ <p>Every model in the app is <i>deterministic</i>: one best-guess run. An <i>ensemble</i> runs the same model 20–50 times from slightly perturbed starts and physics, and the spread among members is a calibrated measure of uncertainty. The app's model spread (Lesson 10) is a poor man's ensemble; real ensembles are on the roadmap.</p>
+ <p class="code-ref">Background reading: the ECCC model pages for GEM (HRDPS, RDPS, GDPS), NOAA's RRFS documentation, ECMWF's IFS documentation.</p>
+ <div class="check"><h3>Check yourself</h3>
+  <details class="q"><summary>A model forecast "12Z +30 h" is valid when?</summary><p>18:00 UTC the next day (12 + 30 = 42 h after midnight of the run day), which is 11:00 MST in Alberta and BC's Rockies in winter.</p></details>
+  <details class="q"><summary>Why is the boundary-layer scheme so important to this app in particular?</summary><p>Because 10 m wind over rough, steep terrain is almost entirely set by how the model mixes momentum down from the free atmosphere and loses it to surface drag. Those are parameterised, not resolved. Upper-level wind (700 hPa) is much better forecast than 10 m wind.</p></details>
+ </div>
+</div>
+</section>
+
+<section class="band lesson" id="l3" data-t="The five models">
+<div class="wrap">
+ <div class="lnum">Lesson 3</div>
+ <div class="lhead"><h2>The five models, and what each can see</h2></div>
+ <p class="key">The app pulls five models from three agencies. They differ mainly in grid size and in how far ahead they go: the finest models see the most terrain but stop after two or three days; the global ones go to 5–10 days but see mountains as rolling hills.</p>
+ <div class="scroll">
+ <table class="stack">
+  <thead><tr><th>Model</th><th>Who</th><th class="n">Grid</th><th>Steps in the app</th><th>Runs used</th><th>Best for</th></tr></thead>
+  <tbody>
+   <tr><td><span class="sw" style="background:var(--hrdps)"></span><b>HRDPS</b></td><td>Environment and Climate Change Canada (GEM model)</td><td class="n">2.5 km</td><td>hourly to 48 h</td><td>00Z, 12Z</td><td>Day 1–2, valley and ridge detail, hourly timing</td></tr>
+   <tr><td><span class="sw" style="background:var(--rrfs)"></span><b>RRFS</b></td><td>NOAA (FV3 dynamical core), replacing HRRR and NAM</td><td class="n">3 km (13 km at 700 hPa)</td><td>3-hourly to 72 h</td><td>00Z, 12Z</td><td>Day 1–3; default model in the app; cloud layers</td></tr>
+   <tr><td><span class="sw" style="background:var(--rdps)"></span><b>RDPS</b></td><td>ECCC (GEM)</td><td class="n">10 km</td><td>3-hourly to 84 h</td><td>00Z, 12Z</td><td>Day 2–3.5, synoptic timing</td></tr>
+   <tr><td><span class="sw" style="background:var(--gdps)"></span><b>GDPS</b></td><td>ECCC (GEM global)</td><td class="n">15 km</td><td>3-hourly to 120 h</td><td>00Z, 12Z</td><td>Days 3–5</td></tr>
+   <tr><td><span class="sw" style="background:var(--ecmwf)"></span><b>ECMWF IFS</b></td><td>European Centre, open data (CC BY 4.0)</td><td class="n">0.25° (~25 km)</td><td>6-hourly to 240 h</td><td>00Z, 12Z</td><td>Days 3–10; usually the best global model for the large-scale pattern</td></tr>
+  </tbody>
+ </table>
+ </div>
+ <p class="small">ECMWF runs at about 9 km internally; the free open data is resampled to 0.25°. HRDPS West at 1 km exists but is not on the public Datamart. GFS, NAM, HRRR and Open-Meteo were left out on purpose (ECMWF is the better global; NAM and HRRR are being replaced by RRFS; Open-Meteo repackages the same models).</p>
+ <h3>What the grid does to a mountain range</h3>
+ <figure>
+  <div class="chips" id="tchips"></div>
+  <div class="fig" id="tfig" style="min-height:330px"><svg id="tsvg" role="img" aria-label="A 60 km mountain cross-section with the smoothed ground a chosen model uses"></svg></div>
+  <figcaption id="tcap">A 60 km cross-section through made-up Rockies terrain (grey) and the ground a model of that grid spacing would use (coloured: the box average, joined between box centres). The marked station sits on a ridge.</figcaption>
+ </figure>
+ <p>This is the most important picture in the course. Coarse models put the ground hundreds of metres below the ridges, so their "10 m wind" is wind 10 m above a valley-ish surface: sheltered, slow, and in the wrong place. The verification archive records exactly this mismatch at every station (<code>elev_minus_model_ground</code>); the first day showed ridge stations 450–630 m above ECMWF's ground.</p>
+ <p class="code-ref">In the code: <code>ingest/slopewind/sources.py</code> (paths, cycles, leads; overridable with <code>SW_*_CYCLES</code> and <code>SW_*_LEADS</code>), <code>stacks/slope-wind/compose.yaml</code> in homelab for the live settings.</p>
+ <div class="check"><h3>Check yourself</h3>
+  <details class="q"><summary>For a ridge-top kite session tomorrow afternoon, which model should you look at first, and which second?</summary><p>HRDPS and RRFS first: they resolve the most terrain and step hourly (HRDPS) or 3-hourly. Then the coarse models as a check on the big picture: if ECMWF and GDPS bring a front through six hours earlier, your window may be shorter than HRDPS says.</p></details>
+  <details class="q"><summary>Why does the app still carry 15 and 25 km models at all?</summary><p>Range and independence. Beyond 48–72 h only GDPS and ECMWF exist, and their different physics and data assimilation make them useful as a second opinion on timing, even if their surface winds are too smooth.</p></details>
+ </div>
+</div>
+</section>
+
+<section class="band lesson" id="l4" data-t="Ingest">
+<div class="wrap">
+ <div class="lnum">Lesson 4</div>
+ <div class="lhead"><h2>Ingest: from GRIB files to tiny grids</h2></div>
+ <p class="key">Every 15 minutes the ingest container asks each source which runs are complete, downloads only the fields and hours it lacks, puts everything on one common 2 km grid, and keeps the newest run for each valid hour. About 6 GB a day goes in; a few hundred KB per hour comes out.</p>
+ <figure class="static scroll">
+  <svg viewBox="0 0 960 330" style="min-width:760px" role="img" aria-label="Pipeline from three data sources through the ingest steps to stored grids, then to the browser">
+   <defs><marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+   <g fill="none" stroke="currentColor" stroke-width="1.3">
+    <rect x="10" y="20" width="160" height="60" rx="8"/><rect x="10" y="100" width="160" height="60" rx="8"/><rect x="10" y="180" width="160" height="60" rx="8"/>
+    <rect x="230" y="60" width="150" height="60" rx="8"/><rect x="230" y="150" width="150" height="60" rx="8"/>
+    <rect x="440" y="60" width="160" height="60" rx="8"/><rect x="440" y="150" width="160" height="60" rx="8"/>
+    <rect x="660" y="40" width="130" height="190" rx="8"/>
+    <rect x="840" y="80" width="110" height="110" rx="8" stroke="var(--acc)" stroke-width="2"/>
+    <rect x="440" y="250" width="160" height="60" rx="8" stroke-dasharray="5 4"/>
+    <rect x="230" y="250" width="150" height="60" rx="8" stroke-dasharray="5 4"/>
+    <path d="M170 50 L230 85" marker-end="url(#ah2)"/><path d="M170 130 L230 95" marker-end="url(#ah2)"/><path d="M170 210 L230 180" marker-end="url(#ah2)"/>
+    <path d="M305 120 L305 150" marker-end="url(#ah2)"/><path d="M380 180 L440 90" marker-end="url(#ah2)"/>
+    <path d="M520 120 L520 150" marker-end="url(#ah2)"/><path d="M600 180 L660 150" marker-end="url(#ah2)"/>
+    <path d="M790 135 L840 135" marker-end="url(#ah2)"/><path d="M660 200 L600 270" marker-end="url(#ah2)"/>
+    <path d="M440 280 L380 280" marker-end="url(#ah2)"/><path d="M380 270 C 700 330 820 260 890 190" marker-end="url(#ah2)"/>
+   </g>
+   <text x="22" y="45" font-weight="700">ECCC Datamart</text><text x="22" y="66">HRDPS RDPS GDPS</text>
+   <text x="22" y="125" font-weight="700">NOAA NOMADS</text><text x="22" y="146">RRFS, .idx ranges</text>
+   <text x="22" y="205" font-weight="700">ECMWF open data</text><text x="22" y="226">.index ranges, CCSDS</text>
+   <text x="242" y="85" font-weight="700">Probe</text><text x="242" y="106">run complete?</text>
+   <text x="242" y="175" font-weight="700">Fetch</text><text x="242" y="196">needed hours only</text>
+   <text x="452" y="85" font-weight="700">Warp to 2 km</text><text x="452" y="106">EPSG:3857, bilinear</text>
+   <text x="452" y="175" font-weight="700">Rotate u, v</text><text x="452" y="196">if grid-relative</text>
+   <text x="672" y="65" font-weight="700">Store int16</text><text x="672" y="90">wind/</text><text x="672" y="112">met/ cloud/</text><text x="672" y="134">gust/ snow/</text><text x="672" y="156">series/</text><text x="672" y="178">manifest.json</text>
+   <text x="852" y="110" font-weight="700">Browser</text><text x="852" y="132">GPU shader</text><text x="852" y="154">+ 30 m terrain</text>
+   <text x="452" y="275" font-weight="700">verify.sqlite</text><text x="452" y="296">fc + obs, 400 days</text>
+   <text x="242" y="275" font-weight="700">WindNinja</text><text x="242" y="296">tables.json</text>
+  </svg>
+  <figcaption>The pipeline. Dashed boxes are the v2 additions: the verification archive and the WindNinja worker, which runs as its own service.</figcaption>
+ </figure>
+ <h3>The ideas that make it cheap and robust</h3>
+ <ul>
+  <li><b>Only complete runs.</b> A run is used once its last lead exists, so the map never shows half a forecast.</li>
+  <li><b>Newest run wins, per valid hour.</b> For each hour the store keeps the run with the latest start time. Older runs only add past hours, which builds a 7-day archive for the time slider without any extra logic.</li>
+  <li><b>Byte ranges.</b> NOMADS and ECMWF publish an index of every field's byte offset in each big file. The ingest reads the index and downloads only u, v, temperature and so on, not the whole 100+ MB file. ECCC already publishes one field per file.</li>
+  <li><b>CCSDS repacking.</b> ECMWF compresses fields with a scheme (CCSDS/libaec) the GDAL build here can't read, so each field is repacked with ecCodes <code>grib_set</code> first.</li>
+  <li><b>One grid for everything.</b> All models are warped onto the same Web Mercator 2 km grid (143 × 142 cells) over 50.45–53.0°N, 118.75–114.6°W. Finer than 2 km would add nothing, since the best model is 2.5 km.</li>
+  <li><b>Small, fixed formats.</b> Wind is stored as int16 at 0.01 m/s, four planes per cell (u10, v10, u700, v700), about 160 KB per hour. Per-point charts read "series" blocks of 8 × 8 cells holding every hour, so one fetch draws a whole chart.</li>
+  <li><b>Time interpolation in the browser.</b> RRFS, RDPS and GDPS are 3-hourly, ECMWF 6-hourly. The browser interpolates linearly between frames up to 6 h apart, so a front or a gust peak between steps is smoothed away.</li>
+ </ul>
+ <p class="code-ref">In the code: <code>ingest/slopewind/ingest.py</code>, <code>sources.py</code>, <code>grib.py</code>, <code>grid.py</code>, <code>series.py</code>; browser side <code>web/src/lib/data.ts</code> (<code>bracket()</code>, <code>MAX_GAP_H = 6</code>).</p>
+ <div class="check"><h3>Check yourself</h3>
+  <details class="q"><summary>Yesterday 15:00 on the time slider shows HRDPS "run 00Z +15 h". Is that a forecast or an observation?</summary><p>A forecast: the newest run covering that hour, made 15 hours before it. The archive is forecasts all the way back. Only the station markers are observations.</p></details>
+  <details class="q"><summary>Why might a short gusty frontal passage look weaker in RRFS than in HRDPS?</summary><p>RRFS is stored 3-hourly and interpolated linearly in between, so a peak that falls between steps is cut off. HRDPS is hourly.</p></details>
+ </div>
+</div>
+</section>
+
+<section class="band lesson" id="l5" data-t="Direction trap">
+<div class="wrap">
+ <div class="lnum">Lesson 5</div>
+ <div class="lhead"><h2>The wind-direction trap</h2></div>
+ <p class="key">Some models store u and v along their own grid's axes, not along true east and north. Forget to rotate and every wind is a few degrees off, which on a map of slope-relative wind turns into wrong colours.</p>
+ <div class="cols">
+  <div>
+   <p>HRDPS, RDPS and RRFS use <i>rotated latitude–longitude</i> grids: the pole is moved so the grid is nearly uniform over North America. Their grid "x" is not true east. GRIB2 records which convention a file uses in one bit (0x08 of the resolution and component flags in section 3): 0 means earth-relative, 1 means grid-relative.</p>
+   <p>GDAL warps u and v as plain numbers; it does not turn vectors. So the ingest reads the flag itself, works out the true bearing θ of the source grid's x axis at every output cell, and rotates:</p>
+   <div class="formula">u_true = u·cos θ − v·sin θ
+v_true = u·sin θ + v·cos θ</div>
+   <p>Here the rotation is under 1° for HRDPS but up to 3.9° for RRFS. The ingest's <code>check</code> command compares rotated HRDPS winds with HRDPS's own published direction field: median error 0.12°, versus 0.36° unrotated.</p>
+  </div>
+  <figure class="static">
+   <svg viewBox="0 0 320 300" role="img" aria-label="A grid tilted by angle theta relative to true north, with a wind vector measured on each">
+    <defs><marker id="ah3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+    <g stroke="currentColor" opacity=".25" fill="none" transform="rotate(-12 160 160)">
+     <path d="M40 60H280M40 110H280M40 160H280M40 210H280M40 260H280M60 40V280M110 40V280M160 40V280M210 40V280M260 40V280"/>
+    </g>
+    <line x1="160" y1="160" x2="160" y2="40" stroke="currentColor" stroke-width="2" marker-end="url(#ah3)"/>
+    <text x="166" y="44">true north</text>
+    <line x1="160" y1="160" x2="282" y2="134" stroke="var(--acc)" stroke-width="2.5" marker-end="url(#ah3)"/>
+    <text x="226" y="122" fill="var(--acc)">grid x</text>
+    <line x1="160" y1="160" x2="280" y2="160" stroke="currentColor" stroke-dasharray="4 4"/>
+    <text x="246" y="180">true east</text>
+    <path d="M220 160 A60 60 0 0 0 219 148" fill="none" stroke="var(--acc)" stroke-width="2"/>
+    <text x="226" y="156" fill="var(--acc)">θ</text>
+    <line x1="160" y1="160" x2="80" y2="80" stroke="var(--up)" stroke-width="3" marker-end="url(#ah3)"/>
+    <text x="40" y="70" fill="var(--up)">wind</text>
+   </svg>
+   <figcaption>Grid-relative u is measured along the tilted grid x axis. Rotating by θ recovers true east and north.</figcaption>
+  </figure>
+ </div>
+ <p>The same care applies at the other end: the browser's terrain is on Web Mercator, which is conformal, so north is "up" in every pixel and the downslope vector needs no rotation. Slopes are computed with the true ground size of a pixel, <code>res × cos(latitude)</code>, row by row.</p>
+ <p class="code-ref">In the code: <code>ingest/slopewind/grib.py</code> (<code>grid_relative()</code>, <code>axis_bearing()</code>, <code>rotate()</code>), <code>python -m slopewind check</code>.</p>
+ <div class="check"><h3>Check yourself</h3>
+  <details class="q"><summary>Why does a 4° direction error matter for a slope map, when forecasters shrug at 20°?</summary><p>It's systematic, not random: every arrow and every slope colour shifts the same way, and slopes near 90° off the wind flip between red and blue. A random error averages out in your head; a bias in the code doesn't.</p></details>
+ </div>
+</div>
+</section>
+
+<section class="band lesson" id="l6" data-t="Terrain">
+<div class="wrap">
+ <div class="lnum">Lesson 6</div>
+ <div class="lhead"><h2>Terrain at 30 m</h2></div>
+ <p class="key">The slope, aspect, hillshade and elevation come from NRCan's 30 m MRDEM, computed once into a pyramid of tiles. Terrain is 4,000 times finer than the wind grid; that mismatch is both the app's charm and its biggest simplification.</p>
+ <ul>
+  <li><b>Source.</b> MRDEM-30 DTM (Natural Resources Canada), read over HTTP as a cloud-optimised GeoTIFF and warped to Web Mercator.</li>
+  <li><b>Gradients.</b> Horn's method: a 3 × 3 weighted difference, the same as most GIS slope tools. Slope = atan(|∇z|); downslope vector = −∇z / |∇z|. Under 2° counts as flat.</li>
+  <li><b>Encoding.</b> Five uint8 planes per pixel (downslope east, north, slope, hillshade, elevation in 15 m steps from 300 m), delta-coded per row so gzip shrinks them well.</li>
+  <li><b>Pyramid.</b> 270 m (one tile, first load), 90 m tiles from zoom 9, 30 m tiles from zoom 11. Each tile is built with a one-pixel halo so slopes are seamless at tile edges.</li>
+ </ul>
+ <h3>What 30 m does and doesn't capture</h3>
+ <p>30 m resolves gullies, rolls and the sides of moraines, so you can see which face of a bowl is lit red. It doesn't resolve wind lips, cornices, small rolls or individual trees, and a 30 m pixel straddling a ridge crest has an average slope that belongs to neither side. More importantly, the wind feeding every pixel in a 2 km cell is the same; the terrain only decides how that one wind projects. The terrain's real effect on the wind itself (speed-up over crests, sheltering in lees, channelling up valleys) is not in the colours. That is the job of WindNinja (Lesson 12) and, for drainage flow, of a future katabatic term (Lesson 13).</p>
+ <p class="code-ref">In the code: <code>ingest/slopewind/terrain.py</code>, browser tile loading in <code>web/src/lib/data.ts</code> and <code>hooks/useTerrain.ts</code>.</p>
+ <div class="check"><h3>Check yourself</h3>
+  <details class="q"><summary>The map shows a lee slope bright red in a strong westerly. Is that plausible?</summary><p>Only if the wind really blows uphill there, which in a lee often happens: a rotor or lee eddy can blow up the lee face. But the map can't know that. A red lee face means "the model's wind projected on this face is uphill"; with a westerly over a ridge, an east-facing slope will instead be blue on the map. Lee eddies are one of the things no part of the app models (Lesson 12).</p></details>
+ </div>
+</div>
+</section>
+
+<section class="band lesson" id="l7" data-t="Which height">
+<div class="wrap">
+ <div class="lnum">Lesson 7</div>
+ <div class="lhead"><h2>Which wind: 10 m, 700 hPa, or a blend</h2></div>
+ <p class="key">The models give wind 10 m above their own ground, and wind on the 700 hPa pressure surface (about 3,000 m above sea level, in the free atmosphere). Neither is "the wind on your slope". The app offers both and a blend that leans on 700 hPa as you go higher.</p>
+ <div class="cols">
+  <div>
+   <p>Near the ground, friction slows the wind. Over flat ground the speed rises roughly with the logarithm of height (the <i>log wind profile</i>, u(z) ∝ ln(z / z₀), z₀ being the surface roughness: about 1 mm over snow, 1 m over forest). Above the boundary layer, typically 0.5–2 km deep, wind is governed by pressure gradients and is much stronger and better forecast.</p>
+   <p>A ridge at 2,700 m pokes into that faster air, but the model's ground there may be 2,100 m and its 10 m wind is boundary-layer wind. So the blend weights 700 hPa by the slope's real elevation with a smooth step from 1,600 m (all 10 m) to 2,600 m (all 700 hPa).</p>
+   <div class="formula">k = clamp((elev − 1600) / 1000, 0, 1)
+w = k²(3 − 2k)                 smoothstep
+wind = (1 − w)·wind₁₀ + w·wind₇₀₀</div>
+  </div>
+  <figure>
+   <div class="ctrl" style="margin-top:0">
+    <label>Slope elevation <input type="range" id="belev" min="800" max="3600" step="50" value="2300"><output id="belevO"></output></label>
+    <label>10 m <input type="number" id="b10" value="18" min="0" max="150"> km/h</label>
+    <label>700 hPa <input type="number" id="b700" value="55" min="0" max="200"> km/h</label>
+   </div>
+   <div class="fig" id="bfig" style="min-height:250px"><svg id="bsvg" role="img" aria-label="Weight of 700 hPa wind rising from 0 at 1600 m to 1 at 2600 m"></svg></div>
+   <p id="bread" class="small"></p>
+  </figure>
+ </div>
+ <h3>Is the blend right? The first scores say: too eager</h3>
+ <p>The 1,600–2,600 m numbers were a guess. After the first day of verification, the raw 700 hPa wind is biased high by 30–37 km/h at the stations, and the blend by about +9 to +10 km/h, while plain 10 m wind is within a few km/h. Most stations sit in sheltered spots or below treeline, so this mostly says the stations aren't ridgetops; but at the true ridge sites (Nakiska Ridgetop, Bosworth Upper) the WindNinja spike found 700 hPa or the blend beat raw 10 m. The plan is to tune the blend per station type once a few weeks of data exist, not after one day.</p>
+ <p class="code-ref">In the code: <code>BLEND</code> in <code>web/src/lib/point.ts</code> and <code>ingest/slopewind/verify.py</code> (they must match), shader <code>windAt()</code> in <code>layer.ts</code>.</p>
+ <div class="check"><h3>Check yourself</h3>
+  <details class="q"><summary>Which level would you trust for a kite session on a frozen lake at 1,100 m?</summary><p>10 m. The lake is far below the blend band, and it is flat open ground, which is what the 10 m diagnostic is built for. Watch for cold-air pooling, though: on a calm clear morning the lake may sit under an inversion with almost no wind while 700 hPa howls.</p></details>
+  <details class="q"><summary>Why does the blend use the slope's real elevation and not the model's ground height?</summary><p>Because what matters is how far the slope reaches into the faster air above. The model's ground is smoothed and too low on ridges; using it would under-weight 700 hPa exactly where the ridge is exposed.</p></details>
+ </div>
+</div>
+</section>
+
+<section class="band lesson" id="l8" data-t="Weather fields">
+<div class="wrap">
+ <div class="lnum">Lesson 8</div>
+ <div class="lhead"><h2>Temperature, freezing level, rain or snow, cloud</h2></div>
+ <p class="key">Besides wind, each model's 2 m temperature, 700 hPa temperature and height, precipitation and cloud are stored, and the browser rebuilds a simple temperature profile to say how warm your slope is and whether precipitation falls as snow.</p>
+ <h3>A two-point temperature profile</h3>
+ <p>The model gives the temperature 2 m above its own ground (height h) and at 700 hPa (height z₇₀₀). Between those the app interpolates linearly, which keeps the model's own lapse rate, inversions included. Above 700 hPa or below the model ground it uses the standard 6.5 °C per km. GDPS and ECMWF don't publish a ground height per step, so their "ground" is the 30 m DEM smoothed to about the model's resolution.</p>
+ <ul>
+  <li><b>Freezing level</b>: the highest height where the profile crosses 0 °C. If the model ground is below 0 °C while 700 hPa is above, it's an <b>inversion</b> ("colder below"); if everything is below 0 it says "freezing to the valley floor".</li>
+  <li><b>Rain versus snow</b> at the slope's temperature: all snow at or below −0.5 °C, all rain at or above +1.5 °C, a linear mix between. Snow depth uses 10:1 (1 mm of water ≈ 1 cm of snow).</li>
+  <li><b>Precipitation</b> comes as accumulations. ECCC publishes per-step amounts; RRFS and ECMWF publish totals since the run started, so the ingest subtracts the previous step's total (ECMWF's is in metres of water).</li>
+  <li><b>Cloud</b>: RRFS gives total, low, mid and high layers; the others total only. Cloud matters most for the katabatic story (clear nights cool the snow).</li>
+ </ul>
+ <div class="warn"><b>Where this is crude.</b> Real profiles are not straight lines between two points; a valley inversion may be 300 m deep with warm air above it. Cold, dry Rockies snow is often 15:1 to 25:1, so "≈ cm" understates depth. The rain/snow split ignores humidity (wet-bulb temperature) and the melting layer above the slope.</div>
+ <p class="code-ref">In the code: <code>ingest/slopewind/met.py</code>, <code>web/src/lib/met.ts</code> (<code>tempAt</code>, <code>freezingLevel</code>, <code>snowFraction</code>, <code>accumulate</code>).</p>
+ <div class="check"><h3>Check yourself</h3>
+  <details class="q"><summary>The point panel says "FZL 1,900 m (inversion: colder below)". What is going on in the valley?</summary><p>The model's 2 m temperature at its ground is below 0 °C while it is above 0 °C at some height above. Cold air is pooled in the valley under warmer air: typical after clear calm nights, and a sign that drainage (katabatic) flow is likely in the valley and that valley wind will be weak and decoupled from the wind aloft.</p></details>
+ </div>
+</div>
+</section>
+
+<section class="band lesson" id="l9" data-t="Gusts">
+<div class="wrap">
+ <div class="lnum">Lesson 9</div>
+ <div class="lhead"><h2>Gusts and the gust factor</h2></div>
+ <p class="key">For a kite, steadiness matters as much as strength. The app shows each model's gust as a dashed line and labels the ratio of gust to mean wind: 1.5 or more is "gusty", 1.8 or more "very gusty".</p>
+ <p>Models don't simulate individual gusts. A gust "diagnostic" estimates the strongest wind a parcel could bring down from somewhere in the boundary layer, given the model's turbulence. Each centre does it differently, and ECMWF's <code>10fg</code> is the maximum since the previous output step rather than an instantaneous value. RRFS gusts are skipped on the live server to save ~8 MB per hour of download.</p>
+ <p>So far (first day, all leads 0–12 h) the gust errors are large and differ in sign: HRDPS gusts are biased low by about 8 km/h, RDPS low by 14, ECMWF high by 6. That is the "different models fail in different directions" point in miniature.</p>
+ <p>Stations report a gust too, usually the highest 3-second or 1-minute speed in the reporting period, while their "average" is over 2 to 10 minutes depending on the network. A station gust factor and a model gust factor are therefore not quite the same quantity.</p>
+ <p class="code-ref">In the code: <code>fetch_gust()</code> per model in <code>sources.py</code>, <code>gustiness()</code> in <code>web/src/lib/spread.ts</code>.</p>
+</div>
+</section>
+
+<section class="band lesson" id="l10" data-t="Model spread">
+<div class="wrap">
+ <div class="lnum">Lesson 10</div>
+ <div class="lhead"><h2>Many models, never averaged</h2></div>
+ <p class="key">The app shows the models side by side, shades the range between the lowest and highest, and says whether they agree. It never prints one averaged number, because averaging models that fail in different ways produces a forecast none of them made.</p>
+ <p>Advice from a weather-expert friend shaped this: models of very different resolution are likely to fail in opposite directions, so averaging them can be meaningless, and some should be weighted far more than others once you know how they score. The clearest case is timing:</p>
+ <figure>
+  <div class="fig" id="afig" style="min-height:280px"><svg id="asvg" role="img" aria-label="Two models bring a wind peak six hours apart; their average shows a weak, broad bump neither model predicted"></svg></div>
+  <figcaption>Two models agree a 55 km/h frontal blast is coming but disagree by 8 hours on when. Their average (dashed) says "a breezy day around 30 km/h", which neither model forecast and which would be wrong whichever model is right.</figcaption>
+ </figure>
+ <h3>The agreement rule</h3>
+ <div class="formula">agree if  (highest − lowest) ≤ max(8 km/h, 30 % of the mean speed)
+     and  every model's direction is within 22.5° of the circular mean (about 45° apart at most)
+          (direction ignored when the mean is under 10 km/h)</div>
+ <p>The point header then reads, for example, "3 models agree: 25–32 km/h W" or "3 models disagree: 12–40 km/h, directions up to 70° apart". The circular mean matters: the average of 350° and 10° is 0°, not 180°.</p>
+ <p class="code-ref">In the code: <code>web/src/lib/spread.ts</code> (<code>agreement</code>, <code>spreadBand</code>, <code>agreementText</code>).</p>
+ <div class="check"><h3>Check yourself</h3>
+  <details class="q"><summary>Five models agree at 20 km/h. Does that mean the forecast is right?</summary><p>No. Agreement means low uncertainty about the large-scale pattern, not that the local surface wind is right. All five can share the same bias at a sheltered or ridge site, because they share the same blind spot: terrain smaller than their grids. That is what verification (next lesson) measures.</p></details>
+ </div>
+</div>
+</section>
+
+<section class="band lesson" id="l11" data-t="Verification">
+<div class="wrap">
+ <div class="lnum">Lesson 11</div>
+ <div class="lhead"><h2>Verification: keeping score against stations</h2></div>
+ <p class="key">You can only correct or weight a model once you know how wrong it is, where, and in which direction. Since v0.9 every ingest pass samples every model run at every weather station and stores the observations, so a year-long score card builds itself.</p>
+ <h3>The ground truth</h3>
+ <p>About 55 stations: Avalanche Canada's network (Parks Canada, BC Ministry of Transportation, Kananaskis Country) and Environment Canada's automatic stations (Banff, Nakiska Ridgetop, Yoho, Golden, Revelstoke, Jasper and others). A handful are on ridgetops; most are in valleys, passes, or study plots in the trees.</p>
+ <h3>How it is scored</h3>
+ <ul>
+  <li>Each forecast is paired with the observation within 30 minutes of its valid time.</li>
+  <li><b>Bias</b> = mean of (forecast − observed): the systematic error. <b>MAE</b> = mean absolute error: the typical miss. <b>RMSE</b> weights big misses more. <b>Correlation</b> says whether the model gets the ups and downs right even if the level is off.</li>
+  <li>Direction error is scored only when the observed wind is 10 km/h or more; light winds wander.</li>
+  <li>Scores are split by lead (0–12, 12–24, 24–48, 48+ h), by station, and by level (10 m, 700 hPa, blend, WindNinja-adjusted), and the station's height above the model ground is kept with them.</li>
+ </ul>
+ <h3>The first numbers</h3>
+ <figure>
+  <div id="vbars"></div>
+  <figcaption>Mean absolute error of wind speed at the stations, km/h, from <code>verify/skill.json</code> generated 2026-12-07 23:38 UTC. This is the archive's first day, leads 0–12 h only, a few hundred pairs per model (RRFS and GDPS not yet paired). A smoke test, not a verdict.</figcaption>
+ </figure>
+ <p>Even this early, the shape is clear: the free-atmosphere wind is far too strong for where the stations are, plain 10 m wind is closest on average, and the WindNinja-adjusted 10 m wind edges out raw 10 m for every model. Direction errors run 30–42°.</p>
+ <div class="warn"><b>Stations are imperfect truth.</b> Anemometers rime up and freeze (reading zero or stuck), stations in clearings read low, snow buries sensors, and averaging periods differ by network. A station 30 m from a ridge crest can differ from the crest by a factor of two. The app already drops implausible snow-height jumps; a sensor-icing filter (flat-lined speed below freezing in cloud) is a sensible next step.</div>
+ <p class="code-ref">In the code: <code>ingest/slopewind/verify.py</code>; <code>python -m slopewind verify --days 30</code> prints the full table; the database is <code>state/verify.sqlite</code> on cube.</p>
+ <div class="check"><h3>Check yourself</h3>
+  <details class="q"><summary>A model has MAE 6 km/h and bias −5 km/h at a station. What does that tell you?</summary><p>Most of its error is a steady under-forecast: it is nearly always too low by about 5 km/h. That is the easy kind of error to fix with a bias correction. An MAE of 6 with bias 0 would be random scatter, which no simple correction removes.</p></details>
+  <details class="q"><summary>Why start archiving before there is any plan to use the data?</summary><p>Because verification needs weeks to months of matched pairs across many weather types, and the clock only starts when collection does. Observations older than the 7-day station feed are otherwise lost.</p></details>
+ </div>
+</div>
+</section>
+
+<section class="band lesson" id="l12" data-t="WindNinja">
+<div class="wrap">
+ <div class="lnum">Lesson 12</div>
+ <div class="lhead"><h2>WindNinja: bending the wind around real terrain</h2></div>
+ <p class="key">WindNinja, the US Forest Service fire lab's wind model, takes a coarse wind and a fine DEM and finds the nearest wind field that flows around the terrain without piling up air. The app runs it once per pin and station for 16 directions and keeps a lookup table.</p>
+ <h3>Mass-consistent, in one paragraph</h3>
+ <p>Start with a wind that is the same everywhere (the model's wind). Over a ridge that field would push air into the ground. The mass-consistent solver finds the smallest change to that field that makes it divergence-free (no air created or destroyed, no flow through the ground). Air forced over a ridge must squeeze into a thinner layer, so it speeds up on the crest; air in a deep valley across the flow slows down; air along a valley is turned to follow it. It solves one elliptic equation, so a 12 × 12 km domain at 100 m takes seconds.</p>
+ <h3>From solver to table</h3>
+ <ol>
+  <li>For each pin or station: clip 12 × 12 km of MRDEM around it, mesh at 100 m.</li>
+  <li>Run 16 times, wind from 0°, 22.5°, … at 10 m/s (10 m height, "domain average" start, grass roughness).</li>
+  <li>Keep, at the site, the <b>speed ratio</b> (output ÷ 10 m/s) and the <b>turn</b> (degrees). About 25 s per site in total.</li>
+  <li>In the browser, any model's 10 m wind at any hour is multiplied by the ratio for its direction (interpolated between table entries) and turned. Because the solver is linear, one reference speed serves all speeds.</li>
+ </ol>
+ <figure>
+  <div class="chips" id="wchips"></div>
+  <div class="cols">
+   <div class="fig" id="wfig" style="min-height:330px"><svg id="wsvg" role="img" aria-label="Polar plot of WindNinja speed ratio by wind direction at the chosen station"></svg></div>
+   <div>
+    <div class="ctrl" style="margin-top:0">
+     <label>Model wind from <input type="range" id="wdir" min="0" max="355" step="5" value="250"><output id="wdirO"></output></label>
+     <label>at <input type="number" id="wspd" value="20" min="0" max="150"> km/h</label>
+    </div>
+    <p class="result" id="wres"></p>
+    <p id="wread" class="small"></p>
+   </div>
+  </div>
+  <figcaption>Real tables from the spike (2026-12-07). Distance from the centre is the speed ratio; the ring marks 1.0 (no change). Note the shape is the same on opposite sides: a wind from 0° and from 180° get the identical speed-up.</figcaption>
+ </figure>
+ <h3>Does it help? The spike</h3>
+ <p>One week of HRDPS at eight stations, speed MAE in km/h (best in each row highlighted):</p>
+ <div class="scroll">
+ <table>
+  <thead><tr><th>Station</th><th class="n">Observed mean</th><th class="n">HRDPS 10 m</th><th class="n">+ WindNinja</th><th class="n">Blend</th><th class="n">700 hPa</th></tr></thead>
+  <tbody id="spike"></tbody>
+ </table>
+ </div>
+ <p>Big gains at exposed ridges (Nakiska Ridgetop 17.6 → 11.1), small gains on shoulders, and none in deep valleys (Rogers Pass, Asulkan), where the solver's channelling makes things slightly worse.</p>
+ <h3>What it cannot do</h3>
+ <ul>
+  <li><b>Symmetric under reversal.</b> The mass-consistent equations are linear, so reversing the inflow reverses the output exactly: a crest gets the same speed-up from a westerly as from an easterly. Real lee slopes are sheltered; WindNinja's aren't.</li>
+  <li><b>No flow separation.</b> Lee eddies, rotors and the reversed flow on a steep lee face need momentum (inertia), which this solver doesn't have.</li>
+  <li><b>Neutral stability only.</b> No cold-air pooling, no drainage, no daytime upslope flow. The diurnal option was off in the spike.</li>
+  <li><b>Garbage in.</b> If the model's synoptic wind or direction is wrong, the adjusted wind is wrong too, just more confidently shaped.</li>
+ </ul>
+ <p class="code-ref">In the code: <code>windninja/spike.py</code> (<code>table_for</code>), <code>windninja/worker.py</code>, <code>web/src/lib/windninja.ts</code> (<code>wnLookup</code>, <code>wnAdjust</code>), scored as <code>windninja</code> in <code>verify.py</code>.</p>
+ <div class="check"><h3>Check yourself</h3>
+  <details class="q"><summary>Rogers Pass has a ratio of 0.2 for an east wind but 1.0 for a north wind. Why?</summary><p>The pass is a deep valley running roughly north–south. A cross-valley (east or west) wind can't get down into it, so the solver sheds it over the top; an along-valley wind is channelled through. Real Rogers Pass winds also follow the valley, but are dominated by drainage and pooling the solver ignores.</p></details>
+  <details class="q"><summary>Why compute a table once instead of running WindNinja for every forecast hour?</summary><p>Cost: five models × ~100 hours × every pin would be thousands of runs per day. Because the solver is linear in speed, a 16-direction table captures everything it would say, and applying it is a lookup in the browser.</p></details>
+ </div>
+</div>
+</section>
+
+<section class="band lesson" id="l13" data-t="Katabatic">
+<div class="wrap">
+ <div class="lnum">Lesson 13</div>
+ <div class="lhead"><h2>Katabatic and thermal winds: what no model here sees</h2></div>
+ <p class="key">On snow and ice, air touching the surface cools, becomes denser than the air beside it, and runs downhill as a shallow river of cold air. These katabatic or drainage winds can override a forecast upslope breeze, and none of the models or WindNinja represent them.</p>
+ <h3>The physics</h3>
+ <ul>
+  <li><b>Driver</b>: a surface colder than the air at the same height a little way off the slope. Clear skies at night cool it by radiation; snow and glaciers keep it cold <i>all day</i>.</li>
+  <li><b>Strongest</b> with clear sky, weak synoptic wind, snow cover, a long smooth slope above, and where many slopes drain into one gully or valley (high flow accumulation).</li>
+  <li><b>Shape</b>: a jet a few metres above the snow, the flow only tens of metres deep. Slope flows are typically 5–20 km/h; valley exit jets and glacier winds can be stronger.</li>
+  <li><b>Glacier winds</b> (Columbia Icefield, Wapta, Illecillewaet are all in the map area) blow down-glacier through sunny afternoons, when you would expect upslope flow.</li>
+  <li><b>The opposite, anabatic flow</b>: sun-heated slopes drive upslope breezes by day, and valley winds blow up-valley in the afternoon. Over fresh snow (high albedo) this is weak; on bare or dark sunny slopes in spring it can be a reliable kiting wind that models also miss.</li>
+  <li><b>Cold-air pools</b> collect in valleys and basins overnight: calm at the bottom, a sharp inversion on top, and decoupled from the wind aloft until morning mixing breaks it.</li>
+ </ul>
+ <h3>Why the models miss it</h3>
+ <p>The flow is tens of metres deep and follows terrain far finer than 2.5–25 km. The models' smoothed valleys are too shallow to pool cold air properly, their lowest levels are often 20+ m thick, and stable boundary-layer schemes are known to mix too much in cold calm conditions. WindNinja's mass-consistent mode assumes neutral air, so it has none of it.</p>
+ <h3>An estimate the app could make (planned)</h3>
+ <p>Treat it as a gravity current down a slope. The plan's formula, with k a constant to fit against observations:</p>
+ <div class="formula">u ≈ k · √( g · (Δθ / θ) · h · sin α )
+g = 9.81 m/s²,  Δθ = surface cooling (K),  θ ≈ 270 K,  h = cold-layer depth,  α = slope angle</div>
+ <figure>
+  <div class="cols">
+   <div>
+    <div class="ctrl" style="margin-top:0;flex-direction:column;align-items:flex-start;gap:4px">
+     <label>Surface cooling Δθ <input type="range" id="kdt" min="0" max="12" step="0.5" value="8"><output id="kdtO"></output></label>
+     <label>Cold layer depth h <input type="range" id="kh" min="5" max="80" step="5" value="40"><output id="khO"></output></label>
+     <label>Slope α <input type="range" id="ka" min="2" max="40" step="1" value="25"><output id="kaO"></output></label>
+     <label>Cloud cover <input type="range" id="kc" min="0" max="100" step="10" value="10"><output id="kcO"></output></label>
+     <label>Synoptic wind <input type="range" id="ks" min="0" max="60" step="5" value="5"><output id="ksO"></output></label>
+     <label>Fitted k <input type="range" id="kk" min="0.3" max="2.5" step="0.1" value="1.5"><output id="kkO"></output></label>
+    </div>
+   </div>
+   <div>
+    <p class="small" style="margin-top:0">Estimated drainage wind</p>
+    <p class="result" id="kres"></p>
+    <p id="kread" class="small"></p>
+   </div>
+  </div>
+  <figcaption>An illustration of the planned estimate. Cloud cuts the cooling (by up to 80 % at full overcast) and synoptic wind mixes the layer away (gone at 40 km/h); both damping rules are placeholders that verification would have to set. The plan's first guess, k ≈ 0.5, gives only 2–4 km/h for typical inputs, while observed slope flows run 5–20 km/h, which suggests k nearer 1–2: exactly why k has to be fitted to observations.</figcaption>
+ </figure>
+ <p>The inputs mostly exist already: cloud cover and 2 m versus 700 hPa temperature (inversion strength) per model and hour, synoptic wind, snow, and the 30 m slope. New would be <b>flow accumulation</b> from the DEM (D-infinity: how much upslope area drains through each cell, which sets h and where jets form) and a <b>glacier mask</b> (Randolph Glacier Inventory or CanVec). Output: a "drainage" map mode with blue downslope arrows where potential is high, a line on the point chart, and a kiting caution where it opposes the forecast upslope wind.</p>
+ <p><b>Verifying it</b>: split the station scores by night/day, cloud and synoptic speed. If the models are biased high on calm clear nights at valley stations, that is the drainage signal. The real test is user wind readings at kite spots, since drainage is so local it barely reaches stations.</p>
+ <p class="code-ref">Status: designed in <code>PLAN-v2.md</code> ("Katabatic / drainage winds"); not built. WindNinja's <code>--diurnal_winds</code> option (slope and valley flow from time, cloud and temperature) is the cheap first comparison.</p>
+ <div class="check"><h3>Check yourself</h3>
+  <details class="q"><summary>A clear, calm February morning; the map shows a gentle 12 km/h upslope on a glacier tongue. What would you expect on the ice?</summary><p>Probably a downslope glacier wind, a few metres deep, possibly as strong as the forecast upslope wind or stronger. The forecast describes air well above the ice; the cold ice surface makes its own wind underneath. Expect the kite to be backwinded or the wind to be light and switching.</p></details>
+  <details class="q"><summary>Why is a high-flow-accumulation gully a worse place to wait for upslope wind at dawn than an open face?</summary><p>Cold air from the whole catchment above drains through it, so the drainage layer is deeper and faster there (larger h), and it lasts longer after sunrise.</p></details>
+ </div>
+</div>
+</section>
+
+<section class="band lesson" id="l14" data-t="Snow transport">
+<div class="wrap">
+ <div class="lnum">Lesson 14</div>
+ <div class="lhead"><h2>Snow transport: where the wind put the snow</h2></div>
+ <p class="key">The snow-transport view adds up, for every model and hour, how much loose snow the wind could have moved over the last 24 hours and in which direction, then classes each steep 30 m slope as loading, cross-loading or scouring. It is an indicator, not an avalanche forecast.</p>
+ <div class="cols">
+  <div>
+   <div class="formula">rate      = (max(0, U − 15) / 35)³        U in km/h
+available = 0.15 + 0.85 · min(1, new snow / 15 cm)
+transport = Σ rate · available · hours  (as a vector, downwind)</div>
+   <p>Little moves below about 15 km/h; the rate climbs steeply, roughly with the cube of the excess (saltation flux grows about with the cube of the friction velocity). One unit is one hour of 50 km/h over loose snow. New snow is the model's snowfall at ~2,200 m, decaying over about two days and halved for every hour above 0 °C (wet or crusted snow doesn't drift). The 0.15 floor stands for old snow that still moves.</p>
+  </div>
+  <figure>
+   <div class="ctrl" style="margin-top:0"><label>New snow <input type="range" id="snew" min="0" max="30" step="1" value="10"><output id="snewO"></output></label></div>
+   <div class="fig" id="sfig" style="min-height:250px"><svg id="ssvg" role="img" aria-label="Snow transport rate rising steeply with wind speed above 15 km/h"></svg></div>
+  </figure>
+ </div>
+ <h3>Per slope</h3>
+ <ul>
+  <li>Transport direction within 45° of a slope's downslope direction: <b>loading</b> (the lee).</li>
+  <li>Within 45° of upslope: <b>scouring</b> (windward).</li>
+  <li>Otherwise <b>cross-loading</b>: gully sidewalls and the flanks of ribs.</li>
+  <li><b>Reverse loading</b> (yellow stripes): loading now on a slope that the previous week scoured. In the Rockies this flags easterly upslope events loading west and southwest aspects that usually get stripped.</li>
+ </ul>
+ <p>The 10 m and 700 hPa transports are blended by elevation like the wind. Not modelled: snow carried well past the immediate lee in very strong wind (above ~75 km/h), the ridge-top position where deposits really form (a topographic position index is planned), terrain under 30 m, and the actual snowpack. Thresholds for dry snow in the literature run from about 15 to 40 km/h depending on snow age and temperature. Always check avalanche.ca.</p>
+ <p class="code-ref">In the code: <code>ingest/slopewind/snow.py</code>, <code>web/src/lib/snow.ts</code>, the <code>u_comp == 2</code> branch of the shader in <code>layer.ts</code>.</p>
+</div>
+</section>
+
+<section class="band lesson" id="l15" data-t="Why it's wrong">
+<div class="wrap">
+ <div class="lnum">Lesson 15</div>
+ <div class="lhead"><h2>Every way the map can be wrong</h2></div>
+ <p class="key">Errors stack up from the atmosphere down to your skis. Knowing which layer a miss came from tells you what to look at next time.</p>
+ <div class="scroll">
+ <table class="stack">
+  <thead><tr><th>Layer</th><th>What goes wrong</th><th>What you see</th><th>Mitigation, now or planned</th></tr></thead>
+  <tbody>
+   <tr><td><b>Initial state</b></td><td>Thin observations over the mountains and Pacific; the model starts slightly wrong</td><td>Front early or late; runs flip-flop</td><td>Compare runs and models; ensembles (v3)</td></tr>
+   <tr><td><b>Lead time</b></td><td>Errors grow with time; small-scale detail is unpredictable beyond ~1–2 days</td><td>Day-3 wind looks precise but isn't</td><td>Lead buckets in verification; coarse models for trend only</td></tr>
+   <tr><td><b>Resolution</b></td><td>Terrain smaller than 5–7 grid cells is invisible; ridges too low, valleys too shallow</td><td>Ridge wind too low, valley wind too high</td><td>Blend by elevation; WindNinja; station elevation mismatch tracked</td></tr>
+   <tr><td><b>Boundary layer</b></td><td>Turbulence and drag are parameterised; poor in stable, cold, calm air</td><td>Night and inversion winds wrong</td><td>Score by day/night and cloud; katabatic term (planned)</td></tr>
+   <tr><td><b>Thermal flows</b></td><td>Katabatic, glacier, anabatic and valley winds absent or too weak</td><td>Downslope wind where the map shows red, or calm</td><td>Lesson 13 plan; user wind readings</td></tr>
+   <tr><td><b>Gust diagnostic</b></td><td>Each centre estimates gusts differently</td><td>Gust biases of opposite sign</td><td>Gust scores per model; trust the best one</td></tr>
+   <tr><td><b>Interpolation</b></td><td>Bilinear in space onto 2 km; linear in time up to 6 h</td><td>Peaks between steps clipped</td><td>Prefer hourly HRDPS for timing</td></tr>
+   <tr><td><b>Level choice</b></td><td>10 m is too slow on ridges; 700 hPa too fast almost everywhere; blend band is a guess</td><td>Blend +9 km/h bias at stations</td><td>Tune blend per site type from scores</td></tr>
+   <tr><td><b>Uniform wind per cell</b></td><td>One wind over 2 km; terrain only projects it</td><td>Lee slopes coloured as if exposed</td><td>WindNinja at pins; momentum solver for lees</td></tr>
+   <tr><td><b>Mass-consistent limits</b></td><td>Symmetric, no separation, neutral</td><td>Lee crest gets windward speed-up</td><td>Momentum solver; stability option</td></tr>
+   <tr><td><b>Weather simplifications</b></td><td>Two-point profile, fixed rain/snow split, 10:1 snow</td><td>Snow depth low; freezing level off in inversions</td><td>Wet-bulb split; variable snow ratio</td></tr>
+   <tr><td><b>Ground truth</b></td><td>Iced or sheltered anemometers, varied averaging periods</td><td>Scores look worse (or better) than reality</td><td>QC filters; more and better-sited stations</td></tr>
+   <tr><td><b>Your spot</b></td><td>Wind lips, trees, gullies under 30 m; you're 2 m up, not 10 m</td><td>Feels lighter or gustier than forecast</td><td>Log the wind at your spot (v3)</td></tr>
+  </tbody>
+ </table>
+ </div>
+ <div class="check"><h3>Check yourself</h3>
+  <details class="q"><summary>The forecast was 25 km/h upslope at your ridge; you got 40 km/h and steady. The nearest station (in the valley) read 8. Which layers most likely explain the miss?</summary><p>Resolution and level choice: the ridge reached into faster air than the model's smoothed 10 m wind (WindNinja's crest speed-up or the 700 hPa blend would have been closer). The valley station being low is consistent with sheltering or pooling, and tells you nothing about the ridge.</p></details>
+ </div>
+</div>
+</section>
+
+<section class="band lesson" id="l16" data-t="Making it better">
+<div class="wrap">
+ <div class="lnum">Lesson 16</div>
+ <div class="lhead"><h2>What would make it better</h2></div>
+ <p class="key">The roadmap follows one rule: measure first, then correct only where there is a score, and tell the user where the score came from.</p>
+ <h3>Using the scores (after 3–4 weeks of archive)</h3>
+ <ul>
+  <li><b>Skill tab</b>: per station, each model's MAE and bias over 30 days and which level (10 m, 700 hPa, blend, WindNinja) fits best. This also tunes the blend band.</li>
+  <li><b>Bias correction</b>: a straight-line fit of observed against forecast speed per model and station (forecast × a + b, plus a mean direction offset). This is a minimal form of <i>model output statistics</i> (MOS), which forecast offices have used for decades. Shown labelled, for example "RRFS (corrected at Nakiska)".</li>
+  <li><b>Weighted consensus</b>, only near stations with enough data: weights proportional to 1 / MSE of each corrected model for that station, lead bucket and wind-direction sector. Away from stations, side by side plus a note of which model scored best at the most similar station.</li>
+  <li><b>Say when nothing works</b>: "models don't capture this site" is useful information.</li>
+ </ul>
+ <h3>Better physics at a point</h3>
+ <ul>
+  <li><b>WindNinja's diurnal option</b> (slope and valley flow) and its <b>momentum solver</b>, which conserves momentum and so produces lee sheltering and flow separation, at a much higher compute cost per table.</li>
+  <li><b>The katabatic term</b> of Lesson 13, with flow accumulation and a glacier mask.</li>
+  <li><b>Snow transport ridge term</b>: a topographic position index so deposits land just below ridges and in gullies, not evenly on lee faces.</li>
+ </ul>
+ <h3>More truth</h3>
+ <ul>
+  <li><b>Your own readings</b>: a "log wind" form on a pin (time, average, gust, direction, meter height, averaging period, a note like "overpowered on a 9 m kite"). A hand-held meter at 2 m reads less than the 10 m standard; correct with the log profile: u₁₀ = u₂ · ln(10/z₀) / ln(2/z₀), about 1.2× over snow. A dozen readings give a spot its own scores and correction.</li>
+  <li><b>Bluetooth meters</b> (Kestrel, WeatherFlow) via Web Bluetooth on Android; iOS needs a native wrapper. A cheap fixed station (Holfuy, or an ESP32 with an anemometer) at a favourite spot is the gold standard.</li>
+  <li><b>More stations</b>: Parks Canada and BC Wildfire partner stations on GeoMet, ski-area summits, Holfuy paragliding stations near Golden.</li>
+ </ul>
+ <h3>Better uncertainty</h3>
+ <ul>
+  <li><b>Ensembles</b>: ECMWF ENS (51 members) and ECCC's REPS (21 members) at ridge level for days 2–7: real probabilities ("60 % chance of 20–35 km/h") instead of the spread of five unrelated models.</li>
+  <li><b>Higher resolution</b>: HRDPS West at 1 km would see far more terrain if it becomes public.</li>
+  <li><b>Statistical downscaling</b>: with enough archive, a model per site learning the observed wind from forecast wind, direction, stability and time of day. Worth it only once a site has months of data.</li>
+ </ul>
+ <p class="code-ref">The plan with its order of work: <code>PLAN-v2.md</code> in the slope-wind repo.</p>
+</div>
+</section>
+
+<section class="band lesson" id="l17" data-t="Field guide">
+<div class="wrap">
+ <div class="lnum">Lesson 17</div>
+ <div class="lhead"><h2>Field guide and glossary</h2></div>
+ <div class="cols">
+  <div>
+   <h3 style="margin-top:0">Reading the map before a session</h3>
+   <ol>
+    <li>Check the agreement line. If the models disagree, plan for the range, not the middle.</li>
+    <li>Look at HRDPS hourly for timing, then ECMWF and GDPS for whether the big picture holds.</li>
+    <li>Pick the level by elevation: 10 m on lakes and valley flats, blend on shoulders, and treat ridges as somewhere between blend and WindNinja.</li>
+    <li>Click a pin: the WindNinja line shows what terrain does at that spot. On lee sides, discount its speed-up.</li>
+    <li>Check the gust factor; 1.5+ means a harder day on the kite than the mean suggests.</li>
+    <li>Check cloud and the inversion flag: clear, calm and cold means drainage on snow until the sun works.</li>
+    <li>Click the nearest stations to see how the models did there in the last hours.</li>
+    <li>Afterwards, note what you actually got. That is the data the next version needs.</li>
+   </ol>
+  </div>
+  <div>
+   <h3 style="margin-top:0">Glossary</h3>
+   <dl id="gloss"></dl>
+  </div>
+ </div>
+</div>
+</section>
+
+</main>
+
+<footer class="band">
+ <div class="wrap">
+  <p><a href="/">Back to the map</a></p>
+  <p>Written from the slope-wind code and plan as of v0.12 (December 2026). Model data: Environment and Climate Change Canada, NOAA, ECMWF (CC BY 4.0). Terrain: NRCan MRDEM. Observations: Avalanche Canada station network and ECCC. WindNinja: USDA Forest Service Missoula Fire Sciences Laboratory.</p>
+  <p>Further reading: <a href="https://eccc-msc.github.io/open-data/msc-data/readme_en/">MSC open data</a> · <a href="https://www.ecmwf.int/en/forecasts/datasets/open-data">ECMWF open data</a> · <a href="https://ninjastorm.firelab.org/windninja/">WindNinja</a> · <a href="https://avalanche.ca">Avalanche Canada</a></p>
+ </div>
+</footer>
+
+<script src="/how/course.js"></script>
+</body>
+</html>

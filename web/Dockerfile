@@ -4,6 +4,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY index.html vite.config.ts tsconfig.json tsconfig.node.json ./
 COPY src ./src
+COPY public ./public
 # type errors or failing tests fail the image build
 RUN npm run typecheck && npm test
 RUN npm run build

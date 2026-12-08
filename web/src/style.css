@@ -58,6 +58,7 @@ select:disabled { opacity: .45; }
 .row input[type=range] { flex: 1; }
 output { min-width: 56px; color: var(--text-2); font-size: 12px; }
 .credits, .updated { color: var(--text-2); font-size: 11.5px; margin: 10px 0 0; }
+.how { font-size: 12.5px; margin: 8px 0 0; }
 
 /* legend */
 #legend { border-top: 1px solid var(--line); padding-top: 8px; }
