@@ -1,5 +1,7 @@
 // Shapes of what the ingest writes under /data, and of the values passed between modules.
 
+import type { TileSpec } from "./tiles";
+
 /** An EPSG:3857 rectangle split into nx × ny cells (metres). */
 export interface Grid {
   xmin: number;
@@ -66,6 +68,8 @@ export interface Manifest {
   snow_scale?: number;
   terrain: TerrainMeta | null;
   models: Record<string, ModelMeta>;
+  /** Layout of the wind and snow tiles (0.28; absent: whole-grid files only). See lib/tiles. */
+  tiles?: TileSpec;
 }
 
 export interface TileInfo {
@@ -101,11 +105,6 @@ export interface Bracket {
   b: string;
   f: number;
   run: RunRef;
-}
-
-export interface WindFrame extends Bracket {
-  /** Float32 [ny][nx][u10, v10, u700, v700] in m/s. */
-  data: Float32Array;
 }
 
 /** Wind relative to a slope, km/h. */

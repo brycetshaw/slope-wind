@@ -3,10 +3,9 @@
 // ingest/slopewind/snow.py); here and in the map shader each slope is classed by how that transport
 // meets its downslope direction. Keep the thresholds in step with layer.ts.
 
-import { bracketNearestBefore } from "./data";
 import type { FitUse } from "./calib";
 import { mapWind, type Choice } from "./pipeline";
-import type { Manifest, Terrain } from "./types";
+import type { Terrain } from "./types";
 
 /** cos 45°: transport within 45° of downslope = lee (loading); within 45° of upslope = windward. */
 export const LEE_COS = Math.SQRT1_2;
@@ -58,41 +57,7 @@ export function snowText(h: SnowHere | null): string | null {
   return `Snow transport, last 24 h: ${h.strength} ${what}${h.reverse ? " · reverse loading: scoured the week before" : ""}`;
 }
 
-export interface SnowFrame {
-  key: string;
-  /** Float32 [ny][nx][q10x, q10y, q700x, q700y], last 24 h. */
-  win: Float32Array;
-  /** The same for the week before. */
-  prior: Float32Array;
-}
-
-const cache = new Map<string, Promise<SnowFrame>>();
-
-/** Snow transport frames of a model at the stored hour at or before t, or null. */
-export async function snowAt(manifest: Manifest, model: string, t: number, load: (path: string) => Promise<Uint8Array>): Promise<SnowFrame | null> {
-  const mm = manifest.models[model];
-  if (!mm?.snow) return null;
-  const key = bracketNearestBefore(mm, t);
-  if (!key) return null;
-  const id = `${manifest.updated}|${model}/${key}`;
-  let p = cache.get(id);
-  if (!p) {
-    p = load(`snow/${model}/${key}.bin`).then((b) => {
-      const a = new Int16Array(b.buffer, b.byteOffset, b.byteLength / 2);
-      const n = a.length / 8, s = 1 / (manifest.snow_scale || 100);
-      const win = new Float32Array(n * 4), prior = new Float32Array(n * 4);
-      for (let i = 0; i < n; i++) for (let k = 0; k < 4; k++) {
-        win[i * 4 + k] = a[i * 8 + k] * s;
-        prior[i * 4 + k] = a[i * 8 + 4 + k] * s;
-      }
-      return { key, win, prior };
-    });
-    p.catch(() => cache.delete(id));
-    cache.set(id, p);
-    if (cache.size > 48) cache.delete(cache.keys().next().value!);
-  }
-  return p;
-}
+// The frames themselves (tiled like the wind) are loaded by lib/frames (snowAt).
 
 /** The (east, north) transport vector at an elevation from a 4-channel sample, mixed between heights
  * like the map's wind (no speed scale: these are transport units). */

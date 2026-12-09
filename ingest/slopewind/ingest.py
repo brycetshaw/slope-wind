@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import archive, calib, gap, grib, met, series, snow, stations, verify
+from . import archive, calib, gap, grib, met, series, snow, stations, tiles, verify
 from . import grid as G
 from .sources import ENABLED, LEVELS, MODELS, Http, NotAvailable, utcnow
 from .store import DATA, WIND_SCALE, read_json, remove, write_bin, write_json
@@ -66,6 +66,7 @@ def store_hour(model: str, valid: datetime, u10, v10, u7, v7):
     a = np.stack([u10, v10, u7, v7], axis=-1)  # ny, nx, 4
     q = np.clip(np.rint(a * WIND_SCALE), -32767, 32767).astype("<i2")
     write_bin(DATA / "wind" / model / f"{_key(valid)}.bin", q.tobytes())
+    tiles.store("wind", model, _key(valid), q)  # what the browser loads
 
 
 def store_gust(model: str, valid: datetime, g):
@@ -105,6 +106,7 @@ def prune(m: dict, now: datetime) -> set[str]:
         for k in [k for k in mm["hours"] if _parse(k) < cutoff]:
             del mm["hours"][k]
             remove(DATA / "wind" / key / f"{k}.bin")
+            tiles.drop("wind", key, k)
             changed.add(key)
         for kind in ("met", "cloud", "gust", "mslp", "psfc"):
             for k in [k for k in mm.get(kind, {}) if _parse(k) < cutoff]:
@@ -261,6 +263,14 @@ def run_once(models=None, max_hours: int | None = None) -> dict:
     http = Http()
     report = {"started": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "models": {}}
     pruned = prune(m, now)
+    try:  # tiles for hours stored before 0.28 (once), and the layout for the browser
+        done = tiles.migrate(m)
+        if any(done.values()):
+            report["tiles_migrated"] = done
+        m["tiles"] = tiles.spec()
+    except Exception:  # the browser falls back to the full-grid files without "tiles"
+        log.exception("tile migration failed")
+        m.pop("tiles", None)
     try:
         st = stations.update(http)
         if st:

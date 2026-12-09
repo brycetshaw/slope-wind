@@ -2,8 +2,10 @@
 
 DATA/
   terrain/                    see terrain.py
-  wind/{model}/{level}/{YYYYMMDDHH}.bin   int16 u,v interleaved, 0.01 m/s, true east/north
-  series/{model}/{level}/{bx}_{by}.bin    point time series blocks, see series.py
+  wind/{model}/{YYYYMMDDHH}.bin           int16 [ny][nx][u10,v10,u700,v700], 0.01 m/s, true east/north
+  wind/{model}/{YYYYMMDDHH}/{tx}_{ty}.bin the same in 64-cell tiles, plus o.bin (overview); see tiles.py
+  snow/{model}/...                        the same layout, 8 channels; see snow.py
+  series/{model}/{bx}_{by}.bin            point time series blocks, see series.py
   manifest.json               what exists, which run each hour came from
   state/                      ingest bookkeeping (not needed by the browser)
 """

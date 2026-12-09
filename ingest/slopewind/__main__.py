@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import math
 import logging
@@ -152,6 +153,34 @@ def selftest() -> int:
     check("1 m of snow under a 4 m mast reads lower", 0.9 < float(checks.snow_factor(100, 4.0)) < 0.97)
     check("valley-floor pressure: same height is unchanged", abs(float(gapm.to_floor(900.0, 1500, 0, 1500)) - 900.0) < 1e-9)
     check("valley-floor pressure: 100 m down adds ~11-12 hPa", 10.5 < float(gapm.to_floor(900.0, 1500, -5, 1400)) - 900 < 12.5)
+    # 6. Browser tiles of the hourly grids: they reassemble to the full grid exactly, and the
+    #    overview is the box mean of the real cells (edge boxes partial, MISSING left out).
+    from . import tiles
+    for ny_, nx_ in ((G.WIND.ny, G.WIND.nx), (130, 128), (5, 3)):
+        full = rng.integers(-3000, 3000, size=(ny_, nx_, 8)).astype("<i2")
+        full[0, 0, 1] = tiles.MISSING
+        back = np.full_like(full, 7)
+        with tempfile.TemporaryDirectory() as d:
+            tiles.write(Path(d), full)
+            sp = tiles.spec(G.Grid(0, 0, 1, 1, nx_, ny_))
+            for ty in range(sp["rows"]):
+                for tx in range(sp["cols"]):
+                    h, w = min(tiles.SIZE, ny_ - ty * tiles.SIZE), min(tiles.SIZE, nx_ - tx * tiles.SIZE)
+                    t = np.frombuffer((Path(d) / f"{tx}_{ty}.bin").read_bytes(), "<i2").reshape(h, w, 8)
+                    back[ty * tiles.SIZE:ty * tiles.SIZE + h, tx * tiles.SIZE:tx * tiles.SIZE + w] = t
+            o = np.frombuffer((Path(d) / "o.bin").read_bytes(), "<i2").reshape(sp["ovny"], sp["ovnx"], 8)
+            gz_ok = gzip.decompress((Path(d) / "o.bin.gz").read_bytes()) == o.tobytes()
+        want = np.zeros_like(o)
+        for j in range(sp["ovny"]):
+            for i in range(sp["ovnx"]):
+                box = full[j * tiles.OV:(j + 1) * tiles.OV, i * tiles.OV:(i + 1) * tiles.OV].reshape(-1, 8).astype(float)
+                for k in range(8):
+                    v = box[:, k][box[:, k] != tiles.MISSING]
+                    want[j, i, k] = np.rint(v.mean()) if len(v) else tiles.MISSING
+        check(f"tiles reassemble {nx_}x{ny_}", np.array_equal(back, full), f"{sp['cols']}x{sp['rows']} tiles")
+        check(f"overview is the box mean {nx_}x{ny_}", np.array_equal(o, want) and gz_ok, f"{sp['ovnx']}x{sp['ovny']}")
+    check("tile spec of the wind grid", tiles.spec() == {"size": 64, "cols": -(-G.WIND.nx // 64), "rows": -(-G.WIND.ny // 64),
+                                                      "ov": 4, "ovnx": -(-G.WIND.nx // 4), "ovny": -(-G.WIND.ny // 4)}, str(tiles.spec()))
     print(f"terrain grid {G.TERRAIN.nx}x{G.TERRAIN.ny}, wind grid {G.WIND.nx}x{G.WIND.ny}")
     return 0 if ok else 1
 

@@ -1,6 +1,7 @@
 """Wind-transported snow indicator (v2). Not an avalanche forecast.
 
-For every stored hour of a model, snow/{model}/{YYYYMMDDHH}.bin is int16 [ny][nx][8], x SCALE:
+For every stored hour of a model, snow/{model}/{YYYYMMDDHH}.bin is int16 [ny][nx][8], x SCALE
+(plus its tiles for the browser, snow/{model}/{YYYYMMDDHH}/, see tiles.py):
     0-3  transport over the 24 h ending at that hour: x/y (east/north) of the 10 m wind, x/y of 700 hPa
     4-7  the same over the 7 days before that (the "prior" pattern, for reverse loading)
 The vector points where the snow went (downwind); its length is a relative transport amount:
@@ -24,7 +25,10 @@ from datetime import datetime, timezone
 
 import numpy as np
 
+import shutil
+
 from . import grid as G
+from . import tiles
 from .store import DATA, WIND_SCALE, remove, write_bin
 
 log = logging.getLogger(__name__)
@@ -63,7 +67,7 @@ def _met(model: str, key: str, hgt):
 
 
 def build(model: str, mm: dict) -> int:
-    """Rewrite snow/{model}/*.bin for every stored wind hour; returns the number written."""
+    """Rewrite snow/{model}/*.bin (and its tiles) for every stored wind hour; returns the number changed."""
     keys = sorted(mm.get("hours", {}))
     if not keys:
         return 0
@@ -110,12 +114,23 @@ def build(model: str, mm: dict) -> int:
         win = flux[i + 1] - flux[a]
         prior = flux[a] - flux[b]
         q = np.clip(np.rint(np.concatenate([win, prior], axis=-1) * SCALE), -32767, 32767).astype("<i2")
-        write_bin(out / f"{k}.bin", q.tobytes())
+        data = q.tobytes()
+        try:  # most hours come out the same each pass: leave those files (and their ETags) alone
+            same = (out / f"{k}.bin").read_bytes() == data and (out / k / "o.bin").exists()
+        except FileNotFoundError:
+            same = False
+        if same:
+            continue
+        write_bin(out / f"{k}.bin", data)
+        tiles.store("snow", model, k, q)  # what the browser loads
         written += 1
     keep = set(keys)
     if out.exists():
         for p in out.glob("*.bin"):
             if p.stem not in keep:
                 remove(p)
-    log.info("snow %s: %d hours", model, written)
+        for d in out.iterdir():
+            if d.is_dir() and d.name not in keep:
+                shutil.rmtree(d, ignore_errors=True)
+    log.info("snow %s: %d hours, %d rewritten", model, len(keys), written)
     return written

@@ -25,9 +25,31 @@ The server only stores small grids; the browser combines them:
 | file | what |
 |---|---|
 | `terrain/{270,90,30}/{c}_{r}.bin` | 5 delta-coded uint8 planes: downslope e/n, slope, hillshade, elevation. A pyramid: 270 m overview (one tile), 90 m tiles from zoom 9, 30 m 512 px tiles from zoom 11; the browser loads only what's in view. Built tile by tile with a 1-pixel halo (seamless, small memory) |
-| `wind/{model}/{YYYYMMDDHH}.bin` | int16 `[ny][nx][u10,v10,u700,v700]`, 0.01 m/s, 2 km grid (143×142), ~160 KB raw |
+| `wind/{model}/{YYYYMMDDHH}.bin` | int16 `[ny][nx][u10,v10,u700,v700]`, 0.01 m/s, 2 km grid (143×142), ~160 KB raw. Read by the server (snow, gap, verify, series) |
+| `wind/{model}/{YYYYMMDDHH}/{tx}_{ty}.bin`, `…/o.bin` | what the browser loads (0.28): the same hour in 64×64-cell tiles (edge tiles hold only the real cells) and an overview, the 4×4 box mean (~8 KB gz) |
+| `snow/{model}/{YYYYMMDDHH}.bin` + tiles | snow transport, int16 `[ny][nx][8]`, same tile layout (see Snow transport) |
 | `series/{model}/{bx}_{by}.bin` | the same for 8×8-cell blocks, every hour: one fetch per model for a point chart |
-| `manifest.json` | grid, terrain meta, and for every model/hour the run + lead it came from |
+| `manifest.json` | grid, terrain meta, tile layout (`tiles`: size, cols, rows, ov, ovnx, ovny), and for every model/hour the run + lead it came from |
+
+### Tiled hourly grids (0.28)
+
+So the area can grow (~30× for BC + Alberta) without every phone downloading all of it every hour,
+the browser loads only the wind and snow tiles under the map view plus a one-tile margin
+(`web/src/lib/tiles.ts`, `frames.ts`; re-evaluated 250 ms after the map stops), and the overview
+when that would be more than 16 tiles. The overview's grid starts at the grid's north-west corner
+and is `ovnx·4` cells wide, so when nx or ny isn't a multiple of 4 it reaches a little past the
+grid's edge and every full box sits exactly over its cells. The tiles are put into a full-size wind
+texture (`texSubImage2D`) with a mask: cells not loaded draw transparent, never as calm. The point
+view, pins (while their list is open) and the snow class at a point read full-resolution tiles,
+loaded on demand. Prefetching the next hours fetches only the view's tiles. Today's area is 3×3
+tiles, so it always draws at full resolution, pixel for pixel as before (checked on cube against
+the live site). Per model-hour a full view costs about the same as the old single file (~118 KB gz
+in 9 tiles vs ~120 KB); a phone view in a corner needs 4 tiles (~100 KB); the overview ~8 KB. At BC + Alberta size a
+view needs at most 16 tiles (~400 KB) where the whole grid would be ~3.5 MB.
+The ingest writes tiles next to every full file (`ingest/slopewind/tiles.py`), prunes them with the
+hours, and on the first pass after an upgrade tiles every stored hour from the full files (about
+80 s on cube for 7 days); `python -m slopewind selftest` checks that the tiles reassemble exactly
+and the overview is the box mean. Without `tiles` in the manifest the browser loads the full files.
 
 Both grids are EPSG:3857 over the same rectangle, so terrain and wind share texture
 coordinates. Gradients are computed on the mercator grid with the per-row ground
