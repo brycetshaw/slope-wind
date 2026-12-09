@@ -122,7 +122,7 @@ LAN only for now (`http://cube:8097`).
 - Stations tab: every station, nearest first, with observed wind (avg–gust), temperature,
   snow height and its 24 h change (changes > 80 cm or < -40 cm are treated as sensor glitches).
 
-- Base map: OpenFreeMap (light) or OpenTopoMap (topo, contours, trails), plus an overlay
+- Base map: OpenFreeMap (light), OpenTopoMap (topo, contours, trails) or Esri World Imagery (satellite), plus an overlay
   of peaks (with elevations), huts and trails from OpenStreetMap drawn above the wind colours.
 - Wind arrows (2 km grid, thinned by zoom).
 - Pins: one shared list for everyone, stored by the `pins` service (SQLite,

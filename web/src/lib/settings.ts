@@ -16,7 +16,7 @@ export interface Settings {
   arrows: boolean;
   stations: boolean;
   chartView: ChartView;
-  base: "light" | "topo";
+  base: "light" | "topo" | "satellite";
   labels: boolean;
   filter: boolean;
   /** Kite filter: wind km/h, slope degrees, maximum angle off upslope. */
@@ -57,7 +57,7 @@ export function parseSettings(search: string): Settings {
     arrows: q.get("arr") === "1",
     stations: q.get("st") !== "0",
     chartView: oneOf("cv", ["wind", "weather", "cloud"], "wind"),
-    base: q.get("base") === "light" ? "light" : "topo",
+    base: oneOf("base", ["light", "topo", "satellite"], "topo"),
     labels: q.get("lbl") !== "0",
     filter: q.get("f") !== "0",
     smin: num("smin", 15), smax: num("smax", 35),
