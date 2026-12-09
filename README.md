@@ -300,4 +300,4 @@ HRDPS West 1 km (not public), offline mode, snow-transport hint.
 
 ## Thanks
 
-[Andrew Loeppky](https://github.com/AndrewLoeppky).
+[Andrew Leopold](https://github.com/AndrewLoeppky).

@@ -135,7 +135,7 @@ export function Controls({ s, set, manifest, hidden, fit = null }: { s: Settings
         <a href="https://weather.gc.ca/" target="_blank" rel="noopener">Environment Canada</a>.
         Terrain: <a href="https://open.canada.ca/data/en/dataset/18752265-bda3-498c-a4ba-9dfe68cb98da" target="_blank" rel="noopener">NRCan MRDEM</a>,
         Open Government Licence – Canada.
-        Thanks to <a href="https://github.com/AndrewLoeppky" target="_blank" rel="noopener">Andrew Loeppky</a>.
+        Thanks to <a href="https://github.com/AndrewLoeppky" target="_blank" rel="noopener">Andrew Leopold</a>.
         <br /><b>Model output, not observations, and not an avalanche forecast.</b>{" "}
         Check <a href="https://avalanche.ca/forecasts" target="_blank" rel="noopener">avalanche.ca</a> before you go.
       </p>
