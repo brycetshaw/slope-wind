@@ -58,6 +58,10 @@ def connect() -> sqlite3.Connection:
     for col in ("dpf", "frmf"):  # 0.22: pressure difference at the valley floor (from surface pressure)
         if col not in cols:
             c.execute(f"ALTER TABLE gap ADD COLUMN {col} REAL")
+    if "hs" not in {r[1] for r in c.execute("PRAGMA table_info(obs)")}:  # 0.23: snow depth at the station, cm
+        c.execute("ALTER TABLE obs ADD COLUMN hs REAL")
+    if "sensor" not in {r[1] for r in c.execute("PRAGMA table_info(station)")}:  # 0.23: published anemometer height, m
+        c.execute("ALTER TABLE station ADD COLUMN sensor REAL")
     return c
 
 
@@ -70,15 +74,17 @@ def record_obs(stations: list[dict]):
     rows, meta = [], []
     for s in stations:
         sid = _sid(s)
-        meta.append((sid, s.get("name"), s["lat"], s["lng"], s.get("elev"), s.get("network"), s.get("src")))
+        meta.append((sid, s.get("name"), s["lat"], s["lng"], s.get("elev"), s.get("network"), s.get("src"),
+                     s.get("sensor_m")))
         for i, t in enumerate(s.get("times") or []):
             vals = [(s.get(k) or [None] * (i + 1))[i] for k in ("spd", "gust", "dir", "temp")]
             if all(v is None for v in vals):
                 continue
-            rows.append((sid, int(t // 1000), *vals))
+            hs = (s.get("hs") or [None] * (i + 1))[i]
+            rows.append((sid, int(t // 1000), *vals, hs if hs is None or 0 <= hs < 1500 else None))
     with closing(connect()) as c, c:
-        c.executemany("INSERT OR REPLACE INTO station VALUES (?,?,?,?,?,?,?)", meta)
-        c.executemany("INSERT OR REPLACE INTO obs VALUES (?,?,?,?,?,?)", rows)
+        c.executemany("INSERT OR REPLACE INTO station(id, name, lat, lng, elev, network, src, sensor) VALUES (?,?,?,?,?,?,?,?)", meta)
+        c.executemany("INSERT OR REPLACE INTO obs(station, t, spd, gust, dir, temp, hs) VALUES (?,?,?,?,?,?,?)", rows)
         c.execute("DELETE FROM obs WHERE t < ?", (int(time.time()) - KEEP_DAYS * 86400,))
     return len(rows)
 
@@ -197,6 +203,9 @@ def pairs(conn: sqlite3.Connection, since: int):
 HOURLY_COLS = ("model", "station", "t", "lead", "u10", "v10", "u7", "v7", "gust", "ospd", "ogust", "odir")
 
 
+Z0_OPEN = 0.03  # m, roughness for the log-profile height correction (open, snow-covered or short-grass)
+
+
 def hourly_pairs(conn: sqlite3.Connection, since: int, max_lead: int = 24) -> list[tuple]:
     """One forecast per model, station and observed hour: from our own runs the shortest lead in
     0..max_lead, else Open-Meteo's archive (lead -1). Rows in HOURLY_COLS order (u/v m/s, obs km/h)."""
@@ -209,8 +218,15 @@ def hourly_pairs(conn: sqlite3.Connection, since: int, max_lead: int = 24) -> li
     fc = {(r[0], r[1], r[2]): r for r in arch}
     fc.update({(r[0], r[1], r[2]): r for r in live})  # our own forecasts win
     obs = {}
+    # Where a network publishes its anemometer height and it isn't 10 m, the observation is moved to
+    # 10 m by the neutral log profile (0.23), so it compares with the models' 10 m wind like the rest.
+    to10 = {sid: math.log(10 / Z0_OPEN) / math.log(z / Z0_OPEN)
+            for sid, z in conn.execute("SELECT id, sensor FROM station WHERE sensor IS NOT NULL")
+            if z and 1 <= z <= 50 and abs(z - 10) > 0.5}
     for sid, t, spd, gust, d in conn.execute("SELECT station, t, spd, gust, dir FROM obs WHERE t >= ? AND spd IS NOT NULL",
                                               (since - 1800,)):
+        if sid in to10:
+            spd, gust = spd * to10[sid], None if gust is None else gust * to10[sid]
         h = int(round(t / 3600) * 3600)
         prev = obs.get((sid, h))
         if prev is None or abs(t - h) < prev[0]:

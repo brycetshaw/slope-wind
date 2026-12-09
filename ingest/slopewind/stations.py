@@ -54,7 +54,11 @@ DUP_KM = 0.6  # a station this close to one we already have (same site, other fe
 
 
 def _num(v):
-    return None if v is None else (round(float(v), 1) if isinstance(v, (int, float)) else None)
+    """A number, or a numeric string (GeoMet sends some values as text, e.g. sensor height "10")."""
+    try:
+        return None if v is None or isinstance(v, bool) else round(float(v), 1)
+    except (TypeError, ValueError):
+        return None
 
 
 def _in_area(s) -> bool:

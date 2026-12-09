@@ -6,6 +6,8 @@
   check      compare HRDPS rotated winds with HRDPS's own wind-direction field
   once       one ingest pass (optionally: --models hrdps,gdps --max-hours N)
   verify     forecast-vs-station error statistics (--days N, default 30)
+  heights    does a snow-depth correction of anemometer height beat a plain station scale? (--days)
+  interp     error of rebuilding the hours between 3-hourly steps, u/v vs speed (--days)
   gapfill    past surface pressure at the gap-flow valley ends from the ECCC mirror (--days, --models)
   exposure   compare the calibration with and without the terrain exposure term (0.21 test)
   calib      fit the station calibration now and print it (writes verify/calib.json, pairs.json)
@@ -142,7 +144,9 @@ def selftest() -> int:
     check("tiled position index matches whole grid", wtp < 1e-3, f"max diff {wtp:.2e} m")
     bump = np.zeros((21, 21)); bump[10, 10] = 121.0
     check("position index of a lone peak", abs(terrain.tpi_padded(np.pad(bump, 5, mode="edge"), 5)[10, 10] - 120.0) < 1e-9)
-    from . import gap as gapm
+    from . import checks, gap as gapm
+    check("log profile: 10 m from 5 m over snow", abs(float(checks.log_profile(10, 5, 10)) - 10 * math.log(1000) / math.log(500)) < 1e-9)
+    check("1 m of snow under a 4 m mast reads lower", 0.9 < float(checks.snow_factor(100, 4.0)) < 0.97)
     check("valley-floor pressure: same height is unchanged", abs(float(gapm.to_floor(900.0, 1500, 0, 1500)) - 900.0) < 1e-9)
     check("valley-floor pressure: 100 m down adds ~11-12 hPa", 10.5 < float(gapm.to_floor(900.0, 1500, -5, 1400)) - 900 < 12.5)
     print(f"terrain grid {G.TERRAIN.nx}x{G.TERRAIN.ny}, wind grid {G.WIND.nx}x{G.WIND.ny}")
@@ -214,7 +218,7 @@ def loop() -> int:
 def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     p = argparse.ArgumentParser(prog="slopewind")
-    p.add_argument("cmd", choices=["selftest", "probe", "terrain", "check", "once", "verify", "calib", "exposure", "backfill", "gapfill", "loop"])
+    p.add_argument("cmd", choices=["selftest", "probe", "terrain", "check", "once", "verify", "calib", "exposure", "backfill", "gapfill", "heights", "interp", "loop"])
     p.add_argument("--days", type=float, default=30)
     p.add_argument("--force", action="store_true")
     p.add_argument("--models")
@@ -232,6 +236,10 @@ def main(argv=None) -> int:
     if a.cmd == "verify":
         from . import verify
         print(verify.report(a.days))
+        return 0
+    if a.cmd in ("heights", "interp"):
+        from . import checks
+        print(json.dumps(getattr(checks, a.cmd)(a.days, a.models or "hrdps"), indent=1))
         return 0
     if a.cmd == "gapfill":
         from . import gap
