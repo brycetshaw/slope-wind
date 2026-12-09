@@ -128,7 +128,7 @@ export interface PointSeriesResult {
  * observations if the spot is a station.
  */
 export async function pointSeries(manifest: Manifest, nx: number, ny: number, t: Terrain, level: Level,
-  station: Station | null, wn: WnTable | null = null, wnTable: WnTable | null = wn, fit: FitUse | null = null): Promise<PointSeriesResult> {
+  station: Station | null, wn: WnTable | null = null, wnTable: WnTable | null = wn, fits: Record<string, FitUse> | null = null): Promise<PointSeriesResult> {
   let m = manifest;
   let reloaded: Manifest | undefined;
   const w = blendWeight(level, t.elev, BLEND);
@@ -145,6 +145,7 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
   const series: ChartSeries[] = [];
   results.forEach((s, i) => {
     if (s instanceof Error) return;
+    const fit = fits?.[models[i]] ?? null; // each model has its own fit
     const o = { ...base(models[i]), times: s.times, up: [] as number[], cross: [] as number[], speed: [] as number[], from: [] as number[] };
     // every level and correction, for the corrections view (WindNinja whenever a table exists)
     const wb = blendWeight(2, t.elev, BLEND);
@@ -176,11 +177,22 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
     const i = models.indexOf(o.key), g = gusts[i], s = results[i];
     if (!g || s instanceof Error) return;
     const at = new Map(g.times.map((tt, j) => [tt, g.gust[j]]));
+    const fit = level === 3 ? fits?.[o.key] ?? null : null;
+    // the fitted level scales the model's gust like the wind (×scale, WindNinja if the fit uses it), never below the wind
+    const fitGust = (f: FitUse, g0: number | null, j: number, speed: number | undefined): number | null => {
+      if (g0 == null || speed == null) return g0;
+      return Math.max(speed, g0 * f.blend[3] * (f.wn ? wnAdjust(s.u10[j], s.v10[j], f.wn).ratio : 1));
+    };
     // with WindNinja, gusts scale with the terrain speed-up of the 10 m wind
     o.gust = o.times.map((tt, j) => {
       const g0 = at.get(tt) ?? null;
+      if (fit) return fitGust(fit, g0, j, o.speed?.[j]);
       return g0 == null || !wn ? g0 : g0 * wnAdjust(s.u10[j], s.v10[j], wn).ratio;
     });
+    if (o.variants?.fit && fits?.[o.key]) {
+      const f0 = fits[o.key], v = o.variants.fit;
+      v.gust = o.times.map((tt, j) => fitGust(f0, at.get(tt) ?? null, j, v.speed[j]));
+    }
     // the model's gust belongs with its 10 m wind; scaled with WindNinja's terrain factor on that line
     if (o.variants?.["10m"]) o.variants["10m"].gust = o.times.map((tt) => at.get(tt) ?? null);
     if (o.variants?.wn && wnTable) o.variants.wn.gust = o.times.map((tt, j) => {
@@ -189,7 +201,9 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
     });
     // gust factor against the 10 m mean (the gust is a 10 m diagnostic whatever level is shown)
     o.gf = o.times.map((_, j) => {
-      const m10 = Math.hypot(s.u10[j], s.v10[j]) * 3.6 * (wn ? wnAdjust(s.u10[j], s.v10[j], wn).ratio : 1), gj = o.gust![j];
+      const wr = fit ? (fit.wn ? wnAdjust(s.u10[j], s.v10[j], fit.wn).ratio : 1) : wn ? wnAdjust(s.u10[j], s.v10[j], wn).ratio : 1;
+      const m10 = Math.hypot(s.u10[j], s.v10[j]) * 3.6 * wr;
+      const gj = fit ? (at.get(o.times[j]) ?? null) && at.get(o.times[j])! * wr : o.gust![j]; // the model's own gust factor
       return gj == null || m10 < 5 ? null : gj / m10;
     });
   });

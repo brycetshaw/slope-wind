@@ -242,6 +242,15 @@ svg.chart path.series.extra { stroke-width: 2.5; stroke-dasharray: 8 4; }
 svg.chart path.spread { fill: #9c9c9c; opacity: 0.18; stroke: none; }
 #ptAgree { font-size: 13px; color: var(--text-2); margin: 2px 0 4px; }
 #ptAgree.disagree { color: #e9a23b; }
+.st-src { color: var(--text-2); font-size: 11px; opacity: .8; margin-top: 1px; }
+#ptSteps li.off .st-src { opacity: 0.45; }
+#ptModels { margin: 2px 0 6px; }
+#ptModels ul { list-style: none; margin: 2px 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0 10px; }
+#ptModels button { display: flex; align-items: center; gap: 6px; width: 100%; background: none; border: 0; padding: 2px 0; cursor: pointer; text-align: left; font-size: 13px; }
+#ptModels .m-name { color: var(--text-2); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#ptModels .m-val { white-space: nowrap; font-variant-numeric: tabular-nums; }
+#ptModels .m-gust { color: var(--text-2); }
+#ptModels li.sel .m-name { color: var(--text); font-weight: 600; }
 
 /* weather */
 #ptWx { font-size: 12.5px; margin: 4px 0 2px; color: var(--text-2); }

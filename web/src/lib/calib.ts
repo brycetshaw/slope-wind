@@ -32,7 +32,7 @@ export interface CalibStation extends StationFit {
 
 export interface CalibModel {
   n: number;
-  global: Fit & { n?: number; ready: boolean; mae?: Record<string, number>; bias?: Record<string, number> };
+  global: Fit & { n?: number; stations_open?: number; ready: boolean; mae?: Record<string, number>; bias?: Record<string, number> };
   stations: Record<string, CalibStation>;
 }
 
@@ -121,13 +121,28 @@ export interface FitUse {
   source: FitSource;
   station: boolean;
   n: number;
+  /** Where the numbers come from, in words (for the point view). */
+  about: string;
 }
+
+const day = (iso: string | undefined) => (iso ? iso.slice(0, 10) : "?");
+const km = (v: number | undefined) => (v == null ? "?" : v.toFixed(1));
 
 export function fitUse(calib: CalibFile | null, tune: Tune | null, model: string, stationId: string | null, wnTable: WnTable | null): FitUse {
   const sf = activeStationFit(calib, tune, model, stationId);
-  if (sf) return { blend: [-1e6, -1e6 + 1, sf.fit.w, sf.fit.scale], wn: sf.fit.wn ? wnTable : null, source: sf.source, station: true, n: sf.n };
+  const cm = calib?.models[model];
+  if (sf) {
+    const st = cm?.stations[stationId!];
+    const about = sf.source === "tuned" ? "your tuning for this station on /skill (this browser only)"
+      : `this station's own fit on ${sf.n} h of observations; out of sample ${km(st?.mae.cv_global)} → ${km(st?.mae.cv_station)} km/h mean error against the global fit (calibration of ${day(calib?.generated)})`;
+    return { blend: [-1e6, -1e6 + 1, sf.fit.w, sf.fit.scale], wn: sf.fit.wn ? wnTable : null, source: sf.source, station: true, n: sf.n, about };
+  }
   const g = activeFit(calib, tune, model);
-  return { blend: [g.fit.lo, g.fit.hi, g.fit.wmax, g.fit.scale], wn: null, source: g.source, station: false, n: g.n };
+  const gm = cm?.global;
+  const about = g.source === "tuned" ? "your tuning on /skill (this browser only)"
+    : g.source === "fitted" ? `fitted on ${gm?.stations_open ?? "the"} open weather stations (${(gm?.n ?? g.n).toLocaleString()} station-hours); out of sample ${km(gm?.mae?.cv_raw)} → ${km(gm?.mae?.cv_cal)} km/h mean error against the plain blend (calibration of ${day(calib?.generated)})`
+    : `no fit for this model yet (needs ${calib?.min_global_h ?? 240} station-hours and an out-of-sample gain), so the app's default blend`;
+  return { blend: [g.fit.lo, g.fit.hi, g.fit.wmax, g.fit.scale], wn: null, source: g.source, station: false, n: g.n, about };
 }
 
 /** [u10, v10, u700, v700] made ready for slopeWind with fitW: WindNinja's 10 m wind if used, times the scale. */
