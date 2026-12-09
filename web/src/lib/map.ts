@@ -4,12 +4,21 @@ import type { Feature, Point } from "geojson";
 import maplibregl, { type GeoJSONSource, type LngLatLike, type Map as MapLibreMap } from "maplibre-gl";
 import { latOf, lngOf, terrainAt, toNorm } from "./data";
 import type { SlopeWindLayer } from "./layer";
+import { reliefWanted, type Relief } from "./relief";
 import type { Manifest, Tile } from "./types";
 
 const BASEMAP = (import.meta.env.VITE_BASEMAP as string | undefined) || "https://tiles.openfreemap.org/styles/positron";
 const TOPO_TILES = ["a", "b", "c"].map((s) => `https://${s}.tile.opentopomap.org/{z}/{x}/{y}.png`);
 // Satellite: Esri World Imagery (Maxar and others; sub-metre in most of the Rockies, older in places).
 const SAT_TILES = ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"];
+// 3D relief: AWS Terrain Tiles (Mapzen's Terrarium PNGs; CDEM over Canada, SRTM elsewhere). Keyless. Fetched only
+// while the terrain is on. z12 is ~25 m a pixel here, about as fine as the source DEM, so deeper tiles are overzoomed.
+const DEM_TILES = ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"];
+const DEM_MAXZOOM = 12;
+/** Vertical exaggeration of the 3D relief. */
+export const EXAGGERATION = 1.2;
+/** Pitch the 3D button tilts to. */
+const PITCH_3D = 60;
 
 /** The base map under the wind colours. */
 export type Base = "light" | "topo" | "satellite";
@@ -27,12 +36,55 @@ export function createMap(container: HTMLElement, wide: boolean): MapLibreMap {
     maxBounds: [[-121.5, 49.5], [-112.5, 54.0]],
     hash: "map",
     attributionControl: { compact: true },
+    maxPitch: 70,
   });
-  map.addControl(new maplibregl.NavigationControl({ visualizePitch: false }), "top-right");
+  map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
+  map.addControl(new PitchControl(), "top-right");
   map.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true } }), "top-right");
   map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-right");
   map.on("error", (e) => console.warn(e.error || e));
   return map;
+}
+
+/** A "3D" button: tilts the map to look across the slopes, and back to flat. */
+class PitchControl implements maplibregl.IControl {
+  private el: HTMLDivElement | null = null;
+  private map: MapLibreMap | null = null;
+  private sync = () => {
+    const b = this.el?.querySelector("button");
+    if (b && this.map) b.setAttribute("aria-pressed", String(this.map.getPitch() >= 5));
+  };
+
+  onAdd(map: MapLibreMap): HTMLElement {
+    this.map = map;
+    const el = document.createElement("div");
+    el.className = "maplibregl-ctrl maplibregl-ctrl-group pitch-ctrl";
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = "3D";
+    b.title = "Tilt the map (3D terrain). Two fingers up/down, or right-drag, also tilts.";
+    b.setAttribute("aria-label", "Toggle 3D tilt");
+    b.addEventListener("click", () => map.easeTo({ pitch: map.getPitch() >= 5 ? 0 : PITCH_3D, duration: 800 }));
+    el.append(b);
+    this.el = el;
+    map.on("pitchend", this.sync);
+    this.sync();
+    return el;
+  }
+
+  onRemove(): void {
+    this.map?.off("pitchend", this.sync);
+    this.el?.remove();
+    this.el = this.map = null;
+  }
+}
+
+/** Turn MapLibre's 3D terrain on or off for the setting and the current pitch (call on every pitch change). */
+export function syncRelief(map: MapLibreMap, mode: Relief): void {
+  if (!map.getSource("dem")) return;
+  const on = !!map.getTerrain();
+  const want = reliefWanted(mode, map.getPitch(), on);
+  if (want !== on) map.setTerrain(want ? { source: "dem", exaggeration: EXAGGERATION } : null);
 }
 
 function arrowImage(): ImageData {
@@ -63,6 +115,11 @@ export function addLayers(map: MapLibreMap, layer: SlopeWindLayer): void {
     attribution: 'Imagery: © <a href="https://www.esri.com" target="_blank">Esri</a>, Maxar, Earthstar Geographics, GIS User Community',
   });
   map.addLayer({ id: "satellite", type: "raster", source: "satellite", layout: { visibility: "none" } }, layer.id);
+  // Elevation for the 3D relief (no layer uses it: tiles load only while the terrain is on).
+  map.addSource("dem", {
+    type: "raster-dem", tiles: DEM_TILES, tileSize: 256, encoding: "terrarium", maxzoom: DEM_MAXZOOM,
+    attribution: 'Relief: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank">Mapzen Terrain Tiles</a> (AWS Open Data; CDEM © NRCan, SRTM)',
+  });
   // Trails over the wind colours (they're what you navigate by), under the labels.
   map.addLayer({
     id: "trails", type: "line", source: "openmaptiles", "source-layer": "transportation", minzoom: 11,

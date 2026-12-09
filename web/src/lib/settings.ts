@@ -2,6 +2,7 @@
 
 import type { Level } from "./data";
 import type { Compare } from "./layer";
+import { RELIEFS, type Relief } from "./relief";
 
 export type ChartView = "wind" | "weather" | "cloud";
 
@@ -20,6 +21,8 @@ export interface Settings {
   chartView: ChartView;
   base: "light" | "topo" | "satellite";
   labels: boolean;
+  /** 3D terrain: when the map is pitched (auto), always, or never. */
+  relief: Relief;
   filter: boolean;
   /** Kite filter: wind km/h, slope degrees, maximum angle off upslope. */
   smin: number;
@@ -62,6 +65,7 @@ export function parseSettings(search: string): Settings {
     chartView: oneOf("cv", ["wind", "weather", "cloud"], "wind"),
     base: oneOf("base", ["light", "topo", "satellite"], "topo"),
     labels: q.get("lbl") !== "0",
+    relief: oneOf("3d", RELIEFS, "auto"),
     filter: q.get("f") !== "0",
     smin: num("smin", 15), smax: num("smax", 35),
     slmin: num("slmin", 5), slmax: num("slmax", 25),
@@ -84,6 +88,7 @@ export function settingsQuery(s: Settings): string {
     smin: String(s.smin), smax: String(s.smax), slmin: String(s.slmin), slmax: String(s.slmax), off: String(s.maxOff),
     flat: String(s.flatDeg), op: String(s.opacity), sc: String(s.scale),
   });
+  if (s.relief !== "auto") p.set("3d", s.relief);
   if (!s.wn) p.set("wn", "0");
   if (!s.gap) p.set("gap", "0");
   if (!s.prov) p.set("prov", "0");

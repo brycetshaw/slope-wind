@@ -25,3 +25,11 @@ it("keeps the provisional pins switch, on by default", () => {
   expect(settingsQuery(parseSettings(""))).not.toContain("prov");
   expect(parseSettings("?" + settingsQuery(parseSettings("?prov=0"))).prov).toBe(false);
 });
+
+it("keeps the 3D terrain setting, auto by default", () => {
+  expect(parseSettings("").relief).toBe("auto");
+  expect(parseSettings("?3d=off").relief).toBe("off");
+  expect(parseSettings("?3d=bogus").relief).toBe("auto");
+  expect(settingsQuery(parseSettings(""))).not.toContain("3d=");
+  expect(parseSettings("?" + settingsQuery(parseSettings("?3d=on"))).relief).toBe("on");
+});

@@ -16,8 +16,9 @@
 // week before (see lib/snow.ts); slopes are loading (lee), cross-loading or scouring (windward),
 // and reverse loading (loaded now, scoured the week before) is striped yellow.
 
-import type { CustomLayerInterface, CustomRenderMethodInput, Map as MapLibreMap } from "maplibre-gl";
+import type { CustomLayerInterface, CustomRenderMethodInput, Map as MapLibreMap, OverscaledTileID } from "maplibre-gl";
 import { mapShaderChain, type MapUniforms } from "./pipeline";
+import { EXTENT, MESH, gridMesh, hidden, meshRows, overlaps } from "./relief";
 import { LEE_COS, PRIOR_MIN, SNOW_FULL, SNOW_MIN_SLOPE } from "./snow";
 import type { Grid, NormBounds, Tile } from "./types";
 
@@ -37,8 +38,47 @@ void main() {
   gl_Position = u_matrix * vec4(p, 0.0, 1.0);
 }`;
 
-const FS = `#version 300 es
-precision highp float;
+// 3D terrain: MapLibre's terrain grid for one terrain tile, lifted by the same raster-dem tile with the same
+// arithmetic as MapLibre's get_elevation and projectTileFor3D, so it lands on MapLibre's surface.
+const VS3D = `#version 300 es
+in vec2 a_pos;              // tile units, 0..8192
+uniform mat4 u_matrix;      // the terrain tile's matrix (tile units -> clip)
+uniform vec4 u_tile;        // tile origin (normalized mercator) and normalized mercator per tile unit
+uniform vec4 u_bounds;
+uniform vec4 u_wbounds;
+uniform sampler2D u_dem;
+uniform float u_dem_dim;
+uniform mat4 u_dem_matrix;
+uniform vec4 u_dem_unpack;
+uniform float u_dem_exag;
+out vec2 v_tuv;
+out vec2 v_wuv;
+out vec2 v_pos;
+float ele(vec2 pos) {
+  vec4 rgb = (texture(u_dem, pos) * 255.0) * u_dem_unpack;
+  return rgb.r + rgb.g + rgb.b - u_dem_unpack.a;
+}
+float elevation(vec2 pos) {
+  vec2 coord = (u_dem_matrix * vec4(pos, 0.0, 1.0)).xy * u_dem_dim + 1.0;
+  vec2 f = fract(coord);
+  vec2 c = (floor(coord) + 0.5) / (u_dem_dim + 2.0);
+  float d = 1.0 / (u_dem_dim + 2.0);
+  float tl = ele(c);
+  float tr = ele(c + vec2(d, 0.0));
+  float bl = ele(c + vec2(0.0, d));
+  float br = ele(c + vec2(d, d));
+  return mix(mix(tl, tr, f.x), mix(bl, br, f.x), f.y) * u_dem_exag;
+}
+void main() {
+  vec2 p = u_tile.xy + a_pos * u_tile.zw;
+  v_pos = p;
+  v_tuv = (p - u_bounds.xy) / (u_bounds.zw - u_bounds.xy);
+  v_wuv = (p - u_wbounds.xy) / (u_wbounds.zw - u_wbounds.xy);
+  gl_Position = u_matrix * vec4(a_pos, elevation(a_pos), 1.0);
+}`;
+
+const FS = (clip: boolean) => `#version 300 es
+precision highp float;${clip ? "\n#define CLIP" : ""}
 in vec2 v_tuv;
 in vec2 v_wuv;
 in vec2 v_pos;
@@ -95,6 +135,10 @@ vec3 diverge(float v, vec3 neg, vec3 pos) {
 }
 
 void main() {
+#ifdef CLIP
+  // 3D: the terrain grid spans more than this tile.
+  if (v_tuv.x < 0.0 || v_tuv.y < 0.0 || v_tuv.x >= 1.0 || v_tuv.y >= 1.0) discard;
+#endif
   for (int i = 0; i < 48; i++) {
     if (i >= u_nholes) break;
     vec4 b = u_holes[i];
@@ -187,10 +231,25 @@ export interface LayerParams {
   compare: Compare;
 }
 
+interface Prog {
+  prog: WebGLProgram;
+  loc: Record<string, WebGLUniformLocation | null>;
+  vao: WebGLVertexArrayObject;
+}
+
+/** What render() needs from MapLibre's terrain (internal API, typed loosely on purpose). */
+interface TerrainTile { tileID: OverscaledTileID }
+interface TerrainLike {
+  tileManager: { getRenderableTiles(): (TerrainTile | undefined)[] };
+  getTerrainData(id: OverscaledTileID): {
+    u_terrain_dim: number; u_terrain_matrix: ArrayLike<number>; u_terrain_unpack: ArrayLike<number>;
+    u_terrain_exaggeration: number; texture: WebGLTexture;
+  };
+}
+
 export class SlopeWindLayer implements CustomLayerInterface {
   readonly id = "slope-wind";
   readonly type = "custom" as const;
-  readonly renderingMode = "2d" as const;
   tiles: TileHandle[] = [];   // drawn in order (coarse first)
   windA: WebGLTexture | null = null;
   windB: WebGLTexture | null = null;
@@ -198,34 +257,48 @@ export class SlopeWindLayer implements CustomLayerInterface {
   split = 0.5;                // swipe position, fraction of canvas width
   map: MapLibreMap | null = null;
   gl: WebGL2RenderingContext | null = null;
-  private prog!: WebGLProgram;
-  private loc: Record<string, WebGLUniformLocation | null> = {};
-  private vao!: WebGLVertexArrayObject;
+  private flat!: Prog;        // one quad per tile (no terrain): the 2D map
+  private relief!: Prog;      // MapLibre's terrain grid per terrain tile (3D terrain on)
+
+  /** "3d" while MapLibre's terrain is on: MapLibre then hands render() its 3D depth range, LEQUAL, with the terrain's depth in the buffer. */
+  get renderingMode(): "2d" | "3d" {
+    return this.map?.terrain ? "3d" : "2d";
+  }
+
+  private program(gl: WebGL2RenderingContext, vs: string, fs: string, verts: Float32Array, index?: Uint16Array): Prog {
+    const p = gl.createProgram()!;
+    gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, vs));
+    gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) ?? "link");
+    const loc: Record<string, WebGLUniformLocation | null> = {};
+    const n: number = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < n; i++) {
+      const name = gl.getActiveUniform(p, i)!.name;
+      loc[name] = gl.getUniformLocation(p, name);
+    }
+    const vao = gl.createVertexArray()!;
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+    const aPos = gl.getAttribLocation(p, "a_pos");
+    gl.enableVertexAttribArray(aPos);
+    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+    if (index) {
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, index, gl.STATIC_DRAW);
+    }
+    gl.bindVertexArray(null);
+    return { prog: p, loc, vao };
+  }
 
   onAdd(map: MapLibreMap, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
     if (!(gl instanceof WebGL2RenderingContext)) throw new Error("WebGL2 is required");
     this.map = map;
     this.gl = gl;
-    const p = gl.createProgram()!;
-    gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, VS));
-    gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, FS));
-    gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) ?? "link");
-    this.prog = p;
-    this.loc = {};
-    const n: number = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
-    for (let i = 0; i < n; i++) {
-      const name = gl.getActiveUniform(p, i)!.name;
-      this.loc[name] = gl.getUniformLocation(p, name);
-    }
-    const aPos = gl.getAttribLocation(p, "a_pos");
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
-    this.vao = gl.createVertexArray()!;
-    gl.bindVertexArray(this.vao);
-    gl.enableVertexAttribArray(aPos);
-    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
-    gl.bindVertexArray(null);
+    this.flat = this.program(gl, VS, FS(false), new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]));
+    const mesh = gridMesh();
+    this.relief = this.program(gl, VS3D, FS(true), mesh.pos, mesh.index);
   }
 
   private tex(internal: GLenum, format: GLenum, type: GLenum, w: number, h: number, data: ArrayBufferView, filter: GLenum): WebGLTexture {
@@ -286,15 +359,17 @@ export class SlopeWindLayer implements CustomLayerInterface {
   render(gl: WebGLRenderingContext | WebGL2RenderingContext, args: CustomRenderMethodInput): void {
     const P = this.params as LayerParams;
     if (!(gl instanceof WebGL2RenderingContext) || !this.tiles.length || !this.windA || !P.wbounds) return;
+    const terrain = this.map?.terrain as unknown as TerrainLike | null | undefined;
+    const pr = terrain ? this.relief : this.flat;
     const snow = P.comp === 2;
     const swipe = !snow && P.compare === "swipe" && this.windB;
     const diff = !snow && P.compare === "diff" && this.windB;
-    gl.useProgram(this.prog);
-    gl.bindVertexArray(this.vao);
+    gl.useProgram(pr.prog);
+    gl.bindVertexArray(pr.vao);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    const L = this.loc;
-    gl.uniformMatrix4fv(L.u_matrix, false, args.defaultProjectionData.mainMatrix as Float32Array); // takes 0..1 mercator coordinates
+    const L = pr.loc;
+    if (!terrain) gl.uniformMatrix4fv(L.u_matrix, false, args.defaultProjectionData.mainMatrix as Float32Array); // takes 0..1 mercator coordinates
     gl.uniform4fv(L.u_wbounds, P.wbounds);
     for (const [n, v] of Object.entries(P.chain.ints)) gl.uniform1i(L[n], v);
     for (const [n, v] of Object.entries(P.chain.floats)) {
@@ -319,24 +394,76 @@ export class SlopeWindLayer implements CustomLayerInterface {
     gl.uniform1i(L.u_windA, 2);
     gl.uniform1i(L.u_windB, 3);
 
+    // finer tiles drawn later cut holes in coarser ones
+    const holes = this.tiles.map((t) => this.tiles.filter((x) => x.rank > t.rank && overlaps(x.bounds, t.bounds)).slice(0, 48));
+    const useTile = (i: number) => {
+      const t = this.tiles[i], h = holes[i];
+      gl.uniform1i(L.u_nholes, h.length);
+      if (h.length) gl.uniform4fv(L["u_holes[0]"], h.flatMap((x) => x.bounds));
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, t.tex);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, t.etex);
+      gl.uniform4fv(L.u_bounds, t.bounds);
+    };
+
+    const drawFlat = () => {
+      for (let i = 0; i < this.tiles.length; i++) {
+        useTile(i);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      }
+    };
+
+    // 3D: for each of MapLibre's terrain tiles, the rows of its grid under each of our tiles.
+    const drawRelief = (terrain: TerrainLike) => {
+      gl.uniform1i(L.u_dem, 4);
+      const tr = this.map!.transform;
+      for (const tt of terrain.tileManager.getRenderableTiles()) {
+        if (!tt) continue;
+        const pd = tr.getProjectionData({ overscaledTileID: tt.tileID, applyTerrainMatrix: false, applyGlobeMatrix: true });
+        const [x0, y0, unit] = pd.tileMercatorCoords;
+        const span = unit * EXTENT;
+        const tb: NormBounds = [x0, y0, x0 + span, y0 + span];
+        let first = true;
+        for (let i = 0; i < this.tiles.length; i++) {
+          const b = this.tiles[i].bounds;
+          if (!overlaps(b, tb) || hidden(tb, b, holes[i].map((h) => h.bounds))) continue;
+          const rows = meshRows(y0, span, b[1], b[3]);
+          if (!rows) continue;
+          if (first) {
+            first = false;
+            const td = terrain.getTerrainData(tt.tileID);
+            gl.uniformMatrix4fv(L.u_matrix, false, pd.mainMatrix as Float32Array);
+            gl.uniform4f(L.u_tile, x0, y0, unit, unit);
+            gl.uniform1f(L.u_dem_dim, td.u_terrain_dim);
+            gl.uniformMatrix4fv(L.u_dem_matrix, false, Float32Array.from(td.u_terrain_matrix));
+            gl.uniform4fv(L.u_dem_unpack, Float32Array.from(td.u_terrain_unpack));
+            gl.uniform1f(L.u_dem_exag, td.u_terrain_exaggeration);
+            gl.activeTexture(gl.TEXTURE4);
+            gl.bindTexture(gl.TEXTURE_2D, td.texture);
+          }
+          useTile(i);
+          gl.drawElements(gl.TRIANGLES, (rows[1] - rows[0]) * MESH * 6, gl.UNSIGNED_SHORT, rows[0] * MESH * 6 * 2);
+        }
+      }
+    };
+
+    if (terrain) {
+      // MapLibre set its 3D depth mode (LEQUAL, 3D range) and the terrain's depth is in the buffer: draw the
+      // same surface, a hair nearer, without writing depth; cull like MapLibre's terrain so hidden faces stay hidden.
+      gl.depthMask(false);
+      gl.enable(gl.CULL_FACE);
+      gl.cullFace(gl.BACK);
+      gl.frontFace(gl.CCW);
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(-1, -2);
+    }
     const pass = (windTex: WebGLTexture | null) => {
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, windTex);
       gl.activeTexture(gl.TEXTURE3);
       gl.bindTexture(gl.TEXTURE_2D, this.windB || windTex);
-      for (const t of this.tiles) {
-        const b = t.bounds;
-        const holes = this.tiles.filter((x) => x.rank > t.rank
-          && x.bounds[0] < b[2] && x.bounds[2] > b[0] && x.bounds[1] < b[3] && x.bounds[3] > b[1]).slice(0, 48);
-        gl.uniform1i(L.u_nholes, holes.length);
-        if (holes.length) gl.uniform4fv(L["u_holes[0]"], holes.flatMap((x) => x.bounds));
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, t.tex);
-        gl.activeTexture(gl.TEXTURE1);
-        gl.bindTexture(gl.TEXTURE_2D, t.etex);
-        gl.uniform4fv(L.u_bounds, t.bounds);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      }
+      if (terrain) drawRelief(terrain); else drawFlat();
     };
 
     if (swipe) {
@@ -350,6 +477,10 @@ export class SlopeWindLayer implements CustomLayerInterface {
       gl.disable(gl.SCISSOR_TEST);
     } else {
       pass(this.windA);
+    }
+    if (terrain) {
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+      gl.disable(gl.CULL_FACE);
     }
     gl.bindVertexArray(null);
   }
