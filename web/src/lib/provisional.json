@@ -990,7 +990,7 @@
   "terrain": "Reservoir is drawn down through winter, leaving a flat, snow-covered lakebed and channel ice. In the February 2000 SRTM survey the Bush Arm and Columbia Reach floors read about 730–740 m, below full pool, so they were exposed flats. Expect stumps, silt and a flowing river channel",
   "access": "Hwy 1 to Donald (~25 min), then the Bush FSR NW along the reservoir. Bush Arm is roughly 60–70 km in, about 1.5–2 h total. Whether the road is plowed in winter depends on logging, so confirm before going",
   "hut": null,
-  "why": "The only truly huge flat surface near Golden, and the best bet for a NE wind. Bush Arm points straight up toward the Rockies, so NE/E outflow and SW flow should both run along it. Late winter, when the reservoir is lowest, gives the most room.",
+  "why": "The only truly huge flat surface near Golden. Bush Arm runs WSW–ENE, so the prevailing SW flow should blow straight along it, and the open reservoir works in most other directions too. Late winter, when the reservoir is lowest, gives the most room.",
   "cautions": "BC Hydro reservoir (Mica Dam) on Crown land, with no known kiting rules. Drawdown leaves collapsing shelf ice, open or flowing channels, stumps and soft silt, so the ice is unreliable. Winter road access is unverified: the FSR has active logging, needs radio calls and has no services. Chatter Creek cat-skiing operates on the western slopes of the Rockies north of Golden, so stay out of its tenure. Outside BC legal snowmobile closures. This spot is inferred from terrain and from a Golden Star account of walking the exposed lakebed at low water.",
   "reports": false,
   "sources": [
@@ -1073,7 +1073,7 @@
   "terrain": "Flat outwash and gravel bars at about 1,150–1,250 m, a few km long and up to ~1 km wide; willow and forest edges",
   "access": "Hwy 1 east through the Kicking Horse Canyon, ~45 min from Golden; Emerald Lake Road / Natural Bridge pullouts, 0–15 min",
   "hut": null,
-  "why": "The closest NE–SW-aligned flat to Golden. NE flow spilling over Kicking Horse Pass, or SW flow up the valley, should run straight along it. Good for a short session on a Yoho day.",
+  "why": "The closest SW–NE-aligned flat to Golden: SW flow up the valley should run straight along it, and so would wind spilling the other way over Kicking Horse Pass. Good for a short session on a Yoho day.",
   "cautions": "Yoho NP: under Parks Canada's traction-kiting guideline, kiting is allowed only at sites that approve it, and I found no Yoho approval, so ask Parks Canada first. Braided channels have open water and thin ice. Avalanche paths come down the valley walls and reach the road edges. Snow cover is often thin or wind-scoured. No kiting reports.",
   "reports": false,
   "sources": [
@@ -1101,7 +1101,7 @@
   "terrain": "Rolling meadow crest 1,950–2,300 m, mostly under 15°, about 1–1.5 km wide, ~5–7 km² of kiteable ground on DEM; steep, treed flanks drop off both sides",
   "access": "~15 min to the Revelstoke Snowmobile Club Boulder/Frisby staging on Westside Rd, then about 1 h by sled on the groomed Frisby trail (club day fee). Skinning the whole way is too long for a day.",
   "hut": "Revelstoke Snowmobile Club Frisby day cabin",
-  "why": "The closest real alpine to town, and a long, gentle ridge that suits back-and-forth runs and short uphill tacks. It's a lofty ridgeline with views over the Columbia, and the open crest should catch both SW flow and NE outflow.",
+  "why": "The closest real alpine to town: a long, gentle ridge that suits back-and-forth runs and short uphill tacks. Its open crest faces the prevailing SW and W flow, with views over the Columbia, and catches most other directions too.",
   "cautions": "Provincial Crown land, sled-access area. A BC caribou-closure map labels Frisby Ridge 'SMA (Closed Under Agreement Jan 1 to Apr 15)', though Frisby doesn't appear in the Province's current legal-closure KML, so confirm with the club whether the trail and alpine are open midwinter. Cornices and steep avalanche paths on both flanks: if you drift off the crest you're in avalanche terrain. Heavy sled traffic on weekends puts lines at risk. No snowkiting reports found; kiting rules are not addressed by the club or the Province.",
   "reports": false,
   "sources": [
@@ -1161,7 +1161,7 @@
   "terrain": "Rolling alpine at 1,900–2,150 m. On the DEM, ~9–13 km² is under 15°, the largest gentle alpine close to the highway between Revelstoke and Sicamous",
   "access": "~50 min west to the Eagle Valley Snowmobile Club Eagle Pass staging (about 15 min east of Sicamous, near the Skyline truck stop), then a ~25 km groomed trail by sled (club pass)",
   "hut": null,
-  "why": "Big, high, gentle alpine sits right above the Eagle Pass corridor, which channels both the SW flow and E/NE arctic outflow along the Trans-Canada. It's the best NE-wind gamble west of Revelstoke.",
+  "why": "Big, high, gentle alpine above the Eagle Pass corridor, open to the prevailing SW and W flow; the corridor also channels E winds along the Trans-Canada. A strong all-round option west of Revelstoke.",
   "cautions": "Crown land with a sled-club management agreement; not inside a mapped caribou closure (provincial KML), but check the EVSC map to confirm the trail reaches this ridge. The club calls it the most remote, expert zone. Steep north and south flanks are avalanche terrain. Heli-ski operations work this part of the Monashees. No snowkiting reports found; kiting rules are not addressed by the club or the Province.",
   "reports": false,
   "sources": [
@@ -1191,7 +1191,7 @@
   "terrain": "Gentle rolling subalpine/alpine at 1,850–2,200 m. On the DEM, ~19–29 km² is under 15°, the largest continuous low-angle alpine found near Revelstoke; expect scattered tree islands",
   "access": "~1 h west to Sicamous (Owlhead staging inside town limits), then ~25 km groomed EVSC trail by sled to Owlhead chalet, with alpine beyond; the Hunters Range Snowmobile Association reaches the south end from Enderby (~1 h 45)",
   "hut": "Owlhead chalet (EVSC warming cabin, just inside Kingfisher Creek Park)",
-  "why": "This is the biggest, gentlest plateau in range, with room to cover real distance and uphill tacks under 15°. It's aligned with both the typical SW wind and NE outflow.",
+  "why": "The biggest, gentlest plateau in range, with room to cover real distance and uphill tacks under 15°. It sits open to the prevailing SW flow and works in most other directions too.",
   "cautions": "The trail ends at Owlhead chalet just inside Kingfisher Creek Provincial Park, which BC Parks notes is important early/late-winter caribou habitat. Kingfisher Creek Ecological Reserve borders it to the east; stay out of the reserve. The plateau centre is outside both and outside mapped sled closures, but check the boundaries. Busy sled area. Lower elevation means trees and wind-sheltered pockets. Generally low-angle, but avalanche paths drop off its edges. No snowkiting reports found; kiting rules are not addressed by the club or the Province.",
   "reports": false,
   "sources": [
@@ -1250,7 +1250,7 @@
   "terrain": "Rolling alpine plateau at 1,950–2,300 m, ~18 km² under 15° on the DEM, with low ridges and tarns. Among the most plateau-like terrain near Revelstoke",
   "access": "~45 min north on Hwy 23 (about 52 km) to the Keystone staging, then by sled up the forest road to the alpine. Skinning from the highway is not a day trip.",
   "hut": null,
-  "why": "It's a genuinely lofty, open alpine plateau with lots of room to roam and uphill tacks at gentle angles. Its multi-directional exposure means it should work in NE outflow as well as SW.",
+  "why": "A genuinely lofty, open alpine plateau with lots of room to roam and uphill tacks at gentle angles. Open to the SW, W and NW, and exposed enough to work in most directions.",
   "cautions": "Caribou: the provincial 'Keystone' and 'Standard' legal snowmobile closures (Wildlife Act, Jan 1–Apr 15) surround the plateau. The core around these coordinates falls in a gap between them, but much of the alpine is closed to sleds midwinter, so realistically go in December or after Apr 15 (good spring kiting), and confirm the legal route with the Revelstoke Snowmobile Club. Club notes: advanced area, check avalanche and caribou status before going. Peak flanks are avalanche terrain. No snowkiting reports found; kiting rules are not addressed by the club or the Province.",
   "reports": false,
   "sources": [
@@ -1364,7 +1364,7 @@
   "terrain": "Flat ice and, at winter low water, vast sand flats and dune islands on the NW shore; wind-scoured, often thin or patchy snow",
   "access": "Hwy 16 east, ~25–30 min from Jasper; pullouts along the SE shore, 0–10 min to the ice",
   "hut": null,
-  "why": "Parks Canada's own recommended kiting spot in Jasper, and the valley is a natural wind tunnel: the SW chinook flow that builds the dunes blows straight along it, and NE upslope or arctic flow from Hinton runs back up it. The best NE-wind bet near Jasper.",
+  "why": "Parks Canada's own recommended kiting spot in Jasper, in a natural wind tunnel: the prevailing SW flow that builds the dunes blows straight along the valley, and wind from the east runs back up it.",
   "cautions": "Jasper NP: Parks Canada's traction-kiting page says kiting is not permitted on land anywhere in the park (Parks rules on kiting to be confirmed by user); it allows kiting on frozen water bodies in the Water Recreation Zone (the Athabasca below Athabasca Falls and Talbot Lake are listed, Jasper Lake isn't named) and bans use of adjacent land, sandbars and vegetated areas, which matters because much of Jasper Lake is exposed sand flat in winter. Not in a caribou closure. River current keeps channels open or thin under the ice. Chinook gusts are strong and laden with sand; little snow most winters.",
   "reports": false,
   "sources": [
@@ -1548,7 +1548,7 @@
   "terrain": "Flat lake ice with forested shores; Hwy 16 and the railway run along the shores",
   "access": "Hwy 16 west over Yellowhead Pass: Yellowhead Lake ~30 min, Moose Lake ~50 min from Jasper; highway pullouts, 0–10 min",
   "hut": null,
-  "why": "Drive-up lakes outside Jasper NP in a valley that BC Parks notes often gets strong winds. An arctic outbreak can spill E/NE winds through Yellowhead Pass and down the lake axis, which makes it a candidate for NE days when the Jasper side is gusty.",
+  "why": "Drive-up lakes outside Jasper NP in a valley that BC Parks notes often gets strong winds; W and NW flow runs down the lake axis, and so does E wind through Yellowhead Pass.",
   "cautions": "Mount Robson Provincial Park (BC): BC Parks lists snowshoeing and backcountry skiing in winter but says nothing about kiting, so kiting rules to be confirmed by user (and Parks rules on kiting to be confirmed if you also kite in Jasper). Snowmobiles are banned. Ice-fishing is common, so watch for holes, shacks and inlets/outlets with thin ice. Railway and highway along the shores.",
   "reports": false,
   "sources": [
@@ -1636,7 +1636,7 @@
   "terrain": "Flat lake ice and snow; steep forested and rocky slopes rise on both sides of the gap, so the runway is narrow",
   "access": "Hwy 3, ~45 min from Fernie via Sparwood; drive-up from the large shoreline pullout used by ice fishers",
   "hut": null,
-  "why": "Crowsnest Pass is a low E–W notch in the Divide, so both prevailing W/SW flow and E/NE upslope events are forced straight along these lakes. It is the closest drive-up option from Fernie for a NE-wind day. Small, but a good session spot.",
+  "why": "Crowsnest Pass is a low E–W notch in the Divide, so the prevailing W and SW flow is forced straight along these lakes, often strongly. The closest drive-up option from Fernie; small, but a good session spot.",
   "cautions": "No kiting reports found; Alberta public lake (Municipality of Crowsnest Pass), and I found no kiting rules either way. Hwy 3 and the CP rail line run along the shore, so keep kites well clear of the road, rail and power lines. W winds in the gap are often violently gusty. An Avalanche Canada MIN report from nearby Window Mountain Lake noted strong ENE winds building reactive slabs in the area. Lake ice is used by ice fishers, but check thickness near inlets and the Crowsnest River outlet.",
   "reports": false,
   "sources": [
@@ -1666,7 +1666,7 @@
   "terrain": "Big flat ice sheet with open grassy, treeless shores; winter snow cover is usually thin or wind-scoured to bare ice",
   "access": "Hwy 3 to Cowley/Pincher Creek, ~1 h 30–1 h 45 min from Fernie; drive-up at the Oldman Dam PRA day-use areas and boat launch",
   "hut": null,
-  "why": "A known summer kite and windsurf spot in one of Canada's windiest corridors (kiteforum lists WSW–WNW, 30–50 km/h with 80+ km/h gusts). Frozen, it is a huge open surface that also takes NE/E upslope events off the prairie without terrain shadows.",
+  "why": "A known summer kite and windsurf spot in one of Canada's windiest corridors (kiteforum lists WSW–WNW, 30–50 km/h with 80+ km/h gusts). Frozen, it's a huge open surface right in the path of the prevailing W flow, with no terrain shadows in other directions either.",
   "cautions": "Kiting reports are summer water only; no snow or ice kiting reports found. Oldman Dam Provincial Recreation Area: kitesurfing is listed as an activity but winter kiting isn't addressed, so confirm with the park (403-627-1165). Reservoir levels change through the year, leaving cracked shelf ice and steep exposed banks. Chinook W winds are extremely gusty and can turn ice glassy, so use sharp edges or wait for fresh snow. Surrounding land is largely private ranchland.",
   "reports": false,
   "sources": [
@@ -1696,7 +1696,7 @@
   "terrain": "Flat lake ice with rolling, mostly treeless grassland shores; little terrain shadow in E/NE flow",
   "access": "Hwy 3 then Hwy 22 north, ~2 h from Fernie; drive-up at Chain Lakes PP day use / boat launch",
   "hut": null,
-  "why": "An open foothills lake that is often windier than the valleys, and it can be paired with Plateau Mountain (~30 min further, already on the list) on the same trip. It's open enough to work in a NE upslope event.",
+  "why": "An open foothills lake that is often windier than the valleys and catches W flow off the Livingstone Range; it can be paired with Plateau Mountain (~30 min further, already on the list) on the same trip.",
   "cautions": "No kiting reports found. Chain Lakes Provincial Park: windsurfing is a listed activity but kiting isn't addressed, so ask Alberta Parks. The park warns of high winds and rapidly changing conditions. Ice fishing is popular, with crowds and vehicles on the ice on busy weekends, so give anglers and auger holes a wide berth. Snow is often thin or wind-scoured, and W chinooks are gusty.",
   "reports": false,
   "sources": [
@@ -1724,7 +1724,7 @@
   "terrain": "Winter drawdown leaves wide, flat exposed lakebed (silt and gravel benches) plus whatever ice forms on the remaining channel; open shores with sparse pine",
   "access": "Hwy 3 to Elko, then ~11 km to Kikomun Creek PP, ~45 min from Fernie; or the Jaffray–Baynes Lake roads to the shore. Park-road winter plowing is unknown",
   "hut": null,
-  "why": "Arctic outflow comes down the Trench as strong N/NE wind when the Rockies are calm or upslope. The drawn-down reservoir can then give kilometres of flat, obstacle-free runway close to Fernie.",
+  "why": "Best in N or S flow along the Trench, when it gives kilometres of flat, obstacle-free runway on the drawn-down reservoir close to Fernie. SW flow crosses the Trench and is weaker and gustier here.",
   "cautions": "No kiting reports found. Kikomun Creek PP and crown/private shoreline; kiting not addressed. Low elevation and a dry valley mean snow cover is often thin or patchy, so check before driving. Drawdown flats can hide soft silt, stumps and creek channels, and ice on the reservoir is unreliable because levels change (Libby Dam operations). Some shoreline near Baynes Lake and Waldo is private.",
   "reports": false,
   "sources": [
@@ -1780,7 +1780,7 @@
   "terrain": "Open alpine bowls and cutblocks above treeline; the bowl floors and benches are mellow, while the headwalls are steep",
   "access": "Elkford, ~55 min from Fernie; Round Prairie staging (km 105, just N of town), then the groomed Koko Claims trail (~17–20 km, ~30 min by sled) to Honky Camp. Sled access only; too far to skin in 2 h",
   "hut": null,
-  "why": "The biggest cluster of open, high basins near the Elk Valley, with several orientations, so some bowl should line up with most wind directions, NE included. Worth a look if you have or can rent a sled.",
+  "why": "The biggest cluster of open, high basins near the Elk Valley, open to the prevailing SW and W flow, with enough orientations that some bowl should line up with most wind directions. Worth a look if you have or can rent a sled.",
   "cautions": "No kiting reports found. The coordinate is approximate (basins W of Round Prairie). Crown land in a busy motorized riding area: Elkford Snowmobile Association trail pass required, so expect sleds and high-marking above you. Kiting rules unknown. Headwalls and gullies are serious avalanche terrain (Avalanche Canada South Rockies region, often a shallow, faceted snowpack). Parts of the upper Elk Valley (e.g. Fording River) are under motor-vehicle prohibitions, so check BC Region 4 closure maps.",
   "reports": false,
   "sources": [
@@ -1811,7 +1811,7 @@
   "terrain": "Mix of sub-alpine bowls, glades and open ridges at roughly 1,800–2,200 m; the pass floor is mellow, while the bowls are steep in places",
   "access": "Hwy 3 then ~23 km to Corbin staging, ~1 h from Fernie; a groomed Fernie Snowmobile Association trail (10–15 km) leads to the alpine zones and continues ~22 km into the Flathead. Realistically sled access",
   "hut": null,
-  "why": "The closest big open divide terrain to Fernie. A N–S line of passes and ridges right on the Divide should catch both SW flow and NE upslope spilling over from Alberta. This is the most speculative pick, so scout it on imagery first.",
+  "why": "The closest big open divide terrain to Fernie: ridges and passes right on the Divide that face straight into the prevailing SW and W flow. This is the most speculative pick, so scout it on imagery first.",
   "cautions": "No kiting reports found. Terrain inferred from snowmobile-area descriptions and the map. Crown land and an advanced motorized riding area. Old and inactive coal-mine leases surround Corbin and Tent Mountain, so respect mine property and signage. A BC motor-vehicle prohibition map exists for Corbin Creek, but I couldn't read it, so check the boundaries. Kiting rules unknown. Avalanche Canada's Lizard–Flathead / South Rockies regions apply. Steep bowls and cornices line the ridges.",
   "reports": false,
   "sources": [
@@ -1847,6 +1847,387 @@
    "https://bcparks.ca/elk-lakes-park/",
    "https://alpineclubofcanada.ca/hut/elk-lakes-cabin/",
    "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Lower%20Elk%20Lake"
+  ]
+ },
+ {
+  "id": "bald-mountain-plateau-glacier-np-purcell-mountain-lodge",
+  "name": "Bald Mountain plateau (Glacier NP / Purcell Mountain Lodge)",
+  "category": "hut",
+  "base": "Golden",
+  "lat": 51.2747,
+  "lng": -117.3242,
+  "elev_m": 2240,
+  "winds": [
+   "W",
+   "SW",
+   "NW",
+   "S",
+   "N",
+   "E"
+  ],
+  "aspects": "Alpine plateau about 14 km long and 2 km wide, trending NNW–SSE on the Purcell side of the Beaver valley. At the pin, terrain within 15 km rises no more than about 4° above the horizon in any direction, so it is open to every wind.",
+  "terrain": "Rolling alpine meadow at about 2,100–2,250 m. Elevation-model sampling shows about 20 km² under 20°, around 80% of it under 15°. Treeline at the edges, with steep drops W into the Beaver valley and E into the Copperstain/Grizzly drainages. Tourism Golden calls it one of the largest intact alpine meadows in Canada.",
+  "access": "Helicopter, about 15 min from Golden airport, to Purcell Mountain Lodge, which sits on Bald Mountain at 2,200 m; ski from the door. Self-propelled: Hwy 1 ~45 min from Golden to the Beaver valley, then the Copperstain route in Glacier NP (≈12 km one way to the Bald/Copperstain fork, then a long climb). That is a 1–2 day ski and well over your 2 h approach limit. The Golden Snowmobile Club zones (Gorman/West Bench, Quartz Creek) reach the park boundary to the N/NE, but sleds are banned in the park, and I couldn't confirm a reasonable ski link from them.",
+  "hut": "Purcell Mountain Lodge (private, heli-access from Golden; fully guided and catered 3/4/7-day ski-touring packages)",
+  "why": "The most exposed big terrain I found near Golden: nothing upwind blocks SW/W flow, so it should reach the surface at full strength. A W wind blows across the plateau's long axis, so you can beam-reach the full ~14 km in both directions. It is mellow, open and high, so it suits a multi-day lodge trip with kites.",
+  "cautions": "Most of the meadows are in Glacier NP, where Parks Canada kiting rules are to be confirmed by you. Backcountry travel needs a Winter Permit and a park pass (fines up to $25,000 without a permit), and sleds are prohibited. The lodge is a commercial guided operation, so kiting from it would need their agreement. The Copperstain approach crosses avalanche paths, the plateau edges are avalanche terrain, and whiteouts on a featureless plateau make navigation hard. Remote, with no road access in winter. Not inside a provincial snowmobile closure. Coordinates are the GeoNames point for Bald Mountain. No kiting reports.",
+  "reports": false,
+  "sources": [
+   "https://www.tourismgolden.com/purcell-mountain-lodge",
+   "https://parks.canada.ca/pn-np/bc/glacier/visit/hiver-winter/ski",
+   "https://sonnybou.ca/ssbou2002/copperstain.html",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.json?q=Bald%20Mountain&province=59"
+  ]
+ },
+ {
+  "id": "mount-griffin-plateau-wap-lake-sled-area",
+  "name": "Mount Griffin plateau (Wap Lake sled area)",
+  "category": "day",
+  "base": "Revelstoke",
+  "lat": 50.92,
+  "lng": -118.66,
+  "elev_m": 2000,
+  "winds": [
+   "W",
+   "SW",
+   "NW",
+   "S",
+   "E",
+   "NE"
+  ],
+  "aspects": "A W–E band of gentle tops and benches about 10 km long on the north edge of the Monashees, directly above the Eagle Pass corridor (Hwy 1). Its long dip slope faces S. At the pin, terrain within 15 km rises no more than about 3° above the horizon in any direction.",
+  "terrain": "Rolling subalpine terrain at about 1,900–2,050 m. Elevation-model sampling shows two patches totalling about 9 km² under 20°, mostly under 15°. Expect meadows, sparse trees and old cutblocks rather than bare alpine. The north side drops steeply to the highway.",
+  "access": "Hwy 1 west ~25 min to Wap Lake Road (turn left at the top of the three-lane hill ~2.5 km W of Three Valley Gap), then ungroomed logging roads by sled into the Griffin alpine, probably 45–75 min (unconfirmed). Too far to skin in a day.",
+  "hut": null,
+  "why": "SW/W flow funnels through Eagle Pass, the main W–E gap in the Monashees, and this plateau sits right on top of it with nothing higher upwind. W wind runs the length of the band, and SW/S flow comes straight up the gentle south slope. It is the only well-exposed open terrain I found near Revelstoke that isn't already on the list.",
+  "cautions": "Ungroomed Revelstoke Snowmobile Club riding area with logging traffic, so carry a radio. Mount Griffin Park and Mount Griffin Ecological Reserve lie just E of the pin; stay out of the reserve (park rules unconfirmed). English Lake Park is non-motorized, and riding-area notes say a cat-ski operation shares the Two Moon Lake area. Not inside a provincial snowmobile closure (checked against the provincial KML), but the Revelstoke/Shuswap caribou closure is about 15 km NW. Lower and more treed than Revelstoke's main sled alpine, so expect tree wells and gusty pockets. North-facing slopes above the highway are avalanche terrain. The coordinate and terrain are my elevation-model estimate. No kiting reports.",
+  "reports": false,
+  "sources": [
+   "https://snoriderswest.com/article/revelstoke/the_revelstoke_snowmobile_club",
+   "https://gamestartup.netlify.app/host-https-sledrevelstoke.com/ridingareas/waplake-joss-begbie",
+   "https://www2.gov.bc.ca/gov/content/sports-culture/recreation/motor-vehicle-prohibitions/snowmobiling-in-bc/snowmobile-closures",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.json?q=Mount%20Griffin&province=59"
+  ]
+ },
+ {
+  "id": "brule-lake-athabasca-river-east-of-jasper-np",
+  "name": "Brûlé Lake (Athabasca River, east of Jasper NP)",
+  "category": "day",
+  "base": "Jasper",
+  "lat": 53.285,
+  "lng": -117.86,
+  "elev_m": 985,
+  "winds": [
+   "SW",
+   "S",
+   "NE",
+   "N"
+  ],
+  "aspects": "Widening of the Athabasca about 10 km long, trending NNE–SSW just outside the park's east boundary. The river enters through the mountain-front gap at the SSW end. The Boule Range rises steeply along the W shore, and open foothills lie to the E.",
+  "terrain": "Flat lake ice (14.5 km² of water, up to 2 km wide). Low winter river flow probably leaves sand flats, as at Jasper Lake. Active sand dunes line the E shore.",
+  "access": "Hwy 16 east, about 45 min from Jasper. AOHVA describes access to the dune staging area from the Kinky Lake road, 12 km W of Hinton. Walk onto the lake from the E shore, 0–15 min.",
+  "hut": null,
+  "why": "SW flow coming down the Athabasca valley leaves the mountain gap at the lake's south end and runs up its length, the same corridor that makes Jasper Lake windy. The dunes on its east shore suggest westerly winds regularly move sand across it. It is outside the national park, so Parks Canada's ban on land kiting doesn't apply.",
+  "cautions": "Pure W wind comes over the Boule Range right on the W shore (horizon about 21° at the pin), so expect strong gusts; it is best when the flow is SSW–SW down the valley. Alberta public land with no kiting rules found. The Brule Lake Public Land Use Zone on the E shore restricts motorized use, and Rock Lake–Solomon Creek Wildland Park meets the SW shore. River current means thin ice and open leads near the inlet (S) and outlet (N). Snow is thin and sand blows. The CN main line runs along the W shore, with Hwy 16 to the E. No kiting reports.",
+  "reports": false,
+  "sources": [
+   "https://en.wikipedia.org/wiki/Br%C3%BBl%C3%A9_Lake_(Alberta)",
+   "https://aohva.com/trails/brule-lake-sand-dunes/",
+   "https://parks.canada.ca/pn-np/ab/jasper/activ/experience/cerfvolantdetraction-kitesurfing"
+  ]
+ },
+ {
+  "id": "patricia-pyramid-lakes-pyramid-bench",
+  "name": "Patricia & Pyramid lakes (Pyramid Bench)",
+  "category": "day",
+  "base": "Jasper",
+  "lat": 52.9051,
+  "lng": -118.0986,
+  "elev_m": 1180,
+  "winds": [
+   "SW",
+   "W",
+   "S",
+   "NE"
+  ],
+  "aspects": "Two small lakes on the bench NW of Jasper. Patricia Lake runs about 2 km SW–NE, and Pyramid Lake (52.922,-118.099) about 1.8 km NNE–SSW. From the lakes, the horizon is within about 6° from S round to W; Pyramid Mountain rises to the NW.",
+  "terrain": "Flat lake ice with forested (partly burned) shores. Small: each lake gives short runs only.",
+  "access": "Pyramid Lake Road, about 10 min from Jasper; drive-up.",
+  "hut": null,
+  "why": "Patricia Lake lies SW–NE, so a SW wind runs its full length. The bench is open to the W, where the Miette valley leads to Yellowhead Pass, the low gap that lets westerly flow into Jasper. Both lakes are in Jasper's Water Recreation Zone, where Parks Canada allows kiting on frozen lakes, so this is a legal quick session close to town rather than a big day.",
+  "cautions": "Jasper NP: kiting is allowed only on the ice of Water Recreation Zone lakes, not on shorelines or other land (Parks rules on kiting to be confirmed by you). Small lakes with gusty, tree-lined edges and turbulence off Pyramid Mountain in NW flow. Expect skaters and anglers, and check the ice near inlets, outlets and the Pyramid Island footbridge. The 2024 Jasper wildfire affected the Pyramid Bench, so check for current closures and hazard trees. No kiting reports.",
+  "reports": false,
+  "sources": [
+   "https://parks.canada.ca/pn-np/ab/jasper/activ/experience/cerfvolantdetraction-kitesurfing",
+   "https://parks.canada.ca/pn-np/ab/jasper/activ/experience/ete-summer/activitesnautiques-wateractivities/especes-aquatiques-envahissantes-aquatic-invasive-species"
+  ]
+ },
+ {
+  "id": "cardinal-divide-whitehorse-wildland-pp-cadomin",
+  "name": "Cardinal Divide (Whitehorse Wildland PP, Cadomin)",
+  "category": "day",
+  "base": "Jasper",
+  "lat": 52.897,
+  "lng": -117.249,
+  "elev_m": 2030,
+  "winds": [
+   "W",
+   "SW",
+   "NW",
+   "E",
+   "S"
+  ],
+  "aspects": "Grassy alpine ridge about 7 km long, trending WNW–ESE on the Cardinal–McLeod divide in the Front Ranges. Terrain upwind rises only about 4–5° above the horizon to the S, SW and W.",
+  "terrain": "Broad, gentle ridge crest and meadow benches at about 2,000–2,100 m. The elevation model shows a large area under 20° around Mountain Park, but most of it is forested; the open part is the ridge itself, a few km².",
+  "access": "Jasper → Hinton → Hwy 40 S → Grave Flats Road through Cadomin, about 1 h 50 min–2 h to Cadomin. Alberta Parks says the Divide road isn't accessible in winter because of deep snow, which leaves roughly 20 km of unplowed road. That puts it beyond your limits unless sled travel there turns out to be legal (unverified) or you catch an early- or late-season window when it can be driven further.",
+  "hut": null,
+  "why": "A lofty, treeless ridge with little terrain upwind, and its WNW–ESE axis puts a W wind almost straight along it. A stretch objective, not a routine day.",
+  "cautions": "Whitehorse Wildland Provincial Park: kiting rules unknown (confirm with Alberta Parks), and motorized use is probably restricted. Front Range ridges are often wind-scoured to grass and rock, so snow cover is unreliable. Mine reclamation lands (Cheviot) lie nearby. The ridge flanks are avalanche terrain. Remote, with limited cell coverage. No kiting reports.",
+  "reports": false,
+  "sources": [
+   "https://albertaparks.ca/parks/central/whitehorse-wpp/information-facilities/day-use/cardinal-divide-viewpoint/",
+   "https://www.hintonrockies.com/things-to-do-listings/cardinal-divide"
+  ]
+ },
+ {
+  "id": "coal-creek-plateau-rolling-hills-leach-ridge",
+  "name": "Coal Creek plateau – Rolling Hills & Leach Ridge",
+  "category": "day",
+  "base": "Fernie",
+  "lat": 49.44,
+  "lng": -114.89,
+  "elev_m": 2020,
+  "winds": [
+   "W",
+   "SW",
+   "NW",
+   "S",
+   "N"
+  ],
+  "aspects": "Gentle plateau about 10 × 7 km between upper Coal Creek and the Flathead headwaters E of Fernie, with Leach Ridge (49.480,-114.851, 2,193 m) as its high point. At the pin, terrain within 15 km rises no more than about 1° above the horizon in any direction.",
+  "terrain": "Rolling terrain at about 1,850–2,200 m. Elevation-model sampling shows ~70 km² above 1,800 m under 20°, about 78% of it under 15°. The FSA describes cutblocks and open meadows, so expect trees mixed with clearings rather than true alpine.",
+  "access": "Coal Creek staging, about 3.5 km up Coal Creek Road, 5 min from Fernie (plowed). Then the groomed 16 km FSA trail to Rolling Hills Cabin, roughly 30–40 min by sled (trail fee, $25/day in 2016). Skinning 16 km each way is a long day.",
+  "hut": "Rolling Hills Cabin (FSA day cabin, open to sledders and skiers)",
+  "why": "The broadest high, gentle terrain near Fernie, and well exposed to the west. Nothing upwind rises more than a degree or two above it, so SW/W flow crossing the Lizard Range should reach the surface. It is big enough to cover ground in any direction, and Leach Ridge makes an easy lofty objective.",
+  "cautions": "Treed: pick cutblocks and meadows, and expect turbulence downwind of timber. A busy family sled zone, so watch for traffic. Several Elk Valley Motor Vehicle Closure Areas exist; check the FSA maps, especially toward Coal Creek Pass and the Flathead. Steep sides drop into Coal Creek and the Flathead drainages and are avalanche terrain (Avalanche Canada South Rockies/Lizard–Flathead). Not inside a provincial snowmobile closure. The coordinate is my elevation-model estimate of the plateau's exposed W side; the cabin's exact location is unconfirmed (probably near the plateau's N edge). No kiting reports.",
+  "reports": false,
+  "sources": [
+   "https://carillon-panda-gga8.squarespace.com/riding-areas-1",
+   "https://snoriderswest.com/article/fernie/club_profile_fernie_snowmobile_association",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.json?q=Leach%20Ridge&province=59",
+   "https://www2.gov.bc.ca/gov/content/sports-culture/recreation/motor-vehicle-prohibitions/snowmobiling-in-bc/snowmobile-closures"
+  ]
+ },
+ {
+  "id": "mount-ingersoll-plateau-arrow-lakes-ridge-riders-ingersoll-area",
+  "name": "Mount Ingersoll plateau (Arrow Lakes Ridge Riders 'Ingersoll' area)",
+  "pin": "Mount Ingersoll plateau",
+  "category": "day",
+  "base": "New Denver",
+  "lat": 50.03,
+  "lng": -117.983,
+  "elev_m": 2000,
+  "winds": [
+   "SW",
+   "W",
+   "S",
+   "NW",
+   "N",
+   "E"
+  ],
+  "aspects": "Isolated Monashee massif with Lower/Upper Arrow Lake on its east and south sides; a ~5 km N–S crest with a broad shoulder dropping west, so it is open to wind from almost every side, with nothing upwind of it in SW/W flow",
+  "terrain": "Rolling plateau 1,850–2,210 m. On the DEM it has the largest single patch of gentle high ground in this survey: ~16 km² under 20° (three-quarters of it under 15°) and almost nothing over 35° except the east-side gullies. Satellite imagery shows meadow and parkland on the crest, with denser subalpine forest on the west half",
+  "access": "~40 min to Nakusp, 20 min more to the Arrow Park cable ferry (22 km south of Nakusp), cross, then Stevens FSR to the club trailhead: ~1 h 15–1 h 30 total. Then ~20–25 km of groomed club trail to the warming shelter near the crest, roughly 45–60 min by sled",
+  "hut": "Arrow Lakes Ridge Riders warming shelter near the crest (day use)",
+  "why": "This is the best terrain I found near New Denver. It's a big, gentle, isolated summit plateau, fully exposed to the prevailing SW/W flow coming across the Arrow Lakes, with room to tack the length of the crest. It's also the most lofty-feeling objective here, with lake views on three sides.",
+  "cautions": "Provincial Crown land, managed by the Arrow Lakes Ridge Riders (Nakusp club) under a Recreation Sites and Trails BC agreement. Buy club membership or a day pass; no current fees were found. The pin is outside the Central Selkirks caribou closure (checked against the provincial KML), but confirm with the club whether any adaptive-management rules apply. The steep east and NE gullies above the lake are avalanche terrain. Treed west slopes and cornices on the east rim. The Arrow Park ferry runs on a schedule, so check it for your return. No snowkiting reports found, and kiting rules are not addressed by the club or the Province. Terrain judged from the DEM and summer imagery only.",
+  "reports": false,
+  "sources": [
+   "https://bcsf.org/articles/arrow-lakes-ridge-riders-signage-project",
+   "https://snoriderswest.com/article/nakusp/nakusp_b.c._a_little_gem_in_the_mountains",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.json?province=59&q=Ingersoll",
+   "https://www2.gov.bc.ca/assets/gov/sports-recreation-arts-and-culture/outdoor-recreation/motor-vehicle-prohibitions/snowmobile-closures/snowmobile_closure_central_kootenay.kml",
+   "https://www2.gov.bc.ca/gov/content/transportation/passenger-travel/water-travel/inland-ferries/arrow-park-cable-ferry"
+  ]
+ },
+ {
+  "id": "meadow-mountain-north-of-kaslo-above-meadow-creek",
+  "name": "Meadow Mountain (north of Kaslo, above Meadow Creek)",
+  "category": "day",
+  "base": "New Denver",
+  "lat": 50.242,
+  "lng": -117.072,
+  "elev_m": 2200,
+  "winds": [
+   "SW",
+   "W",
+   "S",
+   "N",
+   "NW",
+   "E"
+  ],
+  "aspects": "Summit dome and ridge with a broad, gentle south/southeast plateau and an open east shoulder above the Lardeau/Duncan valley. The hogback runs north and west, so there are several aspects to choose from",
+  "terrain": "Alpine grass, heather and scree around the 2,550 m summit, with gentle ground at 2,000–2,300 m. The DEM shows ~4.4 km² under 20° on the south plateau and ~1.7 km² on the east shoulder; most of it is under 15°. The north side and the ridge bumps are steep",
+  "access": "~45 min to Kaslo, then ~40 min up Hwy 31 to Meadow Creek Rd (opposite Drifter's Pub): ~1 h 25–1 h 35 total. Then the Meadow Mountain FSR (~22 km) by sled, roughly 45–60 min, to the Nelson Sno-Goers A-frame cabin just below the top (summer parking at ~2,256 m)",
+  "hut": "Meadow Mountain Cabin (Nelson Sno-Goers warm-up cabin, open to all, donation requested)",
+  "why": "It is a real alpine summit area with a plateau big enough for laps, and the sled road delivers you to the top. It sits on the east edge of the Selkirks, so SW/W flow comes in over the crest. You can choose the plateau or the shoulder depending on direction.",
+  "cautions": "Provincial Crown land inside the Selkirk Snowcat Skiing (Meadow Creek) cat-ski tenure. Snowmobiling is allowed in designated areas, so stay out of the cat runs and ask the operator or club which areas are open. The Central Selkirks caribou closure (MVPR) boundary is only ~2–3 km west of the pin, and the summit ridge NW of it is inside the closure, so check the KML or GPX before riding. Goat Range Park lies further west and northwest, and sleds are banned there. Nelson Sno-Goers trail pass or membership required (sold in Nelson, at Woodbury Resort near Kaslo, and in Crescent Valley). North-side bowls and chutes are steep avalanche terrain. Very high snowfall. No snowkiting reports found, and kiting rules are unknown.",
+  "reports": false,
+  "sources": [
+   "https://www.ronperrier.net/2017/10/17/meadow-mountain/",
+   "https://www.onxmaps.com/offroad/trails/ca/british-columbia/meadow-mountain",
+   "https://nelsonkootenaylake.com/recreation/snow/snowmobiling",
+   "https://comment.nrs.gov.bc.ca/api/public/document/6151ec606ee3870022893aef/download",
+   "https://skicanadamag.com/sekirk-wilderness-cat-skiing/",
+   "https://www2.gov.bc.ca/assets/gov/sports-recreation-arts-and-culture/outdoor-recreation/motor-vehicle-prohibitions/snowmobile-closures/snowmobile_closure_central_kootenay.kml",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.json?province=59&q=Meadow%20Mountain"
+  ]
+ },
+ {
+  "id": "siwash-mountain-steed-hut-alpine-bonnington-range",
+  "name": "Siwash Mountain / Steed Hut alpine (Bonnington Range)",
+  "category": "day",
+  "base": "New Denver",
+  "lat": 49.36,
+  "lng": -117.46,
+  "elev_m": 2100,
+  "winds": [
+   "SW",
+   "W",
+   "S",
+   "NW",
+   "N",
+   "E"
+  ],
+  "aspects": "Hub summit (Siwash, 2,320 m, highest in the Bonningtons) with open arms radiating NW, W, SW and E, so some slope faces almost any wind direction",
+  "terrain": "Rounded, open alpine and parkland at 1,900–2,300 m. Imagery shows the most open ground of the Bonningtons on the Siwash arms. The DEM gives ~1 km² under 20° per arm and roughly 5 km² of gentle ground across the Siwash–Copper area, broken up by short steeper rolls. Copper Mountain (2,000 m) has similar terrain 6 km NE",
+  "access": "Two options. (1) ~1 h 20 to Rover Creek/Snowwater FSR off Hwy 3A near Bonnington Falls; the Slocan Valley Snowmobile Association's Rover cabin trail there is groomed by Snowwater, then sled south to Copper/Siwash. (2) ~1 h 50 to Bombi Summit (Hwy 3) via Castlegar, then sled the Munson-area roads north to the Steed/Siwash area. Sled distances weren't published; expect 15–25 km",
+  "hut": "Steed Hut (~2,100 m) and Copper Hut nearby (ski huts; sleds banned within 2 ha of each)",
+  "why": "This is the most rounded, gentle-topped range within reach of the Slocan Valley, and the Steed/Siwash area is known to be popular with sledders. The hub-shaped summit means something lines up with SW/W flow and with most other directions.",
+  "cautions": "Provincial Crown land with no caribou closure (checked against the Southwest Kootenay KML). Snowwater Heli-skiing's lodge and tenure are in the central Bonningtons, so stay off active heli runs. The Bonnington Traverse huts are non-motorized within 2 ha. The SVSA/Rover cabin and a club pass may apply; fees weren't found. Steep SE faces (e.g. Empire Peak) and lee cornices, and the Rover FSR is often icy. No snowkiting reports found, and kiting rules are unknown. Sled routes and distances are approximate.",
+  "reports": false,
+  "sources": [
+   "https://ronperrier.net/2017/12/14/bonnington-range-huts",
+   "https://app.amilia.com/store/en/slocan-valley",
+   "https://www.kootenayrockies.com/partner/snowwater-heli-skiing",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.json?province=59&q=Siwash%20Mountain",
+   "https://www2.gov.bc.ca/assets/gov/sports-recreation-arts-and-culture/outdoor-recreation/motor-vehicle-prohibitions/snowmobile-closures/snowmobile_closure_southwest_kootenay.kml"
+  ]
+ },
+ {
+  "id": "mount-jardine-alpine-twelve-mile-blue-ridge-sled-areas-hwy-31a",
+  "name": "Mount Jardine alpine (Twelve Mile / Blue Ridge sled areas, Hwy 31A)",
+  "pin": "Mount Jardine alpine",
+  "category": "day",
+  "base": "New Denver",
+  "lat": 50.038,
+  "lng": -117.04,
+  "elev_m": 2100,
+  "winds": [
+   "SW",
+   "W",
+   "S",
+   "SE",
+   "N"
+  ],
+  "aspects": "South and southeast-facing subalpine benches and a summit area on the north side of the Kaslo River valley, with a second gentle bench on Blue Ridge to the NE",
+  "terrain": "Mixed open subalpine meadow and sparse trees at 1,950–2,250 m. The DEM shows ~2 km² under 20° around Jardine and ~2 km² on the Blue Ridge bench (50.063,-116.973). Imagery shows the Jardine pockets as the most open, while the lower bench south of it is mostly treed. Steep north faces",
+  "access": "~30–35 min east on Hwy 31A to the Twelve Mile / Empire staging (Empire ~12 km west of Kaslo, large staging lot), then sled the old roads up Twelve Mile and Jardine creeks to treeline; distance not published (~10–15 km)",
+  "hut": null,
+  "why": "It's the closest sled-accessed treeline to New Denver along the 31A corridor. The south-facing benches sit square to SW/S flow coming up the Kaslo River valley. It's a short-day option when the long approaches don't make sense.",
+  "cautions": "Provincial Crown land at the east edge of Retallack's cat-ski tenure, which runs between Robb and 12-Mile creeks; Retallack notes that public sledding occurs there, so avoid its runs. Not in a caribou closure (checked against the KML), but the Central Selkirks closure starts ~5 km north (Mt Brennan / Whitewater headwaters), so don't drift north. The openings are patchy and broken by trees, so it's a smaller kiting area than Ingersoll or Meadow. Cornices and avalanche paths on the north and east faces. Grooming and fees are unclear (Slocan Valley SA / Nelson Sno-Goers). No snowkiting reports found, and kiting rules are unknown.",
+  "reports": false,
+  "sources": [
+   "https://snoriderswest.com/article/new_denver/new_denver_where_the_pros_like_to_stay_for_awhile",
+   "https://snoriderswest.com/article/new_denver/new_denver_b.c._has_a_generous_snow_pack_every_winter",
+   "https://comment.nrs.gov.bc.ca/api/public/document/5ddeb8113abc8d0021a9c975/download",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.json?province=59&q=Jardine",
+   "https://www2.gov.bc.ca/assets/gov/sports-recreation-arts-and-culture/outdoor-recreation/motor-vehicle-prohibitions/snowmobile-closures/snowmobile_closure_central_kootenay.kml"
+  ]
+ },
+ {
+  "id": "ladybird-mountain-plateau-norns-range",
+  "name": "Ladybird Mountain plateau / Norns Range",
+  "category": "day",
+  "base": "New Denver",
+  "lat": 49.405,
+  "lng": -117.815,
+  "elev_m": 1950,
+  "winds": [
+   "SW",
+   "S",
+   "W",
+   "SE",
+   "NW"
+  ],
+  "aspects": "Broad south-sloping plateau below Ladybird's E–W summit ridge, open to the S and SW. The Norns Range crest 9 km north (49.50,-117.83) adds an open NW–SE ridge",
+  "terrain": "Gentle subalpine plateau at 1,850–2,000 m, ~11 km² under 20° on the DEM, about three-quarters of it under 15°. Imagery shows sparse parkland trees with an open band along the summit ridge, and the Norns crest is open rock and grass. It is drier and more wind-exposed than the Slocan side",
+  "access": "~1 h 05 to Crescent Valley, then Pass Creek Rd 11.6 km to Norns Rd, which becomes the Ladybird Creek FSR (~31 km of road to the riding area; sled from wherever plowing ends). The Norns area is reached via the Goose Creek FSR (~18 km). ~1 h 20 drive in total",
+  "hut": null,
+  "why": "It's a big, low-angle plateau with sparse trees, the kind of terrain the rest of this survey mostly lacks. It faces straight into SW/S flow from the Columbia–Kootenay confluence. It suits long reaches rather than steep alpine.",
+  "cautions": "Provincial Crown land, Castlegar Snowmobile Association riding area, with a commercial sled-guiding tenure application overlapping it; club pass details weren't found. Not in a caribou closure (checked against the KML), but it's a high-concern grizzly unit. Snow can be thinner than in the Slocan. Trees on most of the plateau mean the kiteable ground is patchy; the pin is approximate. Long FSR approach. No snowkiting reports found, and kiting rules are unknown.",
+  "reports": false,
+  "sources": [
+   "https://comment.nrs.gov.bc.ca/api/public/document/6151ec606ee3870022893aef/download",
+   "https://mountainproject.com/area/114379869/ladybird-creek",
+   "https://snoriderswest.com/article/new_denver/new_denver_b.c._has_a_generous_snow_pack_every_winter",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.json?province=59&q=Ladybird",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.json?province=59&q=Norns",
+   "https://www2.gov.bc.ca/assets/gov/sports-recreation-arts-and-culture/outdoor-recreation/motor-vehicle-prohibitions/snowmobile-closures/snowmobile_closure_central_kootenay.kml"
+  ]
+ },
+ {
+  "id": "harlow-subalpine-arrow-lakes-ridge-riders-near-nakusp",
+  "name": "Harlow subalpine (Arrow Lakes Ridge Riders, near Nakusp)",
+  "category": "day",
+  "base": "New Denver",
+  "lat": 50.26,
+  "lng": -117.595,
+  "elev_m": 1950,
+  "winds": [
+   "SW",
+   "W",
+   "S",
+   "NW"
+  ],
+  "aspects": "Meadowed subalpine benches and ridges north of the Kuskanax/Harlow Creek valley NE of Nakusp, facing mostly S and W",
+  "terrain": "Glades and meadows at 1,900–2,100 m; gentle pockets are only ~0.7–1.2 km² each on the DEM (e.g. 50.249,-117.513), with steep sidewalls. Small for kiting",
+  "access": "~45–50 min to the Harlow trailhead just outside Nakusp, then ~17 km of groomed club trail into the subalpine (~30–45 min)",
+  "hut": null,
+  "why": "It's the closest club-groomed subalpine to New Denver and family-easy to reach. It's worth scouting on a SW/W day when nothing farther is possible, but expect short reaches.",
+  "cautions": "Inside the Central Selkirks caribou MVPR closure (checked against the KML). You may ride only as an Arrow Lakes Ridge Riders member under the Snowmobile Selkirks Adaptive Management and Access exemption permit, and only in zones the daily web map shows as open (updated before 07:00; carry proof of membership and ID). No Man's Land and the advanced zones open only some days. Small openings, so tree hazard while kiting. The pin is approximate. No snowkiting reports found, and kiting rules are unknown.",
+  "reports": false,
+  "sources": [
+   "https://bcsf.org/articles/arrow-lakes-ridge-riders-signage-project",
+   "https://bcsf.org/snowmobileselkirks",
+   "https://snoriderswest.com/article/nakusp/nakusp_b.c._a_little_gem_in_the_mountains",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.json?province=59&q=Harlow%20Creek",
+   "https://www2.gov.bc.ca/assets/gov/sports-recreation-arts-and-culture/outdoor-recreation/motor-vehicle-prohibitions/snowmobile-closures/snowmobile_closure_central_kootenay.kml"
+  ]
+ },
+ {
+  "id": "summit-lake-hwy-6-new-denver-nakusp",
+  "name": "Summit Lake (Hwy 6, New Denver–Nakusp)",
+  "category": "day",
+  "base": "New Denver",
+  "lat": 50.155,
+  "lng": -117.64,
+  "elev_m": 760,
+  "winds": [
+   "NW",
+   "SE"
+  ],
+  "aspects": "~3 km NW–SE lake in the Hwy 6 pass between the Slocan and Arrow valleys; wind only runs along its axis",
+  "terrain": "Flat lake surface ~3 km × 0.5 km with forested shores and steep slopes on the NE side",
+  "access": "~25 min from New Denver on Hwy 6; drive-up from highway pullouts or the Summit Lake Park day area",
+  "hut": null,
+  "why": "It's the only flat, wide-open surface close to New Denver. Use it as a quick gear-check or storm-day fallback in channelled NW or SE flow, not as a destination.",
+  "cautions": "Summit Lake Provincial Park is on the shore; kiting rules are unknown. It's small, sheltered and gusty, valley-bottom air is often calm, and SW/W flow arrives as a cross-wind off the trees. Check the ice: it's a low-elevation lake and freeze-up varies. The Central Selkirks caribou closure begins on the slopes just north of the lake, which matters if you go up. No snowkiting reports found.",
+  "reports": false,
+  "sources": [
+   "https://geogratis.gc.ca/services/geoname/en/geonames.json?province=59&q=Summit%20Lake",
+   "https://www.Wikipedia.org/wiki/Summit_Lake_Ski_Area",
+   "https://www2.gov.bc.ca/assets/gov/sports-recreation-arts-and-culture/outdoor-recreation/motor-vehicle-prohibitions/snowmobile-closures/snowmobile_closure_central_kootenay.kml"
   ]
  }
 ]
