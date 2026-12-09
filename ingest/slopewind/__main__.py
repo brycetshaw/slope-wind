@@ -6,6 +6,7 @@
   check      compare HRDPS rotated winds with HRDPS's own wind-direction field
   once       one ingest pass (optionally: --models hrdps,gdps --max-hours N)
   verify     forecast-vs-station error statistics (--days N, default 30)
+  exposure   compare the calibration with and without the terrain exposure term (0.21 test)
   calib      fit the station calibration now and print it (writes verify/calib.json, pairs.json)
   backfill   past observations (avcan months, GeoMet 30 d, winds.mobi 7 d) and Open-Meteo's model
              archive at every station, --days N (default 30); run once, or after adding stations
@@ -124,14 +125,21 @@ def selftest() -> int:
     mem = gdal.GetDriverByName("MEM").Create("", 50, 50, 1, gdal.GDT_Float32)
     mem.GetRasterBand(1).WriteArray(zz)
     whole = terrain.derive(zz, gz)[2]
-    worst = 0.0
+    whole_tpi = terrain.tpi_padded(np.pad(zz, 5, mode="edge"), 5)
+    worst, wtp = 0.0, 0.0
     for y0 in (0, 20):
         for x0 in (0, 30):
             w, h = (30 if x0 == 0 else 20), (20 if y0 == 0 else 30)
             zp = terrain._read_padded(mem.GetRasterBand(1), gz, x0, y0, w, h)
             part = terrain.derive_padded(zp, gz.dx, gz.row_lats(np.arange(y0, y0 + h)))[2]
             worst = max(worst, float(np.abs(part - whole[y0:y0 + h, x0:x0 + w]).max()))
+            zp5 = terrain._read_padded(mem.GetRasterBand(1), gz, x0, y0, w, h, 5)
+            tp = terrain.tpi_padded(zp5, 5)
+            wtp = max(wtp, float(np.abs(tp - whole_tpi[y0:y0 + h, x0:x0 + w]).max()))
     check("tiled slope matches whole grid", worst < 1e-4, f"max diff {worst:.2e}°")
+    check("tiled position index matches whole grid", wtp < 1e-3, f"max diff {wtp:.2e} m")
+    bump = np.zeros((21, 21)); bump[10, 10] = 121.0
+    check("position index of a lone peak", abs(terrain.tpi_padded(np.pad(bump, 5, mode="edge"), 5)[10, 10] - 120.0) < 1e-9)
     print(f"terrain grid {G.TERRAIN.nx}x{G.TERRAIN.ny}, wind grid {G.WIND.nx}x{G.WIND.ny}")
     return 0 if ok else 1
 
@@ -201,7 +209,7 @@ def loop() -> int:
 def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     p = argparse.ArgumentParser(prog="slopewind")
-    p.add_argument("cmd", choices=["selftest", "probe", "terrain", "check", "once", "verify", "calib", "backfill", "loop"])
+    p.add_argument("cmd", choices=["selftest", "probe", "terrain", "check", "once", "verify", "calib", "exposure", "backfill", "loop"])
     p.add_argument("--days", type=float, default=30)
     p.add_argument("--force", action="store_true")
     p.add_argument("--models")
@@ -219,6 +227,10 @@ def main(argv=None) -> int:
     if a.cmd == "verify":
         from . import verify
         print(verify.report(a.days))
+        return 0
+    if a.cmd == "exposure":
+        from . import calib
+        print(calib.exposure_report())
         return 0
     if a.cmd == "calib":
         from . import calib

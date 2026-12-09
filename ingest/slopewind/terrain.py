@@ -92,6 +92,50 @@ def derive(z: np.ndarray, g: G.Grid):
     return derive_padded(np.pad(z, 1, mode="edge"), g.dx, g.row_lats())
 
 
+# Topographic position (0.21 probe): how far a spot sits above the mean ground within TPI_R. Across
+# the stations it explains much of why a site sees more or less wind than the model, but a fit that
+# already mixes in 700 hPa wind by elevation gains nothing from it (see calib.py, `slopewind exposure`),
+# so it is not in the tiles.
+TPI_R = 600.0
+
+
+def tpi_padded(zp: np.ndarray, halo: int) -> np.ndarray:
+    """Elevation minus the mean over a (2*halo+1)^2 square, for the inner window of zp (halo on each side)."""
+    z = np.where(zp < -1000, np.nan, zp).astype(np.float64)
+    ok = np.isfinite(z)
+    z0 = np.where(ok, z, 0.0)
+    k = 2 * halo + 1
+
+    def boxsum(a):
+        c = np.pad(np.cumsum(np.cumsum(a, 0), 1), ((1, 0), (1, 0)))
+        return c[k:, k:] - c[:-k, k:] - c[k:, :-k] + c[:-k, :-k]
+
+    n = boxsum(ok.astype(np.float64))
+    mean = boxsum(z0) / np.maximum(n, 1)
+    inner = z[halo:-halo, halo:-halo] if halo else z
+    return np.where(np.isfinite(inner), inner - mean, 0.0)
+
+
+def tpi_at(points: dict, path=None) -> dict:
+    """Position index (m) at {key: (lat, lon)} from the 30 m DEM, as the tiles compute it."""
+    import math
+    ds = gdal.Open(str(path or DATA / "terrain" / "dem30.tif"))
+    gt, band, out = ds.GetGeoTransform(), ds.GetRasterBand(1), {}
+    for k, (lat, lon) in points.items():
+        halo = tpi_halo(gt[1] * math.cos(math.radians(lat)))
+        cx = int((math.radians(lon) * G.R - gt[0]) / gt[1])
+        cy = int((G.R * math.log(math.tan(math.pi / 4 + math.radians(lat) / 2)) - gt[3]) / gt[5])
+        if not (halo <= cx < ds.RasterXSize - halo and halo <= cy < ds.RasterYSize - halo):
+            continue
+        zp = band.ReadAsArray(cx - halo, cy - halo, 2 * halo + 1, 2 * halo + 1).astype(np.float32)
+        out[k] = round(float(tpi_padded(zp, halo)[0, 0]), 1)
+    return out
+
+
+def tpi_halo(ground_m: float) -> int:
+    return max(1, int(round(TPI_R / ground_m)))
+
+
 def encode(de, dn, slope, hs, z):
     rgba = np.empty(de.shape + (4,), np.uint8)
     rgba[..., 0] = np.clip(np.rint((de + 1) * 127.5), 0, 255)
@@ -102,12 +146,12 @@ def encode(de, dn, slope, hs, z):
     return rgba, elev
 
 
-def _read_padded(band, g: G.Grid, x0: int, y0: int, w: int, h: int) -> np.ndarray:
-    """Window [x0, x0+w) x [y0, y0+h) plus a 1-pixel halo, edge-repeated at the grid border."""
-    rx0, ry0 = max(0, x0 - 1), max(0, y0 - 1)
-    rx1, ry1 = min(g.nx, x0 + w + 1), min(g.ny, y0 + h + 1)
+def _read_padded(band, g: G.Grid, x0: int, y0: int, w: int, h: int, halo: int = 1) -> np.ndarray:
+    """Window [x0, x0+w) x [y0, y0+h) plus a halo, edge-repeated at the grid border."""
+    rx0, ry0 = max(0, x0 - halo), max(0, y0 - halo)
+    rx1, ry1 = min(g.nx, x0 + w + halo), min(g.ny, y0 + h + halo)
     a = band.ReadAsArray(rx0, ry0, rx1 - rx0, ry1 - ry0).astype(np.float32)
-    return np.pad(a, ((ry0 - (y0 - 1), (y0 + h + 1) - ry1), (rx0 - (x0 - 1), (x0 + w + 1) - rx1)), mode="edge")
+    return np.pad(a, ((ry0 - (y0 - halo), (y0 + h + halo) - ry1), (rx0 - (x0 - halo), (x0 + w + halo) - rx1)), mode="edge")
 
 
 def build_level(name: str, g: G.Grid, dem_path: str, tile: int, out) -> dict:
