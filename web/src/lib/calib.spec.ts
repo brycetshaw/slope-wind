@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { activeFit, activeStationFit, DEFAULT_FIT, emptyTune, fitUse, fitW, type CalibFile } from "./calib";
 import { corrected } from "./pipeline";
-import { fitStation, stats, type StationPairs } from "./skill";
+import { fitStation, maeScale, stats, type StationPairs } from "./skill";
 
 const calib = (ready: boolean, stReady: boolean): CalibFile => ({
   generated: "", days: 30, n0: 72, default: DEFAULT_FIT, min_station_h: 48, min_global_h: 240, sources: {},
@@ -47,6 +47,9 @@ describe("station fit on the skill page", () => {
     expect(f.w).toBeCloseTo(0.7, 2);
     expect(f.scale).toBeCloseTo(1, 2);
     expect(f.mae).toBeLessThan(0.01);
+  });
+  it("picks the scale with the lowest mean error, which one gusty outlier can't drag up", () => {
+    expect(maeScale([10, 10, 10, 10], [5, 8, 9, 40])).toBeCloseTo(0.8);
   });
   it("scores bias as forecast minus observed", () => {
     expect(stats([12, 8], [10, 10])).toMatchObject({ n: 2, mae: 2, bias: 0 });

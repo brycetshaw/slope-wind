@@ -122,7 +122,7 @@ export interface PointSeriesResult {
  * "every correction" presets (variants), from the same pipeline.
  */
 export async function pointSeries(manifest: Manifest, nx: number, ny: number, t: Terrain, choice: Choice,
-  station: Station | null, wnTable: WnTable | null = null, fits: Record<string, FitUse> | null = null): Promise<PointSeriesResult> {
+  station: Station | null, wnTables: Record<string, WnTable> | null = null, fits: Record<string, FitUse> | null = null): Promise<PointSeriesResult> {
   let m = manifest;
   let reloaded: Manifest | undefined;
   const models = Object.keys(m.models).filter((k) => m.models[k].keys.length);
@@ -139,7 +139,7 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
   const series: ChartSeries[] = [];
   results.forEach((s, i) => {
     if (s instanceof Error) return;
-    const spot: Spot = { elev: t.elev, wn: wnTable, fit: fits?.[models[i]] ?? null }; // each model has its own fit
+    const spot: Spot = { elev: t.elev, wn: wnTables?.[models[i]] ?? null, fit: fits?.[models[i]] ?? null }; // each model has its own fit and WindNinja ratio
     const g = gusts[i], gAt = g ? new Map(g.times.map((tt, j) => [tt, g.gust[j]])) : null;
     const line = (c: Choice): WindVariant => {
       const v: WindVariant = { speed: [], from: [], up: [], cross: [], gust: [] };

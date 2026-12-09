@@ -89,14 +89,14 @@ export const INFO: Record<CorrId | "gap" | "model" | "free", CorrInfo> = {
   },
   wn: {
     title: "WindNinja terrain", scope: "spot",
-    what: "Reshapes the 10 m wind with the real terrain around the spot: speed-up over crests, shelter in hollows, turning along valleys. One table per pin or station, from 16 wind directions.",
+    what: "Reshapes the 10 m wind with the real terrain around the spot: speed-up over crests, shelter in hollows, turning along valleys. One table per pin or station, from 16 wind directions. Each model gets its own ratio: the spot's speed over the mean across a box the size of that model's grid cell (HRDPS 2.5 km, RRFS 3 km, RDPS 10 km; GDPS and ECMWF the whole 12 km), because a model's wind already stands for the average over its cell.",
     source: "WindNinja 4.0 (US Forest Service fire lab), mass-consistent solver on a 100 m mesh over 12 × 12 km of NRCan MRDEM.",
     limits: "Neutral air only: no thermal, drainage (katabatic) or gap flow, and no lee-side flow separation (the solution is the same if the wind is reversed). Only at pins and stations.",
   },
   fit: {
     title: "Fitted to stations", scope: "map",
-    what: "How much 700 hPa wind to mix in, and an overall speed scale, fitted against weather-station observations: globally on the open stations, or a station's own fit at that station.",
-    source: "The app's calibration (ingest calib.py), refitted every 3 h; scores and tuning on /skill.",
+    what: "How much 700 hPa wind to mix in, and an overall speed scale, fitted against weather-station observations: globally on the open stations, or a station's own fit at that station. Fitted for the lowest typical miss (mean absolute error), so one gusty hour doesn't drag it.",
+    source: "The app's calibration (ingest calib.py), refitted every 3 h; checked on whole weeks it wasn't fitted on and used only if it wins there by 0.3 km/h or more. Scores and tuning on /skill.",
     limits: "Still a model, not the wind at your spot. Open stations are few, and a station's fit says nothing about the next ridge over.",
   },
   gap: {

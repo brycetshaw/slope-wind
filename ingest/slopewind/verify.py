@@ -147,7 +147,29 @@ def wn_lookup(table: dict, frm: float) -> tuple[float, float]:
 
 
 def wn_tables() -> dict:
-    return read_json(DATA / "windninja" / "tables.json", {}).get("sites", {})
+    """The WindNinja sites, each with "model_tables": {model: table} already normalised per model."""
+    f = read_json(DATA / "windninja" / "tables.json", {})
+    sites = f.get("sites", {})
+    for site in sites.values():
+        site["model_tables"] = {m: wn_model_table(site, box) for m, box in f.get("model_box", {}).items()}
+    return sites
+
+
+def wn_model_table(site: dict, box: str | None) -> dict:
+    """A site's table for a model whose 10 m wind is the mean over `box` (a key of site["box"]):
+    ratio = speed at the spot / mean speed over the box (the model already resolves its own cell).
+    Tables made before 0.19 have no boxes: the ratio stays relative to the domain average."""
+    tab = site.get("table") or {}
+    bx = (site.get("box") or {}).get(box or "") or {}
+    return {d: [round(r / bx[d], 3) if bx.get(d) else r, turn] for d, (r, turn) in tab.items()}
+
+
+def wn_for(tabs: dict, sid, model: str) -> dict | None:
+    """The table a model's wind uses at station sid, or None without one."""
+    t = tabs.get(f"st:{sid}")
+    if not t or len(t.get("table") or {}) < 16:
+        return None
+    return t["model_tables"].get(model) or t["table"]
 
 
 def pairs(conn: sqlite3.Connection, since: int):
@@ -233,9 +255,9 @@ def scores(days: float = 30, conn: sqlite3.Connection | None = None) -> dict:
     tabs, swn = wn_tables(), np.full(len(rows), np.nan)
     f10 = _dir_from(u10, v10)
     for i, sid in enumerate(station):
-        t = tabs.get(f"st:{sid}")
-        if t and t.get("table"):
-            swn[i] = s10[i] * wn_lookup(t["table"], f10[i])[0]
+        t = wn_for(tabs, sid, model[i])
+        if t:
+            swn[i] = s10[i] * wn_lookup(t, f10[i])[0]
 
     def block(m):
         d = {}

@@ -9,7 +9,7 @@ import {
   OBS_COLOR, VARIANTS, dailyMae, fitStation, globalMix, loadPairs, mixSpeed, speeds, stationMix, stationPairs, stats,
   type Filter, type Mix, type PairsFile, type Source, type StationPairs, type Variant,
 } from "../lib/skill";
-import { loadWindNinja, type WnFile, type WnTable } from "../lib/windninja";
+import { loadWindNinja, wnTableFor, type WnFile, type WnTable } from "../lib/windninja";
 import { LineChart, type Line } from "./LineChart";
 import { Scatter } from "./Scatter";
 
@@ -32,8 +32,7 @@ function mixer(calib: CalibFile | null, tune: Tune, model: string, wn: WnFile | 
   const cm = calib?.models[model];
   const glob: Fit = cm?.global.ready ? cm.global : NO_FIT;
   const table = (sid: string): WnTable | null => {
-    const t = wn?.sites[`st:${sid}`]?.table;
-    return t && Object.keys(t).length >= 16 ? t : null;
+    return wnTableFor(wn, null, sid, model);
   };
   const fitted = (sp: StationPairs): Mix => {
     const st = cm?.stations[sp.id];
@@ -196,7 +195,7 @@ function Loaded(p: LoadedProps) {
         </div>
         {cm?.global.mae && (
           <p className="small">
-            Out of sample (fit on alternate days, scored on the others), open stations: {model.toUpperCase()} blend {r1(cm.global.mae.cv_raw)} → fitted {r1(cm.global.mae.cv_cal)} km/h;
+            Out of sample (each block of whole weeks scored by a fit made without it), open stations: {model.toUpperCase()} blend {r1(cm.global.mae.cv_raw)} → fitted {r1(cm.global.mae.cv_cal)} km/h;
             windy hours {r1(cm.global.mae.raw_windy)} → {r1(cm.global.mae.cal_windy)}. {cm.global.ready ? "The global fit is in use." : `Not in use yet (needs ${calib.min_global_h} h and an out-of-sample gain).`}
           </p>
         )}
@@ -225,7 +224,7 @@ function Loaded(p: LoadedProps) {
 
       <section>
         <h2>Stations · {MODEL_LABEL[model] ?? model}</h2>
-        <p className="muted small">MAE km/h. "Own fit" is the station's 700 hPa share and scale, pulled toward the global fit while data is short; "used" where it beats the global fit out of sample. Click a row for its chart and tuning.</p>
+        <p className="muted small">MAE km/h. "Own fit" is the station's 700 hPa share and scale, pulled toward the global fit while data is short; "used" where it beats the global fit out of sample by at least {calib.margin ?? 0.3} km/h. Click a row for its chart and tuning.</p>
         <div className="scroll">
           <table className="stations">
             <thead><tr>
@@ -377,7 +376,7 @@ function StationDetail({ sp, calib, model, tune, setTune, mix, wn, name, close }
         <p className="small">
           Fitted here on {st.n} h: {Math.round(st.w_fit * 100)}% of the 700 hPa wind ×{st.scale_fit.toFixed(2)}{st.wn ? " on WindNinja's 10 m wind" : ""};
           used as {Math.round(st.w * 100)}% ×{st.scale.toFixed(2)} after pulling toward the global fit ({Math.round(st.weight * 100)}% own).
-          Out of sample: global {r1(st.mae.cv_global)} vs station fit {r1(st.mae.cv_station)} km/h → {st.ready ? "station fit in use" : "not used (no out-of-sample gain or too little data)"}.
+          Out of sample: global {r1(st.mae.cv_global)} vs station fit {r1(st.mae.cv_station)} km/h → {st.ready ? "station fit in use" : `not used (needs an out-of-sample gain of at least ${calib.margin ?? 0.3} km/h and ${calib.min_station_h} h of data)`}.
         </p>
       )}
       <LineChart lines={lines} unit="km/h" height={240} />

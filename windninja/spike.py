@@ -45,16 +45,43 @@ def sample(path, x, y):
     return float(a[r, c])
 
 
+# Model grid cells (m) whose mean the spot's speed is compared with: a model already resolves terrain
+# down to its own cell, so the ratio for model m is V_spot / mean(V over an m-sized box at the spot).
+# Cells larger than the domain (GDPS 15 km, ECMWF ~28 x 17 km here) use the whole domain.
+BOXES = (2500, 3000, 10000)
+
+
+def box_means(path, x, y, sizes=BOXES):
+    """Mean speed over square boxes centred on (x, y), and over the whole domain ("domain")."""
+    ds = gdal.Open(path)
+    gt = ds.GetGeoTransform()
+    b = ds.GetRasterBand(1)
+    a = b.ReadAsArray().astype(float)
+    nd = b.GetNoDataValue()
+    if nd is not None:
+        a[a == nd] = np.nan
+    a[a < 0] = np.nan
+    xs = gt[0] + (np.arange(a.shape[1]) + 0.5) * gt[1]
+    ys = gt[3] + (np.arange(a.shape[0]) + 0.5) * gt[5]
+    out = {"domain": float(np.nanmean(a))}
+    for s in sizes:
+        mx, my = np.abs(xs - x) <= s / 2, np.abs(ys - y) <= s / 2
+        out[str(s)] = float(np.nanmean(a[np.ix_(my, mx)]))
+    return out
+
+
 def table_for(lat, lon, half=6000, mesh=100, log=print):
-    """Speed ratio and direction turn at (lat, lon) for 16 inflow directions:
-    {"dem_elev", "mesh_m", "seconds", "table": {"0": [ratio, turn], "22.5": ...}}."""
+    """Speed ratio and direction turn at (lat, lon) for 16 inflow directions, and the mean speed
+    ratio over model-cell-sized boxes around it:
+    {"dem_elev", "mesh_m", "seconds", "table": {"0": [ratio, turn], ...},
+     "box": {"2500" | "3000" | "10000" | "domain": {"0": mean ratio, ...}}}."""
     epsg, x, y = utm(lat, lon)
     work = tempfile.mkdtemp(prefix="wn-")
     dem = os.path.join(work, "dem.tif")
     gdal.Warp(dem, MRDEM, dstSRS=f"EPSG:{epsg}", outputBounds=(x - half, y - half, x + half, y + half),
               xRes=30, yRes=30, resampleAlg="bilinear")
     z = sample(dem, x, y)
-    rows, t0 = {}, time.time()
+    rows, boxes, t0 = {}, {}, time.time()
     for d in DIRS:
         cmd = ["WindNinja_cli", "--num_threads", "4", "--elevation_file", dem,
                "--initialization_method", "domainAverageInitialization",
@@ -71,10 +98,12 @@ def table_for(lat, lon, half=6000, mesh=100, log=print):
         v = sample(vel[-1], x, y)
         a = sample(vel[-1].replace("vel.asc", "ang.asc"), x, y)
         rows[f"{d:g}"] = [round(v / REF, 3), round(((a - d + 180) % 360) - 180, 1)]
+        for k, mean in box_means(vel[-1], x, y).items():
+            boxes.setdefault(k, {})[f"{d:g}"] = round(mean / REF, 3)
         for f in glob.glob(os.path.join(work, "*.asc")) + glob.glob(os.path.join(work, "*.prj")):
             os.remove(f)
     shutil.rmtree(work, ignore_errors=True)
-    return {"dem_elev": round(z), "mesh_m": mesh, "seconds": round(time.time() - t0), "table": rows}
+    return {"dem_elev": round(z), "mesh_m": mesh, "seconds": round(time.time() - t0), "table": rows, "box": boxes}
 
 
 def table(out, sites):
