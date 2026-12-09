@@ -5,7 +5,7 @@ import { CLOUD_PANELS, WEATHER_PANELS, WIND_PANELS } from "../lib/chart";
 import { compass, facing } from "../lib/data";
 import { signed } from "../lib/format";
 import { weatherText } from "../lib/met";
-import { agreementAt, agreementText, gustiness } from "../lib/spread";
+import { agreementAt, agreementText, modelValuesAt, gustiness } from "../lib/spread";
 import { snowText, type SnowHere } from "../lib/snow";
 import { gapAt, gapPlace, gapText, type GapFile } from "../lib/gap";
 import { shownStep, stepNote, windSteps, type WindStep } from "../lib/steps";
@@ -37,6 +37,10 @@ interface Props {
   wnTable?: WnTable | null;
   /** The fitted level's recipe here (station fit or global). */
   fit?: FitUse | null;
+  /** Every model's fit here (for the per-model list). */
+  fits?: Record<string, FitUse> | null;
+  /** The selected model's run at this time, in words. */
+  run?: string | null;
   /** The selected model's [u10, v10, u700, v700] (m/s) here now. */
   uv?: number[] | null;
   /** Gap-flow file, when this pin or station sits in a valley or basin. */
@@ -77,12 +81,44 @@ function gustAt(s: ChartSeries | undefined, t: number): { gust: number; gf: numb
   return g == null ? null : { gust: g, gf: s.gf?.[best] ?? null };
 }
 
-/** Whether the models agree here at time t: a range, never an average. */
-function AgreeLine({ series, t }: { series: ChartSeries[] | null; t: number }) {
+/** On the fitted level, which correction each model gets here: "HRDPS, GDPS: this station's fit; RRFS: plain 10 m (no fit yet)". */
+function fitSummary(vals: { key: string; label: string }[], fits: Record<string, FitUse>): string {
+  const kind = (f: FitUse | undefined) => !f || f.source === "default" ? "plain 10 m wind (no fit yet)"
+    : `${f.source === "tuned" ? "your tuned" : "the fitted"} ${f.station ? "station" : "global"} correction${f.wn ? " (with WindNinja)" : ""}`;
+  const groups = new Map<string, string[]>();
+  for (const v of vals) { const k = kind(fits[v.key]); groups.set(k, [...(groups.get(k) ?? []), v.label.replace(/ \d.*$/, "")]); }
+  return [...groups].map(([k, ms]) => `${ms.join(", ")}: ${k}`).join("; ");
+}
+
+/**
+ * Whether the models agree here at time t (a range, never an average), then each model's wind with
+ * its gust in brackets, corrected the same way as the number above. Click one to show that model.
+ */
+function ModelWinds({ series, t, model, steps, fits, level, onPick }: {
+  series: ChartSeries[] | null; t: number; model: string; steps: WindStep[] | null; fits: Record<string, FitUse> | null; level: number; onPick: (m: string) => void;
+}) {
   const a = series ? agreementAt(series, t) : null;
   const txt = agreementText(a);
-  if (!txt) return null;
-  return <div id="ptAgree" className={a!.agree ? "agree" : "disagree"}>{txt}</div>;
+  const vals = series ? modelValuesAt(series, t) : [];
+  if (!vals.length) return null;
+  const applied = (steps ?? []).filter((st) => st.key !== "model" && st.on !== false).map((st) => st.label.replace(/^Fitted to this station$/, "each model's fit at this station"));
+  return (
+    <div id="ptModels">
+      {txt && <div id="ptAgree" className={a!.agree ? "agree" : "disagree"}>{txt}</div>}
+      <ul>
+        {vals.map((v) => (
+          <li key={v.key} className={v.key === model ? "sel" : ""}>
+            <button onClick={() => onPick(v.key)} title={`Show ${v.label}`}>
+              <svg width="14" height="6" aria-hidden><line x1="1" x2="13" y1="3" y2="3" stroke={v.color} strokeWidth="2.5" strokeLinecap="round" /></svg>
+              <span className="m-name">{v.label}</span>
+              <span className="m-val"><b>{Math.round(v.speed)}</b>{v.gust != null && <span className="m-gust"> ({Math.round(v.gust)})</span>} {v.speed >= 2 ? compass(v.from) : ""}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="st-src">km/h, gust in brackets; {level === 3 && fits ? fitSummary(vals, fits) : `each model ${applied.length ? `with the same corrections: ${applied.join(", ")}` : "as is, no corrections"}`}.</div>
+    </div>
+  );
 }
 
 /** The wind here now, big: the slope glyph, speed and direction, gust, and what it does on this slope. */
@@ -128,9 +164,13 @@ function Steps({ steps, s, set, gap, model, modelLabel, now }: {
         return (
           <li key={st.key} className={off ? "off" : ""}>
             <div className="st-row">
-              {st.key === "wn" ? (
-                <label className="st-label" title="WindNinja (US Forest Service) reshaped the wind around the terrain here on a 100 m mesh, for 16 directions. No thermal, drainage or gap flow.">
+              {st.toggle === "wn" ? (
+                <label className="st-label">
                   <input type="checkbox" checked={s.wn} onChange={(e) => set({ wn: e.target.checked })} /> {st.label}
+                </label>
+              ) : st.toggle === "fit" ? (
+                <label className="st-label">
+                  <input type="checkbox" checked={s.level === 3} onChange={(e) => set({ level: e.target.checked ? 3 : 0 })} /> {st.label}
                 </label>
               ) : <span className="st-label">{st.label}</span>}
               <span className="st-val">
@@ -140,6 +180,7 @@ function Steps({ steps, s, set, gap, model, modelLabel, now }: {
               </span>
             </div>
             <div className="st-detail">{stepNote(st) || (off ? `off · would give ${kmh(st.speed)}: ` : "")}{st.detail}</div>
+            {st.source && <div className="st-src">Source: {st.source}</div>}
           </li>
         );
       })}
@@ -152,6 +193,7 @@ function Steps({ steps, s, set, gap, model, modelLabel, now }: {
             <span className="st-val"><b>~{kmh(g.est)}</b> {compass(g.frm)}</span>
           </div>
           <div className="st-detail">{gt.detail} · a separate estimate, dashed on the chart</div>
+          <div className="st-src">Source: the model's sea-level pressure along this {gapPlace(gap.site)}, k·√(2Δp/ρ) with k fitted on one week of HRDPS at Bow Valley and Banff</div>
           {s.gap && gt.flags.map((f) => <div key={f} className="st-flag">{f}</div>)}
         </li>
       )}
@@ -172,7 +214,7 @@ function WxLine({ wx }: { wx: PointWx | null }) {
   );
 }
 
-export function Detail({ point, pin, station, info, wx, snow, wnTable = null, fit = null, uv = null, gap = null, bearing, modelLabel, s, set, series, corrSeries = null, loading, setTime, onClose, onPin }: Props) {
+export function Detail({ point, pin, station, info, wx, snow, wnTable = null, fit = null, fits = null, run = null, uv = null, gap = null, bearing, modelLabel, s, set, series, corrSeries = null, loading, setTime, onClose, onPin }: Props) {
   const gust = gustAt(series?.find((x) => x.key === s.a), Number.isFinite(s.t) ? s.t : Date.now());
   const header = useHeightVar("--hd-h", 6);
   const [name, setName] = useState("");
@@ -181,7 +223,7 @@ export function Detail({ point, pin, station, info, wx, snow, wnTable = null, fi
   const title = pin ? pin.name : station ? `${station.name} station` : `${point.lat.toFixed(4)}, ${point.lng.toFixed(4)}`;
   const flat = t.slope < s.flatDeg;
   const now = Number.isFinite(s.t) ? s.t : Date.now();
-  const steps = uv ? windSteps(uv, t.elev, s.level, modelLabel, wnTable, s.wn, fit) : null;
+  const steps = uv ? windSteps(uv, t.elev, s.level, modelLabel, wnTable, s.wn, fit, run) : null;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -205,7 +247,7 @@ export function Detail({ point, pin, station, info, wx, snow, wnTable = null, fi
       {station && <Observed st={station} t={now} />}
       <WindCard info={info} bearing={bearing} gust={gust} />
       {steps && info.wind && <Steps steps={steps} s={s} set={set} gap={gap} model={s.a} modelLabel={modelLabel} now={now} />}
-      <AgreeLine series={series} t={now} />
+      <ModelWinds series={series} t={now} model={s.a} steps={steps} fits={fits} level={s.level} onPick={(a) => set({ a })} />
       <WxLine wx={wx} />
       {snow && <div id="ptSnow" className={snow.reverse ? "reverse" : snow.kind}>{snowText(snow)}</div>}
       {!pin && (

@@ -185,9 +185,14 @@ export function App() {
   const wnAvail = point ? wnTableFor(wnFile, point.pinId, point.stationId == null ? null : String(point.stationId)) : null;
   // the fitted level ignores the WindNinja toggle: a station's fit says whether it uses WindNinja
   const wn = s.wn && s.level !== 3 ? wnAvail : null;
-  const pointFit = useMemo(() => (point ? fitUse(calib, tune, s.a, point.stationId == null ? null : String(point.stationId), wnAvail) : null),
-    [point, calib, tune, s.a, wnAvail]);
-  const seriesQ = usePointSeries(manifest, point, s.level, station, wn, wnAvail, pointFit);
+  // each model's fit at this spot (its own station fit at a station, else its global fit)
+  const pointFits = useMemo(() => {
+    if (!point || !manifest) return null;
+    const sid = point.stationId == null ? null : String(point.stationId);
+    return Object.fromEntries(Object.keys(manifest.models).map((m) => [m, fitUse(calib, tune, m, sid, wnAvail)]));
+  }, [point, manifest, calib, tune, wnAvail]);
+  const pointFit = pointFits?.[s.a] ?? null;
+  const seriesQ = usePointSeries(manifest, point, s.level, station, wn, wnAvail, pointFits);
   const baseSeries = point ? seriesQ.data ?? null : null;
   const loading = seriesQ.isFetching;
   // gap flow (valley channelling) at an opened pin or station in a valley or basin
@@ -291,7 +296,7 @@ export function App() {
           <button id="collapse" className="icon" aria-expanded={!collapsed} title={collapsed ? "Show panel" : "Hide panel"}
             onClick={() => setCollapsed((c) => !c)}>{collapsed ? "▸" : "▾"}</button>
         </header>
-        <Controls s={s} set={set} manifest={manifest} hidden={tab !== "map"} />
+        <Controls s={s} set={set} manifest={manifest} hidden={tab !== "map"} fit={globalFit} />
         <PinsTab hidden={tab !== "pins"} api={pinsApi} views={pinViews} bearing={bearing} onOpen={openPin} toast={toast} />
         <StationsTab hidden={tab !== "stations"} data={stationData} t={now} center={center} onOpen={(st) => openStation(st, true)} />
       </aside>
@@ -299,7 +304,7 @@ export function App() {
       <TimeBar times={times} t={s.t} setTime={setTime} status={status} warn={statusWarn} />
 
       {point && pointInfo && (
-        <Detail key={point.id} point={point} pin={pin} station={station} info={pointInfo} wx={pointWx} snow={pointSnow} wnTable={wnAvail} fit={pointFit} uv={pointUv} gap={gapFile} bearing={bearing}
+        <Detail key={point.id} point={point} pin={pin} station={station} info={pointInfo} wx={pointWx} snow={pointSnow} wnTable={wnAvail} fit={pointFit} fits={pointFits} run={wind?.A ? describeRun(manifest!, s.a, wind.A) : null} uv={pointUv} gap={gapFile} bearing={bearing}
           modelLabel={label(s.a)} s={s} set={set} series={series} corrSeries={corrSeries} loading={loading} setTime={setTime}
           onClose={requestClose} onPin={addPin} />
       )}

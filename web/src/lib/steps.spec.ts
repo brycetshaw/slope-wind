@@ -23,3 +23,21 @@ describe("wind steps", () => {
     expect(shownStep(s).speed).toBeCloseTo(18);
   });
 });
+
+describe("every correction is listed", () => {
+  const fit = { blend: [1000, 3000, 0.5, 1.2] as const, wn: null, source: "fitted" as const, station: false, n: 500, about: "fitted on 20 open weather stations", how: "global rule" };
+  it("shows the station fit as an off row (what it would give) on the 10 m level", () => {
+    const s = windSteps([5, 0, 20, 0], 2000, 0, "HRDPS", null, true, fit);
+    const f = s.find((x) => x.key === "fit")!;
+    expect(f.on).toBe(false);
+    expect(f.source).toContain("open weather stations");
+    expect(f.speed).toBeCloseTo(1.2 * (5 + 0.25 * 15) * 3.6, 6);
+    expect(shownStep(s).key).toBe("model");
+  });
+  it("on the fitted level, lists WindNinja as not used when the fit was made without it", () => {
+    const s = windSteps([5, 0, 20, 0], 2000, 3, "HRDPS", wn, true, fit);
+    expect(s.map((x) => [x.key, x.on])).toEqual([["model", undefined], ["wn", false], ["fit", undefined]]);
+    expect(shownStep(s).key).toBe("fit");
+    expect(s.every((x) => x.source)).toBe(true);
+  });
+});
