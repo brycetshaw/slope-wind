@@ -31,6 +31,7 @@ function Details({ site }: { site: ProvSite }) {
         <dt>Access</dt><dd>{site.access}</dd>
         {site.hut && <><dt>Hut</dt><dd>{site.hut}</dd></>}
         <dt>Cautions</dt><dd className="prov-caution">{site.cautions}</dd>
+        {site.reports === false && <><dt>Reports</dt><dd>No kiting reports found: picked from the terrain.</dd></>}
         {site.sources.length > 0 && (
           <><dt>Sources</dt><dd>{site.sources.map((u, i) => (
             <span key={u}>{i > 0 && " · "}<a href={u} target="_blank" rel="noopener">{host(u)}</a></span>
@@ -87,7 +88,8 @@ export function ProvisionalTab({ hidden, s, set, pins, dismissed, setDismissed, 
     <div id="provTab" role="tabpanel" aria-labelledby="tabProv">
       <label className="row check"><input type="checkbox" id="provShow" checked={s.prov} onChange={(e) => set({ prov: e.target.checked })} /> Show on the map (dashed circles)</label>
       <p className="hint">Researched candidates for kite skiing, not verified kite spots. Check the rules before you go:
-        Jasper bans land kiting; in Banff, Yoho and Kootenay ask Parks Canada first.</p>
+        Jasper bans land kiting (frozen lakes in its water-recreation zone may be allowed; confirm with Parks Canada);
+        in Banff, Yoho, Kootenay and Glacier ask Parks Canada first.</p>
       <div className="wind-chips" role="group" aria-label="Wind from">
         <span className="hint">Wind from</span>
         {DIRS.map((d) => (
@@ -96,7 +98,7 @@ export function ProvisionalTab({ hidden, s, set, pins, dismissed, setDismissed, 
       </div>
       <p className="hint">{wind ? `${shown} site${shown === 1 ? "" : "s"} for wind from ${wind}.` : `${shown} sites. Pick a wind to see where it could work.`}</p>
       {groups.map((g) => (
-        <section key={g.cat}>
+        <section key={g.key}>
           <h3 className="prov-head">{g.title}</h3>
           <ul className="prov-list">
             {g.sites.map((site) => {

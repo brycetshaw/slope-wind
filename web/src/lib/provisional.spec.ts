@@ -27,8 +27,8 @@ describe("the bundled survey", () => {
       expect(["day", "hut", "lofty"]).toContain(s.category);
       expect(s.winds.length).toBeGreaterThan(0);
       for (const w of s.winds) expect(DIRS).toContain(w);
-      expect(s.lat).toBeGreaterThan(49.5); expect(s.lat).toBeLessThan(54); // the pin server's area
-      expect(s.lng).toBeGreaterThan(-121.5); expect(s.lng).toBeLessThan(-112.5);
+      expect(s.lat).toBeGreaterThan(47.5); expect(s.lat).toBeLessThan(61); // the pin server's area
+      expect(s.lng).toBeGreaterThan(-140.5); expect(s.lng).toBeLessThan(-108.5);
       expect(pinName(s).length).toBeLessThanOrEqual(60);
       expect(JSON.stringify(s)).not.toMatch(/&(amp|lt|gt|quot|#\d+);/);
     }
@@ -79,10 +79,13 @@ describe("grouping and the map", () => {
   const a = site({ id: "a", category: "day", winds: ["NE"] });
   const b = site({ id: "b", category: "lofty", winds: ["W"], lat: 52, lng: -117 });
   const c = site({ id: "c", category: "day", winds: ["NE", "W"], lat: 51, lng: -116 });
+  const d = site({ id: "d", category: "day", base: "Golden", winds: ["NE"], lat: 51.3, lng: -117 });
 
   it("groups by category in order, filtered by wind and dismissed", () => {
     expect(groupSites([b, a, c], null, new Set()).map((g) => [g.title, g.sites.map((s) => s.id)]))
-      .toEqual([["Day trips", ["a", "c"]], ["Big objectives", ["b"]]]);
+      .toEqual([["Day trips from Canmore", ["a", "c"]], ["Big objectives", ["b"]]]);
+    expect(groupSites([d, a], null, new Set()).map((g) => [g.title, g.sites.map((s) => s.id)]))
+      .toEqual([["Day trips from Canmore", ["a"]], ["Day trips from Golden", ["d"]]]);
     expect(groupSites([a, b, c], "NE", new Set(["c"])).map((g) => g.sites.map((s) => s.id))).toEqual([["a"]]);
     expect(groupSites([a, b, c], "S", new Set())).toEqual([]);
   });

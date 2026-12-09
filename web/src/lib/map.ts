@@ -34,7 +34,7 @@ export function createMap(container: HTMLElement, wide: boolean): MapLibreMap {
     style: BASEMAP,
     bounds: AREA,
     fitBoundsOptions: { padding: wide ? { left: 320, right: 20, top: 20, bottom: 110 } : { left: 10, right: 10, top: 60, bottom: 130 } },
-    maxBounds: [[-121.5, 49.5], [-112.5, 54.0]],
+    maxBounds: [[-140.5, 47.5], [-108.5, 61.0]], // BC + Alberta (pins/server.py BOUNDS)
     hash: "map",
     attributionControl: { compact: true },
     maxPitch: 70,
