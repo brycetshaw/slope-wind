@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { blendWeight, bracket, compass, decodeTile, indexModels, keyToMs, slopeWind } from "./data";
-import type { Manifest } from "./types";
+import { blendWeight, bracket, compass, decodeTile, indexModels, keyToMs, slopeWind, tileExists, tilesInBox } from "./data";
+import type { Manifest, TerrainMeta } from "./types";
 
 const H = 3600e3;
 
@@ -51,4 +51,28 @@ describe("slopeWind", () => {
 
 it("names compass points and wraps", () => {
   expect([0, 22.5, 225, -90, 359].map(compass)).toEqual(["N", "NNE", "SW", "W", "N"]);
+});
+
+describe("terrain tiles with no data", () => {
+  // 3 × 2 tiles; bitmap bits 0..5 row-major: only (1,0) and (2,1) exist -> 0b100010 = 34
+  const grid = { xmin: 0, ymin: 0, xmax: 3000, ymax: 2000, nx: 30, ny: 20 };
+  const meta = {
+    grid, encoding: { elev_offset: 300, elev_step: 15 }, order: ["a", "b"],
+    levels: {
+      a: { nx: 30, ny: 20, tile: 10, cols: 3, rows: 2, minzoom: 0, have: btoa(String.fromCharCode(34)) },
+      b: { nx: 30, ny: 20, tile: 10, cols: 3, rows: 2, minzoom: 0 },
+    },
+  } as TerrainMeta;
+  it("reads the have bitmap; no bitmap means every tile exists", () => {
+    expect([0, 1, 2, 3, 4, 5].map((i) => tileExists(meta, "a", i % 3, Math.floor(i / 3)))).toEqual([false, true, false, false, false, true]);
+    expect(tileExists(meta, "b", 0, 0)).toBe(true);
+  });
+  it("leaves missing tiles out of a box (no requests for them)", () => {
+    expect(tilesInBox(meta, "a", -1, -1, 1, 1).map((t) => t.key)).toEqual(["a/1_0", "a/2_1"]);
+    expect(tilesInBox(meta, "b", -1, -1, 1, 1)).toHaveLength(6);
+  });
+  it("flags tiles holding no-data pixels (de = dn = 0)", () => {
+    expect(decodeTile(new Uint8Array([10, 246, 20, 236, 30, 0, 40, 0, 50, 0]), 2, 1).nodata).toBe(true);
+    expect(decodeTile(new Uint8Array([10, 5, 20, 1, 30, 255, 40, 0, 50, 6]), 2, 1).nodata).toBe(false);
+  });
 });

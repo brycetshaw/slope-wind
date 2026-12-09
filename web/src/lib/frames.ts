@@ -110,14 +110,14 @@ export async function snowAt(manifest: Manifest, model: string, t: number, need:
   return { key, win: half(0), prior: half(4) };
 }
 
-/** Warm the cache for the hours around t (nearest first), only the view's parts, a few at a time. */
+/** Warm the cache for the hours around t (nearest first), only the parts in view (no margin), a few at a time. */
 export async function prefetch(manifest: Manifest, model: string, t: number, view: Plan, signal?: AbortSignal, windowH = 24): Promise<void> {
   const mm = manifest.models[model];
   if (!mm) return;
   const queue = mm.keys
     .filter((k) => Math.abs(keyToMs(k) - t) <= windowH * HOUR)
     .sort((a, b) => Math.abs(keyToMs(a) - t) - Math.abs(keyToMs(b) - t))
-    .flatMap((k) => view.ids.map((id) => [k, id] as const));
+    .flatMap((k) => (view.visible ?? view.ids).map((id) => [k, id] as const));
   const worker = async () => {
     while (queue.length && !signal?.aborted) {
       const [k, id] = queue.shift()!;

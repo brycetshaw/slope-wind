@@ -23,13 +23,14 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
-import numpy as np
-
 import shutil
+from pathlib import Path
+
+import numpy as np
 
 from . import grid as G
 from . import tiles
-from .store import DATA, WIND_SCALE, remove, write_bin
+from .store import DATA, WIND_SCALE, read_rows, remove, write_bin
 
 log = logging.getLogger(__name__)
 
@@ -53,11 +54,10 @@ def rate(u, v):
     return (np.maximum(0.0, U - U0) / U1) ** 3
 
 
-def _met(model: str, key: str, hgt):
-    """(temperature °C at RIDGE_M, snowfall cm/h) from a met frame, or None."""
-    try:
-        a = np.frombuffer((DATA / "met" / model / f"{key}.bin").read_bytes(), "<i2").reshape(G.WIND.ny, G.WIND.nx, 4)
-    except (FileNotFoundError, ValueError):
+def _met(path, hgt, nx: int, r0: int, h: int):
+    """(temperature °C at RIDGE_M, snowfall cm/h) for rows [r0, r0 + h) of a met frame, or None."""
+    a = read_rows(path, nx, 4, r0, h)
+    if a is None:
         return None
     t2, t7, z7, pr = a[..., 0] / 100.0, a[..., 1] / 100.0, a[..., 2].astype(float), a[..., 3] / 100.0
     f = np.clip((RIDGE_M - hgt) / np.maximum(z7 - hgt, 100.0), 0.0, 1.5)
@@ -66,71 +66,102 @@ def _met(model: str, key: str, hgt):
     return temp, pr * snow_frac  # mm water/h ~ cm snow/h at 10:1
 
 
-def build(model: str, mm: dict) -> int:
-    """Rewrite snow/{model}/*.bin (and its tiles) for every stored wind hour; returns the number changed."""
-    keys = sorted(mm.get("hours", {}))
-    if not keys:
-        return 0
-    g = G.WIND
-    try:
-        hgt = np.frombuffer((DATA / "met" / model / "hgt.bin").read_bytes(), "<i2").reshape(g.ny, g.nx).astype(float)
-    except (FileNotFoundError, ValueError):
-        hgt = np.full((g.ny, g.nx), 1500.0)
-    met_keys = sorted(mm.get("met", {}))
-    met_t = np.array([_t(k) for k in met_keys])
-    ts = np.array([_t(k) for k in keys])
+# Rows of the grid per pass: memory is ~(hours + 1) x BAND x nx x 16 bytes (the running sums), so
+# ~100 MB for a week of hourly HRDPS at BC + Alberta's 950 columns. Every cell is independent, so
+# the output doesn't depend on the band size (selftest checks that).
+BAND = 32
+
+
+def _band(model, keys, ts, met_keys, met_t, g, data, r0, h):
+    """Cumulative transport float32 [n + 1][h][nx][4] for rows [r0, r0 + h): flux[i+1] = sum up to sample i."""
+    nx = g.nx
+    hgt = read_rows(data / "met" / model / "hgt.bin", nx, 1, r0, h)
+    hgt = hgt[..., 0].astype(float) if hgt is not None else np.full((h, nx), 1500.0)
     n = len(keys)
-    flux = np.zeros((n + 1, g.ny, g.nx, 4), np.float32)  # cumulative, flux[i+1] = sum up to sample i
-    new_snow = np.zeros((g.ny, g.nx))
+    flux = np.zeros((n + 1, h, nx, 4), np.float32)
+    new_snow = np.zeros((h, nx))
     last_met, met = None, None
     for i, k in enumerate(keys):
         dt = 1.0 if i == 0 else float(min(ts[i] - ts[i - 1], MAX_STEP_H))
         if met_keys:
             j = int(np.searchsorted(met_t, ts[i], side="right")) - 1
             if j >= 0 and ts[i] - met_t[j] <= MAX_STEP_H and met_keys[j] != last_met:
-                last_met, met = met_keys[j], _met(model, met_keys[j], hgt)
+                last_met, met = met_keys[j], _met(data / "met" / model / f"{met_keys[j]}.bin", hgt, nx, r0, h)
         if met is not None:
             temp, snow = met
             new_snow = new_snow * np.exp(-dt / DECAY_H) + snow * dt
             new_snow = np.where(temp > 0.0, new_snow * 0.5 ** dt, new_snow)
         avail = 0.15 + 0.85 * np.minimum(1.0, new_snow / NEW_SNOW_FULL_CM)
-        try:
-            w = np.frombuffer((DATA / "wind" / model / f"{k}.bin").read_bytes(), "<i2").reshape(g.ny, g.nx, 4) / WIND_SCALE
-        except (FileNotFoundError, ValueError):
+        w = read_rows(data / "wind" / model / f"{k}.bin", nx, 4, r0, h)
+        if w is None:
             flux[i + 1] = flux[i]
             continue
-        step = np.zeros((g.ny, g.nx, 4))
+        w = w / WIND_SCALE
+        step = np.zeros((h, nx, 4))
         for lv in (0, 2):
             u, v = w[..., lv], w[..., lv + 1]
             spd = np.maximum(np.hypot(u, v), 1e-6)
             q = rate(u, v) * avail * dt
             step[..., lv], step[..., lv + 1] = q * u / spd, q * v / spd
         flux[i + 1] = flux[i] + step
-    out = DATA / "snow" / model
+    return flux
+
+
+def build(model: str, mm: dict, g: G.Grid | None = None, data: Path | None = None, band: int | None = None) -> int:
+    """Rewrite snow/{model}/*.bin (and its tiles) for every stored wind hour; returns the number changed.
+
+    Works through the grid BAND rows at a time; each hour's rows go to a staging file on disk
+    (snow/{model}/.stage, hours x the whole grid), then each hour is compared with what's stored."""
+    keys = sorted(mm.get("hours", {}))
+    if not keys:
+        return 0
+    g = g or G.WIND
+    data = data or DATA
+    band = band or BAND
+    met_keys = sorted(mm.get("met", {}))
+    met_t = np.array([_t(k) for k in met_keys])
+    ts = np.array([_t(k) for k in keys])
+    out = data / "snow" / model
+    out.mkdir(parents=True, exist_ok=True)
+    row = g.nx * 8 * 2
+    size = g.ny * row
+    stage = out / ".stage"
     written = 0
-    for i, k in enumerate(keys):
-        a = int(np.searchsorted(ts, ts[i] - WINDOW_H, side="right"))   # samples in (t-24h, t]
-        b = int(np.searchsorted(ts, ts[i] - WINDOW_H - PRIOR_H, side="right"))
-        win = flux[i + 1] - flux[a]
-        prior = flux[a] - flux[b]
-        q = np.clip(np.rint(np.concatenate([win, prior], axis=-1) * SCALE), -32767, 32767).astype("<i2")
-        data = q.tobytes()
-        try:  # most hours come out the same each pass: leave those files (and their ETags) alone
-            same = (out / f"{k}.bin").read_bytes() == data and (out / k / "o.bin").exists()
-        except FileNotFoundError:
-            same = False
-        if same:
-            continue
-        write_bin(out / f"{k}.bin", data)
-        tiles.store("snow", model, k, q)  # what the browser loads
-        written += 1
+    try:
+        with open(stage, "w+b") as st:
+            st.truncate(len(keys) * size)
+            for r0 in range(0, g.ny, band):
+                h = min(band, g.ny - r0)
+                flux = _band(model, keys, ts, met_keys, met_t, g, data, r0, h)
+                for i in range(len(keys)):
+                    a = int(np.searchsorted(ts, ts[i] - WINDOW_H, side="right"))   # samples in (t-24h, t]
+                    b = int(np.searchsorted(ts, ts[i] - WINDOW_H - PRIOR_H, side="right"))
+                    win = flux[i + 1] - flux[a]
+                    prior = flux[a] - flux[b]
+                    q = np.clip(np.rint(np.concatenate([win, prior], axis=-1) * SCALE), -32767, 32767).astype("<i2")
+                    st.seek(i * size + r0 * row)
+                    st.write(q.tobytes())
+                del flux
+            for i, k in enumerate(keys):
+                st.seek(i * size)
+                buf = st.read(size)
+                try:  # most hours come out the same each pass: leave those files (and their ETags) alone
+                    same = (out / f"{k}.bin").read_bytes() == buf and (out / k / "o.bin").exists()
+                except FileNotFoundError:
+                    same = False
+                if same:
+                    continue
+                write_bin(out / f"{k}.bin", buf)
+                tiles.write(out / k, np.frombuffer(buf, "<i2").reshape(g.ny, g.nx, 8))  # what the browser loads
+                written += 1
+    finally:
+        stage.unlink(missing_ok=True)
     keep = set(keys)
-    if out.exists():
-        for p in out.glob("*.bin"):
-            if p.stem not in keep:
-                remove(p)
-        for d in out.iterdir():
-            if d.is_dir() and d.name not in keep:
-                shutil.rmtree(d, ignore_errors=True)
+    for p in out.glob("*.bin"):
+        if p.stem not in keep:
+            remove(p)
+    for d in out.iterdir():
+        if d.is_dir() and d.name not in keep:
+            shutil.rmtree(d, ignore_errors=True)
     log.info("snow %s: %d hours, %d rewritten", model, len(keys), written)
     return written

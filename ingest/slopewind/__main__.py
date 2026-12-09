@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import gzip
 import json
 import math
@@ -181,6 +182,100 @@ def selftest() -> int:
         check(f"overview is the box mean {nx_}x{ny_}", np.array_equal(o, want) and gz_ok, f"{sp['ovnx']}x{sp['ovny']}")
     check("tile spec of the wind grid", tiles.spec() == {"size": 64, "cols": -(-G.WIND.nx // 64), "rows": -(-G.WIND.ny // 64),
                                                       "ov": 4, "ovnx": -(-G.WIND.nx // 4), "ovny": -(-G.WIND.ny // 4)}, str(tiles.spec()))
+    # 7. Large areas (0.29). Point series built band by band are byte-identical to the old whole-grid build.
+    from . import series, snow
+    from .store import write_bin as _wb
+
+    def series_whole(data, model, keys, kind, g):  # the pre-0.29 build, kept here as the reference
+        prefix = {"met": "m", "cloud": "c", "gust": "g"}.get(kind, "")
+        planes = 1 if kind == "gust" else 4
+        cube = np.full((len(keys), g.ny, g.nx, planes), -1 if kind in ("cloud", "gust") else 0, "<i2")
+        for i, k in enumerate(keys):
+            try:
+                cube[i] = np.frombuffer((data / kind / model / f"{k}.bin").read_bytes(), "<i2").reshape(g.ny, g.nx, planes)
+            except (FileNotFoundError, ValueError):
+                pass
+        res = {}
+        for by in range(0, g.ny, series.BLOCK):
+            for bx in range(0, g.nx, series.BLOCK):
+                blk = np.full((len(keys), series.BLOCK, series.BLOCK, planes), -1 if kind == "gust" else 0, "<i2")
+                part = cube[:, by:by + series.BLOCK, bx:bx + series.BLOCK]
+                blk[:, :part.shape[1], :part.shape[2]] = part
+                res[f"{prefix}{bx // series.BLOCK}_{by // series.BLOCK}.bin"] = blk.tobytes()
+        return res
+
+    gs = G.Grid(0, 0, 1, 1, 21, 19)
+    keys = [f"20261201{h:02d}" for h in range(7)]
+    same_series = True
+    with tempfile.TemporaryDirectory() as d:
+        data = Path(d)
+        for kind, planes in (("wind", 4), ("met", 4), ("cloud", 4), ("gust", 1)):
+            for i, k in enumerate(keys):
+                if i == 2:
+                    continue  # a missing hour
+                n = gs.ny * gs.nx * planes - (5 if i == 4 else 0)  # and a short (bad) file
+                _wb(data / kind / "m" / f"{k}.bin", rng.integers(-3000, 3000, size=n).astype("<i2").tobytes())
+            series.rebuild("m", keys, kind, g=gs, data=data)
+            want = series_whole(data, "m", keys, kind, gs)
+            got = {p.name: p.read_bytes() for p in (data / "series" / "m").glob("*.bin")
+                   if p.name[:1].isdigit() == (kind == "wind") and (kind == "wind" or p.name[0] == kind[0])}
+            same_series &= got == want
+    check("series by bands = whole-grid build (byte for byte)", same_series, f"{len(want)} blocks per kind")
+    # Snow transport by bands of rows: the same bytes whatever the band height.
+    with tempfile.TemporaryDirectory() as d:
+        data = Path(d)
+        sk = [f"202612{1 + h // 24:02d}{h % 24:02d}" for h in range(0, 60, 1) if h not in (7, 8)]
+        for k in sk:
+            _wb(data / "wind" / "m" / f"{k}.bin", rng.integers(-2500, 2500, size=gs.ny * gs.nx * 4).astype("<i2").tobytes())
+        mk = sk[::3]
+        for k in mk:
+            a = np.stack([rng.integers(-1500, 300, (gs.ny, gs.nx)), rng.integers(-2500, -500, (gs.ny, gs.nx)),
+                          rng.integers(2600, 3200, (gs.ny, gs.nx)), rng.integers(0, 300, (gs.ny, gs.nx))], -1)
+            _wb(data / "met" / "m" / f"{k}.bin", a.astype("<i2").tobytes())
+        _wb(data / "met" / "m" / "hgt.bin", rng.integers(500, 2500, gs.ny * gs.nx).astype("<i2").tobytes())
+        mm = {"hours": {k: 1 for k in sk}, "met": {k: 1 for k in mk}}
+        snow.build("m", mm, g=gs, data=data, band=1000)
+        one = {str(p.relative_to(data)): p.read_bytes() for p in (data / "snow" / "m").rglob("*.bin")}
+        for p in (data / "snow" / "m").rglob("*"):
+            if p.is_file():
+                p.unlink()
+        snow.build("m", mm, g=gs, data=data, band=4)
+        banded = {str(p.relative_to(data)): p.read_bytes() for p in (data / "snow" / "m").rglob("*.bin")}
+        moving = any(np.frombuffer(v, "<i2").any() for v in one.values())
+        check("snow transport by bands = one band", one == banded and moving and not (data / "snow" / "m" / ".stage").exists(),
+              f"{len(one)} files")
+    # Partial model coverage: missing cells (outside a model's domain) are filled from their neighbours.
+    a = np.add.outer(np.arange(30.0), np.arange(40.0)).astype(np.float32)
+    bad = np.zeros_like(a, bool)
+    bad[-4:, :5] = True
+    f = grib.fill_nearest(np.where(bad, np.nan, a), bad)
+    check("fill outside the source grid", np.array_equal(f[~bad], a[~bad]) and np.isfinite(f).all()
+          and np.abs(f[bad] - a[bad]).max() < 8, f"max diff {np.abs(f[bad] - a[bad]).max():.1f}")
+    # Terrain pyramid: today's area keeps its three levels; BC + Alberta gets two coarser ones.
+    def area(w, s_, e, n):
+        x0, y0, x1, y1 = G.merc_x(w), G.merc_y(s_), G.merc_x(e), G.merc_y(n)
+        res = 30 / math.cos(math.radians((s_ + n) / 2))
+        return G.Grid(x0, y0, x1, y1, round((x1 - x0) / res), round((y1 - y0) / res))
+    lv_today = terrain.levels(area(-118.75, 50.45, -114.6, 53.0))
+    check("terrain levels, today's area", lv_today == [("270", 9, 0), ("90", 3, 9), ("30", 1, 11)], str(lv_today))
+    lv_wc = terrain.levels(area(-139.1, 48.3, -110.0, 60.0))
+    check("terrain levels, BC + Alberta", lv_wc == [("2430", 81, 0), ("810", 27, 5), ("270", 9, 7), ("90", 3, 9), ("30", 1, 11)], str(lv_wc))
+    # No-data: empty tiles aren't written, the bitmap says which exist, no-data pixels carry de = dn = 0.
+    with tempfile.TemporaryDirectory() as d:
+        zt = zz.copy()
+        zt[:, :20] = -9999      # tiles in columns 0-1 (of 10 px) hold no data at all, column 2 only partly
+        zt[:, 25] = -9999
+        drv = gdal.GetDriverByName("GTiff").Create(f"{d}/dem.tif", 50, 50, 1, gdal.GDT_Float32)
+        drv.GetRasterBand(1).WriteArray(zt)
+        drv = None
+        lm = terrain.build_level("t", gz, f"{d}/dem.tif", 10, Path(d))
+        files = sorted(p.name for p in Path(d, "t").glob("*.bin"))
+        have = [bool(base64.b64decode(lm["have"])[i >> 3] >> (i & 7) & 1) for i in range(25)]
+        raw = np.frombuffer(Path(d, "t", "2_0.bin").read_bytes(), np.uint8).reshape(5, 10, 10)
+        planes = np.cumsum(raw.astype(np.int64), axis=2) % 256
+        check("empty terrain tiles skipped", len(files) == 15 and have == [c >= 2 for r in range(5) for c in range(5)], f"{len(files)} files")
+        check("no-data pixels marked", (planes[0, :, 5] == 0).all() and (planes[1, :, 5] == 0).all()
+              and (np.hypot(planes[0, :, 4] / 127.5 - 1, planes[1, :, 4] / 127.5 - 1) < 1.01).all())
     print(f"terrain grid {G.TERRAIN.nx}x{G.TERRAIN.ny}, wind grid {G.WIND.nx}x{G.WIND.ny}")
     return 0 if ok else 1
 

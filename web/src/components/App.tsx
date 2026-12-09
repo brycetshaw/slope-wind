@@ -20,7 +20,7 @@ import { sampleField } from "../lib/tiles";
 import { useNeed } from "../hooks/useNeed";
 import { atLevel, classify } from "../lib/snow";
 import { thisHour } from "../lib/format";
-import { applyBase, arrowFeatures, nearbyName, setArrows, syncRelief } from "../lib/map";
+import { applyBase, arrowFeatures, nearbyName, setArrows, setDataBounds, syncRelief } from "../lib/map";
 import { describeRun, glyphInfo, type WindCtx } from "../lib/point";
 import { SITES, mapSites, pinName, type ProvSite } from "../lib/provisional";
 import type { Pin, Station, Terrain } from "../lib/types";
@@ -32,6 +32,7 @@ import { PinsTab } from "./PinsTab";
 import { ProvMarker } from "./ProvMarker";
 import { ProvisionalTab } from "./ProvisionalTab";
 import { StationMarker } from "./StationMarker";
+import { obsAt, stationsInView } from "../lib/stations";
 import { StationsTab } from "./StationsTab";
 import { Swipe } from "./Swipe";
 import { TimeBar } from "./TimeBar";
@@ -158,6 +159,7 @@ export function App() {
     return () => { map.off("pitch", sync); };
   }, [map, ready, s.relief]);
 
+  useEffect(() => { if (map && manifest) setDataBounds(map, manifest.grid); }, [map, manifest?.grid]);
   const coarse = useTerrainPyramid(map, layer, ready, manifest?.terrain, view, toastStay);
 
   useEffect(() => {
@@ -318,6 +320,13 @@ export function App() {
   const selectTab = (which: Tab) => { setTab(which); setCollapsed(false); };
   const now = Number.isFinite(s.t) ? s.t : Date.now();
   const center = useMemo(() => (map ? map.getCenter() : null), [map, view]);
+  // ~400 stations over BC + Alberta: only those in view, none when zoomed far out, thinned so markers don't pile up
+  const stationsShown = useMemo(() => {
+    if (!map || !stationData) return [];
+    const b = map.getBounds();
+    const box = { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() };
+    return stationsInView(stationData.stations, box, map.getZoom(), (st) => !!obsAt(st, now), point?.stationId ?? null);
+  }, [map, stationData, view, now, point?.stationId]);
   const label = (k: string) => manifest?.models[k]?.label ?? "";
 
   return (
@@ -372,7 +381,7 @@ export function App() {
         </MapMarker>
       )}
       {map && provOnMap.map((site) => <ProvMarker key={site.id} map={map} site={site} onClick={(x) => openProv(x, null)} />)}
-      {map && s.stations && stationData?.stations.map((st) => (
+      {map && s.stations && stationsShown.map((st) => (
         <StationMarker key={st.id} map={map} st={st} t={now} bearing={bearing} onClick={(x) => openStation(x, false)} />
       ))}
     </>

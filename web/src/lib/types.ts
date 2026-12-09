@@ -22,6 +22,8 @@ export interface TerrainLevel {
   cols: number;
   rows: number;
   minzoom: number;
+  /** Which tiles exist (0.29; absent: all): base64 bitmap, bit r·cols + c, least significant bit first. Tiles with no DEM at all (ocean, outside Canada) aren't written. */
+  have?: string;
 }
 
 export interface TerrainEncoding {
@@ -87,6 +89,8 @@ export interface DecodedTile {
   elev: Uint8Array;
   w: number;
   h: number;
+  /** Some pixels have no DEM (drawn transparent). */
+  nodata?: boolean;
 }
 
 export type Tile = TileInfo & DecodedTile;

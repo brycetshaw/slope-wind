@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fmtObsWind, hsChange, obsAt, stationSeries } from "./stations";
+import { STATION_MIN_ZOOM, fmtObsWind, hsChange, obsAt, stationSeries, stationsInView } from "./stations";
 import type { Station } from "./types";
 
 const H = 3600e3;
@@ -36,4 +36,20 @@ it("resolves observed wind against the slope and skips reports without wind", ()
   const s = stationSeries(station(), { de: 0, dn: -1 }); // south-facing
   expect(s.times).toEqual([t0, t0 + 2 * H, t0 + 3 * H]);
   expect(s.up![0]).toBeCloseTo(10, 9); // south wind blows uphill
+});
+
+describe("stationsInView", () => {
+  const box = { west: -117, south: 50, east: -115, north: 52 };
+  const st = (id: string, lat: number, lng: number) => ({ id, lat, lng });
+  it("hides markers when zoomed far out, except the open station", () => {
+    const all = [st("a", 51, -116), st("b", 51.5, -116)];
+    expect(stationsInView(all, box, STATION_MIN_ZOOM - 0.5)).toEqual([]);
+    expect(stationsInView(all, box, STATION_MIN_ZOOM - 0.5, () => true, "b").map((s) => s.id)).toEqual(["b"]);
+  });
+  it("keeps only stations in view and thins close ones, preferring those with an observation", () => {
+    const all = [st("a", 51, -116), st("b", 51.0005, -116.0005), st("far", 40, -100), st("c", 51.5, -115.5)];
+    const ids = (z: number, obs = (s: { id: string }) => s.id !== "a") => stationsInView(all, box, z, obs).map((s) => s.id).sort();
+    expect(ids(8)).toEqual(["b", "c"]); // a and b are ~70 m apart: one marker, the one reporting
+    expect(ids(17)).toEqual(["a", "b", "c"]); // far apart on screen when zoomed in
+  });
 });

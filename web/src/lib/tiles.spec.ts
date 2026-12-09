@@ -40,18 +40,26 @@ describe("tiles in a view", () => {
   });
   it("always uses full resolution for today's 3 × 3 area", () => {
     const whole = viewPlan(g, S, [gx0 - 0.1, gy0 - 0.1, gx1 + 0.1, gy1 + 0.1]);
-    expect(whole).toEqual({ overview: false, ids: ["0_0", "1_0", "2_0", "0_1", "1_1", "2_1", "0_2", "1_2", "2_2"] });
+    expect(whole).toMatchObject({ overview: false, ids: ["0_0", "1_0", "2_0", "0_1", "1_1", "2_1", "0_2", "1_2", "2_2"] });
     expect(viewPlan(g, S, null).ids).toHaveLength(9);
   });
-  it("switches to the overview past MAX_TILES", () => {
+  it("switches to the overview past MAX_TILES tiles in view (margin not counted)", () => {
     const big: Grid = { ...g, nx: 950, ny: 660 };
     const sb = spec(big);
-    const [bx0, by0, bx1] = normBounds(big);
-    const tw = ((bx1 - bx0) / big.nx) * 64;
-    const small = viewPlan(big, sb, [bx0 + 5.2 * tw, by0 + 3.2 * tw, bx0 + 6.8 * tw, by0 + 4.8 * tw]); // 2 × 2 tiles, 4 × 4 with margin
-    expect(small.overview).toBe(false);
-    expect(small.ids).toHaveLength(MAX_TILES);
-    expect(viewPlan(big, sb, [bx0 + 5.2 * tw, by0 + 3.2 * tw, bx0 + 7.8 * tw, by0 + 4.8 * tw])).toEqual({ overview: true, ids: ["o"] });
+    const [bx0, by0, bx1, by1] = normBounds(big);
+    const tw = ((bx1 - bx0) / big.nx) * 64, th = ((by1 - by0) / big.ny) * 64;
+    const box = (c0: number, r0: number, c1: number, r1: number): [number, number, number, number] =>
+      [bx0 + (c0 + 0.2) * tw, by0 + (r0 + 0.2) * th, bx0 + (c1 + 0.8) * tw, by0 + (r1 + 0.8) * th];
+    const small = viewPlan(big, sb, box(5, 3, 6, 4)); // 2 × 2 tiles, 4 × 4 with margin
+    expect(small).toMatchObject({ overview: false });
+    expect(small.ids).toHaveLength(16);
+    expect(small.visible).toEqual(["5_3", "6_3", "5_4", "6_4"]); // prefetching later hours takes only these
+    const phone = viewPlan(big, sb, box(5, 3, 7, 6)); // 3 × 4 in view: a phone around zoom 8; 5 × 6 with margin
+    expect(phone.ids).toHaveLength(30);
+    const wide = viewPlan(big, sb, box(2, 2, 7, 5)); // 6 × 4 = MAX_TILES in view: margin would be 8 × 6, so none
+    expect(wide).toMatchObject({ overview: false });
+    expect(wide.ids).toHaveLength(MAX_TILES);
+    expect(viewPlan(big, sb, box(2, 2, 8, 5))).toEqual({ overview: true, ids: ["o"] }); // 7 × 4
   });
   it("loads the whole-grid file when the manifest has no tiles", () => {
     expect(viewPlan(g, undefined, null)).toEqual({ overview: false, ids: ["full"] });

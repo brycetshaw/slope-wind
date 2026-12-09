@@ -13,7 +13,7 @@ Differences from our own samples, so the two are kept apart (table fc_arch, src 
 RRFS isn't in the archive.
 
 Open-Meteo is free for non-commercial use (CC BY 4.0, credited in the app). One request per model
-covers every station; a backfill of 35 days is ~4 requests, the daily top-up the same.
+covers up to BATCH stations; a backfill of 35 days is ~4 requests per 100 stations, the daily top-up the same.
 """
 
 from __future__ import annotations
@@ -50,9 +50,21 @@ def _uv(spd, frm):
     return -spd * math.sin(r), -spd * math.cos(r)
 
 
+# Stations per request: the URL carries every position, and Open-Meteo answers 414 past ~8 KB
+# (BC + Alberta has ~400 stations; 100 make a ~2.4 KB URL).
+BATCH = 100
+
+
 def fetch(http: Http, model: str, stations: list[dict], start: datetime, end: datetime) -> list[tuple]:
     """fc_arch rows (model, t, station, u10, v10, u7, v7, gust, t2, t7, z7, cape) for every station and
-    hour in [start, end]."""
+    hour in [start, end], BATCH stations per request."""
+    rows = []
+    for i in range(0, len(stations), BATCH):
+        rows += _fetch(http, model, stations[i:i + BATCH], start, end)
+    return rows
+
+
+def _fetch(http: Http, model: str, stations: list[dict], start: datetime, end: datetime) -> list[tuple]:
     lats = ",".join("%.4f" % s["lat"] for s in stations)
     lngs = ",".join("%.4f" % s["lng"] for s in stations)
     q = (f"latitude={lats}&longitude={lngs}&elevation={','.join(['nan'] * len(stations))}"

@@ -13,6 +13,8 @@ GDAL does not rotate vectors when it warps, so we:
 
 from __future__ import annotations
 
+import logging
+import os
 import struct
 
 import numpy as np
@@ -21,6 +23,13 @@ from osgeo import gdal, osr
 from . import grid as G
 
 gdal.UseExceptions()
+log = logging.getLogger(__name__)
+
+# A model domain may stop short of a corner of a large area (HRDPS's continental grid misses the open
+# Pacific south-west of Haida Gwaii, ~0.8 % of BC + Alberta). Up to this share of the cells is filled
+# from the nearest real values; more means the wrong file or grid, and stays an error.
+MAX_FILL = float(os.environ.get("SW_MAX_FILL", 0.03))
+_FILL_LOGGED: set = set()
 
 # octet (1-based, within section 3) of the resolution & component flags, per template
 _FLAG_OCTET = {0: 55, 1: 55, 2: 55, 3: 55, 20: 47, 30: 47, 31: 47, 40: 55, 41: 55}
@@ -56,9 +65,35 @@ def warp(path: str, g: G.Grid = G.WIND) -> tuple[np.ndarray, str]:
         resampleAlg="bilinear", dstNodata=np.nan, outputType=gdal.GDT_Float32,
     )
     a = ds.GetRasterBand(1).ReadAsArray().astype(np.float32)
-    if np.isnan(a).any():
-        raise ValueError(f"{path}: source grid does not cover the area")
+    bad = np.isnan(a)
+    if bad.any():
+        frac = float(bad.mean())
+        if frac > MAX_FILL:
+            raise ValueError(f"{path}: source grid does not cover the area ({frac:.1%} of cells missing)")
+        a = fill_nearest(a, bad)
+        key = (wkt, src.RasterXSize, src.RasterYSize, g)
+        if key not in _FILL_LOGGED:  # once per source grid (= per model and file family)
+            _FILL_LOGGED.add(key)
+            log.info("%s: %.2f%% of the cells lie outside the source grid; filled from the nearest values",
+                     os.path.basename(path), 100 * frac)
     return a, wkt
+
+
+def fill_nearest(a: np.ndarray, bad: np.ndarray) -> np.ndarray:
+    """Fill the cells marked bad from the nearest good ones (GDAL's inverse-distance fill, no smoothing)."""
+    ny, nx = a.shape
+    mem = gdal.GetDriverByName("MEM")
+    ds = mem.Create("", nx, ny, 1, gdal.GDT_Float32)
+    band = ds.GetRasterBand(1)
+    band.WriteArray(np.where(bad, 0.0, a).astype(np.float32))
+    mds = mem.Create("", nx, ny, 1, gdal.GDT_Byte)
+    mds.GetRasterBand(1).WriteArray((~bad).astype(np.uint8))
+    gdal.FillNodata(band, mds.GetRasterBand(1), maxSearchDist=max(nx, ny), smoothingIterations=0)
+    out = band.ReadAsArray().astype(np.float32)
+    out[~bad] = a[~bad]  # good cells exactly as they were
+    if np.isnan(out).any():
+        raise ValueError("fill left gaps")
+    return out
 
 
 _ROT_CACHE: dict[tuple, np.ndarray] = {}

@@ -2,11 +2,11 @@
 
 import type { Feature, Point } from "geojson";
 import maplibregl, { type GeoJSONSource, type LngLatLike, type Map as MapLibreMap } from "maplibre-gl";
-import { latOf, lngOf, terrainAt, toNorm } from "./data";
+import { latOf, lngOf, mercX, mercY, terrainAt, toNorm } from "./data";
 import type { SlopeWindLayer } from "./layer";
 import { reliefWanted, type Relief } from "./relief";
 import { fieldCell, sampleField, type Field } from "./tiles";
-import type { Manifest, Tile } from "./types";
+import type { Grid, Manifest, Tile } from "./types";
 
 const BASEMAP = (import.meta.env.VITE_BASEMAP as string | undefined) || "https://tiles.openfreemap.org/styles/positron";
 const TOPO_TILES = ["a", "b", "c"].map((s) => `https://${s}.tile.opentopomap.org/{z}/{x}/{y}.png`);
@@ -23,7 +23,15 @@ const PITCH_3D = 60;
 
 /** The base map under the wind colours. */
 export type Base = "light" | "topo" | "satellite";
-const AREA: [[number, number], [number, number]] = [[-118.75, 50.45], [-114.6, 53.0]]; // Revelstoke - Jasper - Kananaskis
+type LngLatBox = [[number, number], [number, number]];
+/**
+ * Where the map opens without a saved view (#map=… in the URL): Revelstoke – Jasper – Kananaskis (Rogers Pass,
+ * Golden, Banff, Canmore), the first area. The data can cover much more (BC + Alberta); its bounds come from the
+ * manifest (setDataBounds).
+ */
+const HOME: LngLatBox = [[-118.75, 50.45], [-114.6, 53.0]];
+/** Where pins may go (pins/server.py BOUNDS, 0.28.1): BC + Alberta. The map always pans at least this far. */
+const PIN_AREA: LngLatBox = [[-140.5, 47.5], [-108.5, 61.0]];
 const LABEL_LAYERS = ["trails", "trail-names", "peak-dots", "peaks", "hut-dots", "huts"];
 /** Station labels show from this zoom. */
 export const STATION_LABEL_ZOOM = 10.5;
@@ -32,19 +40,75 @@ export function createMap(container: HTMLElement, wide: boolean): MapLibreMap {
   const map = new maplibregl.Map({
     container,
     style: BASEMAP,
-    bounds: AREA,
-    fitBoundsOptions: { padding: wide ? { left: 320, right: 20, top: 20, bottom: 110 } : { left: 10, right: 10, top: 60, bottom: 130 } },
-    maxBounds: [[-140.5, 47.5], [-108.5, 61.0]], // BC + Alberta (pins/server.py BOUNDS)
+    bounds: HOME,
+    fitBoundsOptions: { padding: fitPadding(wide) },
+    maxBounds: PIN_AREA,
     hash: "map",
     attributionControl: { compact: true },
     maxPitch: 70,
   });
   map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
   map.addControl(new PitchControl(), "top-right");
+  map.addControl(new FitAllControl(wide), "top-right");
   map.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true } }), "top-right");
   map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-right");
   map.on("error", (e) => console.warn(e.error || e));
   return map;
+}
+
+const fitPadding = (wide: boolean) => (wide ? { left: 320, right: 20, top: 20, bottom: 110 } : { left: 10, right: 10, top: 60, bottom: 130 });
+
+/** The data's lng/lat box (the wind and terrain grid). */
+export function dataBox(g: Grid): LngLatBox {
+  return [[lngOf(g.xmin), latOf(g.ymin)], [lngOf(g.xmax), latOf(g.ymax)]];
+}
+
+/**
+ * How far the map may pan: a quarter of the data's size past it (at least 2° of longitude and 1° of latitude),
+ * and never less than the pin area.
+ */
+export function panBox(g: Grid): LngLatBox {
+  const [[w, s], [e, n]] = dataBox(g);
+  const px = Math.max(2, (e - w) / 4), py = Math.max(1, (n - s) / 4);
+  return [
+    [Math.max(-180, Math.min(PIN_AREA[0][0], w - px)), Math.max(-85, Math.min(PIN_AREA[0][1], s - py))],
+    [Math.min(180, Math.max(PIN_AREA[1][0], e + px)), Math.min(85, Math.max(PIN_AREA[1][1], n + py))],
+  ];
+}
+
+const fitAll = new WeakMap<MapLibreMap, LngLatBox>();
+/** Limit panning to around the data and point the "whole area" button at it (once the manifest is in). */
+export function setDataBounds(map: MapLibreMap, g: Grid): void {
+  map.setMaxBounds(panBox(g));
+  fitAll.set(map, dataBox(g));
+}
+
+/** A button that fits the whole data area in view. */
+class FitAllControl implements maplibregl.IControl {
+  private el: HTMLDivElement | null = null;
+  constructor(private wide: boolean) {}
+
+  onAdd(map: MapLibreMap): HTMLElement {
+    const el = document.createElement("div");
+    el.className = "maplibregl-ctrl maplibregl-ctrl-group fit-ctrl";
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = "⤢";
+    b.title = "Show the whole map area";
+    b.setAttribute("aria-label", "Show the whole map area");
+    b.addEventListener("click", () => {
+      const box = fitAll.get(map);
+      if (box) map.fitBounds(box, { padding: fitPadding(this.wide), pitch: 0, bearing: 0, duration: 800 });
+    });
+    el.append(b);
+    this.el = el;
+    return el;
+  }
+
+  onRemove(): void {
+    this.el?.remove();
+    this.el = null;
+  }
 }
 
 /** A "3D" button: tilts the map to look across the slopes, and back to flat. */
@@ -197,10 +261,14 @@ export function arrowFeatures(manifest: Manifest, wind: Field, windAt: (uv: read
   const stride = arrowStride(zoom);
   const dx = (g.xmax - g.xmin) / g.nx, dy = (g.ymax - g.ymin) / g.ny;
   const features: Feature<Point>[] = [];
-  for (let j = Math.floor(stride / 2); j < g.ny; j += stride) {
+  // only the rows and columns near the view (BC + Alberta is ~950 × 660 cells)
+  const first = (k: number) => Math.max(0, Math.floor(k / stride) * stride) + Math.floor(stride / 2);
+  const j0 = first((g.ymax - mercY(Math.min(85, box.north + 0.1))) / dy - 1), j1 = (g.ymax - mercY(Math.max(-85, box.south - 0.1))) / dy + 1;
+  const i0 = first((mercX(box.west - 0.1) - g.xmin) / dx - 1), i1 = (mercX(box.east + 0.1) - g.xmin) / dx + 1;
+  for (let j = j0; j < Math.min(g.ny, j1); j += stride) {
     const lat = latOf(g.ymax - (j + 0.5) * dy);
     if (lat < box.south - 0.1 || lat > box.north + 0.1) continue;
-    for (let i = Math.floor(stride / 2); i < g.nx; i += stride) {
+    for (let i = i0; i < Math.min(g.nx, i1); i += stride) {
       const lng = lngOf(g.xmin + (i + 0.5) * dx);
       if (lng < box.west - 0.1 || lng > box.east + 0.1) continue;
       const [nx, ny] = toNorm(lng, lat);

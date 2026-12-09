@@ -66,6 +66,9 @@ export function normBounds(g: Grid): NormBounds {
   return [toNormX(g.xmin), toNormY(g.ymax), toNormX(g.xmax), toNormY(g.ymin)];
 }
 
+/** No DEM at a pixel of a decoded tile: the ingest writes de = dn = byte 0 there (length 1.41, never a real slope). */
+export const isNoData = (rgba: Uint8Array, p: number): boolean => rgba[p * 4] === 0 && rgba[p * 4 + 1] === 0;
+
 /** Decode one terrain tile: five delta-coded planes -> RGBA (de,dn,slope,hill) + elev. */
 export function decodeTile(bytes: Uint8Array, w: number, h: number): DecodedTile {
   const n = w * h;
@@ -84,7 +87,23 @@ export function decodeTile(bytes: Uint8Array, w: number, h: number): DecodedTile
       }
     }
   }
-  return { rgba, elev, w, h };
+  let nodata = false;
+  for (let i = 0; i < n && !nodata; i++) nodata = isNoData(rgba, i);
+  return { rgba, elev, w, h, nodata };
+}
+
+const haveCache = new WeakMap<object, Uint8Array>();
+/** Whether a level's tile (c, r) was written (tiles with no DEM at all aren't). */
+export function tileExists(meta: TerrainMeta, level: string, c: number, r: number): boolean {
+  const L = meta.levels[level];
+  if (!L.have) return true;
+  let bits = haveCache.get(L);
+  if (!bits) {
+    bits = Uint8Array.from(atob(L.have), (ch) => ch.charCodeAt(0));
+    haveCache.set(L, bits);
+  }
+  const i = r * L.cols + c;
+  return ((bits[i >> 3] >> (i & 7)) & 1) === 1;
 }
 
 export function tileInfo(meta: TerrainMeta, level: string, c: number, r: number): TileInfo {
@@ -112,7 +131,7 @@ export function tilesInBox(meta: TerrainMeta, level: string, west: number, south
   const r0 = Math.max(0, Math.floor((g.ymax - mercY(north)) / py));
   const r1 = Math.min(L.rows - 1, Math.floor((g.ymax - mercY(south)) / py));
   const out: TileInfo[] = [];
-  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) out.push(tileInfo(meta, level, c, r));
+  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) if (tileExists(meta, level, c, r)) out.push(tileInfo(meta, level, c, r));
   return out;
 }
 
@@ -144,16 +163,22 @@ export function tileAt(meta: TerrainMeta, level: string, nx: number, ny: number)
 export async function terrainPoint(meta: TerrainMeta, nx: number, ny: number): Promise<Terrain | null> {
   const finest = meta.order[meta.order.length - 1];
   const info = tileAt(meta, finest, nx, ny);
-  if (!info) return null;
-  return terrainAt(await loadTile(meta, info), meta.encoding, nx, ny);
+  if (!info || !tileExists(meta, finest, info.c, info.r)) return null;
+  const tile = await loadTile(meta, info);
+  return isNoData(tile.rgba, pixelOf(tile, nx, ny)) ? null : terrainAt(tile, meta.encoding, nx, ny);
+}
+
+/** Index of the pixel of a decoded tile nearest a normalized mercator point. */
+function pixelOf(tile: Tile, nx: number, ny: number): number {
+  const [x0, y0, x1, y1] = tile.bounds;
+  const i = Math.min(tile.w - 1, Math.max(0, Math.floor(((nx - x0) / (x1 - x0)) * tile.w)));
+  const j = Math.min(tile.h - 1, Math.max(0, Math.floor(((ny - y0) / (y1 - y0)) * tile.h)));
+  return j * tile.w + i;
 }
 
 /** Terrain values at a normalized mercator point from a decoded tile (nearest pixel). */
 export function terrainAt(tile: Tile, enc: TerrainEncoding, nx: number, ny: number): Terrain {
-  const [x0, y0, x1, y1] = tile.bounds;
-  const i = Math.min(tile.w - 1, Math.max(0, Math.floor(((nx - x0) / (x1 - x0)) * tile.w)));
-  const j = Math.min(tile.h - 1, Math.max(0, Math.floor(((ny - y0) / (y1 - y0)) * tile.h)));
-  const p = j * tile.w + i;
+  const p = pixelOf(tile, nx, ny);
   const de = tile.rgba[p * 4] / 127.5 - 1;
   const dn = tile.rgba[p * 4 + 1] / 127.5 - 1;
   const l = Math.hypot(de, dn) || 1;
