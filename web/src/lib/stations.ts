@@ -111,16 +111,33 @@ export const STATION_GAP_PX = 30;
 export function stationsInView<T extends Pick<Station, "id" | "lat" | "lng">>(stations: readonly T[], box: { west: number; south: number; east: number; north: number },
   zoom: number, hasObs: (st: T) => boolean = () => true, keep: string | null = null, gapPx = STATION_GAP_PX): T[] {
   if (zoom < STATION_MIN_ZOOM) return stations.filter((st) => st.id === keep);
-  const px = 512 * 2 ** zoom; // world size in px (MapLibre's 512 px tiles)
-  const mx = (lng: number) => ((lng + 180) / 360) * px;
-  const my = (lat: number) => ((1 - Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / Math.PI) / 2) * px;
-  const padX = (box.east - box.west) * 0.1, padY = (box.north - box.south) * 0.1;
-  const inBox = stations.filter((st) => st.id === keep || (st.lng >= box.west - padX && st.lng <= box.east + padX && st.lat >= box.south - padY && st.lat <= box.north + padY));
+  const inBox = stations.filter((st) => st.id === keep || nearView(box, st.lng, st.lat));
   const ranked = [...inBox].sort((a, b) => Number(b.id === keep) - Number(a.id === keep) || Number(hasObs(b)) - Number(hasObs(a)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return thinOnScreen(ranked, zoom, gapPx, keep);
+}
+
+/** Whether a point is in a view's box, or just outside it (10 % of its size). */
+export function nearView(box: { west: number; south: number; east: number; north: number }, lng: number, lat: number): boolean {
+  const padX = (box.east - box.west) * 0.1, padY = (box.north - box.south) * 0.1;
+  return lng >= box.west - padX && lng <= box.east + padX && lat >= box.south - padY && lat <= box.north + padY;
+}
+
+/** Screen position (px, at a zoom, in the whole world's frame) of a point: MapLibre's 512 px tiles. */
+export function toScreen(lng: number, lat: number, zoom: number): [number, number] {
+  const px = 512 * 2 ** zoom;
+  return [((lng + 180) / 360) * px, ((1 - Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / Math.PI) / 2) * px];
+}
+
+/**
+ * Thin markers that would pile up on screen: going down the list, each is dropped if it lies closer than
+ * gapPx to one already kept (`keep` always stays).
+ */
+export function thinOnScreen<T extends { id: string; lat: number; lng: number }>(ranked: readonly T[], zoom: number, gapPx: number,
+  keep: string | null = null): T[] {
   const cells = new Map<string, [number, number][]>();
   const out: T[] = [];
   for (const st of ranked) {
-    const x = mx(st.lng), y = my(st.lat);
+    const [x, y] = toScreen(st.lng, st.lat, zoom);
     const cx = Math.floor(x / gapPx), cy = Math.floor(y / gapPx);
     let near = false;
     for (let dy = -1; dy <= 1 && !near; dy++) for (let dx = -1; dx <= 1 && !near; dx++) {

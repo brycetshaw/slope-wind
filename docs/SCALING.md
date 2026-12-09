@@ -105,6 +105,10 @@ model; base map tiles not counted, ~1–1.5 MB):
 | Phone, default view (Rockies, zoom ~5.8) | 3.1 MB (2430 + 810 m) | 7.3 MB (~20 tiles × 16 h) | 11 MB |
 | Phone, Rogers Pass zoom 8 | 4.1 MB | 2.3 MB | 7.3 MB |
 
+Pins on top of these: 0.30.0 also loaded the 30 m terrain tile under every pin (17 tiles, 13.2 MB) and
+the weather series of every pin (78 requests, 0.7 MB) on every visit. Since 0.30.1 pins sample the
+terrain the view already has and read weather only for the pins drawn (0.1–0.35 MB).
+
 The map at zoom 10 looks the same as the live site (Banff compared side by side); the sea, the US and
 Alaska are see-through. Prefetching the next hours loads only the tiles in view (0.29; the margin
 made it 4× more at zoom 10).

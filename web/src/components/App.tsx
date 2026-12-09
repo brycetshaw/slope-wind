@@ -13,7 +13,7 @@ import { wnTableFor, wnTablesFor } from "../lib/windninja";
 import { useDismissed } from "../hooks/useDismissed";
 import { useSettings } from "../hooks/useSettings";
 import type { PinView } from "./PinsTab";
-import { useTerrainPyramid } from "../hooks/useTerrain";
+import { terrainView, useTerrainPyramid } from "../hooks/useTerrain";
 import { HOUR, bracket, clampTime, hourlyTimes, terrainPoint, toNorm } from "../lib/data";
 import { prefetch } from "../lib/frames";
 import { sampleField } from "../lib/tiles";
@@ -22,7 +22,9 @@ import { atLevel, classify } from "../lib/snow";
 import { thisHour } from "../lib/format";
 import { applyBase, arrowFeatures, nearbyName, setArrows, setDataBounds, syncRelief } from "../lib/map";
 import { describeRun, glyphInfo, type WindCtx } from "../lib/point";
-import { SITES, mapSites, pinName, type ProvSite } from "../lib/provisional";
+import { levelAt, levelBoxes, rankAtZoom } from "../lib/levels";
+import { PIN_LIST_ZOOM, pinsOnMap } from "../lib/pins";
+import { PROV_GAP_PX, SITES, mapSites, pinName, type ProvSite } from "../lib/provisional";
 import type { Pin, Station, Terrain } from "../lib/types";
 import { Controls } from "./Controls";
 import { Detail } from "./Detail";
@@ -32,7 +34,7 @@ import { PinsTab } from "./PinsTab";
 import { ProvMarker } from "./ProvMarker";
 import { ProvisionalTab } from "./ProvisionalTab";
 import { StationMarker } from "./StationMarker";
-import { obsAt, stationsInView } from "../lib/stations";
+import { nearView, obsAt, stationsInView, thinOnScreen } from "../lib/stations";
 import { StationsTab } from "./StationsTab";
 import { Swipe } from "./Swipe";
 import { TimeBar } from "./TimeBar";
@@ -173,7 +175,22 @@ export function App() {
   // ---------------------------------------------------------------- spots: the point view and pins
   const windCtx = useMemo<WindCtx>(() => ({ manifest, frame: wind?.A ?? null, choice, flatDeg: s.flatDeg, fit: globalFit }),
     [manifest, wind, choice, s.flatDeg, globalFit]);
-  const pinData = usePinData(manifest, pins, s.a, s.t);
+  // The pins drawn: in view and thinned like the stations; cards only when zoomed in and apart.
+  // They sample the terrain the map has loaded around them (lib/levels): no tiles of their own, sharper as the
+  // map zooms in; weather only for those drawn. With their list open: all of them, at least at the level the
+  // map loads at PIN_LIST_ZOOM.
+  const mapView = useMemo(() => (map ? terrainView(map) : null), [map, view]);
+  const pinsDrawn = useMemo(() => (mapView ? pinsOnMap(pins, mapView.box, mapView.zoom, point?.pinId ?? null) : { shown: [], cards: new Set<string>() }),
+    [pins, mapView, point?.pinId]);
+  const terrainMeta = manifest?.terrain;
+  const pinLevels = useMemo(() => {
+    if (!terrainMeta || !mapView) return null;
+    const boxes = levelBoxes(terrainMeta, mapView);
+    const min = pinsShown ? rankAtZoom(terrainMeta, PIN_LIST_ZOOM) : 0;
+    return new Map(pins.map((p) => [p.id, levelAt(terrainMeta, boxes, p.lng, p.lat, min)]));
+  }, [terrainMeta, mapView, pins, pinsShown]);
+  const pinsActive = useMemo(() => new Set((pinsShown ? pins : pinsDrawn.shown).map((p) => p.id)), [pins, pinsShown, pinsDrawn]);
+  const pinData = usePinData(manifest, pins, s.a, s.t, pinLevels, pinsActive);
   const wnFile = useWindNinja();
   const pinViews = useMemo(() => {
     const out = new Map<string, PinView>();
@@ -315,7 +332,10 @@ export function App() {
       return false;
     }
   };
-  const provOnMap = useMemo(() => (s.prov ? mapSites(SITES, dismissed, pins) : []), [s.prov, dismissed, pins]);
+  // the provisional sites in view, thinned like the stations
+  const provOnMap = useMemo(() => (s.prov && mapView
+    ? thinOnScreen(mapSites(SITES, dismissed, pins).filter((x) => nearView(mapView.box, x.lng, x.lat)), mapView.zoom, PROV_GAP_PX)
+    : []), [s.prov, dismissed, pins, mapView]);
 
   const selectTab = (which: Tab) => { setTab(which); setCollapsed(false); };
   const now = Number.isFinite(s.t) ? s.t : Date.now();
@@ -366,11 +386,12 @@ export function App() {
 
       <Toast {...toastState} />
 
-      {/* pin markers mount at once (empty until their data is in), so the cursor added later sits on top */}
-      {map && pins.map((p) => {
+      {/* pin markers mount empty until their data is in; the card shows on hover where it's thinned out */}
+      {map && pinsDrawn.shown.map((p) => {
         const v = pinViews.get(p.id);
         return (
-          <MapMarker key={p.id} map={map} lng={p.lng} lat={p.lat} className="glyph-marker pin" onClick={() => openPin(p)}>
+          <MapMarker key={p.id} map={map} lng={p.lng} lat={p.lat} className="glyph-marker pin" toggles={{ "no-card": !pinsDrawn.cards.has(p.id) }}
+            onClick={() => openPin(p)}>
             {v && <GlyphMarkerBody info={v.info} bearing={bearing} name={p.name} />}
           </MapMarker>
         );

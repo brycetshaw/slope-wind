@@ -86,7 +86,12 @@ grid is 949 × 657 cells and the terrain 63,240 × 43,785 px. What 0.29 changed 
   so a phone switched to it around zoom 8), and prefetching the next hours loads only the tiles in
   view, not the margin. Station markers: only those in view, none below zoom 6,
   thinned to one per 30 px (stations reporting at the selected time first); the Stations tab lists the
-  nearest 50 with "Show all". A coarse tile's "holes" (finer tiles drawn over it) leave out tiles
+  nearest 50 with "Show all". Pins (0.30.1) the same way: only those in view, glyphs thinned to one per
+  50 px, cards (name, wind, slope, weather) from zoom 8 and only where they don't overlap another card or
+  glyph (hover shows it). A pin's terrain is sampled from the level the map already loads around it
+  (`web/src/lib/levels.ts`), so pins fetch no terrain tiles of their own and sharpen to 30 m from zoom 11
+  (0.30.0 loaded the 30 m tile under every pin, ~13 MB a visit); with the pin list open, at least 810 m
+  (one tile). Pin weather is read only for the pins drawn (or all of them with the list open). A coarse tile's "holes" (finer tiles drawn over it) leave out tiles
   inside another hole, so a five-level pyramid stays within the shader's 48.
 - **Archive.** Open-Meteo answers 414 to a URL with ~400 positions: requests go in batches of 100 stations.
   It also counts every position against its per-minute limit, so the fourth model got 429: on a 429 the
@@ -214,8 +219,8 @@ LAN only for now (`http://cube:8097`).
   with the wind directions it can work for, a short reason, details and sources. Filter by wind
   direction; "Add to pins" creates a shared pin (the same `POST /api/pins` as the point view's Pin
   button; shown as "Added ✓" once a pin is within 300 m or has the same name); "Bad idea" hides it
-  (in this browser's localStorage, with undo). Drawn on the map as dashed circles (`prov=0` in the
-  URL hides them). Not verified spots: Jasper bans land kiting, Banff/Yoho/Kootenay need a check.
+  (in this browser's localStorage, with undo). Drawn on the map as dashed circles, those in view thinned to
+  one per 24 px (`prov=0` in the URL hides them). Not verified spots: Jasper bans land kiting, Banff/Yoho/Kootenay need a check.
 
 ## Verification (v2)
 
