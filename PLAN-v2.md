@@ -81,7 +81,18 @@ clipped at the north of our area), Open-Meteo (point-only, and it does not add i
   700 hPa from pressure-level `u`/`v`. Best at days 3–10; the point chart extends to 10 days for it.
 - Storage/download: RDPS ~1 MB/step, ECMWF byte-ranged ~0.5 MB/step. Fine.
 
-### 2.2 Use the scores (after ~3–4 weeks of archive)
+### 2.2 Use the scores — first pass shipped in 0.17 (2026-12-08)
+
+Done early because Open-Meteo's archive gives weeks of model history at once (see README
+"Calibration"): Fitted wind level (global blend rule + per-station fits with shrinkage, used only
+where they win out of sample), the /skill page (scores, history, tuning), nearest-observation
+pairing fix, Parks Canada / BC Wildfire / Holfuy stations. Still open from the list below:
+corrections by direction sector and stability, a direction offset, weighted consensus, and
+"models don't capture this site". Follow-ups: refit with our own 0–24 h forecasts only once there
+are ~4 weeks of them (the archive is short-lead), Alberta 511 key (ask Bryce), user wind readings
+feeding the same tables.
+
+Original plan:
 - **Stations tab → Skill**: per station, each model's speed MAE and bias over the last 30 days and
   which level (10 m / 700 hPa / blend) matches the station best. This also tunes the Blend
   elevations (1600–2600 m today, a guess).

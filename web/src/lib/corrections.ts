@@ -12,6 +12,7 @@ export const VARIANTS: { key: VariantKey; label: (elev: number) => string; color
   { key: "wn", label: () => "10 m × WindNinja", color: "#00c49a" },
   { key: "blend", label: (e) => `Blend (${Math.round(blendWeight(2, e, BLEND) * 100)}% 700 hPa here)`, color: "#e6a118" },
   { key: "700", label: () => "700 hPa (~3,000 m)", color: "#e24d8b" },
+  { key: "fit", label: () => "Fitted to stations", color: "#9887ef" },
 ];
 
 /** Lines for the corrections view of `model`: observations first, then each level, then gap flow. */

@@ -348,15 +348,18 @@ export function sampleFrame(grid: Grid, data: ArrayLike<number>, nx: number, ny:
   return out; // u10, v10, u700, v700 (m/s)
 }
 
-/** Wind level: 0 = 10 m, 1 = 700 hPa, 2 = blend by elevation. */
-export type Level = 0 | 1 | 2;
+/** Wind level: 0 = 10 m, 1 = 700 hPa, 2 = blend by elevation, 3 = fitted to the stations (lib/calib). */
+export type Level = 0 | 1 | 2 | 3;
 
-/** Blend weight of 700 hPa wind for an elevation (matches the shader's smoothstep). */
-export function blendWeight(level: Level, elev: number, blend: readonly [number, number]): number {
+/**
+ * Blend weight of 700 hPa wind for an elevation (matches the shader's smoothstep). blend is
+ * [lo, hi] or, for the fitted level, [lo, hi, max share, scale] (the scale is applied by the caller).
+ */
+export function blendWeight(level: Level, elev: number, blend: readonly number[]): number {
   if (level === 0) return 0;
   if (level === 1) return 1;
   const k = Math.min(1, Math.max(0, (elev - blend[0]) / (blend[1] - blend[0])));
-  return k * k * (3 - 2 * k);
+  return (blend[2] ?? 1) * k * k * (3 - 2 * k);
 }
 
 /**

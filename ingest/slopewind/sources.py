@@ -74,7 +74,7 @@ class Http:
                 self.bytes += len(data)
                 return data
             except urllib.error.HTTPError as e:
-                if e.code in (403, 404):
+                if e.code in (400, 403, 404):  # client errors don't get better on retry
                     raise NotAvailable(url) from None
                 err = e
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:

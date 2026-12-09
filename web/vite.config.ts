@@ -1,6 +1,7 @@
 /// <reference types="vitest/config" />
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 
@@ -28,7 +29,11 @@ export default defineConfig({
     allowedHosts: ["host.docker.internal"],
     proxy: proxyTo ? { "/data": { target: proxyTo, changeOrigin: true }, "/api": { target: proxyTo, changeOrigin: true } } : undefined,
   },
-  build: { target: "es2022", chunkSizeWarningLimit: 1500 },
+  build: {
+    target: "es2022", chunkSizeWarningLimit: 1500,
+    // two pages: the map, and /skill (model vs stations, tuning)
+    rollupOptions: { input: { main: fileURLToPath(new URL("index.html", import.meta.url)), skill: fileURLToPath(new URL("skill/index.html", import.meta.url)) } },
+  },
   plugins: [react(), swData],
   test: {
     include: ["src/**/*.spec.{ts,tsx}"],

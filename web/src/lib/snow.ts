@@ -93,7 +93,7 @@ export async function snowAt(manifest: Manifest, model: string, t: number, load:
 }
 
 /** The (east, north) vector at an elevation from a 4-channel sample, blended like the wind. */
-export function atLevel(v: readonly number[], level: Level, elev: number, blend: readonly [number, number]): [number, number] {
+export function atLevel(v: readonly number[], level: Level, elev: number, blend: readonly number[]): [number, number] {
   const w = blendWeight(level, elev, blend);
   return [v[0] + (v[2] - v[0]) * w, v[1] + (v[3] - v[1]) * w];
 }

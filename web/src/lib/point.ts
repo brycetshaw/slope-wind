@@ -9,6 +9,7 @@ import { fmtRun, thisHour } from "./format";
 import { accumulate, atTime, pointWeather, snowFraction, totals } from "./met";
 import { stationSeries } from "./stations";
 import { wn10, wnAdjust, type WnTable } from "./windninja";
+import { fitUv, fitW, type FitUse } from "./calib";
 import type {
   Bracket, ChartSeries, CloudSeries, VariantKey, WindVariant, GlyphInfo, Manifest, MetSeries, PointWx, SlopeWind, Station, Terrain, WindFrame,
 } from "./types";
@@ -21,7 +22,7 @@ export const MODEL_COLORS: Record<string, string> = {
 };
 const OTHER_COLOR = "#9887ef";
 
-export const LEVEL_NAMES = ["10 m wind", "700 hPa wind", "blended wind"] as const;
+export const LEVEL_NAMES = ["10 m wind", "700 hPa wind", "blended wind", "wind fitted to stations"] as const;
 
 /** What's needed to read the current wind at a spot. */
 export interface WindCtx {
@@ -29,6 +30,8 @@ export interface WindCtx {
   frame: WindFrame | null;
   level: Level;
   flatDeg: number;
+  /** The fitted level's recipe away from stations (lib/calib); null until known. */
+  fit?: FitUse | null;
 }
 
 /** The model's [u10, v10, u700, v700] (m/s) at a point in the current frame, or null. */
@@ -36,20 +39,25 @@ export function uvHere(ctx: WindCtx, nx: number, ny: number): number[] | null {
   return ctx.frame && ctx.manifest ? Array.from(sampleFrame(ctx.manifest.grid, ctx.frame.data, nx, ny)) : null;
 }
 
-/** Wind at a point now (current frame and level), or null. With a WindNinja table: its 10 m wind reshaped by the terrain. */
-export function windHere(ctx: WindCtx, nx: number, ny: number, t: Terrain | null, wn: WnTable | null = null): SlopeWind | null {
+/**
+ * Wind at a point now (current frame and level), or null. With a WindNinja table: its 10 m wind
+ * reshaped by the terrain. On the fitted level: the fit (fu, else the context's), WindNinja only if the fit uses it.
+ */
+export function windHere(ctx: WindCtx, nx: number, ny: number, t: Terrain | null, wn: WnTable | null = null, fu: FitUse | null = null): SlopeWind | null {
   const uv = uvHere(ctx, nx, ny);
   if (!uv) return null;
+  const f = fu ?? ctx.fit;
+  if (ctx.level === 3 && f) return slopeWind(fitUv(uv, f), fitW(f, t?.elev ?? 2000), t);
   const w = blendWeight(ctx.level, t?.elev ?? 2000, BLEND);
   return wn ? slopeWind(wn10(uv, wn), 0, t) : slopeWind(uv, w, t);
 }
 
 /** Everything the slope cursor shows, for a terrain sample and the current wind there. */
-export function glyphInfo(ctx: WindCtx, t: Terrain | null, nx: number, ny: number, wn: WnTable | null = null): GlyphInfo {
+export function glyphInfo(ctx: WindCtx, t: Terrain | null, nx: number, ny: number, wn: WnTable | null = null, fu: FitUse | null = null): GlyphInfo {
   return {
     slope: t?.slope ?? 0, elev: t?.elev ?? 0, flat: !t || t.slope < ctx.flatDeg,
     aspect: t ? aspectOf(t) : 0,
-    wind: windHere(ctx, nx, ny, t, wn),
+    wind: windHere(ctx, nx, ny, t, wn, fu),
   };
 }
 
@@ -120,7 +128,7 @@ export interface PointSeriesResult {
  * observations if the spot is a station.
  */
 export async function pointSeries(manifest: Manifest, nx: number, ny: number, t: Terrain, level: Level,
-  station: Station | null, wn: WnTable | null = null, wnTable: WnTable | null = wn): Promise<PointSeriesResult> {
+  station: Station | null, wn: WnTable | null = null, wnTable: WnTable | null = wn, fit: FitUse | null = null): Promise<PointSeriesResult> {
   let m = manifest;
   let reloaded: Manifest | undefined;
   const w = blendWeight(level, t.elev, BLEND);
@@ -143,6 +151,7 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
     const vk: [VariantKey, (uv: number[]) => SlopeWind][] = [
       ["10m", (uv) => slopeWind(uv, 0, t)], ["blend", (uv) => slopeWind(uv, wb, t)], ["700", (uv) => slopeWind(uv, 1, t)],
       ...(wnTable ? [["wn", (uv: number[]) => slopeWind(wn10(uv, wnTable), 0, t)] as [VariantKey, (uv: number[]) => SlopeWind]] : []),
+      ...(fit ? [["fit", (uv: number[]) => slopeWind(fitUv(uv, fit), fitW(fit, t.elev), t)] as [VariantKey, (uv: number[]) => SlopeWind]] : []),
     ];
     const variants: Partial<Record<VariantKey, WindVariant>> = {};
     for (const [k] of vk) variants[k] = { speed: [], from: [], up: [], cross: [] };
@@ -156,7 +165,8 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
     (o as ChartSeries).variants = variants;
     s.times.forEach((_, j) => {
       const uv = [s.u10[j], s.v10[j], s.u700[j], s.v700[j]];
-      const r = wn ? slopeWind(wn10(uv, wn), 0, t) : slopeWind(uv, w, t);
+      const r = level === 3 && fit ? slopeWind(fitUv(uv, fit), fitW(fit, t.elev), t)
+        : wn ? slopeWind(wn10(uv, wn), 0, t) : slopeWind(uv, w, t);
       o.up.push(r.up); o.cross.push(r.cross); o.speed.push(r.speed); o.from.push(r.from);
     });
     series.push(o);

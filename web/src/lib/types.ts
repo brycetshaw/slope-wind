@@ -205,7 +205,7 @@ export interface GlyphInfo {
   wx?: PointWx | null;
 }
 
-export type VariantKey = "10m" | "wn" | "blend" | "700";
+export type VariantKey = "10m" | "wn" | "blend" | "700" | "fit";
 export interface WindVariant {
   speed: number[];
   from: number[];

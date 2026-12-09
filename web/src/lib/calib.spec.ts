@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+import { activeFit, activeStationFit, DEFAULT_FIT, emptyTune, fitUse, fitUv, fitW, type CalibFile } from "./calib";
+import { slopeWind } from "./data";
+import { fitStation, stats, type StationPairs } from "./skill";
+
+const calib = (ready: boolean, stReady: boolean): CalibFile => ({
+  generated: "", days: 30, n0: 72, default: DEFAULT_FIT, min_station_h: 48, min_global_h: 240, sources: {},
+  models: { hrdps: { n: 500, global: { lo: 1000, hi: 3000, wmax: 0.5, scale: 1.2, ready, n: 500 }, stations: {
+    s1: { w: 0.9, scale: 0.6, n: 300, elev: 2600, first: 0, last: 0, w_fit: 0.9, scale_fit: 0.6, weight: 0.8, ready: stReady, obs_mean: 20, mae: {}, bias: {} },
+  } } },
+});
+
+describe("calibration in use", () => {
+  it("keeps the app default until the global fit is ready", () => {
+    expect(activeFit(calib(false, false), null, "hrdps").source).toBe("default");
+    expect(activeFit(calib(true, false), null, "hrdps").fit.scale).toBe(1.2);
+  });
+  it("your tuning wins only when switched on", () => {
+    const t = { ...emptyTune(), global: { hrdps: { lo: 0, hi: 100, wmax: 1, scale: 2 } } };
+    expect(activeFit(calib(true, false), t, "hrdps").source).toBe("fitted");
+    expect(activeFit(calib(true, false), { ...t, on: true }, "hrdps").source).toBe("tuned");
+  });
+  it("uses a station's own fit only where it is ready", () => {
+    expect(activeStationFit(calib(true, false), null, "hrdps", "s1")).toBeNull();
+    expect(activeStationFit(calib(true, true), null, "hrdps", "s1")?.fit.w).toBe(0.9);
+  });
+  it("fitted wind = scale x the blend toward 700 hPa", () => {
+    const fu = fitUse(calib(true, true), null, "hrdps", "s1", null);
+    const uv = [10, 0, 20, 0]; // m/s east, 10 m and 700 hPa
+    const r = slopeWind(fitUv(uv, fu), fitW(fu, 1500), null);
+    expect(r.speed).toBeCloseTo(0.6 * (10 + 0.9 * 10) * 3.6, 6);
+  });
+  it("the global rule mixes in more 700 hPa wind higher up, up to its max share", () => {
+    const fu = fitUse(calib(true, false), null, "hrdps", null, null);
+    expect(fitW(fu, 800)).toBe(0);
+    expect(fitW(fu, 2000)).toBeCloseTo(0.25, 6);
+    expect(fitW(fu, 3500)).toBeCloseTo(0.5, 6);
+  });
+});
+
+describe("station fit on the skill page", () => {
+  it("recovers a station that sees 70% of the 700 hPa wind", () => {
+    const uv: [number, number, number, number][] = Array.from({ length: 50 }, (_, i) => [1 + (i % 5), 0, 5 + (i % 7) * 2, 1]);
+    const obs = uv.map(([u10, v10, u7, v7]) => Math.hypot(u10 + 0.7 * (u7 - u10), v10 + 0.7 * (v7 - v10)) * 3.6);
+    const sp: StationPairs = { id: "x", elev: 2500, t: uv.map((_, i) => i), own: uv.map(() => true), uv, obs, ogust: [], odir: [] };
+    const f = fitStation(sp);
+    expect(f.w).toBeCloseTo(0.7, 2);
+    expect(f.scale).toBeCloseTo(1, 2);
+    expect(f.mae).toBeLessThan(0.01);
+  });
+  it("scores bias as forecast minus observed", () => {
+    expect(stats([12, 8], [10, 10])).toMatchObject({ n: 2, mae: 2, bias: 0 });
+  });
+});

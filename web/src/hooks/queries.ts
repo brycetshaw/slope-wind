@@ -3,7 +3,7 @@
 // writes something new; binary files are also cached by lib/data.
 
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { bin, loadManifest, terrainPoint, toNorm, windAt, type Level } from "../lib/data";
 import { snowAt, type SnowFrame } from "../lib/snow";
 import { loadWindNinja, type WnFile, type WnTable } from "../lib/windninja";
@@ -11,6 +11,7 @@ import { loadGap, type GapFile } from "../lib/gap";
 import { pointSeries, weatherAt } from "../lib/point";
 import { loadStations } from "../lib/stations";
 import type { Manifest, Pin, PointWx, Station, Terrain } from "../lib/types";
+import { loadCalib, loadTune, type FitUse, type Tune } from "../lib/calib";
 
 const MIN = 60e3;
 
@@ -78,13 +79,14 @@ export interface SpotQuery {
 }
 
 /** All models' series for the point chart (and the station's observations, if it's a station). */
-export function usePointSeries(manifest: Manifest | null, spot: SpotQuery | null, level: Level, station: Station | null, wn: WnTable | null = null, wnTable: WnTable | null = wn) {
+export function usePointSeries(manifest: Manifest | null, spot: SpotQuery | null, level: Level, station: Station | null, wn: WnTable | null = null, wnTable: WnTable | null = wn,
+  fit: FitUse | null = null) {
   const client = useQueryClient();
   const last = station?.times[station.times.length - 1];
   return useQuery({
-    queryKey: ["series", manifest?.updated, spot?.id, level, station?.id, last, wn ? JSON.stringify(wn) : null, wnTable ? JSON.stringify(wnTable) : null],
+    queryKey: ["series", manifest?.updated, spot?.id, level, station?.id, last, wn ? JSON.stringify(wn) : null, wnTable ? JSON.stringify(wnTable) : null, fit ? JSON.stringify(fit) : null],
     queryFn: async () => {
-      const r = await pointSeries(manifest!, spot!.nx, spot!.ny, spot!.terrain, level, station, wn, wnTable);
+      const r = await pointSeries(manifest!, spot!.nx, spot!.ny, spot!.terrain, level, station, wn, wnTable, fit);
       if (r.manifest) client.setQueryData(keys.manifest, r.manifest); // the data changed under us
       return r.series;
     },
@@ -162,4 +164,20 @@ export function useGap(key: string | null): GapFile | null {
 /** WindNinja terrain tables for pins and stations (null until the worker has written any). */
 export function useWindNinja(): WnFile | null {
   return useQuery({ queryKey: ["windninja"], queryFn: loadWindNinja, refetchInterval: 10 * MIN, staleTime: 5 * MIN }).data ?? null;
+}
+
+/** The station calibration (data/verify/calib.json), polled hourly; null if there is none yet. */
+export function useCalib() {
+  return useQuery({ queryKey: ["calib"], queryFn: loadCalib, refetchInterval: 60 * MIN, staleTime: 30 * MIN }).data ?? null;
+}
+
+/** Hand tuning from the /skill page (localStorage), kept in step when that page changes it in another tab. */
+export function useTune(): Tune {
+  const [t, setT] = useState(loadTune);
+  useEffect(() => {
+    const on = () => setT(loadTune());
+    addEventListener("storage", on);
+    return () => removeEventListener("storage", on);
+  }, []);
+  return t;
 }
