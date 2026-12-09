@@ -8,6 +8,11 @@ import type { Manifest, Tile } from "./types";
 
 const BASEMAP = (import.meta.env.VITE_BASEMAP as string | undefined) || "https://tiles.openfreemap.org/styles/positron";
 const TOPO_TILES = ["a", "b", "c"].map((s) => `https://${s}.tile.opentopomap.org/{z}/{x}/{y}.png`);
+// Satellite: Esri World Imagery (Maxar and others; sub-metre in most of the Rockies, older in places).
+const SAT_TILES = ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"];
+
+/** The base map under the wind colours. */
+export type Base = "light" | "topo" | "satellite";
 const AREA: [[number, number], [number, number]] = [[-118.75, 50.45], [-114.6, 53.0]]; // Revelstoke - Jasper - Kananaskis
 const LABEL_LAYERS = ["trails", "trail-names", "peak-dots", "peaks", "hut-dots", "huts"];
 /** Station labels show from this zoom. */
@@ -53,6 +58,11 @@ export function addLayers(map: MapLibreMap, layer: SlopeWindLayer): void {
     attribution: 'Topo: © <a href="https://opentopomap.org" target="_blank">OpenTopoMap</a> (CC-BY-SA), SRTM',
   });
   map.addLayer({ id: "topo", type: "raster", source: "topo", paint: { "raster-opacity": 0.9 } }, layer.id);
+  map.addSource("satellite", {
+    type: "raster", tiles: SAT_TILES, tileSize: 256, maxzoom: 18,
+    attribution: 'Imagery: © <a href="https://www.esri.com" target="_blank">Esri</a>, Maxar, Earthstar Geographics, GIS User Community',
+  });
+  map.addLayer({ id: "satellite", type: "raster", source: "satellite", layout: { visibility: "none" } }, layer.id);
   // Trails over the wind colours (they're what you navigate by), under the labels.
   map.addLayer({
     id: "trails", type: "line", source: "openmaptiles", "source-layer": "transportation", minzoom: 11,
@@ -109,10 +119,11 @@ export function addLayers(map: MapLibreMap, layer: SlopeWindLayer): void {
   });
 }
 
-/** Show or hide the topo base, the label overlays and the wind arrows. */
-export function applyBase(map: MapLibreMap, base: "light" | "topo", labels: boolean, arrows: boolean): void {
+/** Show the chosen base (topo or satellite over the light map), the label overlays and the wind arrows. */
+export function applyBase(map: MapLibreMap, base: Base, labels: boolean, arrows: boolean): void {
   if (!map.getLayer("topo")) return;
   map.setLayoutProperty("topo", "visibility", base === "topo" ? "visible" : "none");
+  if (map.getLayer("satellite")) map.setLayoutProperty("satellite", "visibility", base === "satellite" ? "visible" : "none");
   for (const id of LABEL_LAYERS) map.setLayoutProperty(id, "visibility", labels ? "visible" : "none");
   map.setLayoutProperty("arrows", "visibility", arrows ? "visible" : "none");
 }

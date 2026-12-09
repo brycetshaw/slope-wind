@@ -11,3 +11,10 @@ it("falls back to defaults on bad values", () => {
     compare: "off", level: 0, comp: 0, chartView: "wind", smin: 15, smax: 35,
   });
 });
+
+it("keeps the base map through the URL, topo by default", () => {
+  expect(parseSettings("").base).toBe("topo");
+  expect(parseSettings("?base=satellite").base).toBe("satellite");
+  expect(parseSettings("?base=nonsense").base).toBe("topo");
+  expect(parseSettings("?" + settingsQuery(parseSettings("?base=satellite"))).base).toBe("satellite");
+});

@@ -118,7 +118,7 @@ export function Controls({ s, set, manifest, hidden, fit = null }: { s: Settings
 
       <fieldset>
         <legend>Base map</legend>
-        <Seg name="base" value={s.base} onChange={(base) => set({ base })} options={[["light", "Light"], ["topo", "Topo"]]} />
+        <Seg name="base" value={s.base} onChange={(base) => set({ base })} options={[["light", "Light"], ["topo", "Topo"], ["satellite", "Satellite"]]} />
         <label className="row check"><input type="checkbox" id="labels" checked={s.labels} onChange={(e) => set({ labels: e.target.checked })} /> Peaks, huts &amp; trails on top</label>
         <label className="row">Opacity <input type="range" id="opacity" min={0.2} max={1} step={0.05} value={s.opacity} onChange={(e) => set({ opacity: +e.target.value })} /></label>
         <label className="row">Full colour at <input type="range" id="scale" min={10} max={80} step={5} value={s.scale} onChange={(e) => set({ scale: +e.target.value })} /> <output id="scaleOut">±{s.scale} km/h</output></label>
