@@ -1,4 +1,4 @@
-// Provisional pins: researched kite-skiing candidates around Canmore, Golden, Revelstoke, Jasper and Fernie (provisional.json), not verified
+// Provisional pins: researched kite-skiing candidates around Canmore, Golden, Revelstoke, Jasper, Fernie and New Denver (provisional.json), not verified
 // spots. Each can be added to the shared pins or dismissed as a bad idea (kept in this browser).
 
 import { cleanName } from "./pins";
@@ -10,7 +10,7 @@ export type Dir = (typeof DIRS)[number];
 export type Category = "day" | "hut" | "lofty";
 
 /** Towns day trips start from; sites without a base are from Canmore. */
-export const BASES = ["Canmore", "Golden", "Revelstoke", "Jasper", "Fernie"] as const;
+export const BASES = ["Canmore", "Golden", "Revelstoke", "Jasper", "Fernie", "New Denver"] as const;
 export type Base = (typeof BASES)[number];
 
 export const CATEGORIES: readonly [Category, string][] = [
@@ -77,11 +77,16 @@ export function matchPin(site: ProvSite, pins: readonly Pin[]): Pin | null {
 export const baseOf = (site: ProvSite): Base => site.base ?? "Canmore";
 
 /** Sites per group that work for a wind and aren't dismissed: day trips per base town (in BASES
- * order), then the other categories (in CATEGORIES order). */
+ * order), then the other categories (in CATEGORIES order); within a group, SW/W sites first. */
 export interface SiteGroup { key: string; cat: Category; title: string; sites: ProvSite[] }
 
+/** Whether a site works in the prevailing SW or W wind. */
+export const prevailing = (site: ProvSite): boolean => site.winds.includes("SW") || site.winds.includes("W");
+
 export function groupSites(sites: readonly ProvSite[], wind: Dir | null, dismissed: ReadonlySet<string>): SiteGroup[] {
-  const ok = sites.filter((s) => !dismissed.has(s.id) && worksFor(s, wind));
+  // Sites that work in the prevailing SW/W wind first (stable: survey order otherwise).
+  const ok = sites.filter((s) => !dismissed.has(s.id) && worksFor(s, wind))
+    .sort((x, y) => Number(prevailing(y)) - Number(prevailing(x)));
   return CATEGORIES.flatMap(([cat, title]): SiteGroup[] => cat === "day"
     ? BASES.map((b) => ({ key: `day-${b}`, cat, title: `${title} from ${b}`, sites: ok.filter((s) => s.category === cat && baseOf(s) === b) }))
     : [{ key: cat, cat, title, sites: ok.filter((s) => s.category === cat) }],

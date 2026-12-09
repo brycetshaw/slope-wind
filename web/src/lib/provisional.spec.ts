@@ -83,9 +83,11 @@ describe("grouping and the map", () => {
 
   it("groups by category in order, filtered by wind and dismissed", () => {
     expect(groupSites([b, a, c], null, new Set()).map((g) => [g.title, g.sites.map((s) => s.id)]))
-      .toEqual([["Day trips from Canmore", ["a", "c"]], ["Big objectives", ["b"]]]);
+      .toEqual([["Day trips from Canmore", ["c", "a"]], ["Big objectives", ["b"]]]); // c works in W
     expect(groupSites([d, a], null, new Set()).map((g) => [g.title, g.sites.map((s) => s.id)]))
       .toEqual([["Day trips from Canmore", ["a"]], ["Day trips from Golden", ["d"]]]);
+    const e = site({ id: "e", category: "day", winds: ["SW"], lat: 51.2, lng: -116.5 });
+    expect(groupSites([a, e], null, new Set())[0].sites.map((s) => s.id)).toEqual(["e", "a"]); // SW/W first
     expect(groupSites([a, b, c], "NE", new Set(["c"])).map((g) => g.sites.map((s) => s.id))).toEqual([["a"]]);
     expect(groupSites([a, b, c], "S", new Set())).toEqual([]);
   });
