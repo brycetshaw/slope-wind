@@ -4,7 +4,7 @@
 
 import type {
   Bracket, CloudSeries, DecodedTile, Grid, Manifest, MetSeries, ModelMeta, NormBounds, SlopeWind, Terrain,
-  TerrainEncoding, TerrainMeta, Tile, TileInfo, WindFrame, WindSeries,
+  TerrainEncoding, TerrainMeta, Tile, TileInfo, WindSeries,
 } from "./types";
 
 const BASE = ((import.meta.env?.VITE_DATA_BASE as string | undefined) || "data").replace(/\/$/, "");
@@ -164,21 +164,7 @@ export function terrainAt(tile: Tile, enc: TerrainEncoding, nx: number, ny: numb
   };
 }
 
-// ---------------------------------------------------------------- wind frames
-
-const frameCache = new Map<string, Promise<Int16Array>>(); // "model/key"
-
-export function loadFrame(model: string, key: string): Promise<Int16Array> {
-  const id = `${model}/${key}`;
-  let p = frameCache.get(id);
-  if (!p) {
-    p = bin(`wind/${model}/${key}.bin`).then((b) => new Int16Array(b.buffer, b.byteOffset, b.byteLength / 2));
-    p.catch(() => frameCache.delete(id));
-    frameCache.set(id, p);
-    if (frameCache.size > 600) frameCache.delete(frameCache.keys().next().value!);
-  }
-  return p;
-}
+// ---------------------------------------------------------------- wind frames (loaded by lib/frames)
 
 /** Which stored frames bracket time t for a model, or null if no data near t. */
 export function bracket(mm: Pick<ModelMeta, "times" | "keys" | "hours">, t: number): Bracket | null {
@@ -200,38 +186,6 @@ export function bracketNearestBefore(mm: Pick<ModelMeta, "times" | "keys">, t: n
   let best: string | null = null;
   mm.times.forEach((tt, i) => { if (tt <= t && t - tt <= MAX_GAP_H * HOUR) best = mm.keys[i]; });
   return best;
-}
-
-/** Blend two int16 frames (weight f on B) and scale to m/s. */
-export function blendFrames(A: Int16Array, B: Int16Array, f: number, scale: number): Float32Array {
-  const s = 1 / scale;
-  const out = new Float32Array(A.length);
-  for (let i = 0; i < A.length; i++) out[i] = (A[i] * (1 - f) + B[i] * f) * s;
-  return out;
-}
-
-/** Float32 [ny][nx][u10,v10,u700,v700] in m/s for model at time t, or null. */
-export async function windAt(manifest: Manifest, model: string, t: number): Promise<WindFrame | null> {
-  const mm = manifest.models[model];
-  const br = mm && bracket(mm, t);
-  if (!br) return null;
-  const [A, B] = await Promise.all([loadFrame(model, br.a), loadFrame(model, br.b)]);
-  return { data: blendFrames(A, B, br.f, manifest.wind_scale), ...br };
-}
-
-/** Warm the cache for the hours around t (nearest first), a few at a time. */
-export async function prefetch(manifest: Manifest, model: string, t: number, signal?: AbortSignal, windowH = 24): Promise<void> {
-  const mm = manifest.models[model];
-  if (!mm) return;
-  const queue = mm.keys
-    .filter((k) => Math.abs(keyToMs(k) - t) <= windowH * HOUR)
-    .sort((a, b) => Math.abs(keyToMs(a) - t) - Math.abs(keyToMs(b) - t));
-  const worker = async () => {
-    while (queue.length && !signal?.aborted) {
-      try { await loadFrame(model, queue.shift()!); } catch { /* skip */ }
-    }
-  };
-  await Promise.all([worker(), worker(), worker(), worker()]);
 }
 
 // ---------------------------------------------------------------- point series
@@ -331,21 +285,6 @@ export async function gustSeriesAt(manifest: Manifest, model: string, nx: number
   const [g] = await blockSeries(manifest, model, nx, ny, "g", mm.gustKeys.length, 1);
   const k = 3.6 / manifest.wind_scale;
   return { times: mm.gustTimes, gust: g.map((v) => (v < 0 ? null : v * k)) };
-}
-
-/** Bilinear sample of a wind frame (Float32 [ny][nx][4]) at a normalized mercator point. */
-export function sampleFrame(grid: Grid, data: ArrayLike<number>, nx: number, ny: number): [number, number, number, number] {
-  const [x0, y0, x1, y1] = normBounds(grid);
-  const fx = Math.min(grid.nx - 1.001, Math.max(0, ((nx - x0) / (x1 - x0)) * grid.nx - 0.5));
-  const fy = Math.min(grid.ny - 1.001, Math.max(0, ((ny - y0) / (y1 - y0)) * grid.ny - 0.5));
-  const cx = Math.floor(fx), cy = Math.floor(fy), wx = fx - cx, wy = fy - cy;
-  const at = (x: number, y: number, k: number) => data[(y * grid.nx + x) * 4 + k];
-  const out: [number, number, number, number] = [0, 0, 0, 0];
-  for (let k = 0; k < 4; k++) {
-    out[k] = (at(cx, cy, k) * (1 - wx) + at(cx + 1, cy, k) * wx) * (1 - wy)
-           + (at(cx, cy + 1, k) * (1 - wx) + at(cx + 1, cy + 1, k) * wx) * wy;
-  }
-  return out; // u10, v10, u700, v700 (m/s)
 }
 
 /** Wind level: 0 = 10 m, 1 = 700 hPa, 2 = blend by elevation, 3 = fitted to the stations (lib/calib). */

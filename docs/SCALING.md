@@ -17,11 +17,12 @@ Area: 50.45–53.0°N, 118.75–114.6°W, about 80,000 km² (Revelstoke – Jasp
 | Ingest pass | seconds when nothing is new; a new run is mostly download + warp; peak memory ~140 MB |
 | WindNinja | ~20–25 s per pin/station (16 directions), once per site |
 | Server | cube: Ryzen 5 PRO 4650G (6 cores/12 threads), 13 GB RAM, 1.5 TB free disk |
-| Per-hour wind grid the browser loads | 162 KB raw / 115 KB gzipped, *the whole area in one file* |
+| Per-hour wind grid the browser loads | 162 KB raw / 115 KB gzipped, *the whole area in one file* (tiled since 0.28, see below) |
 | User traffic | through the Cloudflare tunnel: no egress cost |
 
 The model grid is one 2 km Web Mercator grid of 143 × 142 cells. Terrain is already tiled;
-the per-hour wind grid and its point series are not.
+since 0.28 so are the per-hour wind and snow grids the map draws (64-cell tiles plus a 4× overview);
+the point series are still per 8 × 8 block, which already scales.
 
 ## What grows with area, and what doesn't
 
@@ -34,10 +35,11 @@ the per-hour wind grid and its point series are not.
 - **Terrain: linear in area, one-off build.** ~12–13 MB per 1,000 km² at 30 m with three
   levels. The build already works tile by tile from a cloud-optimised DEM, so memory stays flat.
 - **WindNinja, verification, calibration: per pin/station, not per area.**
-- **Browser download per hour of wind: linear in area. This is the one that breaks.** The
-  browser fetches the whole per-hour wind grid. At 20× the area that's ~2.3 MB per model-hour
-  (gzipped); scrubbing the time slider on a phone would move tens of MB. The wind grid has to be
-  tiled (like the terrain) before the area grows much.
+- **Browser download per hour of wind: was linear in area; tiled in 0.28 (done).** The browser
+  fetched the whole per-hour wind grid; at 20× the area that would be ~2.3 MB per model-hour
+  (gzipped). Now it loads the 64 × 64-cell tiles under the view plus a one-tile margin (~25 KB gz
+  each, at most 16, so ≤ ~400 KB per model-hour), or the overview (4 × 4 box mean, ~8 KB today,
+  ~250 KB for BC + Alberta) when zoomed out further. Snow transport is tiled the same way.
 
 ## Western Canada (BC + Alberta, ~1.6 million km², ~20×)
 
@@ -46,8 +48,8 @@ probably several hours of CPU, the same streaming MRDEM, which covers all of Can
 ~20 GB; ingest a few times longer per new run but still minutes, not hours.
 
 Real work needed (engineering, not hardware):
-1. **Tile the wind grid and its series** so the browser only loads what's on screen (the biggest
-   change).
+1. ~~**Tile the wind grid**~~ so the browser only loads what's on screen: done in 0.28 (wind and
+   snow; the point series were already per block).
 2. **Regions instead of one fixed box** (manifest, grid definition, map bounds, terrain meta).
 3. **Stations:** Avalanche Canada, ECCC and GeoMet partners already cover BC and Alberta; more
    stations means more verification rows, which is trivial.

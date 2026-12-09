@@ -14,7 +14,10 @@ import { useDismissed } from "../hooks/useDismissed";
 import { useSettings } from "../hooks/useSettings";
 import type { PinView } from "./PinsTab";
 import { useTerrainPyramid } from "../hooks/useTerrain";
-import { HOUR, bracket, clampTime, hourlyTimes, normBounds, prefetch, sampleFrame, terrainPoint, toNorm } from "../lib/data";
+import { HOUR, bracket, clampTime, hourlyTimes, terrainPoint, toNorm } from "../lib/data";
+import { prefetch } from "../lib/frames";
+import { sampleField } from "../lib/tiles";
+import { useNeed } from "../hooks/useNeed";
 import { atLevel, classify } from "../lib/snow";
 import { thisHour } from "../lib/format";
 import { applyBase, arrowFeatures, nearbyName, setArrows, syncRelief } from "../lib/map";
@@ -91,12 +94,19 @@ export function App() {
 
   // ---------------------------------------------------------------- wind on the map
   const snowView = s.comp === 2;
-  const wind = useWind(manifest, s.a, s.b, s.compare !== "off" && !snowView, s.t);
-  const snow = useSnow(manifest, s.a, s.t, snowView);
+  // the tiles to load: the view's, and those under the opened point and (while their list is open) the pins
+  const pinsShown = tab === "pins" && !collapsed;
+  const points = useMemo(() => [
+    ...(point ? [[point.lng, point.lat] as const] : []),
+    ...(pinsShown ? pins.map((p) => [p.lng, p.lat] as const) : []),
+  ], [point, pinsShown, pins]);
+  const need = useNeed(map, ready, view, manifest, points);
+  const wind = useWind(manifest, s.a, s.b, s.compare !== "off" && !snowView, s.t, need);
+  const snow = useSnow(manifest, s.a, s.t, snowView, need);
   useEffect(() => {
     if (!manifest || !layer?.gl || !ready) return;
-    if (snowView) layer.setWind(manifest.grid, snow?.win ?? null, snow?.prior ?? null);
-    else if (wind) layer.setWind(manifest.grid, wind.A?.data ?? null, wind.B?.data ?? null);
+    if (snowView) layer.setWind(snow?.win.view ?? null, snow?.prior.view ?? null);
+    else if (wind) layer.setWind(wind.A?.view ?? null, wind.B?.view ?? null);
   }, [manifest, layer, ready, wind, snow, snowView]);
 
   const status = manifest && wind
@@ -107,13 +117,15 @@ export function App() {
   // warm the cache around the selected time when the model or data changes
   const tRef = useRef(s.t);
   tRef.current = s.t;
+  // (only the tiles in view)
+  const viewPlan = need?.view;
   useEffect(() => {
-    if (!manifest || !Number.isFinite(tRef.current)) return;
+    if (!manifest || !viewPlan || !Number.isFinite(tRef.current)) return;
     const ctl = new AbortController();
-    prefetch(manifest, s.a, tRef.current, ctl.signal);
-    if (s.compare !== "off") prefetch(manifest, s.b, tRef.current, ctl.signal);
+    prefetch(manifest, s.a, tRef.current, viewPlan, ctl.signal);
+    if (s.compare !== "off") prefetch(manifest, s.b, tRef.current, viewPlan, ctl.signal);
     return () => ctl.abort();
-  }, [manifest, s.a, s.b, s.compare, Number.isFinite(s.t)]);
+  }, [manifest, s.a, s.b, s.compare, Number.isFinite(s.t), viewPlan]);
 
   // the fitted level (calibration against the stations, or your tuning from /skill)
   const calib = useCalib();
@@ -127,7 +139,6 @@ export function App() {
     if (!layer) return;
     const meta = manifest?.terrain;
     layer.setParams({
-      wbounds: manifest ? normBounds(manifest.grid) : null,
       chain, comp: s.comp,
       elevEnc: meta ? [meta.encoding.elev_offset, meta.encoding.elev_step] : [0, 1],
       filt: [s.smin, s.smax, s.slmin, s.slmax], maxOff: s.maxOff,
@@ -153,7 +164,7 @@ export function App() {
     if (!map || !ready) return;
     if (!s.arrows || !wind?.A || !manifest) { setArrows(map, []); return; }
     const b = map.getBounds();
-    setArrows(map, arrowFeatures(manifest, wind.A.data, (uv, elev) => mapWind(uv, elev, choice, globalFit), coarse, map.getZoom(),
+    setArrows(map, arrowFeatures(manifest, wind.A.view, (uv, elev) => mapWind(uv, elev, choice, globalFit), coarse, map.getZoom(),
       { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() }));
   }, [map, ready, s.arrows, wind, manifest, choice, globalFit, coarse, view]);
 
@@ -217,12 +228,13 @@ export function App() {
   const gapFile = gapFileAll && gapRelevant(gapFileAll.site) ? gapFileAll : null;
   const pointInfo = useMemo(() => (point ? glyphInfo(windCtx, point.terrain, point.nx, point.ny, wnAvail?.[s.a] ?? null, pointFit) : null), [point, windCtx, wnAvail, pointFit, s.a]);
   const pointSnow = useMemo(() => {
-    if (!snowView || !snow || !point || !manifest) return null;
-    const g = manifest.grid;
-    const q = atLevel(sampleFrame(g, snow.win, point.nx, point.ny), point.terrain.elev, choice, globalFit);
-    const p = atLevel(sampleFrame(g, snow.prior, point.nx, point.ny), point.terrain.elev, choice, globalFit);
+    if (!snowView || !snow || !point) return null;
+    const qw = sampleField(snow.win.fine, point.nx, point.ny), qp = sampleField(snow.prior.fine, point.nx, point.ny);
+    if (!qw || !qp) return null; // its tile is loading
+    const q = atLevel(qw, point.terrain.elev, choice, globalFit);
+    const p = atLevel(qp, point.terrain.elev, choice, globalFit);
     return classify(q, p, point.terrain);
-  }, [snowView, snow, point, manifest, choice, globalFit]);
+  }, [snowView, snow, point, choice, globalFit]);
   const spotWx = useMemo(() => point && { nx: point.nx, ny: point.ny, elev: point.terrain.elev }, [point]);
   const pointWx = useWeather(manifest, s.a, spotWx, s.t);
   const pointWxAll = useWeatherAll(manifest, spotWx, s.t);

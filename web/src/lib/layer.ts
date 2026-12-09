@@ -20,7 +20,9 @@ import type { CustomLayerInterface, CustomRenderMethodInput, Map as MapLibreMap,
 import { mapShaderChain, type MapUniforms } from "./pipeline";
 import { EXTENT, MESH, gridMesh, hidden, meshRows, overlaps } from "./relief";
 import { LEE_COS, PRIOR_MIN, SNOW_FULL, SNOW_MIN_SLOPE } from "./snow";
-import type { Grid, NormBounds, Tile } from "./types";
+import { normBounds } from "./data";
+import type { Field } from "./tiles";
+import type { NormBounds, Tile } from "./types";
 
 const VS = `#version 300 es
 in vec2 a_pos;
@@ -89,6 +91,8 @@ uniform sampler2D u_terrain;  // de, dn, slope, hillshade
 uniform sampler2D u_elev;
 uniform sampler2D u_windA;    // u10, v10, u700, v700 (m/s)
 uniform sampler2D u_windB;
+uniform sampler2D u_validA;   // 1 where windA's cells are loaded (tiles), 0 where not
+uniform sampler2D u_validB;
 uniform int u_mode;           // 0 = field of A, 1 = A - B
 uniform int u_comp;           // 0 = up/down slope, 1 = cross-slope, 2 = snow transport
 uniform float u_snowFull;     // snow transport units at full colour
@@ -144,6 +148,10 @@ void main() {
     vec4 b = u_holes[i];
     if (v_pos.x >= b.x && v_pos.x < b.z && v_pos.y >= b.y && v_pos.y < b.w) discard;
   }
+  // wind cells not loaded (yet) draw nothing, never calm: the mask is 1 only where all four cells are
+  if (texture(u_validA, v_wuv).r < 0.99) discard;
+  bool validB = texture(u_validB, v_wuv).r >= 0.99;
+  if (u_mode == 1 && !validB) discard;
   vec4 t = texture(u_terrain, v_tuv);
   vec2 d = t.rg * (255.0 / 127.5) - 1.0;
   float dl = length(d);
@@ -168,7 +176,7 @@ void main() {
       col = mix(NEUTRAL, cls, sqrt(clamp(m / u_snowFull, 0.0, 1.0)));
       vec2 qp = windAt(u_windB, elev);
       float mp = length(qp);
-      if (c > u_leeCos && m >= 0.5 && mp >= u_priorMin && dot(qp / mp, d) < -0.3
+      if (validB && c > u_leeCos && m >= 0.5 && mp >= u_priorMin && dot(qp / mp, d) < -0.3
           && mod(gl_FragCoord.x + gl_FragCoord.y, 9.0) < 3.0) col = REVERSE;
     }
     col *= shade;
@@ -216,7 +224,6 @@ export interface TileHandle {
 export type Compare = "off" | "swipe" | "diff";
 
 export interface LayerParams {
-  wbounds: NormBounds | null;
   /** The wind corrections' uniforms (lib/pipeline mapUniforms). */
   chain: MapUniforms;
   comp: 0 | 1 | 2;
@@ -253,6 +260,9 @@ export class SlopeWindLayer implements CustomLayerInterface {
   tiles: TileHandle[] = [];   // drawn in order (coarse first)
   windA: WebGLTexture | null = null;
   windB: WebGLTexture | null = null;
+  validA: WebGLTexture | null = null;   // R8 masks: which cells of windA / windB are loaded
+  validB: WebGLTexture | null = null;
+  wbounds: NormBounds | null = null;    // the wind textures' grid (full, or the overview)
   params: Partial<LayerParams> = {};
   split = 0.5;                // swipe position, fraction of canvas width
   map: MapLibreMap | null = null;
@@ -301,7 +311,7 @@ export class SlopeWindLayer implements CustomLayerInterface {
     this.relief = this.program(gl, VS3D, FS(true), mesh.pos, mesh.index);
   }
 
-  private tex(internal: GLenum, format: GLenum, type: GLenum, w: number, h: number, data: ArrayBufferView, filter: GLenum): WebGLTexture {
+  private tex(internal: GLenum, format: GLenum, type: GLenum, w: number, h: number, data: ArrayBufferView | null, filter: GLenum): WebGLTexture {
     const gl = this.gl!;
     const t = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, t);
@@ -339,15 +349,26 @@ export class SlopeWindLayer implements CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
-  private windTex(old: WebGLTexture | null, grid: Grid, data: Float32Array | null): WebGLTexture | null {
+  /** A full-size wind texture (zeros) and mask, filled where the field has patches (texSubImage2D per tile). */
+  private windTex(f: Field | null): [WebGLTexture | null, WebGLTexture | null] {
     const gl = this.gl!;
-    if (old) gl.deleteTexture(old);
-    return data ? this.tex(gl.RGBA16F, gl.RGBA, gl.FLOAT, grid.nx, grid.ny, data, gl.LINEAR) : null;
+    if (!f) return [null, null];
+    const { nx, ny } = f.grid;
+    const t = this.tex(gl.RGBA16F, gl.RGBA, gl.FLOAT, nx, ny, null, gl.LINEAR);
+    for (const p of f.patches) gl.texSubImage2D(gl.TEXTURE_2D, 0, p.x0, p.y0, p.w, p.h, gl.RGBA, gl.FLOAT, p.data);
+    const m = this.tex(gl.R8, gl.RED, gl.UNSIGNED_BYTE, nx, ny, null, gl.LINEAR);
+    for (const p of f.patches) gl.texSubImage2D(gl.TEXTURE_2D, 0, p.x0, p.y0, p.w, p.h, gl.RED, gl.UNSIGNED_BYTE, p.ok);
+    return [t, m];
   }
 
-  setWind(grid: Grid, a: Float32Array | null, b: Float32Array | null): void {
-    this.windA = this.windTex(this.windA, grid, a);
-    this.windB = this.windTex(this.windB, grid, b);
+  /** The wind (or snow transport) fields to draw: A, and B for compare / the prior week. Both on the same grid. */
+  setWind(a: Field | null, b: Field | null): void {
+    const gl = this.gl!;
+    for (const t of [this.windA, this.windB, this.validA, this.validB]) if (t) gl.deleteTexture(t);
+    [this.windA, this.validA] = this.windTex(a);
+    [this.windB, this.validB] = this.windTex(b);
+    const g = (a ?? b)?.grid;
+    this.wbounds = g ? normBounds(g) : null;
     this.map?.triggerRepaint();
   }
 
@@ -358,7 +379,7 @@ export class SlopeWindLayer implements CustomLayerInterface {
 
   render(gl: WebGLRenderingContext | WebGL2RenderingContext, args: CustomRenderMethodInput): void {
     const P = this.params as LayerParams;
-    if (!(gl instanceof WebGL2RenderingContext) || !this.tiles.length || !this.windA || !P.wbounds) return;
+    if (!(gl instanceof WebGL2RenderingContext) || !this.tiles.length || !this.windA || !this.wbounds) return;
     const terrain = this.map?.terrain as unknown as TerrainLike | null | undefined;
     const pr = terrain ? this.relief : this.flat;
     const snow = P.comp === 2;
@@ -370,7 +391,7 @@ export class SlopeWindLayer implements CustomLayerInterface {
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     const L = pr.loc;
     if (!terrain) gl.uniformMatrix4fv(L.u_matrix, false, args.defaultProjectionData.mainMatrix as Float32Array); // takes 0..1 mercator coordinates
-    gl.uniform4fv(L.u_wbounds, P.wbounds);
+    gl.uniform4fv(L.u_wbounds, this.wbounds);
     for (const [n, v] of Object.entries(P.chain.ints)) gl.uniform1i(L[n], v);
     for (const [n, v] of Object.entries(P.chain.floats)) {
       const f = [gl.uniform1fv, gl.uniform2fv, gl.uniform3fv, gl.uniform4fv][v.length - 1];
@@ -393,6 +414,8 @@ export class SlopeWindLayer implements CustomLayerInterface {
     gl.uniform1i(L.u_elev, 1);
     gl.uniform1i(L.u_windA, 2);
     gl.uniform1i(L.u_windB, 3);
+    gl.uniform1i(L.u_validA, 5);
+    gl.uniform1i(L.u_validB, 6);
 
     // finer tiles drawn later cut holes in coarser ones
     const holes = this.tiles.map((t) => this.tiles.filter((x) => x.rank > t.rank && overlaps(x.bounds, t.bounds)).slice(0, 48));
@@ -458,11 +481,15 @@ export class SlopeWindLayer implements CustomLayerInterface {
       gl.enable(gl.POLYGON_OFFSET_FILL);
       gl.polygonOffset(-1, -2);
     }
-    const pass = (windTex: WebGLTexture | null) => {
+    const pass = (windTex: WebGLTexture | null, valid: WebGLTexture | null) => {
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, windTex);
       gl.activeTexture(gl.TEXTURE3);
       gl.bindTexture(gl.TEXTURE_2D, this.windB || windTex);
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_2D, valid);
+      gl.activeTexture(gl.TEXTURE6);
+      gl.bindTexture(gl.TEXTURE_2D, this.validB || valid);
       if (terrain) drawRelief(terrain); else drawFlat();
     };
 
@@ -471,12 +498,12 @@ export class SlopeWindLayer implements CustomLayerInterface {
       const sx = Math.round(this.split * w);
       gl.enable(gl.SCISSOR_TEST);
       gl.scissor(0, 0, sx, h);
-      pass(this.windA);
+      pass(this.windA, this.validA);
       gl.scissor(sx, 0, w - sx, h);
-      pass(this.windB);
+      pass(this.windB, this.validB);
       gl.disable(gl.SCISSOR_TEST);
     } else {
-      pass(this.windA);
+      pass(this.windA, this.validA);
     }
     if (terrain) {
       gl.disable(gl.POLYGON_OFFSET_FILL);

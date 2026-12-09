@@ -2,16 +2,18 @@
 // series for the point chart.
 
 import {
-  HOUR, aspectOf, cloudSeriesAt, gustSeriesAt, keyToMs, loadManifest, metSeriesAt, sampleFrame, seriesAt, slopeWind,
+  HOUR, aspectOf, cloudSeriesAt, gustSeriesAt, keyToMs, loadManifest, metSeriesAt, seriesAt, slopeWind,
 } from "./data";
 import { fmtRun, thisHour } from "./format";
 import { accumulate, atTime, pointWeather, snowFraction, totals } from "./met";
 import { stationSeries } from "./stations";
 import type { WnTable } from "./windninja";
+import type { WindFrame } from "./frames";
+import { sampleField } from "./tiles";
 import type { FitUse } from "./calib";
 import { PRESETS, asUv, available, corrected, correctedGust, type Choice, type Spot } from "./pipeline";
 import type {
-  Bracket, ChartSeries, CloudSeries, VariantKey, WindVariant, GlyphInfo, Manifest, MetSeries, PointWx, SlopeWind, Station, Terrain, WindFrame,
+  Bracket, ChartSeries, CloudSeries, VariantKey, WindVariant, GlyphInfo, Manifest, MetSeries, PointWx, SlopeWind, Station, Terrain,
 } from "./types";
 
 export { BLEND } from "./pipeline";
@@ -32,9 +34,12 @@ export interface WindCtx {
   fit?: FitUse | null;
 }
 
-/** The model's [u10, v10, u700, v700] (m/s) at a point in the current frame, or null. */
+/**
+ * The model's [u10, v10, u700, v700] (m/s) at a point in the current frame: from the 2 km tiles, else
+ * (a pin on a zoomed-out map, or while the point's tile loads) from what the map draws; null if neither has it.
+ */
 export function uvHere(ctx: WindCtx, nx: number, ny: number): number[] | null {
-  return ctx.frame && ctx.manifest ? Array.from(sampleFrame(ctx.manifest.grid, ctx.frame.data, nx, ny)) : null;
+  return ctx.frame ? sampleField(ctx.frame.fine, nx, ny) ?? sampleField(ctx.frame.view, nx, ny) : null;
 }
 
 /** Wind at a point now (current frame, corrections as chosen), or null. `fu` overrides the context's fit (a station's own). */

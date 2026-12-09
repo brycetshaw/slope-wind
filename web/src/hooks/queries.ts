@@ -4,9 +4,9 @@
 
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { bin, loadManifest, terrainPoint, toNorm, windAt } from "../lib/data";
+import { loadManifest, terrainPoint, toNorm } from "../lib/data";
+import { needKey, snowAt, windAt, type Need, type SnowFrame } from "../lib/frames";
 import { choiceKey, type Choice } from "../lib/pipeline";
-import { snowAt, type SnowFrame } from "../lib/snow";
 import { loadWindNinja, type WnFile, type WnTable } from "../lib/windninja";
 import { loadGap, type GapFile } from "../lib/gap";
 import { pointSeries, weatherAt } from "../lib/point";
@@ -52,22 +52,25 @@ export interface Wind {
   needB: boolean;
 }
 
-/** Wind frames of model a (and b when comparing) at time t; the previous frames stay until the new ones arrive. */
-export function useWind(manifest: Manifest | null, a: string, b: string, compare: boolean, t: number): Wind | null {
+/**
+ * Wind frames of model a (and b when comparing) at time t, the tiles a need asks for (lib/frames);
+ * the previous frames stay until the new ones arrive.
+ */
+export function useWind(manifest: Manifest | null, a: string, b: string, compare: boolean, t: number, need: Need | null): Wind | null {
   const needB = compare && b !== a;
   return useQuery({
-    queryKey: ["wind", manifest?.updated, a, needB ? b : null, t],
+    queryKey: ["wind", manifest?.updated, a, needB ? b : null, t, need && needKey(need)],
     queryFn: async (): Promise<Wind> => {
       const [A, B] = await Promise.all([
-        windAt(manifest!, a, t).catch(() => null),
-        needB ? windAt(manifest!, b, t).catch(() => null) : null,
+        windAt(manifest!, a, t, need!).catch(() => null),
+        needB ? windAt(manifest!, b, t, need!).catch(() => null) : null,
       ]);
       return { A, B, needB };
     },
-    enabled: !!manifest && Number.isFinite(t),
+    enabled: !!manifest && !!need && Number.isFinite(t),
     placeholderData: keepPreviousData,
     staleTime: Infinity,
-    gcTime: MIN, // frames are big; lib/data keeps the raw ones
+    gcTime: MIN, // frames are big; lib/frames keeps the raw tiles
   }).data ?? null;
 }
 
@@ -161,11 +164,11 @@ export function usePinData(manifest: Manifest | null, pins: Pin[], model: string
 }
 
 /** Snow-transport frames of a model at time t (only fetched while the snow view is on). */
-export function useSnow(manifest: Manifest | null, model: string, t: number, on: boolean): SnowFrame | null {
+export function useSnow(manifest: Manifest | null, model: string, t: number, on: boolean, need: Need | null): SnowFrame | null {
   return useQuery({
-    queryKey: ["snow", manifest?.updated, model, t],
-    queryFn: () => snowAt(manifest!, model, t, bin),
-    enabled: on && !!manifest && Number.isFinite(t),
+    queryKey: ["snow", manifest?.updated, model, t, need && needKey(need)],
+    queryFn: () => snowAt(manifest!, model, t, need!),
+    enabled: on && !!manifest && !!need && Number.isFinite(t),
     placeholderData: keepPreviousData,
     staleTime: Infinity,
     gcTime: MIN,
