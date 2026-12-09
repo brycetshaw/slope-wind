@@ -54,6 +54,10 @@ def connect() -> sqlite3.Connection:
     DB.parent.mkdir(parents=True, exist_ok=True)
     c = sqlite3.connect(DB, timeout=30)
     c.executescript(SCHEMA)
+    cols = {r[1] for r in c.execute("PRAGMA table_info(gap)")}
+    for col in ("dpf", "frmf"):  # 0.22: pressure difference at the valley floor (from surface pressure)
+        if col not in cols:
+            c.execute(f"ALTER TABLE gap ADD COLUMN {col} REAL")
     return c
 
 

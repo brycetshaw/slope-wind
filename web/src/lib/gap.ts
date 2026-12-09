@@ -1,9 +1,11 @@
 // Valley channelling and gap flow at pins and stations (v2.x). The ingest (gap.py) finds each spot's
 // valley axis, whether it sits in a basin (and where the basin's head is), and the flat, smooth fetch
-// around it; then, per model and hour, the mean-sea-level pressure difference along the axis and a
-// gap-flow estimate k·√(2Δp/ρ). Models can't resolve these valleys, but they do get the pressure
-// field, which drives the flow. k was fitted on HRDPS at Bow Valley and Banff: other models'
-// pressure reductions differ, so their estimates are uncalibrated until verification fits them.
+// around it; then, per model and hour, the pressure difference along the axis and a gap-flow
+// estimate k·√(2Δp/ρ). Models can't resolve these valleys, but they do get the pressure field, which
+// drives the flow. Since 0.22 the pressure is the model's surface pressure reduced to the valley
+// floor (or sea-level pressure, whichever verified better), and k is fitted per model on the
+// channelled stations; only models whose estimate beat their plain 10 m wind out of sample ("ready")
+// are shown.
 
 import { compass } from "./data";
 import type { ChartSeries } from "./types";
@@ -31,6 +33,10 @@ export interface GapModel {
   est: number[];
   along: number[];
   fr: (number | null)[];
+  /** Fitted for this model (0.22); estimates of models that aren't ready are not shown. */
+  k?: number;
+  method?: "floor" | "mslp";
+  ready?: boolean;
 }
 
 export interface GapFile {
@@ -49,8 +55,11 @@ export interface GapNow {
   fr: number | null;
 }
 
-/** Models the gap-flow constant k was fitted on. */
-export const GAP_CALIBRATED = new Set(["hrdps"]);
+/** Whether a model's gap estimate passed verification (only those are shown). */
+export const gapReady = (file: GapFile | null, model: string): boolean => !!file?.models[model]?.ready;
+
+/** The models with a verified gap estimate at this spot. */
+export const gapModels = (file: GapFile | null): string[] => Object.keys(file?.models ?? {}).filter((m) => gapReady(file, m));
 
 /** The 16-direction value for a flow from `from` degrees, linear between directions. */
 export function at16(v: readonly number[], from: number): number {
@@ -62,7 +71,7 @@ export function at16(v: readonly number[], from: number): number {
 /** Gap flow for a model nearest to time t (ms), within 3 h. */
 export function gapAt(file: GapFile | null, model: string, t: number): GapNow | null {
   const m = file?.models[model];
-  if (!m?.t.length) return null;
+  if (!m?.t.length || !m.ready) return null;
   let best = -1, bd = Infinity;
   m.t.forEach((s, i) => { const d = Math.abs(s * 1000 - t); if (d < bd) { bd = d; best = i; } });
   if (best < 0 || bd > 3 * HOUR) return null;
@@ -85,7 +94,7 @@ export function gapText(file: GapFile, g: GapNow, model: string, modelLabel: str
   const where = s.kind === "basin" || s.kind === "pass" ? `this ${s.kind} (${axis})` : `the ${axis} valley`;
   const detail = `${g.dp.toFixed(1)} hPa along ${where}`
     + (g.smooth >= 1.05 ? `, ×${g.smooth.toFixed(2)} for the smooth flat upwind` : "")
-    + (GAP_CALIBRATED.has(model) ? "" : `; uncalibrated for ${modelLabel}`);
+    + `; ${modelLabel}: k = ${(file.models[model]?.k ?? 0).toFixed(2)}, ${file.models[model]?.method === "mslp" ? "sea-level pressure" : "pressure at the valley floor"}`;
   const out: string[] = [];
   if (shown != null && g.est >= 15 && g.est >= 1.5 * shown) out.push(`well above the wind above (${Math.round(shown)}): channelled wind likely`);
   if (s.kind === "pass" && g.est >= 10) out.push("flowing through the pass: fastest at the col and just past it");
@@ -99,7 +108,7 @@ export function gapText(file: GapFile, g: GapNow, model: string, modelLabel: str
 /** The selected model's gap-flow estimate as an extra (non-model) line for the total-wind chart. */
 export function gapSeries(file: GapFile, model: string, label: string, color: string): ChartSeries | null {
   const m = file.models[model];
-  if (!m?.t.length) return null;
+  if (!m?.t.length || !m.ready) return null;
   return {
     key: "gap", label: `Gap-flow estimate (${label})`, color, extra: true, dash: true,
     times: m.t.map((s) => s * 1000),

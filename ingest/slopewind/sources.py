@@ -150,6 +150,10 @@ class Model:
     def fetch_mslp(self, http: Http, run: datetime, lead: int, tmp: Path) -> Path:
         raise NotAvailable(f"{self.key}: no MSLP")
 
+    def fetch_psfc(self, http: Http, run: datetime, lead: int, tmp: Path) -> Path:
+        """Surface pressure at the model's ground (0.22: gap flow reduces it to the valley floor)."""
+        raise NotAvailable(f"{self.key}: no surface pressure")
+
 
 class _Eccc(Model):
     path: str = ""
@@ -160,6 +164,7 @@ class _Eccc(Model):
     cloud_name: ClassVar[str | None] = None  # total cloud cover only: neither model publishes layers
     gust_name: ClassVar[str | None] = None
     mslp_name: ClassVar[str | None] = None
+    psfc_name: ClassVar[str | None] = None
 
     def url_field(self, host: str, run: datetime, lead: int, field: str) -> str:
         d, hh = run.strftime("%Y%m%d"), run.strftime("%H")
@@ -216,6 +221,18 @@ class _Eccc(Model):
         p.write_bytes(self._get_field(http, run, lead, self.gust_name))
         return p
 
+    def fetch_psfc(self, http, run, lead, tmp):
+        if not self.psfc_name:
+            return super().fetch_psfc(http, run, lead, tmp)
+        p = tmp / f"{self.key}_psfc.grib2"
+        p.write_bytes(self._get_field(http, run, lead, self.psfc_name))
+        return p
+
+    def fetch_t2(self, http, run, lead, tmp):
+        p = tmp / f"{self.key}_t2.grib2"
+        p.write_bytes(self._get_field(http, run, lead, self.met_names["t2"]))
+        return p
+
     def fetch_mslp(self, http, run, lead, tmp):
         if not self.mslp_name:
             return super().fetch_mslp(http, run, lead, tmp)
@@ -244,6 +261,7 @@ class Hrdps(_Eccc):
     cloud_name = "TCDC_Sfc"
     gust_name = "GUST_AGL-10m"
     mslp_name = "PRMSL_MSL"
+    psfc_name = "PRES_Sfc"
     has_hgt = True
     met_res_km = 2.5
 
@@ -261,6 +279,7 @@ class Gdps(_Eccc):
     cloud_name = "TotalCloudCover_Sfc"
     gust_name = "WindGust_AGL-10m"
     mslp_name = "Pressure_MSL"
+    psfc_name = "Pressure_Sfc"
     met_res_km = 15.0  # no surface-height field: DEM smoothed to this resolution
 
 
@@ -273,6 +292,7 @@ class Rdps(_Eccc):
     cloud_name = "TotalCloudCover_Sfc"
     gust_name = "WindGust_AGL-10m"
     mslp_name = "Pressure_MSL"
+    psfc_name = "Pressure_Sfc"
     has_hgt = True
     met_res_km = 10.0
 
@@ -395,6 +415,15 @@ class Rrfs(Model):
         p.write_bytes(got["mslp"])
         return p
 
+    def fetch_psfc(self, http, run, lead, tmp):
+        got = self._ranges(http, self._url(run, lead, "2dfld.13km"),
+                           lambda v, l, k: "psfc" if v == "PRES" and l == "surface" else None)
+        if "psfc" not in got:
+            raise NotAvailable(f"rrfs f{lead:03d}: surface PRES not in idx")
+        p = tmp / "rrfs_psfc.grib2"
+        p.write_bytes(got["psfc"])
+        return p
+
     def fetch(self, http, run, lead, level, tmp):
         url = self.url(run, lead, level)
         lines = http.get(url + ".idx").decode().splitlines()
@@ -489,6 +518,9 @@ class Ecmwf(Model):
 
     def fetch_mslp(self, http, run, lead, tmp):
         return self._get(http, run, lead, tmp, {"mslp": ("msl", None)})["mslp"]
+
+    def fetch_psfc(self, http, run, lead, tmp):
+        return self._get(http, run, lead, tmp, {"psfc": ("sp", None)})["psfc"]
 
     def fetch_gust(self, http, run, lead, tmp):
         if lead == 0:

@@ -6,6 +6,7 @@
   check      compare HRDPS rotated winds with HRDPS's own wind-direction field
   once       one ingest pass (optionally: --models hrdps,gdps --max-hours N)
   verify     forecast-vs-station error statistics (--days N, default 30)
+  gapfill    past surface pressure at the gap-flow valley ends from the ECCC mirror (--days, --models)
   exposure   compare the calibration with and without the terrain exposure term (0.21 test)
   calib      fit the station calibration now and print it (writes verify/calib.json, pairs.json)
   backfill   past observations (avcan months, GeoMet 30 d, winds.mobi 7 d) and Open-Meteo's model
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import logging
 import os
 import sys
@@ -140,6 +142,9 @@ def selftest() -> int:
     check("tiled position index matches whole grid", wtp < 1e-3, f"max diff {wtp:.2e} m")
     bump = np.zeros((21, 21)); bump[10, 10] = 121.0
     check("position index of a lone peak", abs(terrain.tpi_padded(np.pad(bump, 5, mode="edge"), 5)[10, 10] - 120.0) < 1e-9)
+    from . import gap as gapm
+    check("valley-floor pressure: same height is unchanged", abs(float(gapm.to_floor(900.0, 1500, 0, 1500)) - 900.0) < 1e-9)
+    check("valley-floor pressure: 100 m down adds ~11-12 hPa", 10.5 < float(gapm.to_floor(900.0, 1500, -5, 1400)) - 900 < 12.5)
     print(f"terrain grid {G.TERRAIN.nx}x{G.TERRAIN.ny}, wind grid {G.WIND.nx}x{G.WIND.ny}")
     return 0 if ok else 1
 
@@ -209,7 +214,7 @@ def loop() -> int:
 def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     p = argparse.ArgumentParser(prog="slopewind")
-    p.add_argument("cmd", choices=["selftest", "probe", "terrain", "check", "once", "verify", "calib", "exposure", "backfill", "loop"])
+    p.add_argument("cmd", choices=["selftest", "probe", "terrain", "check", "once", "verify", "calib", "exposure", "backfill", "gapfill", "loop"])
     p.add_argument("--days", type=float, default=30)
     p.add_argument("--force", action="store_true")
     p.add_argument("--models")
@@ -227,6 +232,10 @@ def main(argv=None) -> int:
     if a.cmd == "verify":
         from . import verify
         print(verify.report(a.days))
+        return 0
+    if a.cmd == "gapfill":
+        from . import gap
+        print(json.dumps(gap.backfill(a.days, (a.models or "hrdps,rdps,gdps").split(",")), indent=1))
         return 0
     if a.cmd == "exposure":
         from . import calib

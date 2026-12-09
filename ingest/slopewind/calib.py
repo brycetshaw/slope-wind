@@ -46,6 +46,7 @@ the /skill page) and DATA/verify/pairs.json (the hourly pairs, for the /skill pa
 from __future__ import annotations
 
 import logging
+import math
 import os
 import time
 from contextlib import closing
@@ -348,6 +349,117 @@ def _load(days: float):
     return rows, meta
 
 
+KGRID = np.round(np.arange(0.02, 0.601, 0.01), 2)
+MIN_GAP_H = 240
+
+
+def _gap_rows(model_rows: list[tuple], conn) -> dict | None:
+    """Hourly pairs at channelled valley/pass/basin stations joined with the gap table's pressure
+    differences: arrays of station, t, model 10 m speed (km/h), observed, dp (MSLP), dpf (floor)."""
+    from . import gap
+    sites = read_json(DATA / "gap" / "sites.json", {}).get("sites", {})
+    chan = {k[3:] for k, v in sites.items() if k.startswith("st:") and v.get("kind") in ("valley", "pass", "basin") and v.get("chan") != "open"}
+    if not chan or not model_rows:
+        return None
+    model = model_rows[0][0]
+    gp = {(sid, t): (dp, dpf) for t, sid, dp, dpf in conn.execute("SELECT t, station, dp, dpf FROM gap WHERE model = ?", (model,))}
+    out = {k: [] for k in ("st", "t", "s10", "obs", "dp", "dpf")}
+    for m, sid, t, lead, u10, v10, u7, v7, g, ospd, og, od in model_rows:
+        if sid not in chan or ospd is None or u10 is None or (sid, t) not in gp:
+            continue
+        dp, dpf = gp[(sid, t)]
+        out["st"].append(sid); out["t"].append(t); out["s10"].append(math.hypot(u10, v10) * 3.6); out["obs"].append(ospd)
+        out["dp"].append(np.nan if dp is None else dp); out["dpf"].append(np.nan if dpf is None else dpf)
+    a = {k: np.array(v, dtype=object if k == "st" else float) for k, v in out.items()}
+    a["ub"] = {"mslp": np.sqrt(2 * a["dp"] * 100 / gap.RHO) * 3.6, "floor": np.sqrt(2 * a["dpf"] * 100 / gap.RHO) * 3.6}
+    return a
+
+
+def fit_gap(model_rows: list[tuple], conn) -> dict:
+    """k for the gap-flow estimate k * sqrt(2 dp / rho), and which pressure (sea-level or the
+    valley-floor reduction), on the channelled valley, pass and basin stations.
+
+    The question is whether the pressure difference adds anything the station fit doesn't: a
+    station whose 10 m wind is simply too low is fixed by its scale, with no pressure needed. So the
+    baseline is each station's 10 m wind times its own scale (MAE-fitted, the Fitted level's job),
+    and the gap version is max(that, k x Bernoulli speed): the pressure difference as a floor.
+    Both are fitted on training weeks and scored on hidden weeks (CV_FOLDS whole-week folds).
+    Per model (pins use it): one k over all channelled stations, each counted equally.
+    Per station: its own k. Either is `ready` (shown in the browser) only after a MARGIN win."""
+    a = _gap_rows(model_rows, conn)
+    if a is None or len(a["obs"]) < 24:
+        return {"ready": False, "n": 0}
+    both = ~np.isnan(a["dp"]) & ~np.isnan(a["dpf"])  # compare the two methods on the same hours
+    if both.sum() < 24:
+        return {"ready": False, "n": int(both.sum())}
+    st, o, s10 = a["st"][both], a["obs"][both], a["s10"][both]
+    sids = sorted(set(st))
+    wt = np.zeros(len(o))
+    for sid in sids:
+        wt[st == sid] = 1.0 / (st == sid).sum()
+    wk = a["t"][both].astype(np.int64) // WEEK
+    fold = (wk - wk.min()) % CV_FOLDS
+
+    def scaled(tr):
+        """s10 times each station's scale fitted on the rows in tr."""
+        out = s10.copy()
+        for sid in sids:
+            m = st == sid
+            if (tr & m).sum() >= 24:
+                out[m] = s10[m] * mae_scale(s10[tr & m], o[tr & m])
+        return out
+
+    def best_k(base, ub, m):
+        errs = [_mae(np.fmax(base[m], k * ub[m]), o[m], wt[m]) for k in KGRID]
+        return float(KGRID[int(np.argmin(errs))])
+
+    folds = [(fold != f, fold == f) for f in range(CV_FOLDS) if (fold == f).sum() >= 12 and (fold != f).sum() >= 24]
+    base_cv = np.full(len(o), np.nan)
+    bases = []
+    for tr, te in folds:
+        b = scaled(tr)
+        bases.append(b)
+        base_cv[te] = b[te]
+    sc = ~np.isnan(base_cv)
+    if not sc.any():
+        return {"ready": False, "n": int(both.sum())}
+    res = {"n": int(both.sum()), "stations": len(sids),
+           "mae": {"10m": round(_mae(s10, o, wt), 2), "cv_scaled": round(_mae(base_cv[sc], o[sc], wt[sc]), 2)}}
+    cv, preds = {}, {}
+    for name in ("mslp", "floor"):
+        ub = a["ub"][name][both]
+        pred = np.full(len(o), np.nan)
+        for (tr, te), b in zip(folds, bases):
+            pred[te] = np.fmax(b[te], best_k(b, ub, tr) * ub[te])
+        preds[name] = pred
+        cv[name] = round(_mae(pred[sc], o[sc], wt[sc]), 2)
+        res[f"k_{name}"] = best_k(scaled(np.ones(len(o), bool)), ub, np.ones(len(o), bool))
+        res["mae"][f"cv_{name}"] = cv[name]
+    method = min(cv, key=cv.get)
+    res.update(method=method, k=res[f"k_{method}"],
+               ready=bool(res["n"] >= MIN_GAP_H and cv[method] < res["mae"]["cv_scaled"] - MARGIN))
+    # Per station (the first week showed gap flow decides the wind at a few stations and not at most)
+    ub = a["ub"][method][both]
+    full = scaled(np.ones(len(o), bool))
+    res["stations_fit"] = {}
+    for sid in sids:
+        ms = st == sid
+        if ms.sum() < MIN_GAP_H // 2:
+            continue
+        pred = np.full(len(o), np.nan)
+        for (tr, te), b in zip(folds, bases):
+            if (tr & ms).sum() >= 24 and (te & ms).sum() >= 12:
+                pred[te & ms] = np.fmax(b[te & ms], best_k(b, ub, tr & ms) * ub[te & ms])
+        m = ms & ~np.isnan(pred) & sc
+        if m.sum() < 24:
+            continue
+        a0, ag = _mae(base_cv[m], o[m]), _mae(pred[m], o[m])
+        res["stations_fit"][sid] = {"n": int(ms.sum()), "k": best_k(full, ub, ms), "cv_scaled": round(a0, 2),
+                                    "cv_10m": round(_mae(s10[m], o[m]), 2), "cv_gap": round(ag, 2),
+                                    "ready": bool(ag < a0 - MARGIN)}
+    return res
+
+
 def station_tpi(meta: dict) -> dict:
     """Each station's terrain position index (m above the ground within 600 m), from the 30 m DEM."""
     from . import terrain
@@ -371,6 +483,13 @@ def calibrate(days: float = DAYS, exposure: bool | None = None, fit_on: str | No
     by = {}
     for r in rows:
         by.setdefault(r[0], []).append(r)
+    out["gap"] = {}
+    with closing(verify.connect()) as conn:
+        for mk, rs in sorted(by.items()):
+            try:
+                out["gap"][mk] = fit_gap(rs, conn)
+            except Exception:  # never let the gap fit break the wind calibration
+                log.exception("gap fit %s", mk)
     for mk, rs in sorted(by.items()):
         out["sources"][mk] = {"own": sum(r[3] >= 0 for r in rs), "archive": sum(r[3] < 0 for r in rs)}
         out["models"][mk] = calibrate_model(Data(rs, elev, wn, mk, tpi), exposure, fit_on)

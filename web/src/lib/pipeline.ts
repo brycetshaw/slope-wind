@@ -115,8 +115,8 @@ export const INFO: Record<CorrId | "gap" | "model" | "free", CorrInfo> = {
   gap: {
     title: "Gap flow", scope: "estimate",
     what: "Valleys, basins and passes narrower than the model grid channel wind down the pressure difference along them: k·√(2Δp/ρ), times a smooth-surface factor over frozen lakes. A separate estimate, drawn dashed; not added to the wind.",
-    source: "Each model's sea-level pressure ±20 km along the valley axis; k fitted on one week of HRDPS at Bow Valley and Banff.",
-    limits: "Calibrated for HRDPS only; other models reduce pressure to sea level differently. Sea-level pressure over mountains is itself an extrapolation.",
+    source: "Each model's pressure ±20 km along the valley axis: its surface pressure reduced to the valley floor with its own 2 m temperature (or sea-level pressure, if that verified better). k fitted on the channelled valley, pass and basin stations (per station where it has its own, per model for pins), refitted every 3 h.",
+    limits: "Shown only where it beat the station-fitted 10 m wind on weeks it wasn't fitted on, by 0.3 km/h or more: at a station, its own test; at a pin, the model's test over all channelled stations. The ends are a straight line while valleys bend, and a frozen lake or forest floor can't be told apart.",
   },
 };
 
