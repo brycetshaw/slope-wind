@@ -619,7 +619,7 @@ w = wmax · smoothstep((elev − lo) / (hi − lo))</div>
  <h3>Where this still falls short</h3>
  <ul>
   <li><b>Which stations count as "open".</b> The global fit uses only stations whose observed mean is 7 km/h or more, to keep sheltered snow-study plots from dragging the kite-spot wind down. But choosing stations by the very thing being predicted is circular: a ridge that had a calm month drops out. Lesson 15 tests the obvious fix, judging exposure from the terrain instead, and explains why the rule stays for now.</li>
-  <li><b>One rule for every direction and every hour.</b> A station can be sheltered from the west and wide open to the south, and night-time inversions decouple the surface from the free wind. Fits by direction sector and by stability are on the roadmap (Lesson 20).</li>
+  <li><b>One rule for every direction and every hour.</b> A station can be sheltered from the west and wide open to the south, and night-time inversions decouple the surface from the free wind. Fits by direction sector and by stability are on the roadmap (Lesson 21).</li>
   <li><b>Anemometer heights.</b> See the next section.</li>
  </ul>
  <h3>How high is the anemometer?</h3>
@@ -821,9 +821,92 @@ g = 9.81 m/s²,  Δθ = surface cooling (K),  θ ≈ 270 K,  h = cold-layer dept
 </div>
 </section>
 
-<section class="band lesson" id="l14" data-t="Snow transport">
+<section class="band lesson" id="lsep" data-t="Flow separation">
 <div class="wrap">
  <div class="lnum">Lesson 18</div>
+ <div class="lhead"><h2>Flow separation: what happens behind a crest</h2></div>
+ <p class="key">Wind can follow a windward slope up to a crest, but it can't turn sharply down the other side. At a sharp crest or a steep break in slope, the flow <b>separates</b>: it leaves the ground and carries on roughly level, leaving a slow, swirling pocket behind it. That pocket is where wind-blown snow settles, where cornices grow and where wind slab forms. No weather model here can see it, and it is the main thing missing from the snow-transport view.</p>
+ <figure>
+  <svg viewBox="0 0 760 300" style="max-width:760px" role="img" aria-label="Cross-section of a ridge: wind follows the windward slope, separates at the crest, a reversed eddy fills the separation bubble on the lee slope, and the flow reattaches farther down. A cornice grows at the crest and wind slab is deposited under the bubble.">
+  <defs><marker id="fsA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+  <path d="M0,270 L120,250 L330,90 L345,86 L360,96 L470,200 L620,250 L760,262 L760,300 L0,300z" fill="#8a7a66" opacity=".35"/>
+  <path d="M0,270 L120,250 L330,90 L345,86 L360,96 L470,200 L620,250 L760,262" fill="none" stroke="currentColor" stroke-width="2"/>
+  <path d="M345,86 q28,-4 34,16 q-12,-2 -20,-6z" fill="#fff" stroke="currentColor" stroke-width="1.2"/>
+  <path d="M366,104 L470,200 L520,224 L470,222 L420,182 L380,130z" fill="#6aa0d8" opacity=".55"/>
+  <g fill="none" stroke="currentColor" stroke-width="1.6" marker-end="url(#fsA)">
+   <path d="M10,230 C120,215 240,120 330,70 C380,48 470,60 560,120 C620,160 700,200 750,215"/>
+   <path d="M10,195 C140,180 260,70 345,40 C420,25 520,50 750,150"/>
+   <path d="M10,160 C200,140 300,25 400,15 C520,10 640,60 750,100"/>
+  </g>
+  <path d="M478,188 L380,98" fill="none" stroke="#c0392b" stroke-width="2" marker-end="url(#fsA)"/>
+  <path d="M384,86 C420,95 470,140 500,196" fill="none" stroke="#c0392b" stroke-width="1.3" stroke-dasharray="4 4" marker-end="url(#fsA)"/>
+  <circle cx="560" cy="236" r="5" fill="#c0392b"/>
+  <g font-size="13" fill="currentColor">
+   <text x="150" y="290">windward: speeds up, scours</text>
+   <text x="300" y="72" text-anchor="end">crest: flow separates</text>
+   <text x="385" y="80">cornice</text>
+   <text x="492" y="150">separation bubble:</text>
+   <text x="492" y="166">eddy blows back up</text>
+   <text x="492" y="182">the slope, slowly</text>
+   <text x="392" y="250">wind slab: snow settles</text>
+   <text x="570" y="232">reattachment</text>
+  </g>
+ </svg>
+  <figcaption>A ridge in cross-wind: flow over the crest, the separation bubble and its reversed eddy, reattachment farther down, and where the snow ends up.</figcaption>
+ </figure>
+ <h3>Why air peels off</h3>
+ <p>Going over a crest, the air speeds up and its pressure drops (the Bernoulli trade between speed and pressure). Down the lee side it has to slow again and climb back to higher pressure. The air right at the ground has already lost most of its speed to friction, so it doesn't have enough momentum to push into rising pressure. It stalls, and the faster air above lifts off the surface. The steeper and sharper the break, the sooner this happens:</p>
+ <ul>
+  <li><b>Sharp crests, cornices and cliff tops</b> separate almost always, in any wind strong enough to move snow.</li>
+  <li><b>Rounded ridges and lee slopes under about 15–20°</b> usually keep the flow attached: the wind follows them down, a little slower.</li>
+  <li><b>Lee slopes steeper than about 25–30°</b>, below a sharp edge, sit inside the bubble in most strong winds. Those are typical avalanche start zones.</li>
+ </ul>
+ <p>Inside the bubble the air turns over in an eddy, so the wind at the surface often blows <i>back up</i> the lee slope toward the crest, gentle and gusty. The bubble runs downwind several times the height of the break (roughly 5–10 times for a sharp crest; less for a gentle one) before the main flow comes down and <b>reattaches</b>. Beyond that the wind is back to normal strength and can scour again.</p>
+ <h3>What it does to the snow</h3>
+ <ul>
+  <li><b>Windward slopes</b> speed the wind up and lose snow: scoured, firm or sastrugi.</li>
+  <li><b>At the crest</b> snow carried over the edge drops into the still air just behind it. The reversed eddy pushes some back toward the edge, which is how a <b>cornice</b> grows out over the lee.</li>
+  <li><b>Under the bubble</b> the wind drops below what can carry snow, so it settles out: <b>wind slab</b>, thickest in the upper lee just below the crest, thinning toward reattachment. Fresh slab can build several times faster than the snowfall itself.</li>
+  <li><b>Gullies and ribs</b> behave the same sideways: a cross-wind separates off each rib, loading the far wall of the gully (cross-loading).</li>
+  <li><b>Very strong winds</b> throw the snow past the bubble, so loading shifts farther down the slope or into the next basin. <b>Rotors</b> (horizontal eddies under mountain waves in strong, stable flow) can load slopes facing <i>into</i> the forecast wind.</li>
+ </ul>
+ <h3>Why none of the models here show it</h3>
+ <ul>
+  <li><b>The weather models</b> (2.5–25 km) smooth the crest away. A bubble tens to hundreds of metres long is far below their grid (Lesson 3).</li>
+  <li><b>WindNinja</b>, as run here, is mass-consistent: it bends the wind around the terrain but has no momentum, so it can't separate. It gives a lee crest the same speed-up as a windward one (Lesson 13).</li>
+  <li><b>The slope colours</b> only project one wind onto each 30 m slope, so a lee slope in a westerly shows as "downslope" whether it sits in the bubble or in attached flow.</li>
+ </ul>
+ <h3>What the app does now, and the options</h3>
+ <p>The snow-transport view (next lesson) marks every slope facing within 45° of downwind as <b>loading</b>. That is the right first guess for which aspects load. But it can't say <i>where</i> on the slope (just under the crest or lower down), or whether a gentle lee keeps the flow attached and loads little. The review in December 2026 costed four ways to do better:</p>
+ <div class="scroll"><table>
+  <thead><tr><th>Option</th><th>What it gives</th><th>Cost</th></tr></thead>
+  <tbody>
+   <tr><td><b>Upwind shelter index</b> (Winstral's Sx: the steepest angle up to the horizon looking upwind, within ~100–300 m)</td><td>Map-wide: high Sx means you sit behind a crest, in or near the bubble. It was built for exactly this, from snow-depth surveys, and is the standard input for snow-redistribution models.</td><td>Cheap: computed in the map shader per 30 m pixel, per hour. Its three numbers (search distance, threshold, strength) need calibrating.</td></tr>
+   <tr><td><b>Precomputed Sx for 16 directions</b></td><td>The same, done once in the ingest</td><td>About 3 GB more terrain, tiles ~4× bigger to download</td></tr>
+   <tr><td><b>WindNinja's momentum solver</b> (OpenFOAM)</td><td>Real separation, eddies and reattachment, at a pin</td><td>10–60 min of CPU per wind direction per site: days for a handful of pins, weeks for all</td></tr>
+   <tr><td><b>A full high-resolution weather model</b> (WRF/LES)</td><td>The physics properly, including rotors</td><td>Days of CPU per day of forecast: not practical here</td></tr>
+  </tbody>
+ </table></div>
+ <p>Version 0.21 tested Sx against the anemometers (Lesson 15). It barely explained the stations' wind, but that doesn't settle it for loading. A station measures the wind at one point a few metres up, while loading is about where snow <i>lands</i>. Checking Sx for loading needs snow observations: depth surveys, wind-slab and cornice reports, or your own notes from the field. Putting an unchecked Sx on the snow view is an open decision for Bryce.</p>
+ <h3>In the field</h3>
+ <ul>
+  <li>Read the crest: a sharp edge or cornice means the slope below sits in the bubble. Expect slab just under it, and the wind on that slope gusting <i>up</i> toward you.</li>
+  <li>Gentle, rounded lee slopes keep the wind attached: often good, smooth kiting downwind, with less loading.</li>
+  <li>Kiting a lee slope just below a crest means flying in the eddy: light, turbulent and reversed. The steady wind is above the bubble, or back down past where it reattaches.</li>
+  <li>After a strong wind event, the deepest slab is a few crest heights downwind of the edge. In very strong wind it can be lower down or in the next basin.</li>
+ </ul>
+ <p class="code-ref">Background: Winstral, Elder &amp; Davis (2002) on the Sx index; Liston &amp; Sturm (1998) SnowTran-3D; the costing is in <code>docs/REVIEW-2026-12.md</code> ("Flow separation for wind loading").</p>
+ <div class="check"><h3>Check yourself</h3>
+  <details class="q"><summary>A westerly at 50 km/h blows over a corniced ridge onto a 35° east face. Where is the slab likely thickest, and what will the wind feel like on that face?</summary><p>Just below the cornice, in the upper part of the face, inside the separation bubble where the wind drops too low to carry snow. On the face the surface wind is light, gusty and often blowing up toward the crest, because you're in the reversed eddy.</p></details>
+  <details class="q"><summary>The same westerly over a broad, rounded ridge with a 15° lee slope. Same answer?</summary><p>No. A gentle, rounded lee usually keeps the flow attached, so the wind follows the slope down, a little slower. Snow is still deposited where the wind slows, but more thinly and spread out. The snow view marks both slopes "loading" alike; this is the difference it can't yet show.</p></details>
+  <details class="q"><summary>Why don't WindNinja's tables show a calm pocket behind Wilcox's crest in a westerly?</summary><p>The solver used here only keeps mass consistent. It has no momentum, so air never overshoots the crest and never separates. It gives the lee crest the same speed-up as the windward one. Only its momentum solver, which costs much more CPU, or a full weather model, can make a bubble.</p></details>
+ </div>
+</div>
+</section>
+
+<section class="band lesson" id="l14" data-t="Snow transport">
+<div class="wrap">
+ <div class="lnum">Lesson 19</div>
  <div class="lhead"><h2>Snow transport: where the wind put the snow</h2></div>
  <p class="key">The snow-transport view adds up, for every model and hour, how much loose snow the wind could have moved over the last 24 hours and in which direction, then classes each steep 30 m slope as loading, cross-loading or scouring. It is an indicator, not an avalanche forecast.</p>
  <div class="cols">
@@ -845,14 +928,14 @@ transport = Σ rate · available · hours  (as a vector, downwind)</div>
   <li>Otherwise <b>cross-loading</b>: gully sidewalls and the flanks of ribs.</li>
   <li><b>Reverse loading</b> (yellow stripes): loading now on a slope that the previous week scoured. In the Rockies this flags easterly upslope events loading west and southwest aspects that usually get stripped.</li>
  </ul>
- <p>The 10 m and 700 hPa transports are blended by elevation like the wind. Not modelled: snow carried well past the immediate lee in very strong wind (above ~75 km/h), the ridge-top position where deposits really form (a topographic position index is planned), terrain under 30 m, and the actual snowpack. Thresholds for dry snow in the literature run from about 15 to 40 km/h depending on snow age and temperature. Always check avalanche.ca.</p>
+ <p>The 10 m and 700 hPa transports are blended by elevation like the wind. Not modelled: snow carried well past the immediate lee in very strong wind (above ~75 km/h), where on a lee slope deposits really form (flow separation behind crests, Lesson 18), terrain under 30 m, and the actual snowpack. Thresholds for dry snow in the literature run from about 15 to 40 km/h depending on snow age and temperature. Always check avalanche.ca.</p>
  <p class="code-ref">In the code: <code>ingest/slopewind/snow.py</code>, <code>web/src/lib/snow.ts</code>, the <code>u_comp == 2</code> branch of the shader in <code>layer.ts</code>.</p>
 </div>
 </section>
 
 <section class="band lesson" id="l15" data-t="Why it's wrong">
 <div class="wrap">
- <div class="lnum">Lesson 19</div>
+ <div class="lnum">Lesson 20</div>
  <div class="lhead"><h2>Every way the map can be wrong</h2></div>
  <p class="key">Errors stack up from the atmosphere down to your skis. Knowing which layer a miss came from tells you what to look at next time.</p>
  <div class="scroll">
@@ -884,7 +967,7 @@ transport = Σ rate · available · hours  (as a vector, downwind)</div>
 
 <section class="band lesson" id="l16" data-t="Making it better">
 <div class="wrap">
- <div class="lnum">Lesson 20</div>
+ <div class="lnum">Lesson 21</div>
  <div class="lhead"><h2>What would make it better</h2></div>
  <p class="key">The roadmap follows one rule: measure first, then correct only where there is a score, and tell the user where the score came from.</p>
  <h3>Using the scores (first pass shipped in 0.17)</h3>
@@ -922,7 +1005,7 @@ transport = Σ rate · available · hours  (as a vector, downwind)</div>
 
 <section class="band lesson" id="l17" data-t="Field guide">
 <div class="wrap">
- <div class="lnum">Lesson 21</div>
+ <div class="lnum">Lesson 22</div>
  <div class="lhead"><h2>Field guide and glossary</h2></div>
  <div class="cols">
   <div>
