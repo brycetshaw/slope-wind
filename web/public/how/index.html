@@ -113,7 +113,7 @@ footer a{color:#8fd6ee}
   <p class="back"><a href="/">← Back to the map</a></p>
   <div class="lede">
    <h1>How the slope-wind map works, and where it can be wrong</h1>
-   <p>A course in nineteen short lessons on everything behind the map: the weather models, the ingest, the terrain maths, the corrections, katabatic flow, verification, and what would make it better. Steer the wind below: this is the app's own formula, running on a made-up massif.</p>
+   <p>A course in twenty short lessons on everything behind the map: the weather models, the ingest, the terrain maths, the corrections, katabatic flow, verification, and what would make it better. Steer the wind below: this is the app's own formula, running on a made-up massif.</p>
   </div>
   <div class="map" id="hmap"><canvas id="hcv" role="img" aria-label="Shaded terrain coloured red where the wind blows uphill, blue where it blows downhill, gold on flat valley floors"></canvas></div>
   <p class="readout" id="hread" aria-live="polite">Move over the terrain to read a slope.</p>
@@ -338,7 +338,7 @@ v_true = u·sin θ + v·cos θ</div>
   <li><b>Pyramid.</b> 270 m (one tile, first load), 90 m tiles from zoom 9, 30 m tiles from zoom 11. Each tile is built with a one-pixel halo so slopes are seamless at tile edges.</li>
  </ul>
  <h3>What 30 m does and doesn't capture</h3>
- <p>30 m resolves gullies, rolls and the sides of moraines, so you can see which face of a bowl is lit red. It doesn't resolve wind lips, cornices, small rolls or individual trees, and a 30 m pixel straddling a ridge crest has an average slope that belongs to neither side. More importantly, the wind feeding every pixel in a 2 km cell is the same; the terrain only decides how that one wind projects. The terrain's real effect on the wind itself (speed-up over crests, sheltering in lees, channelling up valleys) is not in the colours. That is the job of WindNinja (Lesson 12) and, for drainage flow, of a future katabatic term (Lesson 14).</p>
+ <p>30 m resolves gullies, rolls and the sides of moraines, so you can see which face of a bowl is lit red. It doesn't resolve wind lips, cornices, small rolls or individual trees, and a 30 m pixel straddling a ridge crest has an average slope that belongs to neither side. More importantly, the wind feeding every pixel in a 2 km cell is the same; the terrain only decides how that one wind projects. The terrain's real effect on the wind itself (speed-up over crests, sheltering in lees, channelling up valleys) is not in the colours. That is the job of WindNinja (Lesson 12) and, for drainage flow, of a future katabatic term (Lesson 15).</p>
  <p class="code-ref">In the code: <code>ingest/slopewind/terrain.py</code>, browser tile loading in <code>web/src/lib/data.ts</code> and <code>hooks/useTerrain.ts</code>.</p>
  <div class="check"><h3>Check yourself</h3>
   <details class="q"><summary>The map shows a lee slope bright red in a strong westerly. Is that plausible?</summary><p>Only if the wind really blows uphill there, which in a lee often happens: a rotor or lee eddy can blow up the lee face. But the map can't know that. A red lee face means "the model's wind projected on this face is uphill"; with a westerly over a ridge, an east-facing slope will instead be blue on the map. Lee eddies are one of the things no part of the app models (Lesson 12).</p></details>
@@ -520,7 +520,7 @@ w = wmax · smoothstep((elev − lo) / (hi − lo))</div>
   <li><b>Symmetric under reversal.</b> The mass-consistent equations are linear, so reversing the inflow reverses the output exactly: a crest gets the same speed-up from a westerly as from an easterly. Real lee slopes are sheltered; WindNinja's aren't.</li>
   <li><b>No flow separation.</b> Lee eddies, rotors and the reversed flow on a steep lee face need momentum (inertia), which this solver doesn't have.</li>
   <li><b>Neutral stability only.</b> No cold-air pooling, no drainage, no daytime upslope flow. The diurnal option was off in the spike.</li>
-  <li><b>No gap flow.</b> Started from one uniform wind it has no along-valley pressure difference, so it can't speed wind up along a valley: its Lac des Arcs table slows the wind for every direction (Lesson 15).</li>
+  <li><b>No gap flow.</b> Started from one uniform wind it has no along-valley pressure difference, so it can't speed wind up along a valley: its Lac des Arcs table slows the wind for every direction (Lesson 16).</li>
   <li><b>Garbage in.</b> If the model's synoptic wind or direction is wrong, the adjusted wind is wrong too, just more confidently shaped.</li>
  </ul>
  <p class="code-ref">In the code: <code>windninja/spike.py</code> (<code>table_for</code>), <code>windninja/worker.py</code>, <code>web/src/lib/windninja.ts</code> (<code>wnLookup</code>, <code>wnAdjust</code>, <code>wnModelTable</code>), scored as <code>windninja</code> in <code>verify.py</code>.</p>
@@ -561,8 +561,8 @@ w = wmax · smoothstep((elev − lo) / (hi − lo))</div>
  <p>At a station with its own data, a station's own w and scale can be fitted, but 48 hours of one station is a noisy estimate. So the station fit is <i>shrunk</i>: blended with the global fit, with weight n ÷ (n + 72 h) on its own fit. Three days of data is a 50/50 mix; after a month it is mostly its own. A station fit can also use WindNinja's terrain-adjusted 10 m wind instead of the model's (Lesson 12), but only if that wins on hidden weeks by the same 0.3 km/h.</p>
  <h3>Where this still falls short</h3>
  <ul>
-  <li><b>Which stations count as "open".</b> The global fit uses only stations whose observed mean is 7 km/h or more, to keep sheltered snow-study plots from dragging the kite-spot wind down. But choosing stations by the very thing being predicted is circular: a ridge that had a calm month drops out. The next step (the terrain shelter index on the roadmap, Lesson 18) classifies exposure from the terrain instead and fits on every station.</li>
-  <li><b>One rule for every direction and every hour.</b> A station can be sheltered from the west and wide open to the south, and night-time inversions decouple the surface from the free wind. Fits by direction sector and by stability are on the roadmap (Lesson 18).</li>
+  <li><b>Which stations count as "open".</b> The global fit uses only stations whose observed mean is 7 km/h or more, to keep sheltered snow-study plots from dragging the kite-spot wind down. But choosing stations by the very thing being predicted is circular: a ridge that had a calm month drops out. Lesson 14 tests the obvious fix, judging exposure from the terrain instead, and explains why the rule stays for now.</li>
+  <li><b>One rule for every direction and every hour.</b> A station can be sheltered from the west and wide open to the south, and night-time inversions decouple the surface from the free wind. Fits by direction sector and by stability are on the roadmap (Lesson 19).</li>
   <li><b>Anemometer heights.</b> The fit assumes every sensor is at 10 m. Many avalanche-network masts are 3–6 m above the snow, and read lower for that reason alone.</li>
  </ul>
  <p class="code-ref">In the code: <code>ingest/slopewind/calib.py</code> (<code>mae_scale</code>, <code>fit_global</code>, <code>Data.folds</code>, <code>MARGIN</code>); <code>python -m slopewind calib</code> prints the fit; the browser twin is <code>web/src/lib/skill.ts</code> (<code>maeScale</code>, <code>fitStation</code>). Live scores and tuning: <a href="/skill">/skill</a>.</p>
@@ -574,9 +574,57 @@ w = wmax · smoothstep((elev − lo) / (hi − lo))</div>
 </div>
 </section>
 
-<section class="band lesson" id="l13" data-t="Katabatic">
+<section class="band lesson" id="lexp" data-t="What terrain explains">
 <div class="wrap">
  <div class="lnum">Lesson 14</div>
+ <div class="lhead"><h2>What the terrain around a station explains, and what it doesn't</h2></div>
+ <p class="key">A station on a summit sees several times the model's wind, and one in a hollow a fraction of it. That pattern is real and strong. Yet a correction built on it made the forecast no better, because the fit already knew most of it. This lesson walks through a test that came out negative, and why that is still a result.</p>
+ <h3>The idea: judge exposure from the map, not the wind</h3>
+ <p>The fit in Lesson 13 picks its "open" stations by their observed wind, which is circular. The December review proposed judging exposure from the terrain instead, two ways:</p>
+ <ul>
+  <li><b>Position</b> (a <i>topographic position index</i>, TPI): how many metres a spot sits above the average ground within 600 m. A summit is +150 to +250 m, a valley floor about 0, a hollow or a bench under a headwall −50 m or below. Wind speeds up over things that stick out and slows in things that are tucked in, and position measures exactly that.</li>
+  <li><b>Upwind shelter</b> (Winstral's <i>Sx</i>, the standard index for wind-blown snow): looking upwind from a spot, the steepest angle up to the horizon within some distance. A big positive Sx means a ridge just upwind, so the spot is in its lee. Unlike position it depends on wind direction: the same spot is sheltered from the west and exposed to the east.</li>
+ </ul>
+ <h3>What the stations say</h3>
+ <p>Each station's <i>exposure</i> is its observed mean wind divided by the HRDPS 10 m forecast mean, over six weeks. A selection, out of 63:</p>
+ <div class="scroll"><table>
+  <thead><tr><th>Station</th><th class="n">Elevation</th><th class="n">Position (m)</th><th class="n">Observed ÷ model</th></tr></thead>
+  <tbody>
+   <tr><td>Highwood Pass</td><td class="n">2,250</td><td class="n">−61</td><td class="n">0.24</td></tr>
+   <tr><td>Aster Lake</td><td class="n">2,350</td><td class="n">−59</td><td class="n">0.28</td></tr>
+   <tr><td>Hermit (Rogers Pass)</td><td class="n">1,905</td><td class="n">+32</td><td class="n">0.31</td></tr>
+   <tr><td>Burstall Pass</td><td class="n">2,300</td><td class="n">−47</td><td class="n">0.57</td></tr>
+   <tr><td>Bow Valley</td><td class="n">1,301</td><td class="n">−4</td><td class="n">0.94</td></tr>
+   <tr><td>Lookout</td><td class="n">2,640</td><td class="n">+183</td><td class="n">1.89</td></tr>
+   <tr><td>Bosworth Upper</td><td class="n">2,745</td><td class="n">+247</td><td class="n">2.96</td></tr>
+   <tr><td>Nakiska Ridgetop</td><td class="n">2,450</td><td class="n">+167</td><td class="n">3.92</td></tr>
+   <tr><td>Tangle Ridge</td><td class="n">3,009</td><td class="n">+259</td><td class="n">7.58</td></tr>
+  </tbody>
+ </table></div>
+ <p>Position is a strong signal: across stations it correlates about +0.67 with the (log) exposure for HRDPS and ECMWF. Every station more than 150 m above its surroundings sees roughly 2 to 8 times the model's 10 m wind. That is Lesson 3's smoothed ground showing up in numbers: the model puts these summits' "10 m" hundreds of metres too low.</p>
+ <p>Sx, the direction-dependent shelter, barely registers. Within a station, as the model's wind swings round, the observed share of it hardly follows the upwind horizon: about 15% less wind per 10° of horizon, and only for long searches of 500–1,000 m. At the 100–300 m that Winstral used for snow, the effect has no consistent sign. Part of the reason is that the models' 10 m wind direction is itself 30–40° off in the mountains, so "upwind" is uncertain. MicroMet's other term, the slope along the wind (windward face versus lee face), had the wrong sign for HRDPS and was noise for the rest.</p>
+ <h3>The test, and why it failed</h3>
+ <ol>
+  <li><b>Fit on every station, with a position term.</b> The fit gets one more number, c, and multiplies the wind by e<sup>c · position / 100 m</sup>. This removes the circular "open" rule. The result on hidden weeks: slightly better over all stations (HRDPS 4.2 → 4.0 km/h, under the 0.3 km/h bar). But it was <b>much worse at the open stations</b>, the ones that matter for kiting: 6.3 → 8.1 km/h. Half the network is sheltered plots, and they pulled the speed scale down to ×0.63.</li>
+  <li><b>Keep the open stations, add the position term.</b> The fit chose c = 0. Among open stations, the high ones are also the ones that stick out, and the fit's 700 hPa share already rises with elevation. Position had nothing left to add.</li>
+  <li><b>Use forest cover instead.</b> The sheltered plots are mostly sheltered by trees, not terrain (Hermit sits on a rise but reads a third of the model). NRCan's 30 m land cover doesn't see the small clearings these plots sit in: Hermit maps as grassland, and Yoho Park reads twice the model from inside mapped forest.</li>
+ </ol>
+ <p>So the map didn't get an exposure correction (it would have meant a fifth bigger terrain download for a term the fit switches off), and the open-station rule stays, its bias now measured rather than guessed. The test can be re-run as the archive grows: <code>python -m slopewind exposure</code>.</p>
+ <div class="warn"><b>What this means at a kite spot.</b> The fitted wind at a spot that sticks out well above its surroundings (a summit, a ridge crest, a knoll on a plateau) is still likely low. The ridgetop stations read 2–4× the model's 10 m wind, and the fit raises the wind with elevation, not with position. On a bench below a headwall or in a bowl, the fitted wind is likely high. Read the map's number as the wind for an ordinary open slope at that height.</div>
+ <h3>What about wind loading?</h3>
+ <p>Loading is where the wind <i>drops</i> its snow: just behind a crest, where the flow separates from the ground. Sx was built for exactly that, from snow-depth surveys, not anemometers. An anemometer on a mast measures the wind, not where the snow lands. So the stations can't confirm or reject Sx for loading, only for the wind speed. Putting it on the snow-transport view would mean showing a number nothing here has checked. That decision is waiting on Bryce.</p>
+ <p class="code-ref">In the code: <code>terrain.tpi_at</code> / <code>tpi_padded</code>, the exposure variants in <code>ingest/slopewind/calib.py</code> (<code>SW_CALIB_FIT=all</code>, <code>SW_CALIB_EXPOSURE=1</code>), <code>python -m slopewind exposure</code>.</p>
+ <div class="check"><h3>Check yourself</h3>
+  <details class="q"><summary>Position correlates +0.67 with exposure, yet adding it to the fit helped nothing. How can both be true?</summary><p>Because the fit already contained most of the same information. On the open stations, the high ones are the ones that stick out, and the fit's 700 hPa share rises with elevation. A new variable helps only with what the existing ones don't already explain. A strong correlation on its own says nothing about that.</p></details>
+  <details class="q"><summary>Why was fitting on every station worse for kiting, when it had more data?</summary><p>Because "more data" was mostly a different population: snow-study plots in clearings, which see a third of the model's wind for reasons (trees) the fit can't see. Fitting them together compromises the speed scale toward them. For a map read at open spots, the open stations are the relevant sample, even though choosing them is imperfect.</p></details>
+  <details class="q"><summary>Why can't the stations tell us whether Sx works for wind loading?</summary><p>An anemometer measures the wind at one point, a few metres up. Loading is about where the snow lands, a few metres downwind of where the flow separates. Checking that needs snow observations (depth surveys, avalanche reports of wind slab), not wind.</p></details>
+ </div>
+</div>
+</section>
+
+<section class="band lesson" id="l13" data-t="Katabatic">
+<div class="wrap">
+ <div class="lnum">Lesson 15</div>
  <div class="lhead"><h2>Katabatic and thermal winds: what no model here sees</h2></div>
  <p class="key">On snow and ice, air touching the surface cools, becomes denser than the air beside it, and runs downhill as a shallow river of cold air. These katabatic or drainage winds can override a forecast upslope breeze, and none of the models or WindNinja represent them.</p>
  <h3>The physics</h3>
@@ -626,7 +674,7 @@ g = 9.81 m/s²,  Δθ = surface cooling (K),  θ ≈ 270 K,  h = cold-layer dept
 
 <section class="band lesson" id="l13b" data-t="Gap winds">
 <div class="wrap">
- <div class="lnum">Lesson 15</div>
+ <div class="lnum">Lesson 16</div>
  <div class="lhead"><h2>Gap winds: valleys and passes that blow far harder than the models</h2></div>
  <p class="key">Some valleys, basins and passes run wind much faster than any model's 10 m forecast: Lac des Arcs in the Bow gap, Chester and Burstall Lakes, Ptarmigan Lake by Deception Pass. The models can't resolve those valleys, but they do get the pressure field right, and the pressure difference along a valley is what drives the flow. So the app estimates the valley wind from that.</p>
  <h3>The mechanisms</h3>
@@ -687,7 +735,7 @@ g = 9.81 m/s²,  Δθ = surface cooling (K),  θ ≈ 270 K,  h = cold-layer dept
 
 <section class="band lesson" id="l14" data-t="Snow transport">
 <div class="wrap">
- <div class="lnum">Lesson 16</div>
+ <div class="lnum">Lesson 17</div>
  <div class="lhead"><h2>Snow transport: where the wind put the snow</h2></div>
  <p class="key">The snow-transport view adds up, for every model and hour, how much loose snow the wind could have moved over the last 24 hours and in which direction, then classes each steep 30 m slope as loading, cross-loading or scouring. It is an indicator, not an avalanche forecast.</p>
  <div class="cols">
@@ -716,7 +764,7 @@ transport = Σ rate · available · hours  (as a vector, downwind)</div>
 
 <section class="band lesson" id="l15" data-t="Why it's wrong">
 <div class="wrap">
- <div class="lnum">Lesson 17</div>
+ <div class="lnum">Lesson 18</div>
  <div class="lhead"><h2>Every way the map can be wrong</h2></div>
  <p class="key">Errors stack up from the atmosphere down to your skis. Knowing which layer a miss came from tells you what to look at next time.</p>
  <div class="scroll">
@@ -727,8 +775,8 @@ transport = Σ rate · available · hours  (as a vector, downwind)</div>
    <tr><td><b>Lead time</b></td><td>Errors grow with time; small-scale detail is unpredictable beyond ~1–2 days</td><td>Day-3 wind looks precise but isn't</td><td>Lead buckets in verification; coarse models for trend only</td></tr>
    <tr><td><b>Resolution</b></td><td>Terrain smaller than 5–7 grid cells is invisible; ridges too low, valleys too shallow</td><td>Ridge wind too low, valley wind too high</td><td>Blend by elevation; WindNinja; station elevation mismatch tracked</td></tr>
    <tr><td><b>Boundary layer</b></td><td>Turbulence and drag are parameterised; poor in stable, cold, calm air</td><td>Night and inversion winds wrong</td><td>Score by day/night and cloud; katabatic term (planned)</td></tr>
-   <tr><td><b>Gap flow</b></td><td>Valleys and passes narrower than the grid channel and accelerate wind down the pressure difference; lakes add a smooth fetch</td><td>Lac des Arcs, Chester, Burstall far windier than forecast</td><td>Gap-flow estimate from the models' pressure (Lesson 15), refitted per station</td></tr>
-   <tr><td><b>Thermal flows</b></td><td>Katabatic, glacier, anabatic and valley winds absent or too weak</td><td>Downslope wind where the map shows red, or calm</td><td>Lesson 14 plan; user wind readings</td></tr>
+   <tr><td><b>Gap flow</b></td><td>Valleys and passes narrower than the grid channel and accelerate wind down the pressure difference; lakes add a smooth fetch</td><td>Lac des Arcs, Chester, Burstall far windier than forecast</td><td>Gap-flow estimate from the models' pressure (Lesson 16), refitted per station</td></tr>
+   <tr><td><b>Thermal flows</b></td><td>Katabatic, glacier, anabatic and valley winds absent or too weak</td><td>Downslope wind where the map shows red, or calm</td><td>Lesson 15 plan; user wind readings</td></tr>
    <tr><td><b>Gust diagnostic</b></td><td>Each centre estimates gusts differently</td><td>Gust biases of opposite sign</td><td>Gust scores per model; trust the best one</td></tr>
    <tr><td><b>Interpolation</b></td><td>Bilinear in space onto 2 km; linear in time up to 6 h</td><td>Peaks between steps clipped</td><td>Prefer hourly HRDPS for timing</td></tr>
    <tr><td><b>Level choice</b></td><td>10 m is too slow on ridges; 700 hPa too fast almost everywhere; blend band is a guess</td><td>Blend +9 km/h bias at stations</td><td>Tune blend per site type from scores</td></tr>
@@ -748,7 +796,7 @@ transport = Σ rate · available · hours  (as a vector, downwind)</div>
 
 <section class="band lesson" id="l16" data-t="Making it better">
 <div class="wrap">
- <div class="lnum">Lesson 18</div>
+ <div class="lnum">Lesson 19</div>
  <div class="lhead"><h2>What would make it better</h2></div>
  <p class="key">The roadmap follows one rule: measure first, then correct only where there is a score, and tell the user where the score came from.</p>
  <h3>Using the scores (first pass shipped in 0.17)</h3>
@@ -764,8 +812,8 @@ transport = Σ rate · available · hours  (as a vector, downwind)</div>
  <ul>
   <li><b>WindNinja's diurnal option</b> (slope and valley flow) and its <b>momentum solver</b>, which conserves momentum and so produces lee sheltering and flow separation, at a much higher compute cost per table.</li>
   <li><b>Gap flow</b>: refit k per station and model as windy weeks come in; a land-cover map for real lake and forest roughness; pressure points that follow the valley instead of a straight line; WindNinja's momentum solver or model-gridded start for gap sites.</li>
-  <li><b>Lee-side shelter and flow separation, map-wide</b>: from the terrain alone, how far each 30 m cell sits below the horizon upwind (Winstral's Sx) and how the ground curves along the wind (as in Liston's MicroMet). Cheap enough to compute in the browser's GPU for every pixel and hour; calibrated against the stations and checked against WindNinja's momentum solver at a few pins. It is what wind loading needs: snow drops where the flow separates behind a crest.</li>
-  <li><b>The katabatic term</b> of Lesson 14, with flow accumulation and a glacier mask.</li>
+  <li><b>Lee-side shelter and flow separation, map-wide</b> (tested in 0.21, Lesson 14): the stations' wind barely responds to Winstral's Sx or MicroMet's slope term, and position adds nothing to the fit, so nothing shipped. For wind <i>loading</i> Sx is still the standard tool, but checking it needs snow observations, not anemometers.</li>
+  <li><b>The katabatic term</b> of Lesson 15, with flow accumulation and a glacier mask.</li>
   <li><b>Snow transport ridge term</b>: a topographic position index so deposits land just below ridges and in gullies, not evenly on lee faces.</li>
  </ul>
  <h3>More truth</h3>
@@ -786,7 +834,7 @@ transport = Σ rate · available · hours  (as a vector, downwind)</div>
 
 <section class="band lesson" id="l17" data-t="Field guide">
 <div class="wrap">
- <div class="lnum">Lesson 19</div>
+ <div class="lnum">Lesson 20</div>
  <div class="lhead"><h2>Field guide and glossary</h2></div>
  <div class="cols">
   <div>
