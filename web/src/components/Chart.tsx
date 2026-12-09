@@ -9,6 +9,7 @@ import {
   linePath, panelAxis, tableRows, tickLabel, valueAt, valuesOf, visiblePanels, timesOf, type Panel,
 } from "../lib/chart";
 import { spreadBand } from "../lib/spread";
+import { CIVIL_ALT, nights } from "../lib/sun";
 import type { ChartSeries } from "../lib/types";
 
 const HOUR = 3600e3;
@@ -28,6 +29,8 @@ export interface ChartProps {
   band?: [number, number] | null;
   /** Elevation of the spot, drawn on the freezing-level panel. */
   elev?: number;
+  /** The spot, for night shading (sunset to sunrise, darker after civil twilight). */
+  sun?: { lat: number; lng: number } | null;
 }
 
 /** Width of an element, kept up to date. */
@@ -47,7 +50,7 @@ function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] 
 
 const Key = ({ color }: { color: string }) => <i style={{ background: color }} />;
 
-export function Chart({ series, panels: which = WIND_PANELS, now, current, onPick, flat = false, band = null, elev }: ChartProps) {
+export function Chart({ series, panels: which = WIND_PANELS, now, current, onPick, flat = false, band = null, elev, sun = null }: ChartProps) {
   const [root, width] = useWidth<HTMLDivElement>();
   const touch = useMemo(() => typeof matchMedia === "function" && matchMedia(TOUCH_QUERY).matches, []);
   const [hover, setHover] = useState<number | null>(null);
@@ -65,6 +68,8 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
   const t0 = all.length ? Math.min(...all) : 0, t1 = all.length ? Math.max(...all) : 0;
   const x = (t: number) => M.l + ((t - t0) / (t1 - t0 || 1)) * (W - M.l - M.r);
   const yb = H - M.b;
+  const night = useMemo(() => (sun && t1 > t0 ? [nights(t0, t1, sun.lat, sun.lng), nights(t0, t1, sun.lat, sun.lng, CIVIL_ALT)] : null),
+    [sun?.lat, sun?.lng, t0, t1]);
 
   // keep the tooltip beside the crosshair, on whichever side has room
   useLayoutEffect(() => {
@@ -127,6 +132,10 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
 
       <svg ref={svgRef} width={W} height={H} className="chart" role="img"
         aria-label={`${panels.map((P) => P.title).join("; ")}, over time by model`}>
+        {/* night: sunset to sunrise, darker between the ends of civil twilight */}
+        {night?.map((ns, k) => ns.map(([a, b]) => (
+          <rect key={`n${k}-${a}`} x={x(a)} width={Math.max(0, x(b) - x(a))} y={M.t + 12} height={yb - M.t - 12} className={k ? "night dark" : "night"} />
+        )))}
         {panels.map((P, pi) => {
           const top = M.t + pi * (PH + GAP);
           const refV = P.refKey === "elev" ? elev ?? null : null;

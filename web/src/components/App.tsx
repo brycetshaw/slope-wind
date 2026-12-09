@@ -5,19 +5,19 @@ import maplibregl from "maplibre-gl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMap } from "../hooks/useMap";
 import { usePins } from "../hooks/usePins";
-import { useCalib, useGap, useManifest, usePinData, usePointSeries, useSnow, useStations, useTune, useWeather, useWind, useWindNinja } from "../hooks/queries";
+import { useCalib, useGap, useManifest, usePinData, usePointSeries, useSnow, useStations, useTune, useWeather, useWeatherAll, useWind, useWindNinja } from "../hooks/queries";
 import { fitUse } from "../lib/calib";
-import { gapRelevant, gapSeries } from "../lib/gap";
-import { correctionSeries } from "../lib/corrections";
+import { gapRelevant } from "../lib/gap";
+import { choiceOf } from "../lib/pipeline";
 import { wnTableFor } from "../lib/windninja";
 import { useSettings } from "../hooks/useSettings";
 import type { PinView } from "./PinsTab";
 import { useTerrainPyramid } from "../hooks/useTerrain";
-import { HOUR, clampTime, hourlyTimes, normBounds, prefetch, sampleFrame, terrainPoint, toNorm } from "../lib/data";
+import { HOUR, bracket, clampTime, hourlyTimes, normBounds, prefetch, sampleFrame, terrainPoint, toNorm } from "../lib/data";
 import { atLevel, classify } from "../lib/snow";
 import { thisHour } from "../lib/format";
 import { applyBase, arrowFeatures, nearbyName, setArrows } from "../lib/map";
-import { BLEND, describeRun, glyphInfo, uvHere, type WindCtx } from "../lib/point";
+import { BLEND, describeRun, glyphInfo, type WindCtx } from "../lib/point";
 import type { Pin, Station, Terrain } from "../lib/types";
 import { Controls } from "./Controls";
 import { Detail } from "./Detail";
@@ -143,8 +143,9 @@ export function App() {
   }, [map, ready, s.arrows, wind, manifest, s.level, coarse, view, mapBlend]);
 
   // ---------------------------------------------------------------- spots: the point view and pins
-  const windCtx = useMemo<WindCtx>(() => ({ manifest, frame: wind?.A ?? null, level: s.level, flatDeg: s.flatDeg, fit: globalFit }),
-    [manifest, wind, s.level, s.flatDeg, globalFit]);
+  const choice = useMemo(() => choiceOf(s.level, s.wn), [s.level, s.wn]);
+  const windCtx = useMemo<WindCtx>(() => ({ manifest, frame: wind?.A ?? null, choice, flatDeg: s.flatDeg, fit: globalFit }),
+    [manifest, wind, choice, s.flatDeg, globalFit]);
   const pinData = usePinData(manifest, pins, s.a, s.t);
   const wnFile = useWindNinja();
   const pinViews = useMemo(() => {
@@ -153,11 +154,11 @@ export function App() {
       const d = pinData.get(p.id);
       if (!d) continue;
       const [nx, ny] = toNorm(p.lng, p.lat);
-      const wn = s.wn ? wnTableFor(wnFile, p.id, null) : null;
+      const wn = wnTableFor(wnFile, p.id, null);
       out.set(p.id, { terrain: d.terrain, info: { ...glyphInfo(windCtx, d.terrain, nx, ny, wn), wx: d.wx } });
     }
     return out;
-  }, [pins, pinData, windCtx, wnFile, s.wn]);
+  }, [pins, pinData, windCtx, wnFile]);
 
   const showPoint = useCallback(async (lng: number, lat: number, pin: Pin | null = null, station: Station | null = null) => {
     if (!manifest?.terrain) return;
@@ -183,8 +184,6 @@ export function App() {
 
   // WindNinja terrain table for an opened pin or station (when the worker has made one)
   const wnAvail = point ? wnTableFor(wnFile, point.pinId, point.stationId == null ? null : String(point.stationId)) : null;
-  // the fitted level ignores the WindNinja toggle: a station's fit says whether it uses WindNinja
-  const wn = s.wn && s.level !== 3 ? wnAvail : null;
   // each model's fit at this spot (its own station fit at a station, else its global fit)
   const pointFits = useMemo(() => {
     if (!point || !manifest) return null;
@@ -192,27 +191,14 @@ export function App() {
     return Object.fromEntries(Object.keys(manifest.models).map((m) => [m, fitUse(calib, tune, m, sid, wnAvail)]));
   }, [point, manifest, calib, tune, wnAvail]);
   const pointFit = pointFits?.[s.a] ?? null;
-  const seriesQ = usePointSeries(manifest, point, s.level, station, wn, wnAvail, pointFits);
+  const seriesQ = usePointSeries(manifest, point, choice, station, wnAvail, pointFits);
   const baseSeries = point ? seriesQ.data ?? null : null;
   const loading = seriesQ.isFetching;
   // gap flow (valley channelling) at an opened pin or station in a valley or basin
   const gapKey = point ? (point.pinId ? `pin:${point.pinId}` : point.stationId != null ? `st:${point.stationId}` : null) : null;
   const gapFileAll = useGap(gapKey);
   const gapFile = gapFileAll && gapRelevant(gapFileAll.site) ? gapFileAll : null;
-  const series = useMemo(() => {
-    if (!baseSeries || !gapFile || !s.gap) return baseSeries;
-    const g = gapSeries(gapFile, s.a, manifest?.models[s.a]?.label ?? s.a, "var(--gap-line)");
-    return g ? [...baseSeries, g] : baseSeries;
-  }, [baseSeries, gapFile, s.gap, s.a, manifest]);
-  // the corrections view: the selected model at every level and correction, with observations
-  const corrSeries = useMemo(() => {
-    if (!baseSeries || !point) return null;
-    const g = gapFile ? gapSeries(gapFile, s.a, manifest?.models[s.a]?.label ?? s.a, "var(--gap-line)") : null;
-    return correctionSeries(baseSeries, s.a, point.terrain.elev, g);
-  }, [baseSeries, gapFile, s.a, manifest, point]);
-
-  const pointUv = useMemo(() => (point ? uvHere(windCtx, point.nx, point.ny) : null), [point, windCtx]);
-  const pointInfo = useMemo(() => (point ? glyphInfo(windCtx, point.terrain, point.nx, point.ny, wn, pointFit) : null), [point, windCtx, wn, pointFit]);
+  const pointInfo = useMemo(() => (point ? glyphInfo(windCtx, point.terrain, point.nx, point.ny, wnAvail, pointFit) : null), [point, windCtx, wnAvail, pointFit]);
   const pointSnow = useMemo(() => {
     if (!snowView || !snow || !point || !manifest) return null;
     const g = manifest.grid;
@@ -220,7 +206,14 @@ export function App() {
     const p = atLevel(sampleFrame(g, snow.prior, point.nx, point.ny), s.level, point.terrain.elev, mapBlend);
     return classify(q, p, point.terrain);
   }, [snowView, snow, point, manifest, s.level, mapBlend]);
-  const pointWx = useWeather(manifest, s.a, point && { nx: point.nx, ny: point.ny, elev: point.terrain.elev }, s.t);
+  const spotWx = useMemo(() => point && { nx: point.nx, ny: point.ny, elev: point.terrain.elev }, [point]);
+  const pointWx = useWeather(manifest, s.a, spotWx, s.t);
+  const pointWxAll = useWeatherAll(manifest, spotWx, s.t);
+  const runOf = useCallback((m: string) => {
+    const mm = manifest?.models[m];
+    return mm && manifest ? describeRun(manifest, m, bracket(mm, s.t)) : null;
+  }, [manifest, s.t]);
+  const labels = useMemo(() => Object.fromEntries(Object.entries(manifest?.models ?? {}).map(([k, m]) => [k, m.label])), [manifest]);
 
   const closeDetail = useCallback(() => setPoint(null), []);
   const requestClose = useCallback(() => {
@@ -301,11 +294,11 @@ export function App() {
         <StationsTab hidden={tab !== "stations"} data={stationData} t={now} center={center} onOpen={(st) => openStation(st, true)} />
       </aside>
 
-      <TimeBar times={times} t={s.t} setTime={setTime} status={status} warn={statusWarn} />
+      <TimeBar times={times} t={s.t} setTime={setTime} status={status} warn={statusWarn} sun={center && { lat: center.lat, lng: center.lng }} />
 
       {point && pointInfo && (
-        <Detail key={point.id} point={point} pin={pin} station={station} info={pointInfo} wx={pointWx} snow={pointSnow} wnTable={wnAvail} fit={pointFit} fits={pointFits} run={wind?.A ? describeRun(manifest!, s.a, wind.A) : null} uv={pointUv} gap={gapFile} bearing={bearing}
-          modelLabel={label(s.a)} s={s} set={set} series={series} corrSeries={corrSeries} loading={loading} setTime={setTime}
+        <Detail key={point.id} point={point} pin={pin} station={station} snow={pointSnow} wnTable={wnAvail} fits={pointFits} wx={pointWxAll} runOf={runOf}
+          gap={gapFile} bearing={bearing} labels={labels} s={s} set={set} series={baseSeries} loading={loading} setTime={setTime}
           onClose={requestClose} onPin={addPin} />
       )}
 

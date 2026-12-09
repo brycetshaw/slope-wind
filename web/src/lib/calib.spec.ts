@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { activeFit, activeStationFit, DEFAULT_FIT, emptyTune, fitUse, fitUv, fitW, type CalibFile } from "./calib";
-import { slopeWind } from "./data";
+import { activeFit, activeStationFit, DEFAULT_FIT, emptyTune, fitUse, fitW, type CalibFile } from "./calib";
+import { corrected } from "./pipeline";
 import { fitStation, stats, type StationPairs } from "./skill";
 
 const calib = (ready: boolean, stReady: boolean): CalibFile => ({
@@ -27,8 +27,8 @@ describe("calibration in use", () => {
   it("fitted wind = scale x the blend toward 700 hPa", () => {
     const fu = fitUse(calib(true, true), null, "hrdps", "s1", null);
     const uv = [10, 0, 20, 0]; // m/s east, 10 m and 700 hPa
-    const r = slopeWind(fitUv(uv, fu), fitW(fu, 1500), null);
-    expect(r.speed).toBeCloseTo(0.6 * (10 + 0.9 * 10) * 3.6, 6);
+    const r = corrected(uv, { elev: 1500, wn: null, fit: fu }, { base: "10m", on: new Set(["fit"]) });
+    expect(Math.hypot(r.u, r.v) * 3.6).toBeCloseTo(0.6 * (10 + 0.9 * 10) * 3.6, 6);
   });
   it("the global rule mixes in more 700 hPa wind higher up, up to its max share", () => {
     const fu = fitUse(calib(true, false), null, "hrdps", null, null);

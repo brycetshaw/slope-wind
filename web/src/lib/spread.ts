@@ -35,7 +35,7 @@ export function agreement(vals: { speed: number; from: number }[]): Agreement | 
 
 const models = (series: ChartSeries[]) => series.filter((s) => s.key !== "obs" && !s.extra && s.speed?.length);
 
-export interface ModelValue { key: string; label: string; color: string; speed: number; from: number; gust: number | null }
+export interface ModelValue { key: string; label: string; color: string; speed: number; from: number; gust: number | null; up: number | null; cross: number | null }
 
 /**
  * Each model's wind at t (as drawn on the chart, so with the same corrections): speed linear between
@@ -47,11 +47,12 @@ export function modelValuesAt(series: ChartSeries[], t: number, gapH = 6): Model
     const j = s.times.findIndex((tt) => tt >= t);
     if (j < 0) continue;
     const base = { key: s.key, label: s.label, color: s.color };
-    if (s.times[j] === t) { out.push({ ...base, speed: s.speed![j], from: s.from![j], gust: s.gust?.[j] ?? null }); continue; }
+    if (s.times[j] === t) { out.push({ ...base, speed: s.speed![j], from: s.from![j], gust: s.gust?.[j] ?? null, up: s.up?.[j] ?? null, cross: s.cross?.[j] ?? null }); continue; }
     if (j === 0 || s.times[j] - s.times[j - 1] > gapH * HOUR) continue;
     const f = (t - s.times[j - 1]) / (s.times[j] - s.times[j - 1]);
     const k = f < 0.5 ? j - 1 : j;
-    out.push({ ...base, speed: s.speed![j - 1] * (1 - f) + s.speed![j] * f, from: s.from![k], gust: s.gust?.[k] ?? null });
+    const lerp = (a: readonly number[] | undefined) => (a ? a[j - 1] * (1 - f) + a[j] * f : null);
+    out.push({ ...base, speed: lerp(s.speed)!, from: s.from![k], gust: s.gust?.[k] ?? null, up: lerp(s.up), cross: lerp(s.cross) });
   }
   return out.filter((v) => Number.isFinite(v.speed));
 }

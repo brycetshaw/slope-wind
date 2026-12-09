@@ -1,0 +1,301 @@
+// The wind correction pipeline: from a model's wind at a spot ([u10, v10, u700, v700] m/s) to the
+// wind the app shows, as an ordered chain of corrections. Every consumer (the point view's steps, the
+// per-model list, the chart lines, pins, the cursor) goes through here, so a correction is defined
+// once: add an entry to CORRECTIONS (and, if it works map-wide, mirror it in the layer shader).
+//
+// State carried down the chain:   wind = k · ( (1 − w) · S + w · F )
+//   S = the surface wind (the model's 10 m wind, reshaped by terrain corrections)
+//   F = the free wind (700 hPa), w = its share, k = a speed scale; gk scales the model's gust.
+//
+// Which corrections run comes from the user's choice (`Choice`) and what exists at the spot (`Spot`).
+// Some are alternatives (WindNinja and the height blend both carry the model's smooth surface to the
+// real terrain), so a correction lists what it conflicts with and PRIORITY settles who wins. An off
+// correction's "would give" value is what you'd see if you switched it on: the chain re-run with it
+// forced on and whatever it conflicts with off.
+
+import { blendWeight, compass, type Level } from "./data";
+import { fitW, type FitUse } from "./calib";
+import { wnAdjust, wnLookup, type WnTable } from "./windninja";
+
+/** Elevations (m) where the fixed height blend goes from 10 m to 700 hPa. */
+export const BLEND = [1600, 2600] as const;
+
+export type CorrId = "height" | "wn" | "fit";
+export type Base = "10m" | "700";
+
+/** What the user has switched on (from the settings: wind level and the WindNinja toggle). */
+export interface Choice {
+  base: Base;
+  on: ReadonlySet<CorrId>;
+}
+
+/** What exists at a spot, for one model. */
+export interface Spot {
+  elev: number;
+  /** WindNinja table, at pins and stations that have one. */
+  wn: WnTable | null;
+  /** This model's fit here (a station's own fit, or the global rule). */
+  fit: FitUse | null;
+}
+
+interface State {
+  su: number; sv: number;
+  fu: number; fv: number;
+  w: number; k: number; gk: number;
+}
+
+/** The popover text for a correction: what it does, where its numbers come from, its limits. */
+export interface CorrInfo {
+  title: string;
+  what: string;
+  source: string;
+  limits: string;
+  /** "map": also applied on the map; "spot": only at pins and stations; "estimate": a separate line. */
+  scope: "map" | "spot" | "estimate";
+}
+
+interface Correction {
+  id: CorrId;
+  label: (spot: Spot) => string;
+  info: CorrInfo;
+  /** Whether it exists here at all (listed in the steps). */
+  has: (spot: Spot) => boolean;
+  apply: (st: State, spot: Spot) => { st: State; what: string };
+}
+
+const kmh = (u: number, v: number) => Math.hypot(u, v) * 3.6;
+const dirFrom = (u: number, v: number) => ((Math.atan2(-u, -v) * 180) / Math.PI + 360) % 360;
+const pc = (x: number) => `${Math.round(x * 100)}%`;
+const freeTxt = (st: State) => `${Math.round(kmh(st.fu, st.fv))} from ${compass(dirFrom(st.fu, st.fv))}`;
+
+export const INFO: Record<CorrId | "gap" | "model" | "free", CorrInfo> = {
+  model: {
+    title: "Model 10 m wind", scope: "map",
+    what: "The wind 10 m above the model's own ground. Each model smooths the terrain to its grid (2.5 km for HRDPS up to ~28 km for ECMWF), so ridges are lower and valleys shallower than real.",
+    source: "The model's publisher: ECCC MSC Datamart (HRDPS, RDPS, GDPS), NOAA NCEP (RRFS), ECMWF open data (CC BY 4.0).",
+    limits: "Usually too low on exposed ridgetops and close at sheltered stations.",
+  },
+  free: {
+    title: "700 hPa wind", scope: "map",
+    what: "The free wind about 3,000 m up, above most ridges and above the terrain's friction.",
+    source: "The same model run, 700 hPa level.",
+    limits: "An upper bound: at the stations it ran ~30 km/h high even above 2,200 m.",
+  },
+  height: {
+    title: "Height blend", scope: "map",
+    what: `Mixes the 700 hPa wind into the 10 m wind by elevation: none below ${BLEND[0]} m, rising smoothly to all of it at ${BLEND[1]} m. The idea: high ground pokes into the free wind the model's smoothed terrain can't see.`,
+    source: "The app's fixed rule (a guess, not fitted).",
+    limits: "Ran 15–35 km/h high at high stations: read it as an upper bound on exposed ridgetops. Replaced by WindNinja where a pin or station has a table.",
+  },
+  wn: {
+    title: "WindNinja terrain", scope: "spot",
+    what: "Reshapes the 10 m wind with the real terrain around the spot: speed-up over crests, shelter in hollows, turning along valleys. One table per pin or station, from 16 wind directions.",
+    source: "WindNinja 4.0 (US Forest Service fire lab), mass-consistent solver on a 100 m mesh over 12 × 12 km of NRCan MRDEM.",
+    limits: "Neutral air only: no thermal, drainage (katabatic) or gap flow, and no lee-side flow separation (the solution is the same if the wind is reversed). Only at pins and stations.",
+  },
+  fit: {
+    title: "Fitted to stations", scope: "map",
+    what: "How much 700 hPa wind to mix in, and an overall speed scale, fitted against weather-station observations: globally on the open stations, or a station's own fit at that station.",
+    source: "The app's calibration (ingest calib.py), refitted every 3 h; scores and tuning on /skill.",
+    limits: "Still a model, not the wind at your spot. Open stations are few, and a station's fit says nothing about the next ridge over.",
+  },
+  gap: {
+    title: "Gap flow", scope: "estimate",
+    what: "Valleys, basins and passes narrower than the model grid channel wind down the pressure difference along them: k·√(2Δp/ρ), times a smooth-surface factor over frozen lakes. A separate estimate, drawn dashed; not added to the wind.",
+    source: "Each model's sea-level pressure ±20 km along the valley axis; k fitted on one week of HRDPS at Bow Valley and Banff.",
+    limits: "Calibrated for HRDPS only; other models reduce pressure to sea level differently. Sea-level pressure over mountains is itself an extrapolation.",
+  },
+};
+
+const wnTable = (spot: Spot) => spot.fit?.wn ?? spot.wn;
+
+const CORRECTIONS: Correction[] = [
+  {
+    id: "height", label: () => "Height blend", info: INFO.height,
+    has: (spot) => blendWeight(2, spot.elev, BLEND) > 0,
+    apply: (st, spot) => {
+      const w = blendWeight(2, spot.elev, BLEND);
+      return { st: { ...st, w }, what: w >= 1 ? `above ${BLEND[1]} m: the 700 hPa wind (${freeTxt(st)})` : `${Math.round(spot.elev)} m: ${pc(w)} of the way to the 700 hPa wind (${freeTxt(st)})` };
+    },
+  },
+  {
+    id: "wn", label: () => "WindNinja terrain", info: INFO.wn,
+    has: (spot) => !!wnTable(spot),
+    apply: (st, spot) => {
+      const t = wnTable(spot)!, f0 = dirFrom(st.su, st.sv), [ratio, turn] = wnLookup(t, f0), a = wnAdjust(st.su, st.sv, t);
+      const kind = ratio >= 1.03 ? "speed-up" : ratio <= 0.97 ? "sheltered" : "about the same";
+      const what = `×${ratio.toFixed(2)}${Math.abs(turn) >= 3 ? `, turned ${Math.round(Math.abs(turn))}° ${turn > 0 ? "clockwise" : "anticlockwise"}` : ""} on the 10 m wind from ${compass(f0)} (${kind} on the 100 m terrain)`;
+      // the terrain factor is for the surface wind: it replaces any height blend
+      return { st: { ...st, su: a.u, sv: a.v, w: 0, gk: st.gk * a.ratio }, what };
+    },
+  },
+  {
+    id: "fit", label: (spot) => spot.fit?.source === "default" ? "No fit yet: 10 m wind" : spot.fit?.station ? "Fitted to this station" : "Fitted to stations",
+    info: INFO.fit,
+    has: (spot) => !!spot.fit,
+    apply: (st, spot) => {
+      const f = spot.fit!, w = fitW(f, spot.elev), k = f.blend[3];
+      const what = f.source === "default" ? `${f.how}.`
+        : `${f.station ? "" : `${Math.round(spot.elev)} m: `}${pc(w)} of the way to the 700 hPa wind (${freeTxt(st)}), then ×${k.toFixed(2)}. How: ${f.how}.`;
+      return { st: { ...st, w, k, gk: st.gk * k }, what };
+    },
+  },
+];
+const BY_ID = Object.fromEntries(CORRECTIONS.map((c) => [c.id, c])) as Record<CorrId, Correction>;
+/** When two selected corrections conflict, the earlier one wins. */
+const PRIORITY: CorrId[] = ["fit", "wn", "height"];
+
+/** Whether a and b can't both run here; the reason b is off when a is on. */
+function conflict(a: CorrId, b: CorrId, spot: Spot): string | null {
+  const k = [a, b].sort().join("+");
+  if (k === "height+wn") return a === "wn" ? "WindNinja's terrain factor replaces it here (both carry the model's smooth surface to the real terrain)" : "the height blend is on instead";
+  if (k === "fit+height") return a === "fit" ? "the fit has its own height mix" : "the height blend is on instead";
+  if (k === "fit+wn" && !spot.fit?.wn) {
+    if (a !== "fit") return "WindNinja is on instead";
+    return spot.fit?.source === "default" ? "with no fit, the Fitted level shows the plain 10 m wind" : "the fit was made on the plain 10 m wind, so it would count the terrain twice";
+  }
+  return null;
+}
+
+/** The corrections that run, and why each listed one doesn't. `force` switches one on (for "would give"). */
+function resolve(choice: Choice, spot: Spot, force?: CorrId): { act: Set<CorrId>; why: Partial<Record<CorrId, string>> } {
+  const act = new Set<CorrId>(), why: Partial<Record<CorrId, string>> = {};
+  if (choice.base === "700") return { act, why };
+  const sel = new Set(choice.on);
+  if (force) sel.add(force);
+  const order = force ? [force, ...PRIORITY.filter((x) => x !== force)] : PRIORITY;
+  for (const id of order) {
+    if (!BY_ID[id].has(spot)) continue;
+    if (!sel.has(id)) { why[id] = "off"; continue; }
+    const by = [...act].map((a) => conflict(a, id, spot)).find((r) => r);
+    if (by) { why[id] = by; continue; }
+    act.add(id);
+  }
+  if (act.has("fit") && spot.fit?.wn) { act.add("wn"); delete why.wn; } // this station's fit was made on WindNinja's wind
+  return { act, why };
+}
+
+function start(uv: readonly number[], base: Base): State {
+  const [u10, v10, u7, v7] = uv;
+  return { su: u10, sv: v10, fu: u7, fv: v7, w: base === "700" ? 1 : 0, k: 1, gk: 1 };
+}
+const out = (st: State): [number, number] => [st.k * ((1 - st.w) * st.su + st.w * st.fu), st.k * ((1 - st.w) * st.sv + st.w * st.fv)];
+
+function runChain(uv: readonly number[], spot: Spot, choice: Choice, force?: CorrId) {
+  const { act, why } = resolve(choice, spot, force);
+  let st = start(uv, choice.base);
+  const done: { id: CorrId; st: State; what: string }[] = [];
+  for (const c of CORRECTIONS) {
+    if (!act.has(c.id)) continue;
+    const r = c.apply(st, spot);
+    st = r.st;
+    done.push({ id: c.id, st, what: r.what });
+  }
+  return { st, act, why, done };
+}
+
+export interface Corrected {
+  /** Corrected wind, m/s, toward east/north. */
+  u: number;
+  v: number;
+  /** Multiply the model's gust by this (terrain and scale corrections). */
+  gk: number;
+}
+
+/** The corrected wind (fast path, for series and the map cursor). */
+export function corrected(uv: readonly number[], spot: Spot, choice: Choice): Corrected {
+  const { st } = runChain(uv, spot, choice);
+  const [u, v] = out(st);
+  return { u, v, gk: st.gk };
+}
+
+/** As a 4-vector for slopeWind with weight 0. */
+export const asUv = (c: Corrected): [number, number, number, number] => [c.u, c.v, c.u, c.v];
+
+/** The model's gust after the corrections: scaled like the surface wind, never below the wind. */
+export const correctedGust = (g0: number | null | undefined, c: Corrected): number | null =>
+  g0 == null ? null : Math.max(kmh(c.u, c.v), g0 * c.gk);
+
+export interface Step {
+  key: "model" | CorrId;
+  label: string;
+  /** What it did here (or would do), in words. */
+  detail: string;
+  /** Why it is off, if it is (null when on). */
+  off: string | null;
+  info: CorrInfo;
+  /** For the fit: where its numbers come from, here. */
+  source?: string;
+  /** Wind after this step (on) or what switching it on would give (off), km/h. */
+  speed: number;
+  from: number;
+}
+
+/**
+ * Every correction that exists at this spot, in chain order, applied or not, with what it did or
+ * would do. The last step that is on gives the wind shown.
+ */
+export function trace(uv: readonly number[], spot: Spot, choice: Choice, model: string, run: string | null = null): Step[] {
+  const base = choice.base === "700";
+  const [u10, v10, u7, v7] = uv;
+  const steps: Step[] = [{
+    key: "model", label: `${model} ${base ? "700 hPa" : "10 m"}`, off: null, info: base ? INFO.free : INFO.model,
+    detail: base ? "the free wind about 3,000 m up, above most ridges" : "the model's surface wind, over its smoothed terrain",
+    source: run ?? model,
+    speed: base ? kmh(u7, v7) : kmh(u10, v10), from: base ? dirFrom(u7, v7) : dirFrom(u10, v10),
+  }];
+  if (base) return steps;
+  const r = runChain(uv, spot, choice);
+  for (const c of CORRECTIONS) {
+    if (!c.has(spot)) continue;
+    const d = r.done.find((x) => x.id === c.id);
+    const step: Step = { key: c.id, label: c.label(spot), info: c.info, off: d ? null : r.why[c.id] ?? "off", detail: "", speed: 0, from: 0 };
+    if (c.id === "fit") step.source = spot.fit?.about;
+    if (d) {
+      const [u, v] = out(d.st);
+      Object.assign(step, { detail: d.what + (c.id === "wn" && r.act.has("fit") && spot.fit?.wn ? "; part of this station's fit" : ""), speed: kmh(u, v), from: dirFrom(u, v) });
+    } else {
+      const f = runChain(uv, spot, choice, c.id), fd = f.done.find((x) => x.id === c.id);
+      const [u, v] = out(f.st);
+      Object.assign(step, { detail: fd?.what ?? "", speed: kmh(u, v), from: dirFrom(u, v) });
+    }
+    steps.push(step);
+  }
+  return steps;
+}
+
+/** The step whose wind is shown: the last one that is on. */
+export const shownStep = (steps: Step[]): Step => [...steps].reverse().find((s) => !s.off) ?? steps[0];
+
+// ---------------------------------------------------------------- settings <-> choice
+
+/** The user's choice from the settings: wind level 0 = 10 m, 1 = 700 hPa, 2 = height blend, 3 = fitted; plus WindNinja. */
+export function choiceOf(level: Level, wn: boolean): Choice {
+  const on = new Set<CorrId>();
+  if (level === 2) on.add("height");
+  if (level === 3) on.add("fit");
+  if (wn) on.add("wn");
+  return { base: level === 1 ? "700" : "10m", on };
+}
+
+/** Settings after switching a correction on or off (height and fit share the wind level). */
+export function toggle(id: CorrId | "free", on: boolean, level: Level): { level?: Level; wn?: boolean } {
+  if (id === "wn") return { wn: on };
+  const lv = id === "height" ? 2 : id === "fit" ? 3 : 1;
+  return { level: on ? lv : level === lv ? 0 : level };
+}
+
+/** A stable string for query keys. */
+export const choiceKey = (c: Choice): string => `${c.base}:${[...c.on].sort().join(",")}`;
+
+/** The fixed presets drawn in the chart's "every correction" view. */
+export const PRESETS: { key: "10m" | "wn" | "blend" | "700" | "fit"; choice: Choice; needs?: CorrId }[] = [
+  { key: "10m", choice: { base: "10m", on: new Set() } },
+  { key: "wn", choice: { base: "10m", on: new Set(["wn"]) }, needs: "wn" },
+  { key: "blend", choice: { base: "10m", on: new Set(["height"]) }, needs: "height" },
+  { key: "700", choice: { base: "700", on: new Set() } },
+  { key: "fit", choice: { base: "10m", on: new Set(["fit"]) }, needs: "fit" },
+];
+
+/** Whether a correction exists at the spot (e.g. WindNinja only where there is a table). */
+export const available = (id: CorrId, spot: Spot): boolean => BY_ID[id].has(spot);

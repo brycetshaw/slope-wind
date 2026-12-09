@@ -3,7 +3,7 @@
 // fits this spot. (Against stations: 10 m is closest in sheltered spots, and on exposed ridgetops
 // the truth falls between 10 m × WindNinja and the blend.)
 
-import { BLEND } from "./point";
+import { BLEND } from "./pipeline";
 import { blendWeight } from "./data";
 import type { ChartSeries, VariantKey } from "./types";
 

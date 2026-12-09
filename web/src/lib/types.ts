@@ -226,6 +226,8 @@ export interface ChartSeries {
   dash?: boolean;
   /** Models only: the wind at `times` at every level and correction, for the chart's corrections view. */
   variants?: Partial<Record<VariantKey, WindVariant>>;
+  /** Models only: the raw [u10, v10, u700, v700] (m/s) at `times`, for the point view's step-by-step corrections. */
+  uv?: number[][];
   up?: number[];
   cross?: number[];
   speed?: number[];

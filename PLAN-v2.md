@@ -225,6 +225,10 @@ verification.
 6. 2.3 snow transport (can run in parallel with waiting for data)
 7. 2.2 skill tab, corrections, weighted consensus (once ~3–4 weeks of data)
 
+## Review (2026-12-08, with 0.18)
+
+Assumption checks, the correction pipeline and the cost of lee-side flow separation: `docs/REVIEW-2026-12.md`.
+
 ## Open questions for Bryce
 
 - Which spots do you most want verified? We can check which stations are closest/most similar.
