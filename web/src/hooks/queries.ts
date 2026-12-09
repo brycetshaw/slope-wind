@@ -132,24 +132,29 @@ export interface PinData {
   wx: PointWx | null;
 }
 
-/** Terrain (fixed) and weather (per model and time) for every pin. */
-export function usePinData(manifest: Manifest | null, pins: Pin[], model: string, t: number): Map<string, PinData> {
+/**
+ * Terrain and weather for the pins. A pin's terrain comes from the level `levels` names for it: the one the map
+ * already loads there (lib/levels), so pins share the map's tiles and fetch none it doesn't draw, and sharpen as
+ * the map zooms in. Weather (per model and time) only for the `active` pins (those in view).
+ */
+export function usePinData(manifest: Manifest | null, pins: Pin[], model: string, t: number,
+  levels: ReadonlyMap<string, string> | null, active: ReadonlySet<string>): Map<string, PinData> {
   const terrain = useQuery({
-    queryKey: ["pinTerrain", pins.map((p) => `${p.id}@${p.lng},${p.lat}`).join("|")],
+    queryKey: ["pinTerrain", pins.map((p) => `${p.id}@${p.lng},${p.lat}@${levels?.get(p.id)}`).join("|")],
     queryFn: () => Promise.all(pins.map(async (p) => {
       const [nx, ny] = toNorm(p.lng, p.lat);
-      return [p.id, await terrainPoint(manifest!.terrain!, nx, ny)] as const; // a failed fetch fails the query: retried
+      return [p.id, await terrainPoint(manifest!.terrain!, nx, ny, levels!.get(p.id))] as const; // a failed fetch fails the query: retried
     })).then((list) => new Map(list)),
-    enabled: !!manifest?.terrain && pins.length > 0,
+    enabled: !!manifest?.terrain && !!levels && pins.length > 0,
     placeholderData: keepPreviousData,
     staleTime: Infinity,
   }).data;
+  const spots = pins.filter((p) => active.has(p.id) && terrain?.get(p.id));
   const wx = useQuery({
-    queryKey: ["pinWx", manifest?.updated, model, t, [...(terrain?.keys() ?? [])].join("|")],
-    queryFn: () => Promise.all(pins.map(async (p) => {
-      const ter = terrain!.get(p.id);
+    queryKey: ["pinWx", manifest?.updated, model, t, spots.map((p) => `${p.id}@${p.lng},${p.lat}:${terrain!.get(p.id)!.elev}`).join("|")],
+    queryFn: () => Promise.all(spots.map(async (p) => {
       const [nx, ny] = toNorm(p.lng, p.lat);
-      return [p.id, ter ? await weatherAt(manifest!, model, nx, ny, ter.elev, t).catch(() => null) : null] as const;
+      return [p.id, await weatherAt(manifest!, model, nx, ny, terrain!.get(p.id)!.elev, t).catch(() => null)] as const;
     })).then((list) => new Map(list)),
     enabled: !!manifest && !!terrain && Number.isFinite(t),
     placeholderData: keepPreviousData,
@@ -158,7 +163,7 @@ export function usePinData(manifest: Manifest | null, pins: Pin[], model: string
   const out = new Map<string, PinData>();
   for (const p of pins) {
     if (!terrain?.has(p.id)) continue;
-    out.set(p.id, { terrain: terrain.get(p.id) ?? null, wx: wx?.get(p.id) ?? null });
+    out.set(p.id, { terrain: terrain.get(p.id) ?? null, wx: (active.has(p.id) && wx?.get(p.id)) || null });
   }
   return out;
 }

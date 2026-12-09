@@ -65,6 +65,9 @@ export function distanceM(a: { lat: number; lng: number }, b: { lat: number; lng
   return 2 * 6371e3 * Math.asin(Math.sqrt(h));
 }
 
+/** Provisional markers closer than this on screen (px) are thinned to one (lib/stations thinOnScreen). */
+export const PROV_GAP_PX = 24;
+
 /** Within this distance an existing pin counts as this site already added. */
 export const MATCH_M = 300;
 

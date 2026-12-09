@@ -135,8 +135,8 @@ export function tilesInBox(meta: TerrainMeta, level: string, west: number, south
   return out;
 }
 
-const tileCache = new Map<string, Promise<Tile>>(); // LRU-ish
-export function loadTile(_meta: TerrainMeta, info: TileInfo): Promise<Tile> {
+const tileCache = new Map<string, Promise<Tile>>(); // LRU-ish; the overview (always drawn, pins sample it) stays
+export function loadTile(meta: TerrainMeta, info: TileInfo): Promise<Tile> {
   let p = tileCache.get(info.key);
   if (!p) {
     p = bin(`terrain/${info.key}.bin`).then((bytes) => ({ ...info, ...decodeTile(bytes, info.w, info.h) }));
@@ -145,7 +145,10 @@ export function loadTile(_meta: TerrainMeta, info: TileInfo): Promise<Tile> {
     tileCache.delete(info.key);
   }
   tileCache.set(info.key, p);
-  while (tileCache.size > 48) tileCache.delete(tileCache.keys().next().value!);
+  for (const k of tileCache.keys()) {
+    if (tileCache.size <= 48) break;
+    if (!k.startsWith(`${meta.order[0]}/`)) tileCache.delete(k);
+  }
   return p;
 }
 
@@ -159,11 +162,10 @@ export function tileAt(meta: TerrainMeta, level: string, nx: number, ny: number)
   return tileInfo(meta, level, Math.min(c, L.cols - 1), Math.min(r, L.rows - 1));
 }
 
-/** Terrain at a point from the finest level (loads the tile if needed). */
-export async function terrainPoint(meta: TerrainMeta, nx: number, ny: number): Promise<Terrain | null> {
-  const finest = meta.order[meta.order.length - 1];
-  const info = tileAt(meta, finest, nx, ny);
-  if (!info || !tileExists(meta, finest, info.c, info.r)) return null;
+/** Terrain at a point from a level, by default the finest (loads the tile if needed); null outside the DEM. */
+export async function terrainPoint(meta: TerrainMeta, nx: number, ny: number, level = meta.order[meta.order.length - 1]): Promise<Terrain | null> {
+  const info = tileAt(meta, level, nx, ny);
+  if (!info || !tileExists(meta, level, info.c, info.r)) return null;
   const tile = await loadTile(meta, info);
   return isNoData(tile.rgba, pixelOf(tile, nx, ny)) ? null : terrainAt(tile, meta.encoding, nx, ny);
 }
