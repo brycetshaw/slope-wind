@@ -89,12 +89,15 @@ grid is 949 × 657 cells and the terrain 63,240 × 43,785 px. What 0.29 changed 
   nearest 50 with "Show all". A coarse tile's "holes" (finer tiles drawn over it) leave out tiles
   inside another hole, so a five-level pyramid stays within the shader's 48.
 - **Archive.** Open-Meteo answers 414 to a URL with ~400 positions: requests go in batches of 100 stations.
+  It also counts every position against its per-minute limit, so the fourth model got 429: on a 429 the
+  ingest now waits (`Retry-After`, else 60 s) before retrying.
 - **Pins** accept `PINS_BOUNDS="w,s,e,n"`.
 - **gzip level 6** instead of 9 for every written file: within 0.5 % of the size, 4–9× faster (a 10 MB
   BC + Alberta snow hour took 3.8 s at level 9).
 
 Measured on cube (dry run 2026-12-09, `wc-probe`, 2 CPUs / 2 GB like the live container; numbers in
-`docs/SCALING.md`): a cold full pass 2 h 38 min (4.9 GB download, peak RSS 610 MB); terrain build 16 min
+`docs/SCALING.md`): a cold full pass 2 h 38 min (4.9 GB download, peak RSS 610 MB), the next pass with one new run of
+four models 61 min (2.9 GB, peak RSS 664 MB); terrain build 16 min
 (23 GB on disk); model data ~23 GB for 3 days of history.
 
 ## Models (confirmed by the spike, 2026-12-06)

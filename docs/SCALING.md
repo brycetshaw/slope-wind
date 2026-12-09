@@ -72,8 +72,9 @@ and the live container's limits (2 CPUs, 2 GB); the terrain build ran at the sam
 | Cold ingest pass, 72 h lookback, all models | 2 h 38 min | 4.9 GB, 4,375 requests, peak RSS 610 MB |
 | – HRDPS 97 h / RRFS 31 h / RDPS 45 h / GDPS 57 h / ECMWF 49 h | 30 / 16 / 8 / 14 / 34 min | download + warp; 2.2 / 1.0 / 0.3 / 1.0 / 0.3 GB. HRDPS fills 0.83 % of cells (open Pacific) |
 | Series, 4 kinds, HRDPS 97 h | ~4.5 min | before the gzip change |
-| Snow transport, HRDPS 97 h | 12 min → ~1–2 min | 25 s of it is the banded computation (RSS 93 MB); the rest was gzip -9 of ~10 MB hours (3.8 s each; level 6: 0.4 s, same size). 0.29 writes level 6 |
+| Snow transport, HRDPS 97 h | 12 min (cold, gzip -9) | 25 s of it is the banded computation (RSS 93 MB); the rest was gzip -9 of ~10 MB hours (3.8 s each; level 6: 0.4 s, same size). 0.29 writes level 6 |
 | Gap flow, 401 sites | 27 s | new site geometry included |
+| Next pass (one new run of HRDPS, RRFS, RDPS, GDPS; 0.29 image) | 61 min | 2.9 GB, 2,181 requests, peak RSS 664 MB. HRDPS 15 min (49 leads), RRFS 12, RDPS 5, GDPS 11; series of 4 kinds ~2–4 min per model; snow 1 min 48 s for HRDPS's 109 hours (49 rewritten); stations 2 min, gap 22 s, calibration 12 s |
 | Terrain build | 16 min | 90 m / 270 m DEM warps 1.5 min; 30 m tiles 13 min (8,166 of 10,664 have data); 43 min with gzip -9. Peak RSS 1.2 GB |
 
 Disk after the cold pass (3 days of history): 46 GB in all.
