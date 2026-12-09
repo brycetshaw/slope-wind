@@ -82,6 +82,15 @@ def store_mslp(model: str, valid: datetime, a):
     write_bin(DATA / "mslp" / model / f"{_key(valid)}.bin", q.tobytes())
 
 
+def store_psfc(model: str, valid: datetime, a):
+    """Surface pressure at the model's ground as int16 (hPa - 800) * 100; accepts Pa or hPa."""
+    hpa = a / 100.0 if float(np.nanmedian(a)) > 2000 else a
+    if not 550 < float(np.nanmedian(hpa)) < 1050:
+        raise ValueError(f"surface pressure median {float(np.nanmedian(hpa))} hPa is implausible")
+    q = np.clip(np.rint((hpa - gap.PSFC_OFFSET) * gap.MSLP_SCALE), -32767, 32767).astype("<i2")
+    write_bin(DATA / "psfc" / model / f"{_key(valid)}.bin", q.tobytes())
+
+
 def _read_hgt(model: str):
     try:
         return np.frombuffer(met.hgt_path(model).read_bytes(), "<i2").reshape(G.WIND.ny, G.WIND.nx).astype(float)
@@ -97,7 +106,7 @@ def prune(m: dict, now: datetime) -> set[str]:
             del mm["hours"][k]
             remove(DATA / "wind" / key / f"{k}.bin")
             changed.add(key)
-        for kind in ("met", "cloud", "gust", "mslp"):
+        for kind in ("met", "cloud", "gust", "mslp", "psfc"):
             for k in [k for k in mm.get(kind, {}) if _parse(k) < cutoff]:
                 del mm[kind][k]
                 remove(DATA / kind / key / f"{k}.bin")
@@ -114,6 +123,7 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
     cloudhours = mm.setdefault("cloud", {})
     gusthours = mm.setdefault("gust", {})
     mslphours = mm.setdefault("mslp", {})
+    psfchours = mm.setdefault("psfc", {})
     if model_key in NO_GUST and gusthours:  # switched off: drop what we have, so no half-filled lines
         for k in list(gusthours):
             remove(DATA / "gust" / model_key / f"{k}.bin")
@@ -169,6 +179,11 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
                     except (NotAvailable, ValueError, RuntimeError) as e:
                         log.warning("%s %s f%03d mslp: %s", model_key, rk, lead, e)
                         failed.add(f"{rk}f{lead}p")
+                    try:  # surface pressure goes with it (gap flow at the valley floor)
+                        store_psfc(model_key, valid, grib.warp(str(model.fetch_psfc(http, run, lead, tmp)))[0])
+                        psfchours[_key(valid)] = [rk, lead]
+                    except (NotAvailable, ValueError, RuntimeError) as e:
+                        log.warning("%s %s f%03d psfc: %s", model_key, rk, lead, e)
                 if need_g:
                     try:
                         gust = grib.warp(str(model.fetch_gust(http, run, lead, tmp)))[0]

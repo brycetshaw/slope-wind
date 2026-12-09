@@ -15,7 +15,7 @@ import { INFO, available, choiceOf, shownStep, toggle, trace, type CorrId, type 
 import { uvAt } from "../lib/point";
 import { agreementAt, agreementText, modelValuesAt, gustiness, type ModelValue } from "../lib/spread";
 import { snowText, type SnowHere } from "../lib/snow";
-import { gapAt, gapPlace, gapSeries, gapText, type GapFile } from "../lib/gap";
+import { gapAt, gapModels, gapPlace, gapSeries, gapText, type GapFile } from "../lib/gap";
 import type { WnTable } from "../lib/windninja";
 import type { Settings } from "../lib/settings";
 import { fmtObsWind, fmtStale, obsAt } from "../lib/stations";
@@ -109,7 +109,9 @@ function Corrections({ s, set, spot, gap, models, labels, fits }: {
         {spot.wn && box("wn", s.wn, "WindNinja terrain")}
         {gap && (
           <div className="corr-item" key="gap">
-            <label><input type="checkbox" checked={s.gap} onChange={(e) => set({ gap: e.target.checked })} /> Gap flow ({gapPlace(gap.site)})</label>
+            {gapModels(gap).length
+              ? <label><input type="checkbox" checked={s.gap} onChange={(e) => set({ gap: e.target.checked })} /> Gap flow ({gapPlace(gap.site)}: {gapModels(gap).map((m) => short(labels[m] ?? m)).join(", ")})</label>
+              : <label className="muted"><input type="checkbox" disabled /> Gap flow ({gapPlace(gap.site)}): no model's estimate has passed verification yet</label>}
             <Info info={INFO.gap} />
           </div>
         )}

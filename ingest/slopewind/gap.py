@@ -41,9 +41,18 @@ Per site (every pin and station: windninja/tables.json and stations.json), in ga
   ends     the two points ±ENDS_M along the axis where mean-sea-level pressure is compared
 
 Per site, model and stored hour, in gap/site/{key}.json (key with ":" -> "_"):
-  dp       |MSLP difference| between the two ends (hPa)
+  dp       |pressure difference| between the two ends (hPa), by the model's method (below)
   frm      direction the gap flow comes from: the high-pressure end's bearing (°)
-  est      k · sqrt(2·dp/ρ), km/h
+  est      k · sqrt(2·dp/ρ), km/h, with the model's own k
+Per model: "method" (floor or mslp), "k", "ready" (passed verification; the browser shows only those).
+
+Which pressure (0.22). Mean-sea-level pressure over the Rockies is the model's surface pressure
+extrapolated 1-2 km down through the ground with an assumed temperature profile, and each model does
+that differently. Since 0.22 the ingest also keeps the surface pressure at the model's own ground and
+reduces it to the site's valley floor (a few hundred metres at most), hydrostatically with the model's
+2 m temperature:  p_floor = p_sfc · exp(-g (z_site - z_model) / (R_d · T)),  T = T2 - 6.5 K/km · Δz / 2.
+Both ends go to the same height, so the difference is the pressure gradient the valley air feels.
+calib.fit_gap fits k per model (and picks floor vs MSLP) on the channelled stations, out of sample.
   along    the 700 hPa wind's component along the axis, km/h (forced channelling)
   fr       Froude number U700 / (N · wall), N from the model's 2 m and 700 hPa potential temperature
            (null when that layer is neutral or unstable)
@@ -80,6 +89,8 @@ ENDS_M = float(os.environ.get("SW_GAP_ENDS_KM", 20)) * 1000
 RHO = 1.05                                  # kg/m³, air around 1500 m in winter
 GAP_K = float(os.environ.get("SW_GAP_K", 0.17))
 MSLP_OFFSET, MSLP_SCALE = 1000.0, 100.0     # int16 = (hPa - 1000) * 100
+PSFC_OFFSET = 800.0                          # surface pressure: int16 = (hPa - 800) * 100
+G0, RD, LAPSE = 9.80665, 287.05, 0.0065
 FMT = "%Y%m%d%H"
 GEOM_VERSION = 5
 FLAT_DEG = 2.0
@@ -270,13 +281,34 @@ def froude(u7_ms: float, t2: float, t7: float, z7: float, hgt: float, wall: floa
     return u7_ms / (math.sqrt(n2) * wall)
 
 
-def estimate(dp_hpa: float) -> float:
+UPSERT = """INSERT INTO gap(model, t, station, dp, frm, est, along, fr, dpf, frmf) VALUES (?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(model, t, station) DO UPDATE SET dp = excluded.dp, frm = excluded.frm, est = excluded.est,
+    along = excluded.along, fr = excluded.fr, dpf = COALESCE(excluded.dpf, gap.dpf), frmf = COALESCE(excluded.frmf, gap.frmf)"""
+
+
+def estimate(dp_hpa: float, k: float = GAP_K) -> float:
     """Gap-flow speed estimate, km/h, for a pressure difference (hPa) along the axis."""
-    return GAP_K * math.sqrt(2 * abs(dp_hpa) * 100.0 / RHO) * 3.6
+    return k * math.sqrt(2 * abs(dp_hpa) * 100.0 / RHO) * 3.6
 
 
 def mslp_hpa(a: np.ndarray) -> np.ndarray:
     return a / MSLP_SCALE + MSLP_OFFSET
+
+
+def psfc_hpa(a: np.ndarray) -> np.ndarray:
+    return a / MSLP_SCALE + PSFC_OFFSET
+
+
+def to_floor(p_hpa, z_model, t2_c, z_ref):
+    """Surface pressure at the model's ground reduced (or raised) hydrostatically to height z_ref."""
+    dz = z_ref - np.asarray(z_model, float)
+    t = np.asarray(t2_c, float) + 273.15 - LAPSE * dz / 2
+    return np.asarray(p_hpa, float) * np.exp(-G0 * dz / (RD * t))
+
+
+def model_fits() -> dict:
+    """Per-model gap fits from the calibration: {model: {"k", "method", "ready"}}."""
+    return read_json(DATA / "verify" / "calib.json", {}).get("gap", {})
 
 
 def _read(kind: str, model: str, key: str, planes: int):
@@ -323,7 +355,12 @@ def build(manifest: dict, conn=None) -> dict:
     series = {k: {} for k in keys}
     rows = []
     f = sampler(pts) if pts else None
+    fits = model_fits()
     for model, mm in (manifest.get("models") or {}).items():
+        fit = fits.get(model) or {}
+        ready = bool(fit.get("ready"))
+        k_m = float(fit["k"]) if ready else GAP_K
+        method = fit.get("method", "floor") if ready else "floor"
         if f is None:
             break
         try:
@@ -332,7 +369,8 @@ def build(manifest: dict, conn=None) -> dict:
         except (FileNotFoundError, ValueError):
             hgt = None
         for k in keys:
-            series[k][model] = {"t": [], "dp": [], "frm": [], "est": [], "along": [], "fr": []}
+            series[k][model] = {"t": [], "dp": [], "frm": [], "est": [], "along": [], "fr": [],
+                                "k": k_m, "method": method, "ready": ready}
         for key in sorted(k for k in mm.get("mslp", {}) if k in mm.get("hours", {})):
             p, w = _read("mslp", model, key, 1), _read("wind", model, key, 4)
             if p is None or w is None:
@@ -341,11 +379,20 @@ def build(manifest: dict, conn=None) -> dict:
             u7, v7 = f(w[..., 2] / WIND_SCALE), f(w[..., 3] / WIND_SCALE)
             met = _read("met", model, key, 4)
             mt = [f(met[..., i].astype(float)) for i in range(3)] if met is not None else None
+            sp = _read("psfc", model, key, 1) if key in mm.get("psfc", {}) else None
+            pf = f(psfc_hpa(sp.astype(float))) if sp is not None and mt is not None and hgt is not None else None
             t = int(datetime.strptime(key, FMT).replace(tzinfo=timezone.utc).timestamp())
             for i, k in enumerate(keys):
                 v, j = geo[k], 3 * i
                 dp = float(ps[j + 1] - ps[j + 2])        # ends[0] lies along +axis, ends[1] along axis + 180
                 frm = v["axis"] if dp > 0 else (v["axis"] + 180) % 360
+                dpf = frmf = None
+                if pf is not None:                       # both ends at the site's valley-floor height
+                    e = [float(to_floor(pf[j + n], hgt[j + n], mt[0][j + n] / 100, v["z"])) for n in (1, 2)]
+                    dpf = e[0] - e[1]
+                    frmf = v["axis"] if dpf > 0 else (v["axis"] + 180) % 360
+                use_f = method == "floor" and dpf is not None
+                dpu, frmu = (abs(dpf), frmf) if use_f else (abs(dp), frm)
                 ax = math.radians(v["axis"])
                 along = abs(float(u7[j]) * math.sin(ax) + float(v7[j]) * math.cos(ax)) * 3.6
                 fr = None
@@ -353,13 +400,14 @@ def build(manifest: dict, conn=None) -> dict:
                     fr = froude(math.hypot(float(u7[j]), float(v7[j])), mt[0][j] / 100, mt[1][j] / 100,
                                 float(mt[2][j]), float(hgt[j]), v["wall"])
                 s = series[k][model]
-                est = round(estimate(dp), 1)
-                s["t"].append(t); s["dp"].append(round(abs(dp), 2)); s["frm"].append(frm)
+                est = round(estimate(dpu, k_m), 1)
+                s["t"].append(t); s["dp"].append(round(dpu, 2)); s["frm"].append(frmu)
                 s["est"].append(est); s["along"].append(round(along, 1))
                 s["fr"].append(None if fr is None else round(fr, 2))
                 if k.startswith("st:"):
                     rows.append((model, t, k[3:], round(abs(dp), 2), frm, est, round(along, 1),
-                                 None if fr is None else round(fr, 2)))
+                                 None if fr is None else round(fr, 2),
+                                 None if dpf is None else round(abs(dpf), 3), frmf))
     params = {"k": GAP_K, "rho": RHO, "ends_m": ENDS_M, "wall_m": WALL_M, "open_m": OPEN_M,
               "z0_smooth": Z0_SMOOTH, "z0_model": Z0_MODEL, "fetch_full_m": FETCH_FULL_M, "smooth_max": round(SMOOTH_MAX, 2)}
     write_json(DATA / "gap" / "sites.json", {
@@ -376,7 +424,81 @@ def build(manifest: dict, conn=None) -> dict:
                 remove(p)
     if conn is not None and rows:
         with conn:
-            conn.executemany("INSERT OR REPLACE INTO gap VALUES (?,?,?,?,?,?,?,?)", rows)
+            conn.executemany(UPSERT, rows)
     chan = sum(1 for v in geo.values() if v["chan"] != "open")
     log.info("gap: %d sites (%d channelled or partly), %d station rows in %.1fs", len(geo), chan, len(rows), time.time() - t0)
     return {"sites": len(geo), "channelled": chan, "rows": len(rows)}
+
+
+# ---------------------------------------------------------------- back-fill (0.22)
+
+BACKFILL_UPSERT = """INSERT INTO gap(model, t, station, dp, frm, est, along, fr, dpf, frmf) VALUES (?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(model, t, station) DO UPDATE SET dpf = excluded.dpf, frmf = excluded.frmf,
+    dp = COALESCE(gap.dp, excluded.dp), frm = COALESCE(gap.frm, excluded.frm), est = COALESCE(gap.est, excluded.est)"""
+
+
+def backfill(days: float = 45, models=("hrdps", "rdps", "gdps"), step_h: int = 3, conn=None) -> dict:
+    """Past surface pressure, 2 m temperature and MSLP at every station site's valley ends, from the
+    ECCC mirror (~50 days of history), so k can be fitted per model now instead of after weeks of
+    our own runs. Only the point values are kept (the gap table), not the grids."""
+    import tempfile
+    from datetime import timedelta
+    from . import grib, met, verify
+    from .sources import MODELS, Http, NotAvailable
+    geo = {k: v for k, v in read_json(DATA / "gap" / "sites.json", {}).get("sites", {}).items() if k.startswith("st:")}
+    keys = list(geo)
+    pts = [tuple(p) for k in keys for p in geo[k]["ends"]]
+    f = sampler(pts)
+    own = conn is None
+    conn = conn or verify.connect()
+    http, out = Http(), {}
+    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    try:
+        for model in models:
+            m = MODELS[model]
+            try:
+                hgt = f(np.frombuffer(met.hgt_path(model).read_bytes(), "<i2").reshape(G.WIND.ny, G.WIND.nx).astype(float))
+            except (FileNotFoundError, ValueError):
+                log.warning("gap backfill %s: no model ground height", model)
+                continue
+            have = {r[0] for r in conn.execute("SELECT DISTINCT t FROM gap WHERE model = ? AND dpf IS NOT NULL", (model,))}
+            n = 0
+            run = (now - timedelta(days=days)).replace(hour=0)
+            while run < now - timedelta(hours=12):
+                for lead in range(0, 12, step_h):
+                    valid = run + timedelta(hours=lead)
+                    t = int(valid.timestamp())
+                    if t in have:
+                        continue
+                    try:
+                        with tempfile.TemporaryDirectory() as tmp:
+                            from pathlib import Path
+                            tp = Path(tmp)
+                            ps = f(grib.warp(str(m.fetch_psfc(http, run, lead, tp)))[0])
+                            t2 = grib.warp(str(m.fetch_t2(http, run, lead, tp)))[0]
+                            t2 = f(t2 - 273.15 if float(np.nanmedian(t2)) > 150 else t2)
+                            ms = f(grib.warp(str(m.fetch_mslp(http, run, lead, tp)))[0])
+                    except (NotAvailable, ValueError, RuntimeError) as e:
+                        log.info("gap backfill %s %s +%d: %s", model, run.strftime(FMT), lead, e)
+                        continue
+                    ps = ps / 100 if float(np.nanmedian(ps)) > 2000 else ps
+                    ms = ms / 100 if float(np.nanmedian(ms)) > 2000 else ms
+                    rows = []
+                    for i, k in enumerate(keys):
+                        v, j = geo[k], 2 * i
+                        e = [float(to_floor(ps[j + q], hgt[j + q], t2[j + q], v["z"])) for q in (0, 1)]
+                        dpf, dp = e[0] - e[1], float(ms[j] - ms[j + 1])
+                        frmf = v["axis"] if dpf > 0 else (v["axis"] + 180) % 360
+                        frm = v["axis"] if dp > 0 else (v["axis"] + 180) % 360
+                        rows.append((model, t, k[3:], round(abs(dp), 2), frm, round(estimate(dp), 1), None, None,
+                                     round(abs(dpf), 3), frmf))
+                    with conn:
+                        conn.executemany(BACKFILL_UPSERT, rows)
+                    n += 1
+                run += timedelta(hours=12)
+            out[model] = n
+            log.info("gap backfill %s: %d hours", model, n)
+    finally:
+        if own:
+            conn.close()
+    return out
