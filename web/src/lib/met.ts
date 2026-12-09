@@ -145,3 +145,25 @@ export function weatherText(wx: PointWx | null | undefined): string[] | null {
   parts.push(`next 24 h: ${p.length ? p.join(", ") : "dry"}${wx.covered ? "" : " (forecast ends sooner)"}`);
   return parts;
 }
+
+/** The models' weather as ranges (never an average): "−9 to −6 °C", "FZL 1,200–1,500 m", … */
+export function weatherRange(wxs: PointWx[]): string[] | null {
+  if (!wxs.length) return null;
+  const rng = (xs: number[], f: (x: number) => string, unit: string) => {
+    const lo = Math.min(...xs), hi = Math.max(...xs);
+    return f(lo) === f(hi) ? `${f(lo)}${unit}` : `${f(lo)} to ${f(hi)}${unit}`;
+  };
+  const parts = [rng(wxs.map((w) => w.temp), (x) => x.toFixed(0), " °C")];
+  const valley = wxs.filter((w) => w.below).length;
+  const fz = wxs.filter((w) => !w.below && w.fzl != null).map((w) => w.fzl!);
+  if (fz.length) parts.push(`FZL ${rng(fz, (x) => String(Math.round(x / 50) * 50), " m")}${valley ? ` (${valley} model${valley > 1 ? "s" : ""}: to the valley floor)` : ""}`);
+  else if (valley) parts.push("freezing to the valley floor");
+  const cl = wxs.filter((w) => w.cloud != null).map((w) => w.cloud!);
+  if (cl.length) parts.push(`cloud ${rng(cl, (x) => String(Math.round(x)), "%")}`);
+  const sn = wxs.map((w) => w.snow24), rn = wxs.map((w) => w.rain24);
+  const p: string[] = [];
+  if (Math.max(...sn) >= 0.5) p.push(`${rng(sn, (x) => x.toFixed(x < 10 ? 1 : 0), " cm snow")}`);
+  if (Math.max(...rn) >= 0.5) p.push(`${rng(rn, (x) => x.toFixed(1), " mm rain")}`);
+  parts.push(`next 24 h: ${p.length ? p.join(", ") : "dry"}`);
+  return parts;
+}

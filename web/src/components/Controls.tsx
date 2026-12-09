@@ -2,7 +2,7 @@ import type { FitUse } from "../lib/calib";
 import { useState } from "react";
 import type { SetSettings } from "../hooks/useSettings";
 import { fmtTime } from "../lib/format";
-import { BLEND } from "../lib/point";
+import { BLEND } from "../lib/pipeline";
 import { SNOW_MIN_SLOPE } from "../lib/snow";
 import type { Settings } from "../lib/settings";
 import type { Manifest } from "../lib/types";
@@ -79,6 +79,7 @@ export function Controls({ s, set, manifest, hidden, fit = null }: { s: Settings
       <fieldset>
         <legend>Wind level</legend>
         <Seg name="level" value={s.level} onChange={(level) => set({ level })} options={[[0, "10 m"], [1, "700 hPa"], [2, "Blend"], [3, "Fitted"]]} />
+        <p className="hint">The model above is what the map draws. A clicked spot shows every model, with these corrections applied to all of them (plus WindNinja and gap flow at pins and stations).</p>
         {s.level === 3
           ? <p className="hint">Fitted: the 10 m wind blended toward 700 hPa and scaled, as fitted to the open weather stations (at a station, its own fit).
               Still a model, not the wind at your spot. <a href="/skill">Model vs stations, and tuning →</a>

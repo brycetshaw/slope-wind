@@ -294,6 +294,25 @@ The point chart's wind view has two line sets (URL `ln=corr`): **All models** at
 equals 10 m or 700 hPa), 700 hPa and the gap-flow estimate, with the station's observations, on the
 total, up/down and cross panels. The reader judges which fits the spot.
 
+## Point view and the correction pipeline (0.18)
+
+The point view no longer follows the map's model. It shows **every model** at the selected time, one
+row each (wind, direction, gust, up/cross slope, a small slope glyph, gap-flow estimate), under the
+models' range and whether they agree. The **corrections** (height blend, fitted to stations, WindNinja,
+gap flow, or the 700 hPa wind instead) are switches shared by all models and with the map panel's
+wind level; each has an "i" with what it does, its source and its limits. Opening a model's row shows
+how its number was made, step by step, including the corrections that are off and what they would give.
+The map's model is only marked ("map"); weather is shown as the models' range (per model on tap).
+Night (sunset to sunrise; darker after civil twilight) is shaded on the point chart and as a strip
+under the time slider (`lib/sun.ts`, NOAA's solar position).
+
+All corrections live in `web/src/lib/pipeline.ts`, one entry each: what it does to the state
+`k · ((1 − w) · S + w · F)` (S the surface wind, F the 700 hPa wind, w its share, k a scale; plus a
+gust factor), what it conflicts with, and its popover text. The point steps, the chart lines, the
+"every correction" presets, pins and the cursor all run the same chain. A map-wide correction must
+also be mirrored in the layer shader (`lib/layer.ts`). See `docs/REVIEW-2026-12.md` for the next ones
+(lee-side flow separation / shelter) and their cost.
+
 ## Not in v1
 
 HRDPS West 1 km (not public), offline mode, snow-transport hint.

@@ -46,17 +46,6 @@ export function wnAdjust(u: number, v: number, table: WnTable): { u: number; v: 
   return { u: -s * ratio * Math.sin(f2), v: -s * ratio * Math.cos(f2), ratio };
 }
 
-/**
- * The model's 10 m wind ([u10, v10, ...]) reshaped by the terrain table, as a 4-vector for slopeWind
- * with weight 0. WindNinja's ratio is the terrain's speed-up of the surface wind, so it replaces the
- * height blend rather than multiplying it: on the 700 hPa wind it counts the ridge twice (0.15.0 did,
- * and overshot Lookout by +61 km/h on average where 10 m × WindNinja was −5).
- */
-export function wn10(uv: readonly number[], table: WnTable): [number, number, number, number] {
-  const a = wnAdjust(uv[0], uv[1], table);
-  return [a.u, a.v, a.u, a.v];
-}
-
 /** The table for a pin or station, if the worker has finished one. */
 export function wnTableFor(file: WnFile | null, pinId: string | null, stationId: string | null): WnTable | null {
   if (!file) return null;

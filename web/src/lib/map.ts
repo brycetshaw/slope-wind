@@ -4,7 +4,7 @@ import type { Feature, Point } from "geojson";
 import maplibregl, { type GeoJSONSource, type LngLatLike, type Map as MapLibreMap } from "maplibre-gl";
 import { blendWeight, latOf, lngOf, terrainAt, toNorm, type Level } from "./data";
 import type { SlopeWindLayer } from "./layer";
-import { BLEND } from "./point";
+import { BLEND } from "./pipeline";
 import type { Manifest, Tile } from "./types";
 
 const BASEMAP = (import.meta.env.VITE_BASEMAP as string | undefined) || "https://tiles.openfreemap.org/styles/positron";

@@ -4,7 +4,8 @@
 
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { bin, loadManifest, terrainPoint, toNorm, windAt, type Level } from "../lib/data";
+import { bin, loadManifest, terrainPoint, toNorm, windAt } from "../lib/data";
+import { choiceKey, type Choice } from "../lib/pipeline";
 import { snowAt, type SnowFrame } from "../lib/snow";
 import { loadWindNinja, type WnFile, type WnTable } from "../lib/windninja";
 import { loadGap, type GapFile } from "../lib/gap";
@@ -79,14 +80,14 @@ export interface SpotQuery {
 }
 
 /** All models' series for the point chart (and the station's observations, if it's a station). */
-export function usePointSeries(manifest: Manifest | null, spot: SpotQuery | null, level: Level, station: Station | null, wn: WnTable | null = null, wnTable: WnTable | null = wn,
+export function usePointSeries(manifest: Manifest | null, spot: SpotQuery | null, choice: Choice, station: Station | null, wnTable: WnTable | null = null,
   fits: Record<string, FitUse> | null = null) {
   const client = useQueryClient();
   const last = station?.times[station.times.length - 1];
   return useQuery({
-    queryKey: ["series", manifest?.updated, spot?.id, level, station?.id, last, wn ? JSON.stringify(wn) : null, wnTable ? JSON.stringify(wnTable) : null, fits ? JSON.stringify(fits) : null],
+    queryKey: ["series", manifest?.updated, spot?.id, choiceKey(choice), station?.id, last, wnTable ? JSON.stringify(wnTable) : null, fits ? JSON.stringify(fits) : null],
     queryFn: async () => {
-      const r = await pointSeries(manifest!, spot!.nx, spot!.ny, spot!.terrain, level, station, wn, wnTable, fits);
+      const r = await pointSeries(manifest!, spot!.nx, spot!.ny, spot!.terrain, choice, station, wnTable, fits);
       if (r.manifest) client.setQueryData(keys.manifest, r.manifest); // the data changed under us
       return r.series;
     },
@@ -102,6 +103,21 @@ export function useWeather(manifest: Manifest | null, model: string, spot: { nx:
   return useQuery({
     queryKey: ["wx", manifest?.updated, model, spot?.nx, spot?.ny, spot?.elev, t],
     queryFn: () => weatherAt(manifest!, model, spot!.nx, spot!.ny, spot!.elev, t),
+    enabled: !!manifest && !!spot && Number.isFinite(t),
+    placeholderData: keepPreviousData,
+    staleTime: Infinity,
+  }).data ?? null;
+}
+
+/** Weather for every model at a spot and time (the point view shows their range). */
+export function useWeatherAll(manifest: Manifest | null, spot: { nx: number; ny: number; elev: number } | null, t: number): Record<string, PointWx | null> | null {
+  return useQuery({
+    queryKey: ["wxAll", manifest?.updated, spot?.nx, spot?.ny, spot?.elev, t],
+    queryFn: async () => {
+      const ms = Object.keys(manifest!.models);
+      const wx = await Promise.all(ms.map((m) => weatherAt(manifest!, m, spot!.nx, spot!.ny, spot!.elev, t).catch(() => null)));
+      return Object.fromEntries(ms.map((m, i) => [m, wx[i]]));
+    },
     enabled: !!manifest && !!spot && Number.isFinite(t),
     placeholderData: keepPreviousData,
     staleTime: Infinity,

@@ -2,33 +2,31 @@
 // series for the point chart.
 
 import {
-  HOUR, aspectOf, blendWeight, cloudSeriesAt, gustSeriesAt, keyToMs, loadManifest, metSeriesAt, sampleFrame, seriesAt, slopeWind,
-  type Level,
+  HOUR, aspectOf, cloudSeriesAt, gustSeriesAt, keyToMs, loadManifest, metSeriesAt, sampleFrame, seriesAt, slopeWind,
 } from "./data";
 import { fmtRun, thisHour } from "./format";
 import { accumulate, atTime, pointWeather, snowFraction, totals } from "./met";
 import { stationSeries } from "./stations";
-import { wn10, wnAdjust, type WnTable } from "./windninja";
-import { fitUv, fitW, type FitUse } from "./calib";
+import type { WnTable } from "./windninja";
+import type { FitUse } from "./calib";
+import { PRESETS, asUv, available, corrected, correctedGust, type Choice, type Spot } from "./pipeline";
 import type {
   Bracket, ChartSeries, CloudSeries, VariantKey, WindVariant, GlyphInfo, Manifest, MetSeries, PointWx, SlopeWind, Station, Terrain, WindFrame,
 } from "./types";
 
-/** Elevations (m) where the blended wind goes from 10 m to 700 hPa. */
-export const BLEND = [1600, 2600] as const;
+export { BLEND } from "./pipeline";
 /** Chart series colours: validated categorical slots 1-5 (dark mode), fixed per model; stations use slot 7. */
 export const MODEL_COLORS: Record<string, string> = {
   hrdps: "#338ced", rrfs: "#e76624", gdps: "#00a888", rdps: "#d28e05", ecmwf: "#e24d8b",
 };
 const OTHER_COLOR = "#9887ef";
 
-export const LEVEL_NAMES = ["10 m wind", "700 hPa wind", "blended wind", "wind fitted to stations"] as const;
-
 /** What's needed to read the current wind at a spot. */
 export interface WindCtx {
   manifest: Manifest | null;
   frame: WindFrame | null;
-  level: Level;
+  /** The corrections switched on (lib/pipeline). */
+  choice: Choice;
   flatDeg: number;
   /** The fitted level's recipe away from stations (lib/calib); null until known. */
   fit?: FitUse | null;
@@ -39,17 +37,12 @@ export function uvHere(ctx: WindCtx, nx: number, ny: number): number[] | null {
   return ctx.frame && ctx.manifest ? Array.from(sampleFrame(ctx.manifest.grid, ctx.frame.data, nx, ny)) : null;
 }
 
-/**
- * Wind at a point now (current frame and level), or null. With a WindNinja table: its 10 m wind
- * reshaped by the terrain. On the fitted level: the fit (fu, else the context's), WindNinja only if the fit uses it.
- */
+/** Wind at a point now (current frame, corrections as chosen), or null. `fu` overrides the context's fit (a station's own). */
 export function windHere(ctx: WindCtx, nx: number, ny: number, t: Terrain | null, wn: WnTable | null = null, fu: FitUse | null = null): SlopeWind | null {
   const uv = uvHere(ctx, nx, ny);
   if (!uv) return null;
-  const f = fu ?? ctx.fit;
-  if (ctx.level === 3 && f) return slopeWind(fitUv(uv, f), fitW(f, t?.elev ?? 2000), t);
-  const w = blendWeight(ctx.level, t?.elev ?? 2000, BLEND);
-  return wn ? slopeWind(wn10(uv, wn), 0, t) : slopeWind(uv, w, t);
+  const spot: Spot = { elev: t?.elev ?? 2000, wn, fit: fu ?? ctx.fit ?? null };
+  return slopeWind(asUv(corrected(uv, spot, ctx.choice)), 0, t);
 }
 
 /** Everything the slope cursor shows, for a terrain sample and the current wind there. */
@@ -124,14 +117,14 @@ export interface PointSeriesResult {
 }
 
 /**
- * Every model's wind (relative to this slope), weather and cloud at a spot, plus a station's
- * observations if the spot is a station.
+ * Every model's wind (relative to this slope) with the chosen corrections, weather and cloud at a
+ * spot, plus a station's observations if the spot is a station. Each model also carries the
+ * "every correction" presets (variants), from the same pipeline.
  */
-export async function pointSeries(manifest: Manifest, nx: number, ny: number, t: Terrain, level: Level,
-  station: Station | null, wn: WnTable | null = null, wnTable: WnTable | null = wn, fits: Record<string, FitUse> | null = null): Promise<PointSeriesResult> {
+export async function pointSeries(manifest: Manifest, nx: number, ny: number, t: Terrain, choice: Choice,
+  station: Station | null, wnTable: WnTable | null = null, fits: Record<string, FitUse> | null = null): Promise<PointSeriesResult> {
   let m = manifest;
   let reloaded: Manifest | undefined;
-  const w = blendWeight(level, t.elev, BLEND);
   const models = Object.keys(m.models).filter((k) => m.models[k].keys.length);
   const metsP = Promise.all(models.map((k) => metFor(m, k, nx, ny)));
   const cloudsP = Promise.all(models.map((k) => cloudFor(m, k, nx, ny)));
@@ -141,71 +134,32 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
     m = reloaded = await loadManifest();
     results = await Promise.all(models.map((k) => (m.models[k] ? seriesAt(m, k, nx, ny).catch((e: Error) => e) : new Error("gone"))));
   }
+  const gusts = await gustsP;
   const base = (k: string): ChartSeries => ({ key: k, label: m.models[k]?.label ?? k, color: MODEL_COLORS[k] || OTHER_COLOR, times: [] });
   const series: ChartSeries[] = [];
   results.forEach((s, i) => {
     if (s instanceof Error) return;
-    const fit = fits?.[models[i]] ?? null; // each model has its own fit
-    const o = { ...base(models[i]), times: s.times, up: [] as number[], cross: [] as number[], speed: [] as number[], from: [] as number[] };
-    // every level and correction, for the corrections view (WindNinja whenever a table exists)
-    const wb = blendWeight(2, t.elev, BLEND);
-    const vk: [VariantKey, (uv: number[]) => SlopeWind][] = [
-      ["10m", (uv) => slopeWind(uv, 0, t)], ["blend", (uv) => slopeWind(uv, wb, t)], ["700", (uv) => slopeWind(uv, 1, t)],
-      ...(wnTable ? [["wn", (uv: number[]) => slopeWind(wn10(uv, wnTable), 0, t)] as [VariantKey, (uv: number[]) => SlopeWind]] : []),
-      ...(fit ? [["fit", (uv: number[]) => slopeWind(fitUv(uv, fit), fitW(fit, t.elev), t)] as [VariantKey, (uv: number[]) => SlopeWind]] : []),
-    ];
-    const variants: Partial<Record<VariantKey, WindVariant>> = {};
-    for (const [k] of vk) variants[k] = { speed: [], from: [], up: [], cross: [] };
-    s.times.forEach((_, j) => {
-      const uvj = [s.u10[j], s.v10[j], s.u700[j], s.v700[j]];
-      for (const [k, f] of vk) {
-        const r = f(uvj), d = variants[k]!;
-        d.speed.push(r.speed); d.from.push(r.from); d.up.push(r.up); d.cross.push(r.cross);
-      }
-    });
-    (o as ChartSeries).variants = variants;
-    s.times.forEach((_, j) => {
-      const uv = [s.u10[j], s.v10[j], s.u700[j], s.v700[j]];
-      const r = level === 3 && fit ? slopeWind(fitUv(uv, fit), fitW(fit, t.elev), t)
-        : wn ? slopeWind(wn10(uv, wn), 0, t) : slopeWind(uv, w, t);
-      o.up.push(r.up); o.cross.push(r.cross); o.speed.push(r.speed); o.from.push(r.from);
-    });
-    series.push(o);
-  });
-  const gusts = await gustsP;
-  series.forEach((o) => {
-    const i = models.indexOf(o.key), g = gusts[i], s = results[i];
-    if (!g || s instanceof Error) return;
-    const at = new Map(g.times.map((tt, j) => [tt, g.gust[j]]));
-    const fit = level === 3 ? fits?.[o.key] ?? null : null;
-    // the fitted level scales the model's gust like the wind (×scale, WindNinja if the fit uses it), never below the wind
-    const fitGust = (f: FitUse, g0: number | null, j: number, speed: number | undefined): number | null => {
-      if (g0 == null || speed == null) return g0;
-      return Math.max(speed, g0 * f.blend[3] * (f.wn ? wnAdjust(s.u10[j], s.v10[j], f.wn).ratio : 1));
+    const spot: Spot = { elev: t.elev, wn: wnTable, fit: fits?.[models[i]] ?? null }; // each model has its own fit
+    const g = gusts[i], gAt = g ? new Map(g.times.map((tt, j) => [tt, g.gust[j]])) : null;
+    const line = (c: Choice): WindVariant => {
+      const v: WindVariant = { speed: [], from: [], up: [], cross: [], gust: [] };
+      s.times.forEach((tt, j) => {
+        const r = corrected([s.u10[j], s.v10[j], s.u700[j], s.v700[j]], spot, c), sw = slopeWind(asUv(r), 0, t);
+        v.speed.push(sw.speed); v.from.push(sw.from); v.up.push(sw.up); v.cross.push(sw.cross);
+        v.gust!.push(gAt ? correctedGust(gAt.get(tt), r) : null);
+      });
+      if (!gAt || c.base === "700") delete v.gust; // the model's gust is a surface diagnostic
+      return v;
     };
-    // with WindNinja, gusts scale with the terrain speed-up of the 10 m wind
-    o.gust = o.times.map((tt, j) => {
-      const g0 = at.get(tt) ?? null;
-      if (fit) return fitGust(fit, g0, j, o.speed?.[j]);
-      return g0 == null || !wn ? g0 : g0 * wnAdjust(s.u10[j], s.v10[j], wn).ratio;
-    });
-    if (o.variants?.fit && fits?.[o.key]) {
-      const f0 = fits[o.key], v = o.variants.fit;
-      v.gust = o.times.map((tt, j) => fitGust(f0, at.get(tt) ?? null, j, v.speed[j]));
-    }
-    // the model's gust belongs with its 10 m wind; scaled with WindNinja's terrain factor on that line
-    if (o.variants?.["10m"]) o.variants["10m"].gust = o.times.map((tt) => at.get(tt) ?? null);
-    if (o.variants?.wn && wnTable) o.variants.wn.gust = o.times.map((tt, j) => {
-      const g0 = at.get(tt) ?? null;
-      return g0 == null ? null : g0 * wnAdjust(s.u10[j], s.v10[j], wnTable).ratio;
-    });
-    // gust factor against the 10 m mean (the gust is a 10 m diagnostic whatever level is shown)
-    o.gf = o.times.map((_, j) => {
-      const wr = fit ? (fit.wn ? wnAdjust(s.u10[j], s.v10[j], fit.wn).ratio : 1) : wn ? wnAdjust(s.u10[j], s.v10[j], wn).ratio : 1;
-      const m10 = Math.hypot(s.u10[j], s.v10[j]) * 3.6 * wr;
-      const gj = fit ? (at.get(o.times[j]) ?? null) && at.get(o.times[j])! * wr : o.gust![j]; // the model's own gust factor
-      return gj == null || m10 < 5 ? null : gj / m10;
-    });
+    const main = line(choice);
+    const variants: Partial<Record<VariantKey, WindVariant>> = {};
+    for (const p of PRESETS) if (!p.needs || available(p.needs, spot)) variants[p.key] = line(p.choice);
+    // gust factor: the model's own gust over its 10 m mean (terrain and scale factors cancel)
+    const gf = gAt ? s.times.map((tt, j) => {
+      const g0 = gAt.get(tt), m10 = Math.hypot(s.u10[j], s.v10[j]) * 3.6;
+      return g0 == null || m10 < 5 ? null : g0 / m10;
+    }) : undefined;
+    series.push({ ...base(models[i]), times: s.times, ...main, gf, variants, uv: s.times.map((_, j) => [s.u10[j], s.v10[j], s.u700[j], s.v700[j]]) });
   });
   const mets = await metsP;
   const from = thisHour();
@@ -232,4 +186,15 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
     if (obs.times.length) series.unshift(obs);
   }
   return { series, manifest: reloaded };
+}
+
+/** A model series' raw [u10, v10, u700, v700] at t (m/s), linear between steps up to 6 h apart, or null. */
+export function uvAt(s: ChartSeries, t: number): number[] | null {
+  if (!s.uv?.length) return null;
+  const j = s.times.findIndex((tt) => tt >= t);
+  if (j < 0) return null;
+  if (s.times[j] === t) return s.uv[j];
+  if (j === 0 || s.times[j] - s.times[j - 1] > 6 * HOUR) return null;
+  const f = (t - s.times[j - 1]) / (s.times[j] - s.times[j - 1]);
+  return s.uv[j].map((x, i) => s.uv![j - 1][i] * (1 - f) + x * f);
 }

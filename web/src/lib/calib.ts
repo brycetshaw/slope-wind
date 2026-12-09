@@ -7,7 +7,7 @@
 //   per station: its own w and scale (pulled toward the global fit while data is short)
 
 import { blendWeight } from "./data";
-import { wnAdjust, type WnTable } from "./windninja";
+import type { WnTable } from "./windninja";
 
 export interface Fit { lo: number; hi: number; wmax: number; scale: number }
 export interface StationFit { w: number; scale: number; wn?: boolean }
@@ -165,18 +165,5 @@ export function fitUse(calib: CalibFile | null, tune: Tune | null, model: string
   return { blend: [g.fit.lo, g.fit.hi, g.fit.wmax, g.fit.scale], wn: null, source: g.source, station: false, n: g.n, about, how: globalHow };
 }
 
-/** [u10, v10, u700, v700] made ready for slopeWind with fitW: WindNinja's 10 m wind if used, times the scale. */
-export function fitUv(uv: readonly number[], fu: FitUse): [number, number, number, number] {
-  let u = uv[0], v = uv[1];
-  if (fu.wn) { const a = wnAdjust(u, v, fu.wn); u = a.u; v = a.v; }
-  const k = fu.blend[3];
-  return [u * k, v * k, uv[2] * k, uv[3] * k];
-}
-
 /** 700 hPa share of the fitted wind at an elevation. */
 export const fitW = (fu: FitUse, elev: number): number => blendWeight(3, elev, fu.blend);
-
-/** Speed (km/h) of the calibrated wind from [u10, v10, u700, v700] in m/s. */
-export function fittedSpeed(uv: readonly number[], w: number, scale: number): number {
-  return scale * Math.hypot(uv[0] + w * (uv[2] - uv[0]), uv[1] + w * (uv[3] - uv[1])) * 3.6;
-}
