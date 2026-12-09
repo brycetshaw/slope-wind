@@ -17,7 +17,7 @@ import { useTerrainPyramid } from "../hooks/useTerrain";
 import { HOUR, bracket, clampTime, hourlyTimes, normBounds, prefetch, sampleFrame, terrainPoint, toNorm } from "../lib/data";
 import { atLevel, classify } from "../lib/snow";
 import { thisHour } from "../lib/format";
-import { applyBase, arrowFeatures, nearbyName, setArrows } from "../lib/map";
+import { applyBase, arrowFeatures, nearbyName, setArrows, syncRelief } from "../lib/map";
 import { describeRun, glyphInfo, type WindCtx } from "../lib/point";
 import { SITES, mapSites, pinName, type ProvSite } from "../lib/provisional";
 import type { Pin, Station, Terrain } from "../lib/types";
@@ -137,6 +137,15 @@ export function App() {
   }, [layer, manifest, chain, s.comp, s.smin, s.smax, s.slmin, s.slmax, s.maxOff, s.filter, s.scale, s.opacity, s.flatDeg, s.compare]);
 
   useEffect(() => { if (map && ready) applyBase(map, s.base, s.labels, s.arrows); }, [map, ready, s.base, s.labels, s.arrows]);
+
+  // 3D terrain follows the pitch (or the setting)
+  useEffect(() => {
+    if (!map || !ready) return;
+    const sync = () => syncRelief(map, s.relief);
+    sync();
+    map.on("pitch", sync);
+    return () => { map.off("pitch", sync); };
+  }, [map, ready, s.relief]);
 
   const coarse = useTerrainPyramid(map, layer, ready, manifest?.terrain, view, toastStay);
 

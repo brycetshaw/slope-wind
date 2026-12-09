@@ -3,6 +3,7 @@
 import type { Map as MapLibreMap } from "maplibre-gl";
 import { useEffect, useRef, useState } from "react";
 import { loadTile, tileInfo, tilesInBox } from "../lib/data";
+import { capBox, metresPerPixel } from "../lib/relief";
 import type { SlopeWindLayer, TileHandle } from "../lib/layer";
 import type { TerrainMeta, Tile } from "../lib/types";
 
@@ -29,10 +30,16 @@ export function useTerrainPyramid(map: MapLibreMap | null, layer: SlopeWindLayer
     const z = map.getZoom();
     const now = performance.now();
     const b = map.getBounds();
+    const view = { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() };
+    // Tilted, the bounds run off toward the horizon: fine levels only near the centre (3x the view's
+    // half-width for the finest, 3x more per coarser level); the far distance is small on screen.
+    const c = map.getCenter(), cv = map.getCanvas();
+    const half = (metresPerPixel(c.lat, z) * Math.max(cv.clientWidth, cv.clientHeight)) / 2;
     meta.order.forEach((level, rank) => {
       const L = meta.levels[level];
       if (rank > 0 && z < L.minzoom) return;
-      const infos = rank === 0 ? [tileInfo(meta, level, 0, 0)] : tilesInBox(meta, level, b.getWest(), b.getSouth(), b.getEast(), b.getNorth());
+      const box = map.getPitch() >= 5 ? capBox(view, c.lng, c.lat, half * 3 ** (meta.order.length - rank)) : view;
+      const infos = rank === 0 ? [tileInfo(meta, level, 0, 0)] : tilesInBox(meta, level, box.west, box.south, box.east, box.north);
       for (const info of infos) {
         const have = tiles.get(info.key);
         if (have) { have.used = now; continue; }

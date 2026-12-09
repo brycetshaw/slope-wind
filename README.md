@@ -124,6 +124,15 @@ LAN only for now (`http://cube:8097`).
 
 - Base map: OpenFreeMap (light), OpenTopoMap (topo, contours, trails) or Esri World Imagery (satellite), plus an overlay
   of peaks (with elevations), huts and trails from OpenStreetMap drawn above the wind colours.
+- 3D terrain (0.27): tilting the map (two-finger drag, right-drag, or the 3D button, max pitch 70°)
+  turns on MapLibre terrain from AWS Terrain Tiles (Terrarium PNGs, keyless; CDEM/SRTM, z≤12,
+  exaggeration 1.2). Base map setting "3D terrain": when tilted (default, on from 5°, off below 2°),
+  always, or off. The slope-wind custom layer then draws MapLibre's own 128×128 terrain grid per
+  terrain tile, displaced by the same DEM texture and matrices (`renderingMode` turns "3d" so it gets
+  the terrain's depth range), so its colours lie exactly on the surface; flat, it is the unchanged
+  one-quad-per-tile path. Tilted, only the rows of each grid under a data tile are drawn, coarse tiles
+  wholly covered by finer ones are skipped, and fine terrain tiles are fetched only near the centre.
+  Colours still come from the 30 m MRDEM; the relief only shapes them. CSP allows `s3.amazonaws.com`.
 - Wind arrows (2 km grid, thinned by zoom).
 - Pins: one shared list for everyone, stored by the `pins` service (SQLite,
   `pins/server.py`, proxied by nginx at `/api/pins`). Anyone can add, rename or delete;
