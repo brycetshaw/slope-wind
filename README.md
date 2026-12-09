@@ -68,6 +68,8 @@ docker run --rm -v $PWD/data:/data sw-ingest python3 -m slopewind probe      # w
 docker run --rm -v $PWD/data:/data sw-ingest python3 -m slopewind terrain
 docker run --rm -v $PWD/data:/data sw-ingest python3 -m slopewind check      # rotation vs HRDPS WDIR
 docker run --rm -v $PWD/data:/data sw-ingest python3 -m slopewind once --models hrdps --max-hours 6
+docker run --rm -v $PWD/data:/data sw-ingest python3 -m slopewind backfill --days 35  # obs + model archive
+docker run --rm -v $PWD/data:/data sw-ingest python3 -m slopewind calib       # fit + print calibration
 cd web && npm ci && SW_DATA_DIR=$PWD/../data npm run dev
 cd web && SW_PROXY=https://wind.skeenahub.ca npm run dev   # dev against the live site's data (read-only use)
 cd web && npm run typecheck && npm test                    # also run by the web Dockerfile
@@ -139,6 +141,49 @@ u/v, gust, model ground height) into `state/verify.sqlite` (table `fc`), and kee
 observations past the 7-day `stations.json` window (table `obs`); both are kept 400 days
 (`SW_VERIFY_DAYS`). `python -m slopewind verify --days 30` prints speed/gust/direction errors per
 model and lead; `verify/skill.json` holds the same aggregates for the browser. See PLAN-v2.md.
+Each forecast is paired with the observation nearest its valid time (some stations report every
+15 min; before 0.17 one forecast could pair with two observations).
+
+## Calibration and the /skill page (0.17)
+
+First pass at ground-truth corrections, built to improve by itself as data accumulates
+(`ingest/slopewind/calib.py`, docstring has the details):
+
+- **Model history from day one**: `archive.py` pulls Open-Meteo's historical-forecast archive
+  (first hours of every HRDPS, RDPS, GDPS and ECMWF IFS run, 10 m and 700 hPa wind, gust) at every
+  station into table `fc_arch`; a daily top-up keeps it going (~4 requests/day). RRFS isn't in the
+  archive. Our own 0–24 h forecasts replace archive hours wherever we have them.
+- **Observation history**: `python -m slopewind backfill --days 35` also stores past observations
+  (avcan: months, in 30-day requests; GeoMet: 30 days; winds.mobi: 7 days). Run it after adding stations.
+- **Fit**: wind = scale · |V10 + w (V700 − V10)|. Globally per model, w = wmax · smoothstep from
+  lo to hi elevation, fitted on the *open* stations (observed mean ≥ 7 km/h, each station weighted
+  equally; the sheltered snow-study plots would drag the map's wind down at open kite spots). Per
+  station, its own w and scale (optionally on WindNinja's 10 m wind), pulled toward the global fit
+  with weight n / (n + 72 h). Each is used only if it beats what it replaces in 2-fold
+  cross-validation by alternate days. Runs every 3 h (`SW_CALIB_EVERY_H`), ~40 s.
+- **Output**: `verify/calib.json` (parameters, scores) and `verify/pairs.json` (30 days of hourly
+  forecast/observation pairs, ~0.9 MB gzipped) for the browser.
+- **Map**: wind level **Fitted** (`lev=3`). Global fit everywhere, a station's own fit at that station,
+  explained as a step in the point view and drawn in the "every correction" chart.
+- **/skill page** (`web/skill/index.html`, `src/skill/`): error by model and level, daily error over
+  time, bias by station elevation, a sortable station table, a station chart (observed vs every
+  level), and sliders to tune the global rule or one station. Tuning lives in the browser's
+  localStorage and drives the map's Fitted level there only when "use my tuning on the map" is on.
+
+First fit (2026-12-08, 45 days, mostly archive): HRDPS at the 20 open stations, MAE blend 10.0 →
+fitted 6.3 km/h (cross-validated 6.28), windy hours 14.8 → 8.2; HRDPS mixes up to 60 % of the
+700 hPa wind between 1,000 and 3,800 m, × 1.23. High ridge stations fit 50–95 % of the 700 hPa
+wind at × 0.5–0.75.
+
+`python -m slopewind calib` refits now and prints every station.
+
+## Stations
+
+77 stations: Avalanche Canada's list (Parks Canada, BC MoTI, Kananaskis Country), ECCC MSC, the
+GeoMet partner networks Parks Canada fire weather (PC-NRMB) and BC Wildfire (BC-FOR; 10-minute
+wind at the top of the hour), and Holfuy paragliding stations (Mount 7, Swansea) via winds.mobi,
+averaged to hours. Not added: ski-area summits (no open feed found), Alberta 511 highway weather
+(needs an API key), NAV CANADA (same airports as MSC).
 
 ## Gusts (v2)
 

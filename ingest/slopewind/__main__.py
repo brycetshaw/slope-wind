@@ -6,6 +6,9 @@
   check      compare HRDPS rotated winds with HRDPS's own wind-direction field
   once       one ingest pass (optionally: --models hrdps,gdps --max-hours N)
   verify     forecast-vs-station error statistics (--days N, default 30)
+  calib      fit the station calibration now and print it (writes verify/calib.json, pairs.json)
+  backfill   past observations (avcan months, GeoMet 30 d, winds.mobi 7 d) and Open-Meteo's model
+             archive at every station, --days N (default 30); run once, or after adding stations
   loop       terrain if missing, then ingest every SW_INTERVAL_MIN minutes
 """
 
@@ -99,6 +102,15 @@ def selftest() -> int:
     fr = gap.froude(15.0, -10.0, -8.0, 3000.0, 1400.0, 800.0)
     check("stable layer gives a Froude number", fr is not None and 0.1 < fr < 5, f"{fr}")
     check("unstable layer gives none", gap.froude(15.0, 10.0, -20.0, 3000.0, 1400.0, 800.0) is None)
+    # 4c. Calibration and new station feeds.
+    from . import calib, stations as stn
+    w, b, a = calib.shrink(72, 1.0, 0.5, 0.0, 1.0)
+    check("shrink halfway at N0", abs(a - 0.5) < 1e-9 and abs(w - 0.5) < 1e-9 and abs(b - 0.5 ** 0.5) < 1e-9, f"w={w:.2f} b={b:.3f}")
+    check("smoothstep fit", abs(calib.smooth(np.array([2000.0]), 1000, 3000, 0.6)[0] - 0.3) < 1e-9)
+    samples = [{"_id": 3600 * 10 + 60 * m, "w-avg": 10.0 + m % 2, "w-max": 20.0, "w-dir": 270, "temp": -5} for m in range(0, 60, 5)]
+    hh = stn.hourly(samples)
+    check("winds.mobi hourly mean", len(hh["times"]) == 1 and hh["spd"][0] == 10.5 and hh["dir"][0] == 270 and hh["gust"][-1] == 20.0, str(hh["spd"]))
+    check("dedupe same site", not stn.dedupe([{"lat": 51.0, "lng": -115.0}], [{"lat": 51.001, "lng": -115.001}]))
     # 5. Tiles read with a 1-pixel halo give exactly the whole-grid gradients (no seams).
     from osgeo import gdal
     rng = np.random.default_rng(1)
@@ -184,7 +196,7 @@ def loop() -> int:
 def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     p = argparse.ArgumentParser(prog="slopewind")
-    p.add_argument("cmd", choices=["selftest", "probe", "terrain", "check", "once", "verify", "loop"])
+    p.add_argument("cmd", choices=["selftest", "probe", "terrain", "check", "once", "verify", "calib", "backfill", "loop"])
     p.add_argument("--days", type=float, default=30)
     p.add_argument("--force", action="store_true")
     p.add_argument("--models")
@@ -202,6 +214,15 @@ def main(argv=None) -> int:
     if a.cmd == "verify":
         from . import verify
         print(verify.report(a.days))
+        return 0
+    if a.cmd == "calib":
+        from . import calib
+        calib.publish(force=True)
+        print(calib.report())
+        return 0
+    if a.cmd == "backfill":
+        from . import archive, stations
+        print(json.dumps({"obs": stations.backfill_obs(int(a.days)), "archive": archive.update(days=a.days)}, indent=1))
         return 0
     if a.cmd == "once":
         r = ingest.run_once(a.models.split(",") if a.models else None, a.max_hours)

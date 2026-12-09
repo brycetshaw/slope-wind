@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import gap, grib, met, series, snow, stations, verify
+from . import archive, calib, gap, grib, met, series, snow, stations, verify
 from . import grid as G
 from .sources import ENABLED, LEVELS, MODELS, Http, NotAvailable, utcnow
 from .store import DATA, WIND_SCALE, read_json, remove, write_bin, write_json
@@ -252,6 +252,12 @@ def run_once(models=None, max_hours: int | None = None) -> dict:
             report["stations"] = st
     except Exception:  # observations are a bonus; never block the forecast
         log.exception("stations failed")
+    try:  # Open-Meteo's model archive at the stations, daily top-up (verification only)
+        ar = archive.update(http=http)
+        if ar:
+            report["archive"] = ar
+    except Exception:
+        log.exception("archive failed")
     for key in models or ENABLED:
         t1, b1 = time.time(), http.bytes
         try:
@@ -289,6 +295,12 @@ def run_once(models=None, max_hours: int | None = None) -> dict:
         report["verify"] = verify.publish()
     except Exception:
         log.exception("verify summary failed")
+    try:
+        cal = calib.publish()
+        if cal:
+            report["calib"] = cal
+    except Exception:
+        log.exception("calibration failed")
     report["seconds"] = round(time.time() - t0, 1)
     report["download_mb"] = round(http.bytes / 1e6, 1)
     report["requests"] = http.requests

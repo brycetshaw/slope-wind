@@ -52,7 +52,7 @@ export function parseSettings(search: string): Settings {
     a: q.get("m") || "rrfs",
     b: q.get("b") || "hrdps",
     compare: oneOf("cmp", ["off", "swipe", "diff"], "off"),
-    level: lv === 0 || lv === 1 || lv === 2 ? lv : 0,
+    level: lv === 0 || lv === 1 || lv === 2 || lv === 3 ? lv : 0,
     comp: ([0, 1, 2] as const).find((c) => c === num("comp", 0)) ?? 0,
     arrows: q.get("arr") === "1",
     stations: q.get("st") !== "0",

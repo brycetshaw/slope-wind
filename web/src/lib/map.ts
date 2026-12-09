@@ -123,7 +123,8 @@ export const arrowStride = (z: number): number => (z < 7 ? 8 : z < 8 ? 5 : z < 9
 
 /** Wind arrows on the wind grid inside a lng/lat box (with a little margin). */
 export function arrowFeatures(manifest: Manifest, wind: Float32Array, level: Level, coarse: Tile | null,
-  zoom: number, box: { west: number; south: number; east: number; north: number }): Feature<Point>[] {
+  zoom: number, box: { west: number; south: number; east: number; north: number }, blend: readonly number[] = BLEND): Feature<Point>[] {
+  const k = level === 3 ? blend[3] ?? 1 : 1; // the fitted level's speed scale
   const g = manifest.grid;
   const stride = arrowStride(zoom);
   const dx = (g.xmax - g.xmin) / g.nx, dy = (g.ymax - g.ymin) / g.ny;
@@ -136,9 +137,9 @@ export function arrowFeatures(manifest: Manifest, wind: Float32Array, level: Lev
       if (lng < box.west - 0.1 || lng > box.east + 0.1) continue;
       const [nx, ny] = toNorm(lng, lat);
       const elev = coarse && manifest.terrain ? terrainAt(coarse, manifest.terrain.encoding, nx, ny).elev : 2000;
-      const k = (j * g.nx + i) * 4;
-      const w = blendWeight(level, elev, BLEND);
-      const u = (wind[k] * (1 - w) + wind[k + 2] * w) * 3.6, v = (wind[k + 1] * (1 - w) + wind[k + 3] * w) * 3.6;
+      const w = blendWeight(level, elev, blend);
+      const i4 = (j * g.nx + i) * 4;
+      const u = (wind[i4] * (1 - w) + wind[i4 + 2] * w) * 3.6 * k, v = (wind[i4 + 1] * (1 - w) + wind[i4 + 3] * w) * 3.6 * k;
       features.push({
         type: "Feature", geometry: { type: "Point", coordinates: [lng, lat] },
         properties: { rot: (Math.atan2(u, v) * 180) / Math.PI, spd: Math.hypot(u, v) },

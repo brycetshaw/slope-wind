@@ -43,6 +43,8 @@ CREATE TABLE IF NOT EXISTS fc(model TEXT, run INTEGER, lead INTEGER, station TEX
                               u10 REAL, v10 REAL, u7 REAL, v7 REAL, gust REAL, hgt REAL,
                               PRIMARY KEY(model, run, lead, station)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS fc_valid ON fc(station, run, lead);
+CREATE TABLE IF NOT EXISTS fc_arch(model TEXT, t INTEGER, station TEXT, u10 REAL, v10 REAL, u7 REAL, v7 REAL,
+                                   gust REAL, PRIMARY KEY(model, t, station)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS gap(model TEXT, t INTEGER, station TEXT, dp REAL, frm REAL, est REAL, along REAL,
                                fr REAL, PRIMARY KEY(model, t, station)) WITHOUT ROWID;
 """
@@ -113,6 +115,7 @@ def record_fc(conn: sqlite3.Connection, sampler: Sampler, model: str, run: datet
 def prune_fc(conn: sqlite3.Connection):
     conn.execute("DELETE FROM fc WHERE run < ?", (int(time.time()) - KEEP_DAYS * 86400,))
     conn.execute("DELETE FROM gap WHERE t < ?", (int(time.time()) - KEEP_DAYS * 86400,))
+    conn.execute("DELETE FROM fc_arch WHERE t < ?", (int(time.time()) - KEEP_DAYS * 86400,))
 
 
 # ---------- scores ----------
@@ -148,15 +151,51 @@ def wn_tables() -> dict:
 
 
 def pairs(conn: sqlite3.Connection, since: int):
-    """Forecast/observation pairs: obs within 30 min of the forecast's valid time."""
+    """Forecast/observation pairs: each forecast with the observation nearest its valid time
+    (within 30 min; some stations report every 15 min, and each forecast must count once)."""
     q = """SELECT f.model, f.lead, f.station, s.elev, f.u10, f.v10, f.u7, f.v7, f.gust, f.hgt,
-                  o.spd, o.gust, o.dir, g.est
+                  o.spd, o.gust, o.dir, g.est, f.run, abs(o.t - (f.run + f.lead*3600)) AS dt
            FROM fc f JOIN station s ON s.id = f.station
            JOIN obs o ON o.station = f.station AND o.t BETWEEN f.run + f.lead*3600 - 1800
                                                       AND f.run + f.lead*3600 + 1800
            LEFT JOIN gap g ON g.model = f.model AND g.station = f.station AND g.t = f.run + f.lead*3600
            WHERE f.run >= ? AND o.spd IS NOT NULL"""
-    return conn.execute(q, (since,)).fetchall()
+    best = {}
+    for r in conn.execute(q, (since,)):
+        k = (r[0], r[14], r[1], r[2])
+        if k not in best or r[15] < best[k][15]:
+            best[k] = r
+    return [r[:14] for r in best.values()]
+
+
+HOURLY_COLS = ("model", "station", "t", "lead", "u10", "v10", "u7", "v7", "gust", "ospd", "ogust", "odir")
+
+
+def hourly_pairs(conn: sqlite3.Connection, since: int, max_lead: int = 24) -> list[tuple]:
+    """One forecast per model, station and observed hour: from our own runs the shortest lead in
+    0..max_lead, else Open-Meteo's archive (lead -1). Rows in HOURLY_COLS order (u/v m/s, obs km/h)."""
+    live = conn.execute("""
+        SELECT f.model, f.station, f.run + f.lead*3600 AS v, MIN(f.lead), f.u10, f.v10, f.u7, f.v7, f.gust
+        FROM fc f WHERE f.run + f.lead*3600 >= ? AND f.lead <= ? AND f.u10 IS NOT NULL AND f.u7 IS NOT NULL
+        GROUP BY f.model, f.station, v""", (since, max_lead)).fetchall()
+    arch = conn.execute("SELECT model, station, t, -1, u10, v10, u7, v7, gust FROM fc_arch WHERE t >= ?",
+                        (since,)).fetchall()
+    fc = {(r[0], r[1], r[2]): r for r in arch}
+    fc.update({(r[0], r[1], r[2]): r for r in live})  # our own forecasts win
+    obs = {}
+    for sid, t, spd, gust, d in conn.execute("SELECT station, t, spd, gust, dir FROM obs WHERE t >= ? AND spd IS NOT NULL",
+                                              (since - 1800,)):
+        h = int(round(t / 3600) * 3600)
+        prev = obs.get((sid, h))
+        if prev is None or abs(t - h) < prev[0]:
+            obs[(sid, h)] = (abs(t - h), spd, gust, d)
+    out = []
+    for (m, sid, t), r in fc.items():
+        o = obs.get((sid, t))
+        if o and o[0] <= 1800:
+            out.append((m, sid, t, r[3], r[4], r[5], r[6], r[7], r[8], o[1], o[2], o[3]))
+    out.sort(key=lambda r: (r[0], r[1], r[2]))
+    return out
 
 
 def _stats(fc: np.ndarray, ob: np.ndarray) -> dict:

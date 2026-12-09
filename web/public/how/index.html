@@ -358,6 +358,9 @@ v_true = u·sin θ + v·cos θ</div>
    <div class="formula">k = clamp((elev − 1600) / 1000, 0, 1)
 w = k²(3 − 2k)                 smoothstep
 wind = (1 − w)·wind₁₀ + w·wind₇₀₀</div>
+   <p>That 1,600–2,600 m band was a guess, and against the stations the blend ran high on ridges. The <b>Fitted</b> level (0.17) keeps the same shape but lets the stations choose it: the band, a maximum share of 700 hPa wind, and a speed scale, per model; at a station with enough data, its own share and scale. HRDPS's first fit: 700 hPa share rising from 1,000 m to 3,800 m but never past 60 %, × 1.23. See <a href="/skill">Model vs stations</a>.</p>
+   <div class="formula">wind = scale · ((1 − w)·wind₁₀ + w·wind₇₀₀)
+w = wmax · smoothstep((elev − lo) / (hi − lo))</div>
   </div>
   <figure>
    <div class="ctrl" style="margin-top:0">
@@ -695,10 +698,12 @@ transport = Σ rate · available · hours  (as a vector, downwind)</div>
  <div class="lnum">Lesson 17</div>
  <div class="lhead"><h2>What would make it better</h2></div>
  <p class="key">The roadmap follows one rule: measure first, then correct only where there is a score, and tell the user where the score came from.</p>
- <h3>Using the scores (after 3–4 weeks of archive)</h3>
+ <h3>Using the scores (first pass shipped in 0.17)</h3>
  <ul>
-  <li><b>Skill tab</b>: per station, each model's MAE and bias over 30 days and which level (10 m, 700 hPa, blend, WindNinja) fits best. This also tunes the blend band.</li>
-  <li><b>Bias correction</b>: a straight-line fit of observed against forecast speed per model and station (forecast × a + b, plus a mean direction offset). This is a minimal form of <i>model output statistics</i> (MOS), which forecast offices have used for decades. Shown labelled, for example "RRFS (corrected at Nakiska)".</li>
+  <li><b>The Fitted wind level</b> (done): wind = scale × (10 m wind blended toward 700 hPa), with the 700 hPa share rising with elevation. The share, the band and the scale are fitted per model on the <i>open</i> stations (observed mean ≥ 7 km/h; the sheltered snow-study plots would drag it down), each station counting once. At a station with enough data, its own share and scale (optionally on WindNinja's 10 m wind), pulled toward the global fit while data is short: weight n / (n + 72 h). It is used only where it beats what it replaces <i>out of sample</i> (fit on alternate days, scored on the others). First result, HRDPS at the open stations: blend 10.0 → fitted 6.3 km/h MAE.</li>
+  <li><b>Model vs stations page</b> (done, <a href="/skill">/skill</a>): every model's error by level, over time and by elevation, per station, with sliders to tune the rule (overall or per station) and see the error change; your tuning can drive the map in your browser.</li>
+  <li><b>History from day one</b> (done): Open-Meteo keeps the first hours of every HRDPS, RDPS, GDPS and ECMWF run, so the archive starts with weeks of data at every station; our own 0–24 h forecasts take over as they accumulate.</li>
+  <li><b>Next</b>: corrections by wind direction sector and by stability (night / day, inversion), and a direction offset per station, once there are enough windy hours in each bin. This is <i>model output statistics</i> (MOS), which forecast offices have used for decades.</li>
   <li><b>Weighted consensus</b>, only near stations with enough data: weights proportional to 1 / MSE of each corrected model for that station, lead bucket and wind-direction sector. Away from stations, side by side plus a note of which model scored best at the most similar station.</li>
   <li><b>Say when nothing works</b>: "models don't capture this site" is useful information.</li>
  </ul>
@@ -713,7 +718,7 @@ transport = Σ rate · available · hours  (as a vector, downwind)</div>
  <ul>
   <li><b>Your own readings</b>: a "log wind" form on a pin (time, average, gust, direction, meter height, averaging period, a note like "overpowered on a 9 m kite"). A hand-held meter at 2 m reads less than the 10 m standard; correct with the log profile: u₁₀ = u₂ · ln(10/z₀) / ln(2/z₀), about 1.2× over snow. A dozen readings give a spot its own scores and correction.</li>
   <li><b>Bluetooth meters</b> (Kestrel, WeatherFlow) via Web Bluetooth on Android; iOS needs a native wrapper. A cheap fixed station (Holfuy, or an ESP32 with an anemometer) at a favourite spot is the gold standard.</li>
-  <li><b>More stations</b>: Parks Canada and BC Wildfire partner stations on GeoMet, ski-area summits, Holfuy paragliding stations near Golden.</li>
+  <li><b>More stations</b> (0.17 added Parks Canada fire-weather and BC Wildfire stations from GeoMet, and the Holfuy paragliding stations on Mount 7 and at Swansea): still to come, ski-area summits (no open feeds found) and Alberta's highway weather stations (511 Alberta needs an API key).</li>
  </ul>
  <h3>Better uncertainty</h3>
  <ul>

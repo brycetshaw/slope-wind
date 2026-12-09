@@ -57,6 +57,7 @@ uniform float u_leeCos;
 uniform float u_priorMin;
 uniform int u_level;          // 0 = 10 m, 1 = 700 hPa, 2 = blend
 uniform vec2 u_blend;         // elevation (m) where blend goes 10 m -> 700 hPa
+uniform vec2 u_fit;           // fitted level: max 700 hPa share, speed scale
 uniform vec2 u_elevEnc;       // offset, step
 uniform vec4 u_filt;          // wind min, max (km/h), slope min, max (deg)
 uniform float u_cosOff;       // cos(max angle off straight upslope)
@@ -69,6 +70,7 @@ vec2 windAt(sampler2D t, float elev) {
   vec4 w = texture(t, v_wuv);
   if (u_level == 0) return w.xy;
   if (u_level == 1) return w.zw;
+  if (u_level == 3) return mix(w.xy, w.zw, u_fit.x * smoothstep(u_blend.x, u_blend.y, elev)) * (u_comp == 2 ? 1.0 : u_fit.y);
   return mix(w.xy, w.zw, smoothstep(u_blend.x, u_blend.y, elev));
 }
 
@@ -175,6 +177,8 @@ export interface LayerParams {
   wbounds: NormBounds | null;
   level: Level;
   blend: readonly [number, number];
+  /** Fitted level: [max 700 hPa share, speed scale]. */
+  fit: readonly [number, number];
   comp: 0 | 1 | 2;
   elevEnc: [number, number];
   filt: [number, number, number, number];
@@ -298,6 +302,7 @@ export class SlopeWindLayer implements CustomLayerInterface {
     gl.uniform4fv(L.u_wbounds, P.wbounds);
     gl.uniform1i(L.u_level, P.level);
     gl.uniform2fv(L.u_blend, P.blend);
+    gl.uniform2fv(L.u_fit, P.fit ?? [1, 1]);
     gl.uniform2fv(L.u_elevEnc, P.elevEnc);
     gl.uniform4fv(L.u_filt, P.filt);
     gl.uniform1f(L.u_cosOff, Math.cos((P.maxOff * Math.PI) / 180));

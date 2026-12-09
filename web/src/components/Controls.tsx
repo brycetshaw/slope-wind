@@ -77,8 +77,11 @@ export function Controls({ s, set, manifest, hidden }: { s: Settings; set: SetSe
 
       <fieldset>
         <legend>Wind level</legend>
-        <Seg name="level" value={s.level} onChange={(level) => set({ level })} options={[[0, "10 m"], [1, "700 hPa"], [2, "Blend"]]} />
-        <p className="hint">10 m is closest at the stations, sheltered or not. Blend: 10 m on valley floors, 700 hPa (~3000 m) on ridges, mixed between {BLEND[0]}–{BLEND[1]} m; it ran 15–35 km/h high at high stations, so read it as an upper bound on exposed ridgetops.</p>
+        <Seg name="level" value={s.level} onChange={(level) => set({ level })} options={[[0, "10 m"], [1, "700 hPa"], [2, "Blend"], [3, "Fitted"]]} />
+        {s.level === 3
+          ? <p className="hint">Fitted: the 10 m wind blended toward 700 hPa and scaled, as fitted to the open weather stations (at a station, its own fit).
+              About half the error of 10 m or Blend at those stations; still a model, not the wind at your spot. <a href="/skill">Model vs stations, and tuning →</a></p>
+          : <p className="hint">10 m is closest at the stations, sheltered or not. Blend: 10 m on valley floors, 700 hPa (~3000 m) on ridges, mixed between {BLEND[0]}–{BLEND[1]} m; it ran 15–35 km/h high at high stations, so read it as an upper bound on exposed ridgetops. <a href="/skill">Model vs stations →</a></p>}
       </fieldset>
 
       <fieldset>

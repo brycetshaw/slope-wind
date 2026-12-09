@@ -5,7 +5,8 @@ import maplibregl from "maplibre-gl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMap } from "../hooks/useMap";
 import { usePins } from "../hooks/usePins";
-import { useGap, useManifest, usePinData, usePointSeries, useSnow, useStations, useWeather, useWind, useWindNinja } from "../hooks/queries";
+import { useCalib, useGap, useManifest, usePinData, usePointSeries, useSnow, useStations, useTune, useWeather, useWind, useWindNinja } from "../hooks/queries";
+import { fitUse } from "../lib/calib";
 import { gapRelevant, gapSeries } from "../lib/gap";
 import { correctionSeries } from "../lib/corrections";
 import { wnTableFor } from "../lib/windninja";
@@ -109,19 +110,25 @@ export function App() {
     return () => ctl.abort();
   }, [manifest, s.a, s.b, s.compare, Number.isFinite(s.t)]);
 
+  // the fitted level (calibration against the stations, or your tuning from /skill)
+  const calib = useCalib();
+  const tune = useTune();
+  const globalFit = useMemo(() => fitUse(calib, tune, s.a, null, null), [calib, tune, s.a]);
+  const mapBlend = s.level === 3 ? globalFit.blend : BLEND;
+
   // layer parameters
   useEffect(() => {
     if (!layer) return;
     const meta = manifest?.terrain;
     layer.setParams({
       wbounds: manifest ? normBounds(manifest.grid) : null,
-      level: s.level, blend: BLEND, comp: s.comp,
+      level: s.level, blend: [mapBlend[0], mapBlend[1]], fit: [globalFit.blend[2], globalFit.blend[3]], comp: s.comp,
       elevEnc: meta ? [meta.encoding.elev_offset, meta.encoding.elev_step] : [0, 1],
       filt: [s.smin, s.smax, s.slmin, s.slmax], maxOff: s.maxOff,
       filter: s.filter, scale: s.scale, diffScale: s.scale / 2, opacity: s.opacity,
       flat: s.flatDeg, compare: s.compare,
     });
-  }, [layer, manifest, s.level, s.comp, s.smin, s.smax, s.slmin, s.slmax, s.maxOff, s.filter, s.scale, s.opacity, s.flatDeg, s.compare]);
+  }, [layer, manifest, s.level, mapBlend, globalFit, s.comp, s.smin, s.smax, s.slmin, s.slmax, s.maxOff, s.filter, s.scale, s.opacity, s.flatDeg, s.compare]);
 
   useEffect(() => { if (map && ready) applyBase(map, s.base, s.labels, s.arrows); }, [map, ready, s.base, s.labels, s.arrows]);
 
@@ -132,12 +139,12 @@ export function App() {
     if (!s.arrows || !wind?.A || !manifest) { setArrows(map, []); return; }
     const b = map.getBounds();
     setArrows(map, arrowFeatures(manifest, wind.A.data, s.level, coarse, map.getZoom(),
-      { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() }));
-  }, [map, ready, s.arrows, wind, manifest, s.level, coarse, view]);
+      { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() }, mapBlend));
+  }, [map, ready, s.arrows, wind, manifest, s.level, coarse, view, mapBlend]);
 
   // ---------------------------------------------------------------- spots: the point view and pins
-  const windCtx = useMemo<WindCtx>(() => ({ manifest, frame: wind?.A ?? null, level: s.level, flatDeg: s.flatDeg }),
-    [manifest, wind, s.level, s.flatDeg]);
+  const windCtx = useMemo<WindCtx>(() => ({ manifest, frame: wind?.A ?? null, level: s.level, flatDeg: s.flatDeg, fit: globalFit }),
+    [manifest, wind, s.level, s.flatDeg, globalFit]);
   const pinData = usePinData(manifest, pins, s.a, s.t);
   const wnFile = useWindNinja();
   const pinViews = useMemo(() => {
@@ -176,8 +183,11 @@ export function App() {
 
   // WindNinja terrain table for an opened pin or station (when the worker has made one)
   const wnAvail = point ? wnTableFor(wnFile, point.pinId, point.stationId == null ? null : String(point.stationId)) : null;
-  const wn = s.wn ? wnAvail : null;
-  const seriesQ = usePointSeries(manifest, point, s.level, station, wn, wnAvail);
+  // the fitted level ignores the WindNinja toggle: a station's fit says whether it uses WindNinja
+  const wn = s.wn && s.level !== 3 ? wnAvail : null;
+  const pointFit = useMemo(() => (point ? fitUse(calib, tune, s.a, point.stationId == null ? null : String(point.stationId), wnAvail) : null),
+    [point, calib, tune, s.a, wnAvail]);
+  const seriesQ = usePointSeries(manifest, point, s.level, station, wn, wnAvail, pointFit);
   const baseSeries = point ? seriesQ.data ?? null : null;
   const loading = seriesQ.isFetching;
   // gap flow (valley channelling) at an opened pin or station in a valley or basin
@@ -197,14 +207,14 @@ export function App() {
   }, [baseSeries, gapFile, s.a, manifest, point]);
 
   const pointUv = useMemo(() => (point ? uvHere(windCtx, point.nx, point.ny) : null), [point, windCtx]);
-  const pointInfo = useMemo(() => (point ? glyphInfo(windCtx, point.terrain, point.nx, point.ny, wn) : null), [point, windCtx, wn]);
+  const pointInfo = useMemo(() => (point ? glyphInfo(windCtx, point.terrain, point.nx, point.ny, wn, pointFit) : null), [point, windCtx, wn, pointFit]);
   const pointSnow = useMemo(() => {
     if (!snowView || !snow || !point || !manifest) return null;
     const g = manifest.grid;
-    const q = atLevel(sampleFrame(g, snow.win, point.nx, point.ny), s.level, point.terrain.elev, BLEND);
-    const p = atLevel(sampleFrame(g, snow.prior, point.nx, point.ny), s.level, point.terrain.elev, BLEND);
+    const q = atLevel(sampleFrame(g, snow.win, point.nx, point.ny), s.level, point.terrain.elev, mapBlend);
+    const p = atLevel(sampleFrame(g, snow.prior, point.nx, point.ny), s.level, point.terrain.elev, mapBlend);
     return classify(q, p, point.terrain);
-  }, [snowView, snow, point, manifest, s.level]);
+  }, [snowView, snow, point, manifest, s.level, mapBlend]);
   const pointWx = useWeather(manifest, s.a, point && { nx: point.nx, ny: point.ny, elev: point.terrain.elev }, s.t);
 
   const closeDetail = useCallback(() => setPoint(null), []);
@@ -289,7 +299,7 @@ export function App() {
       <TimeBar times={times} t={s.t} setTime={setTime} status={status} warn={statusWarn} />
 
       {point && pointInfo && (
-        <Detail key={point.id} point={point} pin={pin} station={station} info={pointInfo} wx={pointWx} snow={pointSnow} wnTable={wnAvail} uv={pointUv} gap={gapFile} bearing={bearing}
+        <Detail key={point.id} point={point} pin={pin} station={station} info={pointInfo} wx={pointWx} snow={pointSnow} wnTable={wnAvail} fit={pointFit} uv={pointUv} gap={gapFile} bearing={bearing}
           modelLabel={label(s.a)} s={s} set={set} series={series} corrSeries={corrSeries} loading={loading} setTime={setTime}
           onClose={requestClose} onPin={addPin} />
       )}

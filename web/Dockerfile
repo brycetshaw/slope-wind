@@ -3,6 +3,7 @@ WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY index.html vite.config.ts tsconfig.json tsconfig.node.json ./
+COPY skill ./skill
 COPY src ./src
 COPY public ./public
 # type errors or failing tests fail the image build

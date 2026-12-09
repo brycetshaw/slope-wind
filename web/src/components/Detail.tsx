@@ -1,3 +1,4 @@
+import type { FitUse } from "../lib/calib";
 import { useState } from "react";
 import type { SetSettings } from "../hooks/useSettings";
 import { CLOUD_PANELS, WEATHER_PANELS, WIND_PANELS } from "../lib/chart";
@@ -34,6 +35,8 @@ interface Props {
   snow?: SnowHere | null;
   /** WindNinja terrain table for this pin or station, if there is one. */
   wnTable?: WnTable | null;
+  /** The fitted level's recipe here (station fit or global). */
+  fit?: FitUse | null;
   /** The selected model's [u10, v10, u700, v700] (m/s) here now. */
   uv?: number[] | null;
   /** Gap-flow file, when this pin or station sits in a valley or basin. */
@@ -169,7 +172,7 @@ function WxLine({ wx }: { wx: PointWx | null }) {
   );
 }
 
-export function Detail({ point, pin, station, info, wx, snow, wnTable = null, uv = null, gap = null, bearing, modelLabel, s, set, series, corrSeries = null, loading, setTime, onClose, onPin }: Props) {
+export function Detail({ point, pin, station, info, wx, snow, wnTable = null, fit = null, uv = null, gap = null, bearing, modelLabel, s, set, series, corrSeries = null, loading, setTime, onClose, onPin }: Props) {
   const gust = gustAt(series?.find((x) => x.key === s.a), Number.isFinite(s.t) ? s.t : Date.now());
   const header = useHeightVar("--hd-h", 6);
   const [name, setName] = useState("");
@@ -178,7 +181,7 @@ export function Detail({ point, pin, station, info, wx, snow, wnTable = null, uv
   const title = pin ? pin.name : station ? `${station.name} station` : `${point.lat.toFixed(4)}, ${point.lng.toFixed(4)}`;
   const flat = t.slope < s.flatDeg;
   const now = Number.isFinite(s.t) ? s.t : Date.now();
-  const steps = uv ? windSteps(uv, t.elev, s.level, modelLabel, wnTable, s.wn) : null;
+  const steps = uv ? windSteps(uv, t.elev, s.level, modelLabel, wnTable, s.wn, fit) : null;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
