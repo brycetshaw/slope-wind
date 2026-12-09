@@ -17,7 +17,7 @@
 // and reverse loading (loaded now, scoured the week before) is striped yellow.
 
 import type { CustomLayerInterface, CustomRenderMethodInput, Map as MapLibreMap } from "maplibre-gl";
-import type { Level } from "./data";
+import { mapShaderChain, type MapUniforms } from "./pipeline";
 import { LEE_COS, PRIOR_MIN, SNOW_FULL, SNOW_MIN_SLOPE } from "./snow";
 import type { Grid, NormBounds, Tile } from "./types";
 
@@ -55,9 +55,6 @@ uniform float u_snowFull;     // snow transport units at full colour
 uniform float u_snowMinSlope;
 uniform float u_leeCos;
 uniform float u_priorMin;
-uniform int u_level;          // 0 = 10 m, 1 = 700 hPa, 2 = blend
-uniform vec2 u_blend;         // elevation (m) where blend goes 10 m -> 700 hPa
-uniform vec2 u_fit;           // fitted level: max 700 hPa share, speed scale
 uniform vec2 u_elevEnc;       // offset, step
 uniform vec4 u_filt;          // wind min, max (km/h), slope min, max (deg)
 uniform float u_cosOff;       // cos(max angle off straight upslope)
@@ -66,12 +63,13 @@ uniform float u_scale;        // km/h at full colour
 uniform float u_opacity;
 uniform float u_flat;
 
+// The wind corrections, generated from lib/pipeline.ts (one definition for the map, arrows, snow and the point view).
+${mapShaderChain()}
+
+// The map's wind; snow transport (comp 2) mixes the heights but takes no speed scale.
 vec2 windAt(sampler2D t, float elev) {
-  vec4 w = texture(t, v_wuv);
-  if (u_level == 0) return w.xy;
-  if (u_level == 1) return w.zw;
-  if (u_level == 3) return mix(w.xy, w.zw, u_fit.x * smoothstep(u_blend.x, u_blend.y, elev)) * (u_comp == 2 ? 1.0 : u_fit.y);
-  return mix(w.xy, w.zw, smoothstep(u_blend.x, u_blend.y, elev));
+  St st = chain(texture(t, v_wuv), elev);
+  return (u_comp == 2 ? 1.0 : st.k) * mix(st.s, st.f, st.w);
 }
 
 const vec3 NEUTRAL = vec3(0.80);
@@ -175,10 +173,8 @@ export type Compare = "off" | "swipe" | "diff";
 
 export interface LayerParams {
   wbounds: NormBounds | null;
-  level: Level;
-  blend: readonly [number, number];
-  /** Fitted level: [max 700 hPa share, speed scale]. */
-  fit: readonly [number, number];
+  /** The wind corrections' uniforms (lib/pipeline mapUniforms). */
+  chain: MapUniforms;
   comp: 0 | 1 | 2;
   elevEnc: [number, number];
   filt: [number, number, number, number];
@@ -300,9 +296,11 @@ export class SlopeWindLayer implements CustomLayerInterface {
     const L = this.loc;
     gl.uniformMatrix4fv(L.u_matrix, false, args.defaultProjectionData.mainMatrix as Float32Array); // takes 0..1 mercator coordinates
     gl.uniform4fv(L.u_wbounds, P.wbounds);
-    gl.uniform1i(L.u_level, P.level);
-    gl.uniform2fv(L.u_blend, P.blend);
-    gl.uniform2fv(L.u_fit, P.fit ?? [1, 1]);
+    for (const [n, v] of Object.entries(P.chain.ints)) gl.uniform1i(L[n], v);
+    for (const [n, v] of Object.entries(P.chain.floats)) {
+      const f = [gl.uniform1fv, gl.uniform2fv, gl.uniform3fv, gl.uniform4fv][v.length - 1];
+      f.call(gl, L[n], v);
+    }
     gl.uniform2fv(L.u_elevEnc, P.elevEnc);
     gl.uniform4fv(L.u_filt, P.filt);
     gl.uniform1f(L.u_cosOff, Math.cos((P.maxOff * Math.PI) / 180));

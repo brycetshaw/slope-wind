@@ -8,7 +8,7 @@ import { usePins } from "../hooks/usePins";
 import { useCalib, useGap, useManifest, usePinData, usePointSeries, useSnow, useStations, useTune, useWeather, useWeatherAll, useWind, useWindNinja } from "../hooks/queries";
 import { fitUse } from "../lib/calib";
 import { gapRelevant } from "../lib/gap";
-import { choiceOf } from "../lib/pipeline";
+import { choiceOf, mapUniforms, mapWind } from "../lib/pipeline";
 import { wnTableFor, wnTablesFor } from "../lib/windninja";
 import { useSettings } from "../hooks/useSettings";
 import type { PinView } from "./PinsTab";
@@ -17,7 +17,7 @@ import { HOUR, bracket, clampTime, hourlyTimes, normBounds, prefetch, sampleFram
 import { atLevel, classify } from "../lib/snow";
 import { thisHour } from "../lib/format";
 import { applyBase, arrowFeatures, nearbyName, setArrows } from "../lib/map";
-import { BLEND, describeRun, glyphInfo, type WindCtx } from "../lib/point";
+import { describeRun, glyphInfo, type WindCtx } from "../lib/point";
 import type { Pin, Station, Terrain } from "../lib/types";
 import { Controls } from "./Controls";
 import { Detail } from "./Detail";
@@ -114,7 +114,8 @@ export function App() {
   const calib = useCalib();
   const tune = useTune();
   const globalFit = useMemo(() => fitUse(calib, tune, s.a, null, null), [calib, tune, s.a]);
-  const mapBlend = s.level === 3 ? globalFit.blend : BLEND;
+  const choice = useMemo(() => choiceOf(s.level, s.wn), [s.level, s.wn]);
+  const chain = useMemo(() => mapUniforms(choice, globalFit), [choice, globalFit]);
 
   // layer parameters
   useEffect(() => {
@@ -122,13 +123,13 @@ export function App() {
     const meta = manifest?.terrain;
     layer.setParams({
       wbounds: manifest ? normBounds(manifest.grid) : null,
-      level: s.level, blend: [mapBlend[0], mapBlend[1]], fit: [globalFit.blend[2], globalFit.blend[3]], comp: s.comp,
+      chain, comp: s.comp,
       elevEnc: meta ? [meta.encoding.elev_offset, meta.encoding.elev_step] : [0, 1],
       filt: [s.smin, s.smax, s.slmin, s.slmax], maxOff: s.maxOff,
       filter: s.filter, scale: s.scale, diffScale: s.scale / 2, opacity: s.opacity,
       flat: s.flatDeg, compare: s.compare,
     });
-  }, [layer, manifest, s.level, mapBlend, globalFit, s.comp, s.smin, s.smax, s.slmin, s.slmax, s.maxOff, s.filter, s.scale, s.opacity, s.flatDeg, s.compare]);
+  }, [layer, manifest, chain, s.comp, s.smin, s.smax, s.slmin, s.slmax, s.maxOff, s.filter, s.scale, s.opacity, s.flatDeg, s.compare]);
 
   useEffect(() => { if (map && ready) applyBase(map, s.base, s.labels, s.arrows); }, [map, ready, s.base, s.labels, s.arrows]);
 
@@ -138,12 +139,11 @@ export function App() {
     if (!map || !ready) return;
     if (!s.arrows || !wind?.A || !manifest) { setArrows(map, []); return; }
     const b = map.getBounds();
-    setArrows(map, arrowFeatures(manifest, wind.A.data, s.level, coarse, map.getZoom(),
-      { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() }, mapBlend));
-  }, [map, ready, s.arrows, wind, manifest, s.level, coarse, view, mapBlend]);
+    setArrows(map, arrowFeatures(manifest, wind.A.data, (uv, elev) => mapWind(uv, elev, choice, globalFit), coarse, map.getZoom(),
+      { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() }));
+  }, [map, ready, s.arrows, wind, manifest, choice, globalFit, coarse, view]);
 
   // ---------------------------------------------------------------- spots: the point view and pins
-  const choice = useMemo(() => choiceOf(s.level, s.wn), [s.level, s.wn]);
   const windCtx = useMemo<WindCtx>(() => ({ manifest, frame: wind?.A ?? null, choice, flatDeg: s.flatDeg, fit: globalFit }),
     [manifest, wind, choice, s.flatDeg, globalFit]);
   const pinData = usePinData(manifest, pins, s.a, s.t);
@@ -204,10 +204,10 @@ export function App() {
   const pointSnow = useMemo(() => {
     if (!snowView || !snow || !point || !manifest) return null;
     const g = manifest.grid;
-    const q = atLevel(sampleFrame(g, snow.win, point.nx, point.ny), s.level, point.terrain.elev, mapBlend);
-    const p = atLevel(sampleFrame(g, snow.prior, point.nx, point.ny), s.level, point.terrain.elev, mapBlend);
+    const q = atLevel(sampleFrame(g, snow.win, point.nx, point.ny), point.terrain.elev, choice, globalFit);
+    const p = atLevel(sampleFrame(g, snow.prior, point.nx, point.ny), point.terrain.elev, choice, globalFit);
     return classify(q, p, point.terrain);
-  }, [snowView, snow, point, manifest, s.level, mapBlend]);
+  }, [snowView, snow, point, manifest, choice, globalFit]);
   const spotWx = useMemo(() => point && { nx: point.nx, ny: point.ny, elev: point.terrain.elev }, [point]);
   const pointWx = useWeather(manifest, s.a, spotWx, s.t);
   const pointWxAll = useWeatherAll(manifest, spotWx, s.t);
