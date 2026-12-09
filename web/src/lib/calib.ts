@@ -41,6 +41,10 @@ export interface CalibFile {
   days: number;
   n0: number;
   open_kmh?: number;
+  /** km/h a fit must win by out of sample before it is used. */
+  margin?: number;
+  /** How the cross-validation folds were made. */
+  cv?: string;
   default: Fit;
   min_station_h: number;
   min_global_h: number;
@@ -140,8 +144,8 @@ export function noFitReason(calib: CalibFile | null, model: string): string {
   const g = calib?.models[model]?.global, min = calib?.min_global_h ?? 240;
   if (!calib) return "the calibration file hasn't loaded";
   if (!g || (g.n ?? 0) < min) return `only ${(g?.n ?? 0).toLocaleString()} station-hours of this model against observations (needs ${min})`;
-  if (g.mae?.cv_cal == null) return "not enough separate days yet to check a fit out of sample";
-  return `a fit didn't beat the plain blend out of sample (${km(g.mae.cv_raw)} vs ${km(g.mae.cv_cal)} km/h)`;
+  if (g.mae?.cv_cal == null) return "not enough separate weeks yet to check a fit out of sample";
+  return `a fit didn't beat the plain blend out of sample by ${calib?.margin ?? 0.3} km/h (${km(g.mae.cv_raw)} vs ${km(g.mae.cv_cal)} km/h)`;
 }
 
 export function fitUse(calib: CalibFile | null, tune: Tune | null, model: string, stationId: string | null, wnTable: WnTable | null): FitUse {
@@ -161,7 +165,7 @@ export function fitUse(calib: CalibFile | null, tune: Tune | null, model: string
   }
   const about = g.source === "tuned" ? "your tuning on /skill (this browser only)"
     : g.source === "fitted" ? `fitted on ${gm?.stations_open ?? "the"} open weather stations (${(gm?.n ?? g.n).toLocaleString()} station-hours, observed mean ≥ ${calib?.open_kmh ?? 7} km/h, each station counted once); out of sample ${km(gm?.mae?.cv_raw)} → ${km(gm?.mae?.cv_cal)} km/h mean error against the plain blend (calibration of ${day(calib?.generated)})`
-    : `calibration of ${day(calib?.generated)}; a model gets a fit once it has ${calib?.min_global_h ?? 240} station-hours and the fit beats the plain blend on days it wasn't fitted on`;
+    : `calibration of ${day(calib?.generated)}; a model gets a fit once it has ${calib?.min_global_h ?? 240} station-hours and the fit beats the plain blend by ${calib?.margin ?? 0.3} km/h on weeks it wasn't fitted on`;
   return { blend: [g.fit.lo, g.fit.hi, g.fit.wmax, g.fit.scale], wn: null, source: g.source, station: false, n: g.n, about, how: globalHow };
 }
 

@@ -111,15 +111,23 @@ export function stats(fc: readonly number[], ob: readonly number[]): Stats {
 /** Speeds of every hour at a station under a mix. */
 export const speeds = (sp: StationPairs, m: Mix): number[] => sp.uv.map((uv) => mixSpeed(uv, m));
 
-/** Least-squares scale and best blend weight (lowest MAE on a 0.02 grid) for a station: what "fit here" does. */
+/** The scale b with the lowest mean absolute error |b·s − o|: the median of o/s weighted by s (as the ingest's calib.mae_scale). */
+export function maeScale(s: readonly number[], o: readonly number[]): number {
+  const r = s.map((v, i) => [o[i] / v, v] as const).filter(([, v]) => v > 0).sort((a, b) => a[0] - b[0]);
+  if (!r.length) return 1;
+  const half = r.reduce((a, [, v]) => a + v, 0) / 2;
+  let c = 0;
+  for (const [x, v] of r) if ((c += v) >= half) return Math.min(3, Math.max(0.15, x));
+  return 1;
+}
+
+/** Best blend weight on a 0.02 grid and its MAE-minimising scale, for a station: what "fit here" does. */
 export function fitStation(sp: StationPairs, wn: WnTable | null = null): StationFit & { mae: number } {
   let best = { w: 0, scale: 1, mae: Infinity };
   for (let k = 0; k <= 50; k++) {
     const w = k / 50;
     const s = speeds(sp, { w, scale: 1, wn });
-    let ss = 0, so = 0;
-    s.forEach((v, i) => { ss += v * v; so += v * sp.obs[i]; });
-    const scale = ss > 0 ? Math.min(3, Math.max(0.3, so / ss)) : 1;
+    const scale = maeScale(s, sp.obs);
     const mae = stats(s.map((v) => v * scale), sp.obs).mae;
     if (mae < best.mae) best = { w, scale: Math.round(scale * 1000) / 1000, mae };
   }

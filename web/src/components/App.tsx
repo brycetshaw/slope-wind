@@ -9,7 +9,7 @@ import { useCalib, useGap, useManifest, usePinData, usePointSeries, useSnow, use
 import { fitUse } from "../lib/calib";
 import { gapRelevant } from "../lib/gap";
 import { choiceOf } from "../lib/pipeline";
-import { wnTableFor } from "../lib/windninja";
+import { wnTableFor, wnTablesFor } from "../lib/windninja";
 import { useSettings } from "../hooks/useSettings";
 import type { PinView } from "./PinsTab";
 import { useTerrainPyramid } from "../hooks/useTerrain";
@@ -154,11 +154,11 @@ export function App() {
       const d = pinData.get(p.id);
       if (!d) continue;
       const [nx, ny] = toNorm(p.lng, p.lat);
-      const wn = wnTableFor(wnFile, p.id, null);
+      const wn = wnTableFor(wnFile, p.id, null, s.a);
       out.set(p.id, { terrain: d.terrain, info: { ...glyphInfo(windCtx, d.terrain, nx, ny, wn), wx: d.wx } });
     }
     return out;
-  }, [pins, pinData, windCtx, wnFile]);
+  }, [pins, pinData, windCtx, wnFile, s.a]);
 
   const showPoint = useCallback(async (lng: number, lat: number, pin: Pin | null = null, station: Station | null = null) => {
     if (!manifest?.terrain) return;
@@ -183,12 +183,14 @@ export function App() {
   const station = point?.stationId ? stationData?.stations.find((x) => x.id === point.stationId) ?? null : null;
 
   // WindNinja terrain table for an opened pin or station (when the worker has made one)
-  const wnAvail = point ? wnTableFor(wnFile, point.pinId, point.stationId == null ? null : String(point.stationId)) : null;
+  // (each model's own: the speed-up is relative to the model's grid cell)
+  const wnAvail = useMemo(() => (point && manifest ? wnTablesFor(wnFile, point.pinId, point.stationId == null ? null : String(point.stationId), Object.keys(manifest.models)) : null),
+    [point, manifest, wnFile]);
   // each model's fit at this spot (its own station fit at a station, else its global fit)
   const pointFits = useMemo(() => {
     if (!point || !manifest) return null;
     const sid = point.stationId == null ? null : String(point.stationId);
-    return Object.fromEntries(Object.keys(manifest.models).map((m) => [m, fitUse(calib, tune, m, sid, wnAvail)]));
+    return Object.fromEntries(Object.keys(manifest.models).map((m) => [m, fitUse(calib, tune, m, sid, wnAvail?.[m] ?? null)]));
   }, [point, manifest, calib, tune, wnAvail]);
   const pointFit = pointFits?.[s.a] ?? null;
   const seriesQ = usePointSeries(manifest, point, choice, station, wnAvail, pointFits);
@@ -198,7 +200,7 @@ export function App() {
   const gapKey = point ? (point.pinId ? `pin:${point.pinId}` : point.stationId != null ? `st:${point.stationId}` : null) : null;
   const gapFileAll = useGap(gapKey);
   const gapFile = gapFileAll && gapRelevant(gapFileAll.site) ? gapFileAll : null;
-  const pointInfo = useMemo(() => (point ? glyphInfo(windCtx, point.terrain, point.nx, point.ny, wnAvail, pointFit) : null), [point, windCtx, wnAvail, pointFit]);
+  const pointInfo = useMemo(() => (point ? glyphInfo(windCtx, point.terrain, point.nx, point.ny, wnAvail?.[s.a] ?? null, pointFit) : null), [point, windCtx, wnAvail, pointFit, s.a]);
   const pointSnow = useMemo(() => {
     if (!snowView || !snow || !point || !manifest) return null;
     const g = manifest.grid;
@@ -297,7 +299,7 @@ export function App() {
       <TimeBar times={times} t={s.t} setTime={setTime} status={status} warn={statusWarn} sun={center && { lat: center.lat, lng: center.lng }} />
 
       {point && pointInfo && (
-        <Detail key={point.id} point={point} pin={pin} station={station} snow={pointSnow} wnTable={wnAvail} fits={pointFits} wx={pointWxAll} runOf={runOf}
+        <Detail key={point.id} point={point} pin={pin} station={station} snow={pointSnow} wnTables={wnAvail} fits={pointFits} wx={pointWxAll} runOf={runOf}
           gap={gapFile} bearing={bearing} labels={labels} s={s} set={set} series={baseSeries} loading={loading} setTime={setTime}
           onClose={requestClose} onPin={addPin} />
       )}

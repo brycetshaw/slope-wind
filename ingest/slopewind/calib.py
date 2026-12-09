@@ -19,10 +19,13 @@ things worth fitting are *how much 700 hPa wind to mix in* and *an overall speed
   fit: weight n / (n + N0), n = observed hours, N0 = 72 h by default (so 3 days of data is a
   50/50 mix). As the archive grows the station's own fit takes over; nothing to retune.
 
-Fitting: for each w on a 0.02 grid the least-squares scale, keeping the w with the lowest mean
-absolute error (kite decisions care about typical misses, not squared outliers).
-Honesty check: 2-fold cross-validation by alternate days (fit on even days, score odd, and
-back); `ready` is set only where the fit beats what it replaces out of sample.
+Fitting: everything minimises the mean absolute error (kite decisions care about typical misses,
+not squared outliers): for each w on a 0.02 grid the scale is the one with the lowest MAE (a
+weighted median of observed / model), and the w with the lowest MAE wins.
+Honesty check: cross-validation by whole weeks (weather regimes last 2-5 days, so alternate days
+leak: an odd day is rarely independent of the even days around it). Weeks are dealt into up to
+CV_FOLDS folds; each fold is scored by a fit made without it. `ready` is set only where the fit
+beats what it replaces out of sample by at least MARGIN km/h (a fit that only ties is noise).
 
 Data: verify.hourly_pairs, one forecast per model, station and observed hour (our runs at
 0-24 h lead, else Open-Meteo's archive). Output DATA/verify/calib.json (read by the map and
@@ -54,6 +57,9 @@ DEFAULT = {"lo": 1600.0, "hi": 2600.0, "wmax": 1.0, "scale": 1.0}  # the app bef
 MIN_GLOBAL_H = 240   # observed station-hours before the global fit may replace the default
 MIN_STATION_H = 48   # and before a station's own fit is used at all
 OPEN_KMH = float(os.environ.get("SW_CALIB_OPEN_KMH", "7"))
+MARGIN = float(os.environ.get("SW_CALIB_MARGIN", "0.3"))  # km/h a fit must win by, out of sample
+CV_FOLDS = int(os.environ.get("SW_CALIB_FOLDS", "4"))
+WEEK = 7 * 86400
 WINDY = 15.0         # km/h: errors reported separately where observed or forecast wind is at least this
 
 
@@ -68,16 +74,24 @@ def _mae(a, b, wt=None):
     return float(np.average(np.abs(a - b), weights=wt))
 
 
-def _ls_scale(s, o, wt=None):
+def mae_scale(s, o, wt=None):
+    """The speed scale b minimising sum(wt * |b*s - o|) = sum(wt*s * |b - o/s|): the weighted
+    median of o/s with weights wt*s (hours with no forecast wind can't be scaled and drop out)."""
     wt = np.ones(len(s)) if wt is None else wt
-    d = float(np.dot(wt * s, s))
-    return float(np.clip(np.dot(wt * s, o) / d, 0.15, 3.0)) if d > 0 else 1.0
+    m = s > 0
+    if not m.any():
+        return 1.0
+    r, ww = o[m] / s[m], (wt * s)[m]
+    i = np.argsort(r)
+    c = np.cumsum(ww[i])
+    b = float(r[i][np.searchsorted(c, c[-1] / 2)])
+    return float(np.clip(b, 0.15, 3.0))
 
 
 class Data:
     """Hourly pairs of one model as arrays; speeds precomputed for every w on the grid."""
 
-    def __init__(self, rows: list[tuple], elev: dict, wn: dict):
+    def __init__(self, rows: list[tuple], elev: dict, wn: dict, model: str = ""):
         c = list(zip(*rows)) if rows else [[]] * len(verify.HOURLY_COLS)
         self.station = np.array(c[1], dtype=object)
         self.t = np.array(c[2], dtype=np.int64)
@@ -85,14 +99,15 @@ class Data:
         self.u10, self.v10, self.u7, self.v7 = f(4), f(5), f(6), f(7)
         self.obs = f(9)
         self.elev = np.array([elev.get(s, np.nan) for s in self.station], float)
-        self.day_even = ((self.t // 86400) % 2 == 0)
+        wk = self.t // WEEK
+        self.fold = (wk - (wk.min() if len(wk) else 0)) % CV_FOLDS  # whole weeks dealt into folds
         self.S = self._speeds(self.u10, self.v10)
         # WindNinja-adjusted 10 m wind where the station has a table
         self.has_wn = np.zeros(len(self.t), bool)
         uw, vw = self.u10.copy(), self.v10.copy()
         frm = verify._dir_from(self.u10, self.v10)
         for i, sid in enumerate(self.station):
-            tab = wn.get(f"st:{sid}", {}).get("table")
+            tab = verify.wn_for(wn, sid, model)
             if tab:
                 ratio, turn = verify.wn_lookup(tab, frm[i])
                 sp = np.hypot(self.u10[i], self.v10[i]) * ratio
@@ -100,6 +115,10 @@ class Data:
                 uw[i], vw[i] = -sp * np.sin(d), -sp * np.cos(d)
                 self.has_wn[i] = True
         self.Swn = self._speeds(uw, vw)
+
+    def folds(self):
+        """Test masks, one per fold that has data."""
+        return [self.fold == k for k in range(CV_FOLDS) if (self.fold == k).any()]
 
     def _speeds(self, u10, v10):
         return np.stack([np.hypot(u10 + w * (self.u7 - u10), v10 + w * (self.v7 - v10)) * 3.6 for w in WGRID])
@@ -121,7 +140,7 @@ def fit_global(d: Data, m: np.ndarray, wt: np.ndarray | None = None) -> dict:
             base = k * k * (3 - 2 * k)
             for wmax in np.arange(0.1, 1.01, 0.1):
                 s = d.at(base * wmax, m)
-                b = _ls_scale(s, o, wt)
+                b = mae_scale(s, o, wt)
                 err = _mae(b * s, o, wt)
                 if best is None or err < best[0]:
                     best = (err, float(lo), float(hi), round(float(wmax), 2), round(b, 3))
@@ -138,7 +157,7 @@ def fit_station(d: Data, m: np.ndarray, wn: bool) -> tuple[float, float]:
     o, best = d.obs[m], None
     for j, w in enumerate(WGRID):
         s = (d.Swn if wn else d.S)[j, np.nonzero(m)[0]]
-        b = _ls_scale(s, o)
+        b = mae_scale(s, o)
         err = _mae(b * s, o)
         if best is None or err < best[0]:
             best = (err, float(w), b)
@@ -183,9 +202,9 @@ def calibrate_model(d: Data) -> dict:
     if openm.sum() < 24:
         openm = allm
     g = fit_global(d, openm, wt)
-    # cross-validation by alternate days, on the open stations
+    # cross-validation by blocks of whole weeks, on the open stations
     cv_raw, cv_g, cw = [], [], []
-    for test in (d.day_even, ~d.day_even):
+    for test in d.folds():
         tr, te = openm & ~test, openm & test
         if tr.sum() < 24 or te.sum() < 24:
             continue
@@ -208,7 +227,7 @@ def calibrate_model(d: Data) -> dict:
         cwa = np.concatenate(cw)
         glob["mae"]["cv_raw"] = round(float(np.average(np.concatenate(cv_raw), weights=cwa)), 2)
         glob["mae"]["cv_cal"] = round(float(np.average(np.concatenate(cv_g), weights=cwa)), 2)
-    glob["ready"] = bool(glob["n"] >= MIN_GLOBAL_H and cv_g and glob["mae"]["cv_cal"] < glob["mae"]["cv_raw"])
+    glob["ready"] = bool(glob["n"] >= MIN_GLOBAL_H and cv_g and glob["mae"]["cv_cal"] < glob["mae"]["cv_raw"] - MARGIN)
     out["global"] = glob
     # The prior for stations is the global fit if it's ready, else the app's default.
     prior = g if glob["ready"] else DEFAULT
@@ -234,7 +253,7 @@ def calibrate_model(d: Data) -> dict:
               "obs_mean": round(float(np.mean(o[ms])), 1), "exposure": exposure.get(sid), "open": obs_mean.get(sid, 0) >= OPEN_KMH}
         # out-of-sample: station params fitted on the other days
         cvs, cvg, cvw = [], [], []
-        for test in (d.day_even, ~d.day_even):
+        for test in d.folds():
             tr, te = ms & ~test, ms & test
             if tr.sum() < 6 or te.sum() < 6:
                 continue
@@ -249,14 +268,14 @@ def calibrate_model(d: Data) -> dict:
         if cvs:
             st["mae"]["cv_global"] = round(float(np.concatenate(cvg).mean()), 2)
             st["mae"]["cv_station"] = round(float(np.concatenate(cvs).mean()), 2)
-            if cvw and float(np.concatenate(cvw).mean()) < st["mae"]["cv_station"]:
+            if cvw and float(np.concatenate(cvw).mean()) < st["mae"]["cv_station"] - MARGIN:
                 p = pw
                 st["mae"]["cv_station"] = round(float(np.concatenate(cvw).mean()), 2)
         sp = station_pred(d, ms, p)
         st["mae"]["station"] = round(_mae(sp, o[ms]), 2)
         st["bias"]["station"] = round(float(np.mean(sp - o[ms])), 2)
         st.update(p)
-        st["ready"] = bool(n >= MIN_STATION_H and "cv_station" in st["mae"] and st["mae"]["cv_station"] < st["mae"]["cv_global"])
+        st["ready"] = bool(n >= MIN_STATION_H and "cv_station" in st["mae"] and st["mae"]["cv_station"] < st["mae"]["cv_global"] - MARGIN)
         stations[str(sid)] = st
     out["stations"] = stations
     return out
@@ -277,14 +296,14 @@ def calibrate(days: float = DAYS) -> dict:
     out = {"generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "days": days, "n0": N0,
            "default": DEFAULT, "min_station_h": MIN_STATION_H, "min_global_h": MIN_GLOBAL_H,
            "formula": "scale * |V10 + w (V700 - V10)|; global w = wmax * smoothstep((elev - lo) / (hi - lo))",
-           "open_kmh": OPEN_KMH,
+           "open_kmh": OPEN_KMH, "margin": MARGIN, "cv": f"whole weeks dealt into {CV_FOLDS} folds",
            "sources": {}, "models": {}}
     by = {}
     for r in rows:
         by.setdefault(r[0], []).append(r)
     for mk, rs in sorted(by.items()):
         out["sources"][mk] = {"own": sum(r[3] >= 0 for r in rs), "archive": sum(r[3] < 0 for r in rs)}
-        out["models"][mk] = calibrate_model(Data(rs, elev, wn))
+        out["models"][mk] = calibrate_model(Data(rs, elev, wn, mk))
     return out
 
 

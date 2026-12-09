@@ -40,7 +40,8 @@ interface Props {
   /** Snow transport here (map model), when the snow view is on. */
   snow?: SnowHere | null;
   /** WindNinja terrain table for this pin or station, if there is one. */
-  wnTable?: WnTable | null;
+  /** Each model's WindNinja table at this pin or station. */
+  wnTables?: Record<string, WnTable> | null;
   /** Every model's fit here (its station fit at a station, else its global fit). */
   fits?: Record<string, FitUse> | null;
   /** Every model's weather at the selected time. */
@@ -160,8 +161,8 @@ function MiniGlyph({ v, terrain, flat, bearing }: { v: ModelValue; terrain: Terr
 }
 
 /** Every model at time t, corrected the same way; a row opens to show how its number was made. */
-function Models({ series, t, s, set, spot, fits, gap, terrain, flat, bearing, runOf, open, setOpen }: {
-  series: ChartSeries[]; t: number; s: Settings; set: SetSettings; spot: Spot; fits: Record<string, FitUse> | null; gap: GapFile | null;
+function Models({ series, t, s, set, spot, wnTables, fits, gap, terrain, flat, bearing, runOf, open, setOpen }: {
+  series: ChartSeries[]; t: number; s: Settings; set: SetSettings; spot: Spot; wnTables: Record<string, WnTable> | null; fits: Record<string, FitUse> | null; gap: GapFile | null;
   terrain: Terrain; flat: boolean; bearing: number; runOf: (m: string) => string | null;
   open: string | null; setOpen: (m: string | null) => void;
 }) {
@@ -194,7 +195,7 @@ function Models({ series, t, s, set, spot, fits, gap, terrain, flat, bearing, ru
             const isOpen = open === v.key;
             const ser = series.find((x) => x.key === v.key)!;
             const uv = isOpen ? uvAt(ser, t) : null;
-            const mspot: Spot = { ...spot, fit: fits?.[v.key] ?? null };
+            const mspot: Spot = { ...spot, wn: spot.wn && (wnTables?.[v.key] ?? null), fit: fits?.[v.key] ?? null };
             const steps = uv ? trace(uv, mspot, choice, short(v.label), runOf(v.key)) : null;
             const g = showGap ? gapAt(gap, v.key, t) : null;
             const gt = g && gap && isOpen ? gapText(gap, g, v.key, short(v.label), v.speed) : null;
@@ -250,7 +251,7 @@ function WxLine({ wx, labels }: { wx: Record<string, PointWx | null> | null; lab
   );
 }
 
-export function Detail({ point, pin, station, snow, wnTable = null, fits = null, wx = null, runOf, gap = null, bearing, labels, s, set, series, loading, setTime, onClose, onPin }: Props) {
+export function Detail({ point, pin, station, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, labels, s, set, series, loading, setTime, onClose, onPin }: Props) {
   const header = useHeightVar("--hd-h", 6);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -259,7 +260,7 @@ export function Detail({ point, pin, station, snow, wnTable = null, fits = null,
   const title = pin ? pin.name : station ? `${station.name} station` : `${point.lat.toFixed(4)}, ${point.lng.toFixed(4)}`;
   const flat = t.slope < s.flatDeg;
   const now = Number.isFinite(s.t) ? s.t : Date.now();
-  const spot: Spot = { elev: t.elev, wn: wnTable, fit: null };
+  const spot: Spot = { elev: t.elev, wn: wnTables?.[s.a] ?? null, fit: null };
   const models = (series ?? []).filter((x) => x.key !== "obs" && !x.extra).map((x) => x.key);
   // the chart's "every correction" view: the opened model, else the map's
   const focus = open && models.includes(open) ? open : models.includes(s.a) ? s.a : models[0];
@@ -292,7 +293,7 @@ export function Detail({ point, pin, station, snow, wnTable = null, fits = null,
         <button id="ptClose" className="icon" title="Close" onClick={onClose}>✕</button>
       </header>
       {station && <Observed st={station} t={now} />}
-      {series && <Models series={series} t={now} s={s} set={set} spot={spot} fits={fits} gap={gap} terrain={t} flat={flat} bearing={bearing}
+      {series && <Models series={series} t={now} s={s} set={set} spot={spot} wnTables={wnTables} fits={fits} gap={gap} terrain={t} flat={flat} bearing={bearing}
         runOf={runOf} open={open} setOpen={setOpen} />}
       <Corrections s={s} set={set} spot={{ ...spot, fit: fits?.[s.a] ?? null }} gap={gap} models={models} labels={labels} fits={fits} />
       <WxLine wx={wx} labels={labels} />

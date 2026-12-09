@@ -3,13 +3,17 @@
 Each pass: read the shared pins (pins service API) and the stations (DATA/stations.json); for any
 site without a table, or one that moved more than ~30 m, run WindNinja's mass-consistent solver for
 16 inflow directions (spike.table_for: 12 x 12 km of MRDEM around the site, 100 m mesh, ~25 s)
-and keep the speed ratio and direction turn at the site. Writes OUT/tables.json:
+and keep the speed ratio and direction turn at the site, plus the mean speed over boxes the size of
+each model's grid cell. Writes OUT/tables.json:
 
-  {"updated", "about", "ref_wind": "10 m domain average", "sites": {"pin:<id>" | "st:<id>":
-      {"lat", "lon", "name", "dem_elev", "mesh_m", "table": {"<deg from>": [ratio, turn deg]}}}}
+  {"updated", "about", "ref_wind": "10 m domain average", "model_box": {model: box key},
+   "sites": {"pin:<id>" | "st:<id>": {"lat", "lon", "name", "dem_elev", "mesh_m",
+      "table": {"<deg from>": [ratio, turn deg]}, "box": {"2500" | ... | "domain": {"<deg from>": ratio}}}}}
 
-The browser multiplies a model's 10 m wind by the ratio for the wind's direction and turns it;
-the ingest's verification scores the same adjustment at the stations.
+A model's 10 m wind already stands for the mean over its own grid cell, so the speed-up it gets is
+table ratio / box ratio for its cell (HRDPS 2.5 km sees part of the ridge and gets less; GDPS and
+ECMWF cells are larger than the domain, so they use the domain mean). The browser and the ingest's
+verification both apply that (lib/windninja.ts wnModelTable, verify.wn_model_table).
 Limits: neutral stability, no thermal or drainage (katabatic) flow, and the mass-consistent
 solution is symmetric under reversing the wind (no lee-side separation).
 """
@@ -24,6 +28,9 @@ import urllib.request
 from datetime import datetime, timezone
 
 from spike import table_for
+
+# The box (key of each site's "box") whose mean a model's 10 m wind stands for: about its grid cell.
+MODEL_BOX = {"hrdps": "2500", "rrfs": "3000", "rdps": "10000", "gdps": "domain", "ecmwf": "domain"}
 
 log = logging.getLogger("windninja")
 DATA = os.environ.get("SW_DATA", "/data")
@@ -61,7 +68,7 @@ def write(res: dict):
     os.makedirs(OUT, exist_ok=True)
     data = json.dumps({"updated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                        "about": "WindNinja 4.0 mass-consistent solver (US Forest Service), MRDEM 30 m, 100 m mesh",
-                       "ref_wind": "10 m domain-average wind, 10 m output", "sites": res},
+                       "ref_wind": "10 m domain-average wind, 10 m output", "model_box": MODEL_BOX, "sites": res},
                       separators=(",", ":")).encode()
     for name, body in (("tables.json", data), ("tables.json.gz", gzip.compress(data, mtime=0))):
         tmp = os.path.join(OUT, f".{name}.tmp")
@@ -87,8 +94,9 @@ def one_pass() -> int:
     for k in [k for k in res if k not in want]:
         del res[k]
     todo = [k for k, (lat, lon, _) in want.items()
-            if k not in res or _dist_m((lat, lon), (res[k]["lat"], res[k]["lon"])) > MOVED_M or len(res[k]["table"]) < 16]
-    todo.sort(key=lambda k: not k.startswith("pin:"))  # pins first
+            if k not in res or _dist_m((lat, lon), (res[k]["lat"], res[k]["lon"])) > MOVED_M or len(res[k]["table"]) < 16 or "box" not in res[k]]
+    # pins first, then sites without any table, then old tables being refreshed (they stay usable meanwhile)
+    todo.sort(key=lambda k: (not k.startswith("pin:"), k in res))
     done = 0
     for k in todo:
         lat, lon, name = want[k]

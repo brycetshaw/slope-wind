@@ -2,6 +2,11 @@
 // US Forest Service's WindNinja (mass-consistent solver, 100 m mesh) for 16 inflow directions and
 // kept how much the terrain speeds up (ratio) and turns (degrees) the 10 m wind at the spot. Here
 // a model's 10 m wind is reshaped with it. No thermal or drainage (katabatic) flow.
+//
+// Per model (0.19): a model's 10 m wind is already the mean over its own grid cell, which sees part
+// of the terrain (HRDPS's 2.5 km cells see a big ridge; ECMWF's 28 km cells see almost nothing). So
+// the speed-up a model gets is the spot's speed over the mean speed in a box the size of its cell,
+// not over the 12 km domain: wnModelTable divides by the box mean the worker stored.
 
 /** "<deg from>" -> [speed ratio, turn in degrees (+ = veers clockwise)]. */
 export type WnTable = Record<string, [number, number]>;
@@ -12,10 +17,14 @@ export interface WnSite {
   name?: string;
   dem_elev: number;
   table: WnTable;
+  /** Mean speed ratio over boxes around the spot ("2500", "3000", "10000", "domain"), per direction. */
+  box?: Record<string, Record<string, number>>;
 }
 
 export interface WnFile {
   updated: string;
+  /** Which box a model's grid cell corresponds to. */
+  model_box?: Record<string, string>;
   sites: Record<string, WnSite>;
 }
 
@@ -46,11 +55,31 @@ export function wnAdjust(u: number, v: number, table: WnTable): { u: number; v: 
   return { u: -s * ratio * Math.sin(f2), v: -s * ratio * Math.cos(f2), ratio };
 }
 
-/** The table for a pin or station, if the worker has finished one. */
-export function wnTableFor(file: WnFile | null, pinId: string | null, stationId: string | null): WnTable | null {
+/** A site's table for one model: speed ratios relative to the mean over the model's grid cell (tables
+ * made before the worker stored boxes stay relative to the 12 km domain average). */
+export function wnModelTable(site: WnSite, box: string | undefined): WnTable {
+  const b = box ? site.box?.[box] : undefined;
+  if (!b) return site.table;
+  return Object.fromEntries(Object.entries(site.table).map(([d, [r, turn]]) => [d, [b[d] ? r / b[d] : r, turn]]));
+}
+
+/** The site of a pin or station, if the worker has finished its table. */
+export function wnSiteFor(file: WnFile | null, pinId: string | null, stationId: string | null): WnSite | null {
   if (!file) return null;
   const site = (pinId && file.sites[`pin:${pinId}`]) || (stationId && file.sites[`st:${stationId}`]) || null;
-  return site && Object.keys(site.table).length >= 16 ? site.table : null;
+  return site && Object.keys(site.table).length >= 16 ? site : null;
+}
+
+/** The table a model uses at a pin or station, if the worker has finished one. */
+export function wnTableFor(file: WnFile | null, pinId: string | null, stationId: string | null, model: string): WnTable | null {
+  const site = wnSiteFor(file, pinId, stationId);
+  return site ? wnModelTable(site, file?.model_box?.[model]) : null;
+}
+
+/** Every model's table at a pin or station (null without one). */
+export function wnTablesFor(file: WnFile | null, pinId: string | null, stationId: string | null, models: string[]): Record<string, WnTable> | null {
+  if (!wnSiteFor(file, pinId, stationId)) return null;
+  return Object.fromEntries(models.map((m) => [m, wnTableFor(file, pinId, stationId, m)!]));
 }
 
 export async function loadWindNinja(): Promise<WnFile | null> {

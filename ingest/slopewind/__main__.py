@@ -107,6 +107,11 @@ def selftest() -> int:
     w, b, a = calib.shrink(72, 1.0, 0.5, 0.0, 1.0)
     check("shrink halfway at N0", abs(a - 0.5) < 1e-9 and abs(w - 0.5) < 1e-9 and abs(b - 0.5 ** 0.5) < 1e-9, f"w={w:.2f} b={b:.3f}")
     check("smoothstep fit", abs(calib.smooth(np.array([2000.0]), 1000, 3000, 0.6)[0] - 0.3) < 1e-9)
+    sm, om = np.array([10.0, 10.0, 10.0, 10.0]), np.array([5.0, 8.0, 9.0, 40.0])
+    check("MAE scale is a weighted median (an outlier doesn't drag it)", abs(calib.mae_scale(sm, om) - 0.8) < 1e-9, f"{calib.mae_scale(sm, om)}")
+    from . import verify as vf
+    site = {"table": {"0": [1.5, 10.0]}, "box": {"2500": {"0": 1.2}, "domain": {"0": 1.0}}}
+    check("WindNinja ratio per model cell", vf.wn_model_table(site, "2500")["0"] == [1.25, 10.0] and vf.wn_model_table(site, None)["0"] == [1.5, 10.0])
     samples = [{"_id": 3600 * 10 + 60 * m, "w-avg": 10.0 + m % 2, "w-max": 20.0, "w-dir": 270, "temp": -5} for m in range(0, 60, 5)]
     hh = stn.hourly(samples)
     check("winds.mobi hourly mean", len(hh["times"]) == 1 and hh["spd"][0] == 10.5 and hh["dir"][0] == 270 and hh["gust"][-1] == 20.0, str(hh["spd"]))
