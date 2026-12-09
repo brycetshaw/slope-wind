@@ -180,3 +180,252 @@ def interp(days: float = 60, model: str = "hrdps", step_h: int = 3) -> dict:
         "vs_obs": {"n": int(om.sum()), "uv": r(np.mean(a["obs_uv"][om])), "sd": r(np.mean(a["obs_sd"][om])),
                    "hourly_model": r(np.mean(a["obs_true"][om]))},
     }
+
+
+# ---------------------------------------------------------------- mixing (0.24)
+
+LAPSE_BINS = (-99, 0.0, 3.0, 5.0, 6.5, 99)        # K/km between the station and 700 hPa
+CAPE_BINS = (-1, 1, 50, 200, 1e9)                  # J/kg
+AGRID = np.round(np.arange(-0.15, 0.1501, 0.01), 2)  # w change per K/km of lapse rate
+
+
+def _mix_rows(conn, since: int, model: str):
+    q = """SELECT a.station, a.t, a.u10, a.v10, a.u7, a.v7, a.t2, a.t7, a.z7, a.cape, o.spd, o.gust, s.elev
+           FROM fc_arch a JOIN obs o ON o.station = a.station AND o.t = a.t JOIN station s ON s.id = a.station
+           WHERE a.model = ? AND a.t >= ? AND o.spd IS NOT NULL AND a.t2 IS NOT NULL AND a.t7 IS NOT NULL
+             AND a.z7 IS NOT NULL AND s.elev IS NOT NULL"""
+    return conn.execute(q, (model, since)).fetchall()
+
+
+def mixing(days: float = 60, model: str = "hrdps") -> dict:
+    """Does the air's stability (lapse rate from the station's height to 700 hPa, a stand-in for how
+    deep the mixed layer is) or CAPE change how much of the 700 hPa wind reaches the station?
+
+    1. Descriptive: per lapse-rate and CAPE bin on the open stations, the best 700 hPa share w (with
+       its own MAE scale) and the gust factor observed.
+    2. The test: w = w_calib(elev) + a * (lapse - 6.5 K/km), clipped to [0, 1], a and the scale fitted
+       on training weeks, against a = 0; whole-week CV, each station equal, MARGIN to pass."""
+    from . import calib as C
+    since = int(time.time() - days * 86400)
+    with closing(verify.connect()) as c:
+        rows = _mix_rows(c, since, model)
+    g = (read_calib().get("models", {}).get(model) or {}).get("global") or {"lo": 1000, "hi": 3800, "wmax": 0.6}
+    if not rows:
+        return {"model": model, "n": 0}
+    A = {k: np.array([r[i] for r in rows], dtype=object if k == "st" else float)
+         for i, k in enumerate(("st", "t", "u10", "v10", "u7", "v7", "t2", "t7", "z7", "cape", "o", "og", "elev"))}
+    dz = A["z7"] - A["elev"]
+    lapse = np.where(dz > 300, (A["t2"] - A["t7"]) / np.maximum(dz, 1) * 1000, np.nan)
+    mean_o = {sid: A["o"][A["st"] == sid].mean() for sid in set(A["st"])}
+    keep = ~np.isnan(lapse) & np.array([mean_o[s] >= C.OPEN_KMH for s in A["st"]])
+    A = {k: v[keep] for k, v in A.items()}
+    lapse = lapse[keep]
+    st, o = A["st"], A["o"]
+    wt = np.zeros(len(o))
+    for sid in set(st):
+        wt[st == sid] = 1.0 / (st == sid).sum()
+    w0 = C.smooth(A["elev"], g["lo"], g["hi"], g["wmax"])
+
+    def speed(w):
+        return np.hypot(A["u10"] + w * (A["u7"] - A["u10"]), A["v10"] + w * (A["v7"] - A["v10"])) * 3.6
+
+    out = {"model": model, "days": days, "n": int(len(o)), "stations": len(set(st)), "global": g, "bins": {}}
+    WG = np.round(np.arange(0, 1.001, 0.05), 2)
+    for name, x, edges in (("lapse_K_per_km", lapse, LAPSE_BINS), ("cape", A["cape"], CAPE_BINS)):
+        rowsb = []
+        for lo, hi in zip(edges[:-1], edges[1:]):
+            m = (x > lo) & (x <= hi) & ~np.isnan(x)
+            if m.sum() < 100:
+                continue
+            errs = []
+            for w in WG:
+                s = speed(np.full(len(o), w))
+                errs.append(_mae(mae_scale(s[m], o[m], wt[m]) * s[m], o[m], wt[m]))
+            gm = m & (o >= 10) & ~np.isnan(A["og"])
+            rowsb.append({"bin": [lo, hi], "hours": int(m.sum()), "best_w": float(WG[int(np.argmin(errs))]),
+                          "obs_mean": round(float(np.average(o[m], weights=wt[m])), 1),
+                          "gust_factor": round(float(np.median(A["og"][gm] / o[gm])), 2) if gm.sum() > 30 else None})
+        out["bins"][name] = rowsb
+    fold = ((A["t"].astype(np.int64) // WEEK) - int(A["t"].min()) // WEEK) % CV_FOLDS
+
+    def pred(a, tr, te):
+        w = np.clip(w0 + a * (lapse - 6.5), 0, 1)
+        s = speed(w)
+        return mae_scale(s[tr], o[tr], wt[tr]) * s[te]
+
+    p0, p1, picks = np.full(len(o), np.nan), np.full(len(o), np.nan), []
+    for f in range(CV_FOLDS):
+        te, tr = fold == f, fold != f
+        if te.sum() < 24 or tr.sum() < 100:
+            continue
+        p0[te] = pred(0.0, tr, te)
+        errs = [_mae(pred(a, tr, tr), o[tr], wt[tr]) for a in AGRID]
+        a = float(AGRID[int(np.argmin(errs))])
+        picks.append(a)
+        p1[te] = pred(a, tr, te)
+    ok = ~np.isnan(p0)
+    a0, a1 = _mae(p0[ok], o[ok], wt[ok]), _mae(p1[ok], o[ok], wt[ok])
+    out["test"] = {"cv_plain": round(a0, 2), "cv_stability": round(a1, 2), "a_per_fold": picks,
+                   "passes": bool(a1 < a0 - MARGIN)}
+
+    # 2b. A step instead of a line: under an inversion (lapse below L) the share is w_inv, else the
+    # calibrated w. The bins show the coarse models want the full 700 hPa wind under inversions.
+    def pred_step(L, w_inv, tr, te):
+        w = w0 if L is None else np.where(lapse < L, w_inv, w0)
+        s = speed(w)
+        return mae_scale(s[tr], o[tr], wt[tr]) * s[te]
+
+    p2, steps = np.full(len(o), np.nan), []
+    grid = [(None, 0.0)] + [(L, wi) for L in (-2.0, 0.0, 2.0) for wi in np.round(np.arange(0, 1.001, 0.1), 1)]
+    for f in range(CV_FOLDS):
+        te, tr = fold == f, fold != f
+        if te.sum() < 24 or tr.sum() < 100:
+            continue
+        errs = [_mae(pred_step(L, wi, tr, tr), o[tr], wt[tr]) for L, wi in grid]
+        L, wi = grid[int(np.argmin(errs))]
+        steps.append(None if L is None else [L, float(wi)])
+        p2[te] = pred_step(L, wi, tr, te)
+    a2 = _mae(p2[ok], o[ok], wt[ok])
+    out["test_step"] = {"cv_plain": round(a0, 2), "cv_step": round(a2, 2), "per_fold": steps,
+                        "passes": bool(a2 < a0 - MARGIN)}
+
+    # 3. Gusts: observed gust against (a) the model's gust scaled on training weeks, (b) the observed-wind
+    # forecast (plain calibrated speed) times a gust factor per stability/CAPE class, from training weeks.
+    gm = ~np.isnan(A["og"]) & (o >= 5)
+    cls = np.where(lapse < 0, 0, np.where(A["cape"] >= 50, 2, np.where(A["cape"] >= 1, 1, 3)))
+    base = speed(w0)
+    pg0, pg1 = np.full(len(o), np.nan), np.full(len(o), np.nan)
+    for f in range(CV_FOLDS):
+        te, tr = (fold == f) & gm, (fold != f) & gm
+        if te.sum() < 24 or tr.sum() < 100:
+            continue
+        b = mae_scale(base[tr], o[tr], wt[tr])
+        gf_all = float(np.median(A["og"][tr] / o[tr]))
+        pg0[te] = gf_all * b * base[te]
+        for k in range(4):
+            mk = tr & (cls == k)
+            gf = float(np.median(A["og"][mk] / o[mk])) if mk.sum() >= 50 else gf_all
+            pg1[te & (cls == k)] = gf * b * base[te & (cls == k)]
+    okg = ~np.isnan(pg0) & ~np.isnan(pg1)
+    g0, g1 = _mae(pg0[okg], A["og"][okg], wt[okg]), _mae(pg1[okg], A["og"][okg], wt[okg])
+    out["test_gust"] = {"cv_one_factor": round(g0, 2), "cv_by_class": round(g1, 2),
+                        "classes": "0 inversion, 1 CAPE 1-50, 2 CAPE >= 50, 3 neutral/no CAPE",
+                        "passes": bool(g1 < g0 - MARGIN)}
+    return out
+
+
+def read_calib() -> dict:
+    from .store import DATA, read_json
+    return read_json(DATA / "verify" / "calib.json", {})
+
+
+# ---------------------------------------------------------------- boundary-layer height (0.24)
+
+def pbl_backfill(days: float = 45, step_h: int = 3) -> dict:
+    """HRDPS boundary-layer height (HPBL_Sfc; the only model here that publishes it) at the stations,
+    3-hourly from the ECCC mirror, into table pbl(model, t, station, hpbl, zg): zg is HRDPS's own
+    ground height there. Points only, no grids."""
+    import tempfile
+    from datetime import datetime, timedelta, timezone
+    from pathlib import Path
+    from . import grib, met
+    from . import grid as G
+    from .sources import MODELS, Http, NotAvailable
+    m, http = MODELS["hrdps"], Http()
+    smp = verify.Sampler.from_disk()
+    if smp is None:
+        return {"error": "no stations"}
+    zg = smp(np.frombuffer(met.hgt_path("hrdps").read_bytes(), "<i2").reshape(G.WIND.ny, G.WIND.nx).astype(float))
+    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    n = 0
+    with closing(verify.connect()) as c:
+        c.execute("CREATE TABLE IF NOT EXISTS pbl(model TEXT, t INTEGER, station TEXT, hpbl REAL, zg REAL,"
+                  " PRIMARY KEY(model, t, station)) WITHOUT ROWID")
+        have = {r[0] for r in c.execute("SELECT DISTINCT t FROM pbl WHERE model = 'hrdps'")}
+        run = (now - timedelta(days=days)).replace(hour=0)
+        while run < now - timedelta(hours=12):
+            for lead in range(0, 12, step_h):
+                t = int((run + timedelta(hours=lead)).timestamp())
+                if t in have:
+                    continue
+                try:
+                    with tempfile.TemporaryDirectory() as tmp:
+                        p = Path(tmp) / "hpbl.grib2"
+                        p.write_bytes(m._get_field(http, run, lead, "HPBL_Sfc"))
+                        h = smp(grib.warp(str(p))[0])
+                except (NotAvailable, ValueError, RuntimeError):
+                    continue
+                with c:
+                    c.executemany("INSERT OR REPLACE INTO pbl VALUES ('hrdps',?,?,?,?)",
+                                  [(t, sid, round(float(v), 1), round(float(z), 1))
+                                   for sid, v, z in zip(smp.ids, h, zg) if np.isfinite(v)])
+                n += 1
+            run += timedelta(hours=12)
+    return {"hours": n}
+
+
+def pbl(days: float = 45) -> dict:
+    """Does it matter whether a station sits inside HRDPS's mixed layer or above it? Above it, the
+    station is in the free flow, so the 700 hPa wind should matter more. Per class of
+    x = (station height - HRDPS ground) / boundary-layer height: the best 700 hPa share and the
+    observed/10 m ratio; then a step test (share w_above where x > 1) under whole-week CV."""
+    from . import calib as C
+    since = int(time.time() - days * 86400)
+    with closing(verify.connect()) as c:
+        rows = c.execute("""SELECT a.station, a.t, a.u10, a.v10, a.u7, a.v7, o.spd, s.elev, p.hpbl, p.zg
+            FROM pbl p JOIN fc_arch a ON a.model = 'hrdps' AND a.t = p.t AND a.station = p.station
+            JOIN obs o ON o.station = p.station AND o.t = p.t JOIN station s ON s.id = p.station
+            WHERE p.t >= ? AND o.spd IS NOT NULL AND s.elev IS NOT NULL AND p.hpbl > 0""", (since,)).fetchall()
+    if not rows:
+        return {"n": 0}
+    A = {k: np.array([r[i] for r in rows], dtype=object if k == "st" else float)
+         for i, k in enumerate(("st", "t", "u10", "v10", "u7", "v7", "o", "elev", "hpbl", "zg"))}
+    mean_o = {sid: A["o"][A["st"] == sid].mean() for sid in set(A["st"])}
+    keep = np.array([mean_o[s] >= C.OPEN_KMH for s in A["st"]])
+    A = {k: v[keep] for k, v in A.items()}
+    st, o = A["st"], A["o"]
+    wt = np.zeros(len(o))
+    for sid in set(st):
+        wt[st == sid] = 1.0 / (st == sid).sum()
+    g = (read_calib().get("models", {}).get("hrdps") or {}).get("global") or {"lo": 1000, "hi": 3800, "wmax": 0.6}
+    w0 = C.smooth(A["elev"], g["lo"], g["hi"], g["wmax"])
+    x = (A["elev"] - A["zg"]) / A["hpbl"]
+
+    def speed(w):
+        return np.hypot(A["u10"] + w * (A["u7"] - A["u10"]), A["v10"] + w * (A["v7"] - A["v10"])) * 3.6
+
+    WG = np.round(np.arange(0, 1.001, 0.05), 2)
+    out = {"n": int(len(o)), "stations": len(set(st)), "hpbl_median": round(float(np.median(A["hpbl"]))),
+           "share_above": round(float((x > 1).mean()), 2), "classes": []}
+    for lo, hi in ((-99, 0), (0, 0.5), (0.5, 1), (1, 2), (2, 99)):
+        m = (x > lo) & (x <= hi)
+        if m.sum() < 100:
+            continue
+        errs = [_mae(mae_scale(speed(np.full(len(o), w))[m], o[m], wt[m]) * speed(np.full(len(o), w))[m], o[m], wt[m]) for w in WG]
+        s10 = speed(np.zeros(len(o)))
+        out["classes"].append({"x": [lo, hi], "hours": int(m.sum()), "best_w": float(WG[int(np.argmin(errs))]),
+                               "obs_over_10m": round(float(np.median(o[m] / np.maximum(s10[m], 1))), 2),
+                               "hpbl_median": round(float(np.median(A["hpbl"][m])))})
+    fold = ((A["t"].astype(np.int64) // WEEK) - int(A["t"].min()) // WEEK) % CV_FOLDS
+
+    def pred(wa, tr, te):
+        w = w0 if wa is None else np.where(x > 1, wa, w0)
+        s = speed(w)
+        return mae_scale(s[tr], o[tr], wt[tr]) * s[te]
+
+    p0, p1, picks = np.full(len(o), np.nan), np.full(len(o), np.nan), []
+    opts = [None] + list(np.round(np.arange(0, 1.001, 0.1), 1))
+    for f in range(CV_FOLDS):
+        te, tr = fold == f, fold != f
+        if te.sum() < 24 or tr.sum() < 100:
+            continue
+        p0[te] = pred(None, tr, te)
+        errs = [_mae(pred(wa, tr, tr), o[tr], wt[tr]) for wa in opts]
+        wa = opts[int(np.argmin(errs))]
+        picks.append(None if wa is None else float(wa))
+        p1[te] = pred(wa, tr, te)
+    ok = ~np.isnan(p0)
+    a0, a1 = _mae(p0[ok], o[ok], wt[ok]), _mae(p1[ok], o[ok], wt[ok])
+    out["test"] = {"cv_plain": round(a0, 2), "cv_pbl": round(a1, 2), "w_above_per_fold": picks,
+                   "passes": bool(a1 < a0 - MARGIN)}
+    return out

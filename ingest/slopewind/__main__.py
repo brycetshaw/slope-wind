@@ -7,6 +7,9 @@
   once       one ingest pass (optionally: --models hrdps,gdps --max-hours N)
   verify     forecast-vs-station error statistics (--days N, default 30)
   heights    does a snow-depth correction of anemometer height beat a plain station scale? (--days)
+  mixing     does stability (lapse rate to 700 hPa) or CAPE change how much 700 hPa wind mixes down? (--days)
+  pblfill    HRDPS boundary-layer height at the stations from the ECCC mirror (--days)
+  pbl        does a station above HRDPS's mixed layer need more of the 700 hPa wind? (--days)
   interp     error of rebuilding the hours between 3-hourly steps, u/v vs speed (--days)
   gapfill    past surface pressure at the gap-flow valley ends from the ECCC mirror (--days, --models)
   exposure   compare the calibration with and without the terrain exposure term (0.21 test)
@@ -218,7 +221,7 @@ def loop() -> int:
 def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     p = argparse.ArgumentParser(prog="slopewind")
-    p.add_argument("cmd", choices=["selftest", "probe", "terrain", "check", "once", "verify", "calib", "exposure", "backfill", "gapfill", "heights", "interp", "loop"])
+    p.add_argument("cmd", choices=["selftest", "probe", "terrain", "check", "once", "verify", "calib", "exposure", "backfill", "gapfill", "heights", "interp", "mixing", "pbl", "pblfill", "loop"])
     p.add_argument("--days", type=float, default=30)
     p.add_argument("--force", action="store_true")
     p.add_argument("--models")
@@ -237,7 +240,11 @@ def main(argv=None) -> int:
         from . import verify
         print(verify.report(a.days))
         return 0
-    if a.cmd in ("heights", "interp"):
+    if a.cmd in ("pbl", "pblfill"):
+        from . import checks
+        print(json.dumps(checks.pbl(a.days) if a.cmd == "pbl" else checks.pbl_backfill(a.days), indent=1))
+        return 0
+    if a.cmd in ("heights", "interp", "mixing"):
         from . import checks
         print(json.dumps(getattr(checks, a.cmd)(a.days, a.models or "hrdps"), indent=1))
         return 0

@@ -60,6 +60,10 @@ def connect() -> sqlite3.Connection:
             c.execute(f"ALTER TABLE gap ADD COLUMN {col} REAL")
     if "hs" not in {r[1] for r in c.execute("PRAGMA table_info(obs)")}:  # 0.23: snow depth at the station, cm
         c.execute("ALTER TABLE obs ADD COLUMN hs REAL")
+    have = {r[1] for r in c.execute("PRAGMA table_info(fc_arch)")}
+    for col in ("t2", "t7", "z7", "cape"):  # 0.24: stability and CAPE from the archive
+        if col not in have:
+            c.execute(f"ALTER TABLE fc_arch ADD COLUMN {col} REAL")
     if "sensor" not in {r[1] for r in c.execute("PRAGMA table_info(station)")}:  # 0.23: published anemometer height, m
         c.execute("ALTER TABLE station ADD COLUMN sensor REAL")
     return c
