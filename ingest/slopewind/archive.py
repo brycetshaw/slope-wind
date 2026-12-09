@@ -37,7 +37,9 @@ OM_MODELS = {"hrdps": "gem_hrdps_continental", "rdps": "gem_regional", "gdps": "
 EVERY_H = float(os.environ.get("SW_ARCHIVE_EVERY_H", "24"))
 TOPUP_DAYS = 4
 STATE = DATA / "state" / "archive.json"
-VARS = "wind_speed_10m,wind_direction_10m,wind_speed_700hPa,wind_direction_700hPa,wind_gusts_10m"
+VARS = ("wind_speed_10m,wind_direction_10m,wind_speed_700hPa,wind_direction_700hPa,wind_gusts_10m,"
+        # 0.24: stability between the ground and 700 hPa, and convective energy
+        "temperature_2m,temperature_700hPa,geopotential_height_700hPa,cape")
 
 
 def _uv(spd, frm):
@@ -49,7 +51,8 @@ def _uv(spd, frm):
 
 
 def fetch(http: Http, model: str, stations: list[dict], start: datetime, end: datetime) -> list[tuple]:
-    """fc_arch rows (model, t, station, u10, v10, u7, v7, gust) for every station and hour in [start, end]."""
+    """fc_arch rows (model, t, station, u10, v10, u7, v7, gust, t2, t7, z7, cape) for every station and
+    hour in [start, end]."""
     lats = ",".join("%.4f" % s["lat"] for s in stations)
     lngs = ",".join("%.4f" % s["lng"] for s in stations)
     q = (f"latitude={lats}&longitude={lngs}&elevation={','.join(['nan'] * len(stations))}"
@@ -68,9 +71,11 @@ def fetch(http: Http, model: str, stations: list[dict], start: datetime, end: da
             u7, v7 = _uv(h["wind_speed_700hPa"][i], h["wind_direction_700hPa"][i])
             if u10 is None or u7 is None:
                 continue
-            g = h.get("wind_gusts_10m", [None] * (i + 1))[i]
+            g, t2, t7, z7, cape = (h.get(k, [None] * (i + 1))[i] for k in
+                                   ("wind_gusts_10m", "temperature_2m", "temperature_700hPa",
+                                    "geopotential_height_700hPa", "cape"))
             rows.append((model, int(t), str(s["id"]), round(u10, 2), round(v10, 2), round(u7, 2), round(v7, 2),
-                         None if g is None else round(g, 2)))
+                         None if g is None else round(g, 2), t2, t7, z7, cape))
     return rows
 
 
@@ -95,7 +100,8 @@ def update(days: float | None = None, http: Http | None = None, force: bool = Fa
                 rep[f"{model}_error"] = str(e)[:200]
                 continue
             with c:
-                c.executemany("INSERT OR REPLACE INTO fc_arch VALUES (?,?,?,?,?,?,?,?)", rows)
+                c.executemany("INSERT OR REPLACE INTO fc_arch(model, t, station, u10, v10, u7, v7, gust, t2, t7, z7, cape)"
+                              " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
             rep[model] = len(rows)
     rep["requests"] = http.requests
     STATE.parent.mkdir(parents=True, exist_ok=True)
