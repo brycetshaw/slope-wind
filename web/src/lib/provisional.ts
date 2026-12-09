@@ -1,4 +1,4 @@
-// Provisional pins: researched kite-skiing candidates around Canmore (provisional.json), not verified
+// Provisional pins: researched kite-skiing candidates around Canmore, Golden, Revelstoke, Jasper and Fernie (provisional.json), not verified
 // spots. Each can be added to the shared pins or dismissed as a bad idea (kept in this browser).
 
 import { cleanName } from "./pins";
@@ -8,6 +8,10 @@ import type { Pin } from "./types";
 export const DIRS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"] as const;
 export type Dir = (typeof DIRS)[number];
 export type Category = "day" | "hut" | "lofty";
+
+/** Towns day trips start from; sites without a base are from Canmore. */
+export const BASES = ["Canmore", "Golden", "Revelstoke", "Jasper", "Fernie"] as const;
+export type Base = (typeof BASES)[number];
 
 export const CATEGORIES: readonly [Category, string][] = [
   ["day", "Day trips"],
@@ -22,6 +26,8 @@ export interface ProvSite {
   /** Name for the pin (≤ 60 characters) when the full name is longer. */
   pin?: string;
   category: Category;
+  /** Town a day trip starts from (default Canmore). */
+  base?: Base;
   lat: number;
   lng: number;
   elev_m: number;
@@ -33,6 +39,8 @@ export interface ProvSite {
   hut: string | null;
   why: string;
   cautions: string;
+  /** Whether anyone has reported kiting there (false: inferred from terrain only). */
+  reports?: boolean;
   sources: string[];
 }
 
@@ -66,11 +74,18 @@ export function matchPin(site: ProvSite, pins: readonly Pin[]): Pin | null {
   return pins.find((p) => distanceM(site, p) <= MATCH_M) ?? pins.find((p) => names.has(cleanName(p.name).toLowerCase())) ?? null;
 }
 
-/** Sites per category (in CATEGORIES order) that work for a wind and aren't dismissed. */
-export function groupSites(sites: readonly ProvSite[], wind: Dir | null, dismissed: ReadonlySet<string>): { cat: Category; title: string; sites: ProvSite[] }[] {
-  return CATEGORIES.map(([cat, title]) => ({
-    cat, title, sites: sites.filter((s) => s.category === cat && !dismissed.has(s.id) && worksFor(s, wind)),
-  })).filter((g) => g.sites.length > 0);
+export const baseOf = (site: ProvSite): Base => site.base ?? "Canmore";
+
+/** Sites per group that work for a wind and aren't dismissed: day trips per base town (in BASES
+ * order), then the other categories (in CATEGORIES order). */
+export interface SiteGroup { key: string; cat: Category; title: string; sites: ProvSite[] }
+
+export function groupSites(sites: readonly ProvSite[], wind: Dir | null, dismissed: ReadonlySet<string>): SiteGroup[] {
+  const ok = sites.filter((s) => !dismissed.has(s.id) && worksFor(s, wind));
+  return CATEGORIES.flatMap(([cat, title]): SiteGroup[] => cat === "day"
+    ? BASES.map((b) => ({ key: `day-${b}`, cat, title: `${title} from ${b}`, sites: ok.filter((s) => s.category === cat && baseOf(s) === b) }))
+    : [{ key: cat, cat, title, sites: ok.filter((s) => s.category === cat) }],
+  ).filter((g) => g.sites.length > 0);
 }
 
 /** Sites drawn on the map: not dismissed and not already a pin. */
