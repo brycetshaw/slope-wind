@@ -47,6 +47,7 @@ legend label { text-transform: uppercase; }
 select { width: 100%; background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 6px; margin-top: 4px; }
 select:disabled { opacity: .45; }
 .pitch-ctrl button { font: 700 12px/29px system-ui, sans-serif; color: #333; }
+.fit-ctrl button { font: 700 17px/29px system-ui, sans-serif; color: #333; }
 .pitch-ctrl button[aria-pressed="true"] { color: var(--accent); }
 .seg { display: flex; gap: 0; margin-top: 4px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .seg label { flex: 1; text-align: center; padding: 4px 0; cursor: pointer; border-left: 1px solid var(--line); }
@@ -385,3 +386,4 @@ details#ptWx ul b { color: var(--text); font-weight: 600; margin-right: 4px; }
   .wind-chips button { height: 34px; }
   .prov-actions .text, .prov-dismissed .text { height: 32px; }
 }
+.more { margin: 6px 0 10px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; }

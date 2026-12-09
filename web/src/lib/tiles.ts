@@ -18,8 +18,10 @@ export interface TileSpec {
   ovny: number;
 }
 
-/** More full-resolution tiles than this for the view (margin included) and the overview is used instead. */
-export const MAX_TILES = 16;
+/** More full-resolution tiles than this in view (margin not counted) and the overview is used instead. */
+export const MAX_TILES = 24;
+/** The one-tile margin is loaded too while the total stays within this; otherwise only the tiles in view. */
+export const MAX_WITH_MARGIN = 36;
 /** Int16 value the ingest leaves in cells with no data (never produced by its clip). */
 export const MISSING = -32768;
 
@@ -48,6 +50,8 @@ export interface Rect { x0: number; y0: number; w: number; h: number }
 export interface Plan {
   overview: boolean;
   ids: string[];
+  /** The tiles in view, without the margin (what prefetching the next hours loads); absent: ids. */
+  visible?: string[];
 }
 
 /** The cells of tile (tx, ty). */
@@ -87,11 +91,17 @@ export function tilesInBox(g: Grid, s: TileSpec, box: NormBounds, margin = 1): s
   return out;
 }
 
-/** What to load for a view box (null = the whole grid): its tiles with a margin, or the overview when that is too many. */
+/**
+ * What to load for a view box (null = the whole grid): the overview when more than MAX_TILES tiles are in
+ * view, else the tiles in view plus a one-tile margin (only those in view if the margin would make it more than MAX_WITH_MARGIN).
+ */
 export function viewPlan(g: Grid, s: TileSpec | undefined, box: NormBounds | null): Plan {
   if (!s) return { overview: false, ids: ["full"] }; // data from before 0.28
-  const ids = tilesInBox(g, s, box ?? normBounds(g), 1);
-  return ids.length > MAX_TILES ? { overview: true, ids: ["o"] } : { overview: false, ids };
+  const b = box ?? normBounds(g);
+  const visible = tilesInBox(g, s, b, 0);
+  if (visible.length > MAX_TILES) return { overview: true, ids: ["o"] };
+  const ids = tilesInBox(g, s, b, 1);
+  return { overview: false, ids: ids.length <= MAX_WITH_MARGIN ? ids : visible, visible };
 }
 
 /** Bilinear cell position of a normalized mercator point (clamped inside the grid): cells cx..cx+1, cy..cy+1. */

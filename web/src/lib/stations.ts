@@ -97,3 +97,39 @@ export function stationSeries(st: Station, t: Pick<Terrain, "de" | "dn"> | null,
   });
   return { ...o, wtimes: o.times };
 }
+
+/** Below this zoom no station markers are drawn (BC + Alberta has ~400; the Stations tab lists them all). */
+export const STATION_MIN_ZOOM = 6;
+/** Markers closer than this on screen (px) are thinned to one. */
+export const STATION_GAP_PX = 30;
+
+/**
+ * The stations to draw as markers for a view: those inside the box (plus a little), none below
+ * STATION_MIN_ZOOM, and no two closer than gapPx on screen. Stations with an observation at the time come
+ * first, then a fixed order (by id), so the same ones stay put as the map moves. `keep` (an open station) always stays.
+ */
+export function stationsInView<T extends Pick<Station, "id" | "lat" | "lng">>(stations: readonly T[], box: { west: number; south: number; east: number; north: number },
+  zoom: number, hasObs: (st: T) => boolean = () => true, keep: string | null = null, gapPx = STATION_GAP_PX): T[] {
+  if (zoom < STATION_MIN_ZOOM) return stations.filter((st) => st.id === keep);
+  const px = 512 * 2 ** zoom; // world size in px (MapLibre's 512 px tiles)
+  const mx = (lng: number) => ((lng + 180) / 360) * px;
+  const my = (lat: number) => ((1 - Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / Math.PI) / 2) * px;
+  const padX = (box.east - box.west) * 0.1, padY = (box.north - box.south) * 0.1;
+  const inBox = stations.filter((st) => st.id === keep || (st.lng >= box.west - padX && st.lng <= box.east + padX && st.lat >= box.south - padY && st.lat <= box.north + padY));
+  const ranked = [...inBox].sort((a, b) => Number(b.id === keep) - Number(a.id === keep) || Number(hasObs(b)) - Number(hasObs(a)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const cells = new Map<string, [number, number][]>();
+  const out: T[] = [];
+  for (const st of ranked) {
+    const x = mx(st.lng), y = my(st.lat);
+    const cx = Math.floor(x / gapPx), cy = Math.floor(y / gapPx);
+    let near = false;
+    for (let dy = -1; dy <= 1 && !near; dy++) for (let dx = -1; dx <= 1 && !near; dx++) {
+      near = (cells.get(`${cx + dx},${cy + dy}`) ?? []).some(([ox, oy]) => Math.hypot(ox - x, oy - y) < gapPx);
+    }
+    if (near && st.id !== keep) continue;
+    const k = `${cx},${cy}`;
+    cells.set(k, [...(cells.get(k) ?? []), [x, y]]);
+    out.push(st);
+  }
+  return out;
+}

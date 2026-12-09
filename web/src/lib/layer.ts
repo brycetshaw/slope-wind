@@ -89,6 +89,7 @@ uniform vec4 u_holes[48];     // finer tiles drawn on top: skip them in the coar
 uniform int u_nholes;
 uniform sampler2D u_terrain;  // de, dn, slope, hillshade
 uniform sampler2D u_elev;
+uniform int u_nodata;         // 1: this tile has pixels with no DEM (de = dn = byte 0), drawn transparent
 uniform sampler2D u_windA;    // u10, v10, u700, v700 (m/s)
 uniform sampler2D u_windB;
 uniform sampler2D u_validA;   // 1 where windA's cells are loaded (tiles), 0 where not
@@ -153,12 +154,29 @@ void main() {
   bool validB = texture(u_validB, v_wuv).r >= 0.99;
   if (u_mode == 1 && !validB) discard;
   vec4 t = texture(u_terrain, v_tuv);
+  float eb = texture(u_elev, v_tuv).r;
+  if (u_nodata == 1) {
+    // No DEM here (ocean, outside Canada): nothing. Next to it, the nearest pixel instead of blending
+    // with the no-data mark (which would bend the slope direction along the coast).
+    ivec2 sz = textureSize(u_terrain, 0);
+    ivec2 pn = clamp(ivec2(floor(v_tuv * vec2(sz))), ivec2(0), sz - 1);
+    vec4 tn = texelFetch(u_terrain, pn, 0);
+    if (tn.r + tn.g < 0.5 / 255.0) discard;
+    ivec2 p0 = clamp(ivec2(floor(v_tuv * vec2(sz) - 0.5)), ivec2(0), sz - 1);
+    ivec2 p1 = min(p0 + 1, sz - 1);
+    vec4 a = texelFetch(u_terrain, p0, 0), b = texelFetch(u_terrain, ivec2(p1.x, p0.y), 0);
+    vec4 c = texelFetch(u_terrain, ivec2(p0.x, p1.y), 0), e = texelFetch(u_terrain, p1, 0);
+    if (min(min(a.r + a.g, b.r + b.g), min(c.r + c.g, e.r + e.g)) < 0.5 / 255.0) {
+      t = tn;
+      eb = texelFetch(u_elev, pn, 0).r;
+    }
+  }
   vec2 d = t.rg * (255.0 / 127.5) - 1.0;
   float dl = length(d);
   d = dl > 0.01 ? d / dl : vec2(0.0);
   float slope = t.b * 90.0;
   float shade = 0.45 + 0.75 * t.a;
-  float elev = u_elevEnc.x + texture(u_elev, v_tuv).r * 255.0 * u_elevEnc.y;
+  float elev = u_elevEnc.x + eb * 255.0 * u_elevEnc.y;
 
   vec2 wa = windAt(u_windA, elev) * 3.6;
   float upA = -dot(wa, d);
@@ -219,6 +237,27 @@ export interface TileHandle {
   bounds: NormBounds;
   tex: WebGLTexture;
   etex: WebGLTexture;
+  /** Some pixels have no DEM. */
+  nodata?: boolean;
+}
+
+/** Up to this many finer tiles cut holes in one tile (the shader's u_holes). */
+export const MAX_HOLES = 48;
+
+/**
+ * The finer tiles that cut holes in tile t: coarser ones first, leaving out any that lies inside one
+ * already listed (a 30 m tile inside a 90 m hole changes nothing), so a large pyramid stays within MAX_HOLES.
+ */
+export function holesOf<T extends Pick<TileHandle, "rank" | "bounds">>(t: T, tiles: readonly T[]): T[] {
+  const inside = (a: NormBounds, h: NormBounds) => {
+    const tol = (h[2] - h[0]) * 2e-3;
+    return a[0] >= h[0] - tol && a[1] >= h[1] - tol && a[2] <= h[2] + tol && a[3] <= h[3] + tol;
+  };
+  const out: T[] = [];
+  for (const x of tiles.filter((x) => x.rank > t.rank && overlaps(x.bounds, t.bounds)).sort((a, b) => a.rank - b.rank)) {
+    if (!out.some((h) => inside(x.bounds, h.bounds))) out.push(x);
+  }
+  return out.slice(0, MAX_HOLES);
 }
 
 export type Compare = "off" | "swipe" | "diff";
@@ -336,6 +375,7 @@ export class SlopeWindLayer implements CustomLayerInterface {
       bounds: tile.bounds,
       tex: this.tex(gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, tile.w, tile.h, tile.rgba, gl.LINEAR),
       etex: this.tex(gl.R8, gl.RED, gl.UNSIGNED_BYTE, tile.w, tile.h, tile.elev, gl.LINEAR),
+      nodata: tile.nodata,
     };
   }
 
@@ -418,10 +458,11 @@ export class SlopeWindLayer implements CustomLayerInterface {
     gl.uniform1i(L.u_validB, 6);
 
     // finer tiles drawn later cut holes in coarser ones
-    const holes = this.tiles.map((t) => this.tiles.filter((x) => x.rank > t.rank && overlaps(x.bounds, t.bounds)).slice(0, 48));
+    const holes = this.tiles.map((t) => holesOf(t, this.tiles));
     const useTile = (i: number) => {
       const t = this.tiles[i], h = holes[i];
       gl.uniform1i(L.u_nholes, h.length);
+      gl.uniform1i(L.u_nodata, t.nodata ? 1 : 0);
       if (h.length) gl.uniform4fv(L["u_holes[0]"], h.flatMap((x) => x.bounds));
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, t.tex);

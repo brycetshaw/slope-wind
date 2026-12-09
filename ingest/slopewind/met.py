@@ -122,7 +122,10 @@ def dem_height(res_km: float) -> np.ndarray:
     g = G.WIND
     ds = gdal.Warp("", str(src), format="MEM", dstSRS="EPSG:3857",
                    outputBounds=(g.xmin, g.ymin, g.xmax, g.ymax), width=g.nx, height=g.ny,
-                   resampleAlg="average", outputType=gdal.GDT_Float32)
+                   resampleAlg="average", dstNodata=np.nan, outputType=gdal.GDT_Float32)
     z = ds.GetRasterBand(1).ReadAsArray().astype(np.float32)
+    # MRDEM is Canada only: open ocean (and the US / Alaska edges of a large area) has no data. Sea
+    # level there, so the smoothing doesn't drag -9999 into the coast.
+    z = np.where(np.isfinite(z) & (z > -1000), z, 0.0).astype(np.float32)
     cell_km = G.WIND_GROUND_M / 1000
     return _gauss(z, 0.5 * res_km / cell_km)

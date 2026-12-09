@@ -24,7 +24,7 @@ The server only stores small grids; the browser combines them:
 
 | file | what |
 |---|---|
-| `terrain/{270,90,30}/{c}_{r}.bin` | 5 delta-coded uint8 planes: downslope e/n, slope, hillshade, elevation. A pyramid: 270 m overview (one tile), 90 m tiles from zoom 9, 30 m 512 px tiles from zoom 11; the browser loads only what's in view. Built tile by tile with a 1-pixel halo (seamless, small memory) |
+| `terrain/{270,90,30}/{c}_{r}.bin` | 5 delta-coded uint8 planes: downslope e/n, slope, hillshade, elevation. A pyramid: 270 m overview (one tile), 90 m tiles from zoom 9, 30 m 512 px tiles from zoom 11; the browser loads only what's in view. Built tile by tile with a 1-pixel halo (seamless, small memory). Larger areas get coarser levels on top (0.29, see Large areas) |
 | `wind/{model}/{YYYYMMDDHH}.bin` | int16 `[ny][nx][u10,v10,u700,v700]`, 0.01 m/s, 2 km grid (143×142), ~160 KB raw. Read by the server (snow, gap, verify, series) |
 | `wind/{model}/{YYYYMMDDHH}/{tx}_{ty}.bin`, `…/o.bin` | what the browser loads (0.28): the same hour in 64×64-cell tiles (edge tiles hold only the real cells) and an overview, the 4×4 box mean (~8 KB gz) |
 | `snow/{model}/{YYYYMMDDHH}.bin` + tiles | snow transport, int16 `[ny][nx][8]`, same tile layout (see Snow transport) |
@@ -36,7 +36,8 @@ The server only stores small grids; the browser combines them:
 So the area can grow (~30× for BC + Alberta) without every phone downloading all of it every hour,
 the browser loads only the wind and snow tiles under the map view plus a one-tile margin
 (`web/src/lib/tiles.ts`, `frames.ts`; re-evaluated 250 ms after the map stops), and the overview
-when that would be more than 16 tiles. The overview's grid starts at the grid's north-west corner
+when more than 24 tiles are in view (0.29; the margin isn't counted, and is dropped when it would make
+more than 36). The overview's grid starts at the grid's north-west corner
 and is `ovnx·4` cells wide, so when nx or ny isn't a multiple of 4 it reaches a little past the
 grid's edge and every full box sits exactly over its cells. The tiles are put into a full-size wind
 texture (`texSubImage2D`) with a mask: cells not loaded draw transparent, never as calm. The point
@@ -45,7 +46,7 @@ loaded on demand. Prefetching the next hours fetches only the view's tiles. Toda
 tiles, so it always draws at full resolution, pixel for pixel as before (checked on cube against
 the live site). Per model-hour a full view costs about the same as the old single file (~118 KB gz
 in 9 tiles vs ~120 KB); a phone view in a corner needs 4 tiles (~100 KB); the overview ~8 KB. At BC + Alberta size a
-view needs at most 16 tiles (~400 KB) where the whole grid would be ~3.5 MB.
+view needs at most 24 tiles plus margin where the whole grid would be ~3.5 MB.
 The ingest writes tiles next to every full file (`ingest/slopewind/tiles.py`), prunes them with the
 hours, and on the first pass after an upgrade tiles every stored hour from the full files (about
 80 s on cube for 7 days); `python -m slopewind selftest` checks that the tiles reassemble exactly
@@ -54,6 +55,50 @@ and the overview is the box mean. Without `tiles` in the manifest the browser lo
 Both grids are EPSG:3857 over the same rectangle, so terrain and wind share texture
 coordinates. Gradients are computed on the mercator grid with the per-row ground
 scale `res·cos φ` (conformal, so north is up everywhere).
+
+## Large areas (0.29): ready for BC + Alberta
+
+The area is the env bbox (`SW_WEST/SOUTH/EAST/NORTH`, `ingest/slopewind/grid.py`); the defaults are
+today's area and nothing about it changes. Set to `-139.1, 48.3, -110.0, 60.0` (BC + Alberta) the wind
+grid is 949 × 657 cells and the terrain 63,240 × 43,785 px. What 0.29 changed for that:
+
+- **Model domains that stop short.** HRDPS's continental grid misses the open Pacific south-west of
+  Haida Gwaii (0.83 % of BC + Alberta). `grib.warp` (every model field goes through it) fills up to
+  3 % of missing cells from the nearest real values (`SW_MAX_FILL`) and logs the share once per grid;
+  more is still an error.
+- **Memory.** `series.rebuild` reads each hour's file one band of 8 rows at a time (`store.read_rows`)
+  and `snow.build` works in bands of 32 rows, staging each hour on disk (`snow/{model}/.stage`), so
+  neither holds all hours of the whole grid (~1–2 GB per model at BC + Alberta size). Output is byte
+  for byte the same (selftest, and checked on a copy of the live HRDPS data: series 114 → 52 MB peak).
+  The GDPS ground height from our DEM treats no-data (sea, US, Alaska) as sea level.
+- **Terrain pyramid by size** (`terrain.levels()`): the root level is the finest of 270, 810, 2430 m
+  whose single tile is at most 1,280 px a side, each finer level starts at the zoom where a screen
+  pixel covers about two of its pixels. Today: 270 (root), 90 from zoom 9, 30 from 11, as before.
+  BC + Alberta: 2430 (root, 780 × 540 px), 810 from 5, 270 from 7, 90 from 9, 30 from 11. The 810 and
+  2430 m DEMs average the 270 m one. MRDEM is Canada only: tiles with no data aren't written and the
+  level's `have` bitmap (base64, only when some are missing) tells the browser which exist, so it never
+  requests them. MRDEM stores some coastal sea as ~0 m in rectangular patches, so |z| ≤ 0.15 m counts as
+  no data too (`SEA_M`). No-data pixels are encoded de = dn = 0 (impossible for a real unit vector) and the
+  shader discards them (next to them it samples the nearest pixel instead of blending with the mark).
+- **Browser.** The map opens on today's area (Rogers Pass – Banff – Canmore) unless the URL has a view;
+  it may pan over the data plus a quarter of its size (never less than the pin area), and a ⤢ button
+  fits the whole area. The wind overview is used above 24 tiles *in view* (was 16 counting the margin,
+  so a phone switched to it around zoom 8), and prefetching the next hours loads only the tiles in
+  view, not the margin. Station markers: only those in view, none below zoom 6,
+  thinned to one per 30 px (stations reporting at the selected time first); the Stations tab lists the
+  nearest 50 with "Show all". A coarse tile's "holes" (finer tiles drawn over it) leave out tiles
+  inside another hole, so a five-level pyramid stays within the shader's 48.
+- **Archive.** Open-Meteo answers 414 to a URL with ~400 positions: requests go in batches of 100 stations.
+  It also counts every position against its per-minute limit, so the fourth model got 429: on a 429 the
+  ingest now waits (`Retry-After`, else 60 s) before retrying.
+- **Pins** accept `PINS_BOUNDS="w,s,e,n"`.
+- **gzip level 6** instead of 9 for every written file: within 0.5 % of the size, 4–9× faster (a 10 MB
+  BC + Alberta snow hour took 3.8 s at level 9).
+
+Measured on cube (dry run 2026-12-09, `wc-probe`, 2 CPUs / 2 GB like the live container; numbers in
+`docs/SCALING.md`): a cold full pass 2 h 38 min (4.9 GB download, peak RSS 610 MB), the next pass with one new run of
+four models 61 min (2.9 GB, peak RSS 664 MB); terrain build 16 min
+(23 GB on disk); model data ~23 GB for 3 days of history.
 
 ## Models (confirmed by the spike, 2026-12-06)
 
@@ -77,7 +122,7 @@ Temporal gaps (RRFS/GDPS are 3-hourly) are interpolated in the browser, up to 6 
 
 ## Measured (local, Apple silicon, Docker)
 
-- Terrain build: ~70 s, mostly reading the MRDEM COG over HTTP.
+- Terrain build: ~70 s, mostly reading the MRDEM COG over HTTP (BC + Alberta: see Large areas).
 - HRDPS full run (49 h): ~6 min, 295 MB download. RRFS: ~26 MB/hour. GDPS: ~5.4 MB/step.
 - Peak RSS ~450 MB. Steady-state download ≈ 3 GB/day at the default cycles.
 
@@ -160,7 +205,7 @@ LAN only for now (`http://cube:8097`).
   `pins/server.py`, proxied by nginx at `/api/pins`). Anyone can add, rename or delete;
   deletes are soft, every change is logged with a salted IP hash, writes are rate limited
   (nginx 20/min per IP, the service 60/hour), names are 1-60 characters and positions must
-  be in the map area. Restore a deleted pin with
+  be in the map area (BC + Alberta since 0.28.1; `PINS_BOUNDS="w,s,e,n"` for another area, 0.29). Restore a deleted pin with
   `sqlite3 pins.db "UPDATE pins SET deleted = NULL WHERE id = '...'"`.
   Pins saved in a browser by older versions are offered for upload in the Pins tab. The pin list shows wind speed/direction and the up/down and
   cross-slope components for the selected time and model; clicking flies there.

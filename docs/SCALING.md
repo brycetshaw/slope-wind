@@ -32,8 +32,9 @@ the point series are still per 8 × 8 block, which already scales.
   the same bandwidth.
 - **Warping and storage of model grids: linear in area, but tiny.** 20× the area is ~400,000
   cells at 2 km, still small to compute; ~20 GB kept for 7 days.
-- **Terrain: linear in area, one-off build.** ~12–13 MB per 1,000 km² at 30 m with three
-  levels. The build already works tile by tile from a cloud-optimised DEM, so memory stays flat.
+- **Terrain: linear in land area, one-off build.** BC + Alberta measured 23 GB (5.5 GB of it the
+  gzipped 30 m tiles, 10.7 GB their raw copies); all-no-data tiles (sea, US, Alaska) aren't written.
+  The build works tile by tile from a cloud-optimised DEM; peak RSS 1.2 GB (GDAL warps).
 - **WindNinja, verification, calibration: per pin/station, not per area.**
 - **Browser download per hour of wind: was linear in area; tiled in 0.28 (done).** The browser
   fetched the whole per-hour wind grid; at 20× the area that would be ~2.3 MB per model-hour
@@ -43,20 +44,77 @@ the point series are still per 8 × 8 block, which already scales.
 
 ## Western Canada (BC + Alberta, ~1.6 million km², ~20×)
 
-Steady-state load on cube: fine. Downloads stay ~6 GB/day; terrain ~20 GB (built once,
-probably several hours of CPU, the same streaming MRDEM, which covers all of Canada); model data
-~20 GB; ingest a few times longer per new run but still minutes, not hours.
+Steady-state load on cube: fine (measured below). Downloads stay ~6 GB/day; terrain 23 GB (built
+once in 16 min from the streaming MRDEM, which covers all of Canada); model data ~23 GB for 3 days,
+~50 GB for 7; a cold pass 2 h 38 min, a new run minutes.
 
 Real work needed (engineering, not hardware):
 1. ~~**Tile the wind grid**~~ so the browser only loads what's on screen: done in 0.28 (wind and
    snow; the point series were already per block).
-2. **Regions instead of one fixed box** (manifest, grid definition, map bounds, terrain meta).
-3. **Stations:** Avalanche Canada, ECCC and GeoMet partners already cover BC and Alberta; more
-   stations means more verification rows, which is trivial.
-4. **Archive (Open-Meteo):** one request per batch of stations; more stations, more requests;
-   check their fair-use limits.
+2. ~~**One box sized for the area**~~ (grid, terrain pyramid, map bounds from the manifest): done in
+   0.29 for one large box; several separate regions would still need work (manifest, grids).
+3. **Stations:** Avalanche Canada, ECCC and GeoMet partners already cover BC and Alberta (404
+   stations measured); more stations means more verification rows, which is trivial.
+4. ~~**Archive (Open-Meteo):**~~ batches of 100 stations per request since 0.29 (one URL with 404
+   positions got HTTP 414). ~16 requests per daily top-up; well inside their fair use.
 5. Optional: restrict 30 m terrain to mountain areas only (most of the value, a fraction of the
    size), with 90 m on the plains.
+
+## BC + Alberta dry run (0.29, measured 2026-12-09)
+
+`-139.1, 48.3, -110.0, 60.0`: wind grid 949 × 657 (31× today), terrain 63,240 × 43,785 px. Ingest image
+of the 0.29 branch, run on cube in `/mnt/user/appdata/slope-wind/wc-probe` with the live model settings
+and the live container's limits (2 CPUs, 2 GB); the terrain build ran at the same time.
+
+| Stage | Time | Notes |
+|---|---|---|
+| Stations (404: avcan 144, ECCC 148, GeoMet 113, winds.mobi 4) | 2 min | 166 requests; `stations.json` 2.6 MB, 364 KB gz (was ~70 KB) |
+| Cold ingest pass, 72 h lookback, all models | 2 h 38 min | 4.9 GB, 4,375 requests, peak RSS 610 MB |
+| – HRDPS 97 h / RRFS 31 h / RDPS 45 h / GDPS 57 h / ECMWF 49 h | 30 / 16 / 8 / 14 / 34 min | download + warp; 2.2 / 1.0 / 0.3 / 1.0 / 0.3 GB. HRDPS fills 0.83 % of cells (open Pacific) |
+| Series, 4 kinds, HRDPS 97 h | ~4.5 min | before the gzip change |
+| Snow transport, HRDPS 97 h | 12 min (cold, gzip -9) | 25 s of it is the banded computation (RSS 93 MB); the rest was gzip -9 of ~10 MB hours (3.8 s each; level 6: 0.4 s, same size). 0.29 writes level 6 |
+| Gap flow, 401 sites | 27 s | new site geometry included |
+| Next pass (one new run of HRDPS, RRFS, RDPS, GDPS; 0.29 image) | 61 min | 2.9 GB, 2,181 requests, peak RSS 664 MB. HRDPS 15 min (49 leads), RRFS 12, RDPS 5, GDPS 11; series of 4 kinds ~2–4 min per model; snow 1 min 48 s for HRDPS's 109 hours (49 rewritten); stations 2 min, gap 22 s, calibration 12 s |
+| Terrain build | 16 min | 90 m / 270 m DEM warps 1.5 min; 30 m tiles 13 min (8,166 of 10,664 have data); 43 min with gzip -9. Peak RSS 1.2 GB |
+
+Disk after the cold pass (3 days of history): 46 GB in all.
+
+| Folder | Size | Folder | Size |
+|---|---|---|---|
+| terrain | 23 GB | snow | 8.1 GB |
+| series | 6.2 GB | wind | 4.7 GB |
+| met | 2.0 GB | cloud | 1.5 GB |
+| psfc / mslp / gust | 0.6 / 0.5 / 0.5 GB | state, verify, gap | 33 MB |
+
+With the full 7 days the model folders roughly double (~50 GB). Terrain per level (files, on disk incl.
+the raw `.bin` next to each `.gz`; gz bytes): 2430 m 1 tile, 1.1 MB gz; 810 m 18, 9.7 MB; 270 m 116,
+83 MB; 90 m 959, 0.70 GB; 30 m 8,166, 5.5 GB gz (16 GB with the raw copies); the `dem*.tif` 5.1 GB.
+Two easy savings, not done: the browser never reads the raw `.bin` of terrain tiles or the `.bin.gz`
+of the whole-grid hourly files (nginx already has `gunzip on`, so `gzip_static always` would let the
+terrain keep only `.gz`: −10.7 GB), and the snow/wind whole-grid `.gz` copies (~40 % of snow and wind).
+
+What a browser downloads (encoded bytes, empty cache, RRFS, including the 24 h prefetch of the shown
+model; base map tiles not counted, ~1–1.5 MB):
+
+| View | Terrain | Wind | Total |
+|---|---|---|---|
+| All of BC + Alberta, desktop (zoom 4.6) | 1.1 MB (2430 m root) | 4.0 MB (16 overview hours, 252 KB each) | 6.0 MB |
+| Vancouver North Shore – Whistler, zoom 10 | 6.6 MB | 2.2 MB | 9.6 MB |
+| Rogers Pass, zoom 10 | 9.6 MB | 2.3 MB | 12.6 MB |
+| Banff, zoom 10 | 7.8 MB | 2.3 MB | 10.8 MB (live today: 7.8 + 2.3) |
+| Phone, default view (Rockies, zoom ~5.8) | 3.1 MB (2430 + 810 m) | 7.3 MB (~20 tiles × 16 h) | 11 MB |
+| Phone, Rogers Pass zoom 8 | 4.1 MB | 2.3 MB | 7.3 MB |
+
+The map at zoom 10 looks the same as the live site (Banff compared side by side); the sea, the US and
+Alaska are see-through. Prefetching the next hours loads only the tiles in view (0.29; the margin
+made it 4× more at zoom 10).
+
+**WindNinja** (separate container, 2 CPUs, its own loop, never blocks the ingest): ~25 s per site
+(median of the 102 live tables), one site at a time, no cap, tables written after each site. ~330 new
+stations ≈ 2.3 h once, after which only new pins and moved stations run. Stations within 6 km of the
+sea or the US/Alaska border get a DEM clip with no-data in it; WindNinja may fail on those (logged and
+retried each pass) or give odd tables: worth a check (or filling the clip's no-data with 0 m) at the cutover.
+
 
 ## Switzerland (~41,000 km²: about half of today's area)
 

@@ -13,6 +13,9 @@ interface Props {
   onOpen: (st: Station) => void;
 }
 
+/** Stations listed before "Show all". */
+const LIST_MAX = 50;
+
 /** Approximate km between a station and a point. */
 const distKm = (st: Station, c: { lng: number; lat: number }) =>
   Math.hypot((st.lat - c.lat) * 111, (st.lng - c.lng) * 111 * Math.cos((c.lat * Math.PI) / 180));
@@ -50,20 +53,26 @@ function StationRow({ st, t, onOpen }: { st: Station; t: number; onOpen: () => v
 
 export function StationsTab({ hidden, data, t, center, onOpen }: Props) {
   const [filter, setFilter] = useState("");
+  const [all, setAll] = useState(false);
   const q = filter.trim().toLowerCase();
   const list = hidden || !data ? [] : data.stations
     .filter((st) => !q || `${st.name} ${st.network}`.toLowerCase().includes(q))
     .sort((a, b) => (center ? distKm(a, center) - distKm(b, center) : 0));
+  // BC + Alberta has ~400: the nearest LIST_MAX unless asked (or filtered)
+  const shown = all || q ? list : list.slice(0, LIST_MAX);
   return (
     <div id="stationsTab" role="tabpanel" aria-labelledby="tabStations" hidden={hidden}>
       <input id="stationFilter" type="search" placeholder="Filter stations" aria-label="Filter stations" value={filter} onChange={(e) => setFilter(e.target.value)} />
       <p className="hint" id="stationHint">
         {!data ? "Loading stations…"
-          : `${list.length} stations, nearest to the map centre first. Observations for the selected time; updated ${fmtTime(Date.parse(data.updated)).replace(/\.$/, "")}.`}
+          : `${list.length} stations, nearest to the map centre first${shown.length < list.length ? ` (${shown.length} shown)` : ""}. Observations for the selected time; updated ${fmtTime(Date.parse(data.updated)).replace(/\.$/, "")}.`}
       </p>
       <ul id="stationList" className="pin-list">
-        {list.map((st) => <StationRow key={st.id} st={st} t={t} onOpen={() => onOpen(st)} />)}
+        {shown.map((st) => <StationRow key={st.id} st={st} t={t} onOpen={() => onOpen(st)} />)}
       </ul>
+      {shown.length < list.length && (
+        <button type="button" className="more" onClick={() => setAll(true)}>Show all {list.length} stations</button>
+      )}
       <p className="hint">Measured by Parks Canada, BC Ministry of Transportation &amp; Infrastructure and Kananaskis Country, via{" "}
         <a href="https://avalanche.ca/weather/stations" target="_blank" rel="noopener">Avalanche Canada</a>, and by{" "}
         <a href="https://weather.gc.ca/" target="_blank" rel="noopener">Environment Canada</a> (hourly). Wind is average and gust.</p>

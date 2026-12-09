@@ -77,6 +77,10 @@ class Http:
                 if e.code in (400, 403, 404):  # client errors don't get better on retry
                     raise NotAvailable(url) from None
                 err = e
+                if e.code == 429:  # rate limit (Open-Meteo counts per position per minute): wait it out
+                    ra = e.headers.get("Retry-After") if e.headers else None
+                    time.sleep(min(float(ra) if ra and ra.isdigit() else 60.0, 300.0))
+                    continue
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
                 err = e
             time.sleep(2 ** attempt)

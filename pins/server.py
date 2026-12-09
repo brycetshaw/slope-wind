@@ -36,7 +36,9 @@ DB_PATH = os.environ.get("PINS_DB", "/pins/pins.db")
 PORT = int(os.environ.get("PINS_PORT", "8080"))
 MAX_PINS = int(os.environ.get("PINS_MAX", "500"))
 WRITES_PER_HOUR = int(os.environ.get("PINS_WRITES_PER_HOUR", "60"))
-BOUNDS = (-140.5, 47.5, -108.5, 61.0)  # west, south, east, north: BC + Alberta, the map's maxBounds
+# west, south, east, north: where pins may go. Default BC + Alberta, the floor of the map's maxBounds
+# (web/src/lib/map.ts PIN_AREA); PINS_BOUNDS="w,s,e,n" for another area.
+BOUNDS = tuple(float(v) for v in os.environ.get("PINS_BOUNDS", "-140.5,47.5,-108.5,61.0").split(","))
 MAX_BODY = 1024
 NAME_RE = re.compile(r"^[^\x00-\x1f\x7f]{1,60}$")
 ID_RE = re.compile(r"^[a-z0-9]{6,32}$")
