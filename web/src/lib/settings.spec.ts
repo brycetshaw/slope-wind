@@ -18,3 +18,10 @@ it("keeps the base map through the URL, topo by default", () => {
   expect(parseSettings("?base=nonsense").base).toBe("topo");
   expect(parseSettings("?" + settingsQuery(parseSettings("?base=satellite"))).base).toBe("satellite");
 });
+
+it("keeps the provisional pins switch, on by default", () => {
+  expect(parseSettings("").prov).toBe(true);
+  expect(parseSettings("?prov=0").prov).toBe(false);
+  expect(settingsQuery(parseSettings(""))).not.toContain("prov");
+  expect(parseSettings("?" + settingsQuery(parseSettings("?prov=0"))).prov).toBe(false);
+});

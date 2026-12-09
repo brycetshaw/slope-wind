@@ -68,6 +68,7 @@ export function Controls({ s, set, manifest, hidden, fit = null }: { s: Settings
         )}
         <label className="row check"><input type="checkbox" id="arrows" checked={s.arrows} onChange={(e) => set({ arrows: e.target.checked })} /> Wind arrows</label>
         <label className="row check"><input type="checkbox" id="stations" checked={s.stations} onChange={(e) => set({ stations: e.target.checked })} /> Weather stations (observed wind)</label>
+        <label className="row check"><input type="checkbox" id="prov" checked={s.prov} onChange={(e) => set({ prov: e.target.checked })} /> Provisional pins (candidate sites)</label>
       </fieldset>
 
       <fieldset>
