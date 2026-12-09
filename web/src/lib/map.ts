@@ -2,9 +2,8 @@
 
 import type { Feature, Point } from "geojson";
 import maplibregl, { type GeoJSONSource, type LngLatLike, type Map as MapLibreMap } from "maplibre-gl";
-import { blendWeight, latOf, lngOf, terrainAt, toNorm, type Level } from "./data";
+import { latOf, lngOf, terrainAt, toNorm } from "./data";
 import type { SlopeWindLayer } from "./layer";
-import { BLEND } from "./pipeline";
 import type { Manifest, Tile } from "./types";
 
 const BASEMAP = (import.meta.env.VITE_BASEMAP as string | undefined) || "https://tiles.openfreemap.org/styles/positron";
@@ -122,9 +121,8 @@ export function applyBase(map: MapLibreMap, base: "light" | "topo", labels: bool
 export const arrowStride = (z: number): number => (z < 7 ? 8 : z < 8 ? 5 : z < 9 ? 3 : z < 10 ? 2 : 1);
 
 /** Wind arrows on the wind grid inside a lng/lat box (with a little margin). */
-export function arrowFeatures(manifest: Manifest, wind: Float32Array, level: Level, coarse: Tile | null,
-  zoom: number, box: { west: number; south: number; east: number; north: number }, blend: readonly number[] = BLEND): Feature<Point>[] {
-  const k = level === 3 ? blend[3] ?? 1 : 1; // the fitted level's speed scale
+export function arrowFeatures(manifest: Manifest, wind: Float32Array, windAt: (uv: readonly number[], elev: number) => [number, number],
+  coarse: Tile | null, zoom: number, box: { west: number; south: number; east: number; north: number }): Feature<Point>[] {
   const g = manifest.grid;
   const stride = arrowStride(zoom);
   const dx = (g.xmax - g.xmin) / g.nx, dy = (g.ymax - g.ymin) / g.ny;
@@ -137,9 +135,8 @@ export function arrowFeatures(manifest: Manifest, wind: Float32Array, level: Lev
       if (lng < box.west - 0.1 || lng > box.east + 0.1) continue;
       const [nx, ny] = toNorm(lng, lat);
       const elev = coarse && manifest.terrain ? terrainAt(coarse, manifest.terrain.encoding, nx, ny).elev : 2000;
-      const w = blendWeight(level, elev, blend);
       const i4 = (j * g.nx + i) * 4;
-      const u = (wind[i4] * (1 - w) + wind[i4 + 2] * w) * 3.6 * k, v = (wind[i4 + 1] * (1 - w) + wind[i4 + 3] * w) * 3.6 * k;
+      const [u, v] = windAt(Array.from(wind.subarray(i4, i4 + 4)), elev).map((x) => x * 3.6);
       features.push({
         type: "Feature", geometry: { type: "Point", coordinates: [lng, lat] },
         properties: { rot: (Math.atan2(u, v) * 180) / Math.PI, spd: Math.hypot(u, v) },

@@ -3,7 +3,9 @@
 // ingest/slopewind/snow.py); here and in the map shader each slope is classed by how that transport
 // meets its downslope direction. Keep the thresholds in step with layer.ts.
 
-import { bracketNearestBefore, blendWeight, type Level } from "./data";
+import { bracketNearestBefore } from "./data";
+import type { FitUse } from "./calib";
+import { mapWind, type Choice } from "./pipeline";
 import type { Manifest, Terrain } from "./types";
 
 /** cos 45°: transport within 45° of downslope = lee (loading); within 45° of upslope = windward. */
@@ -92,8 +94,7 @@ export async function snowAt(manifest: Manifest, model: string, t: number, load:
   return p;
 }
 
-/** The (east, north) vector at an elevation from a 4-channel sample, blended like the wind. */
-export function atLevel(v: readonly number[], level: Level, elev: number, blend: readonly number[]): [number, number] {
-  const w = blendWeight(level, elev, blend);
-  return [v[0] + (v[2] - v[0]) * w, v[1] + (v[3] - v[1]) * w];
-}
+/** The (east, north) transport vector at an elevation from a 4-channel sample, mixed between heights
+ * like the map's wind (no speed scale: these are transport units). */
+export const atLevel = (v: readonly number[], elev: number, choice: Choice, fit: FitUse | null): [number, number] =>
+  mapWind(v, elev, choice, fit, false);

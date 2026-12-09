@@ -215,7 +215,7 @@ The browser blends 10 m and 700 hPa by elevation like the wind and compares the 
 direction with each 30 m slope's downslope direction (slopes ≥ 15°): within 45° of downslope =
 **loading** (lee), within 45° of upslope = **scouring**, otherwise **cross-loading**. **Reverse
 loading** (yellow stripes) = loading now on a slope the week before scoured. The point panel says
-the same for the clicked slope (`lib/snow.ts`, mirrored in the shader in `lib/layer.ts`).
+the same for the clicked slope (`lib/snow.ts`; heights mixed by the pipeline's `mapWind`, as in the shader).
 Not modelled: deposition distance in very strong wind (snow carried well past the immediate lee
 above ~75 km/h), terrain features smaller than 30 m, the real snowpack.
 
@@ -309,8 +309,10 @@ under the time slider (`lib/sun.ts`, NOAA's solar position).
 All corrections live in `web/src/lib/pipeline.ts`, one entry each: what it does to the state
 `k · ((1 − w) · S + w · F)` (S the surface wind, F the 700 hPa wind, w its share, k a scale; plus a
 gust factor), what it conflicts with, and its popover text. The point steps, the chart lines, the
-"every correction" presets, pins and the cursor all run the same chain. A map-wide correction must
-also be mirrored in the layer shader (`lib/layer.ts`). See `docs/REVIEW-2026-12.md` for the next ones
+"every correction" presets, pins and the cursor all run the same chain. Since 0.20 a map-wide correction
+also carries its GPU twin in the same entry (`gpu`: a few GLSL statements on the same state, and its
+uniforms); the layer shader's `chain()` is generated from those (`mapShaderChain`), and the arrows and
+snow view call `mapWind`, the CPU twin. See `docs/REVIEW-2026-12.md` for the next ones
 (lee-side flow separation / shelter) and their cost.
 
 ## Not in v1

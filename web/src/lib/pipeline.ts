@@ -1,7 +1,9 @@
 // The wind correction pipeline: from a model's wind at a spot ([u10, v10, u700, v700] m/s) to the
 // wind the app shows, as an ordered chain of corrections. Every consumer (the point view's steps, the
 // per-model list, the chart lines, pins, the cursor) goes through here, so a correction is defined
-// once: add an entry to CORRECTIONS (and, if it works map-wide, mirror it in the layer shader).
+// once: add an entry to CORRECTIONS. A map-wide correction also carries its GPU twin (`gpu`: GLSL on
+// the same state, plus its uniforms); the layer shader is generated from those (mapShaderChain), and
+// the CPU consumers of the map's wind (arrows, snow) call mapWind, which runs the same chain.
 //
 // State carried down the chain:   wind = k · ( (1 − w) · S + w · F )
 //   S = the surface wind (the model's 10 m wind, reshaped by terrain corrections)
@@ -54,8 +56,19 @@ export interface CorrInfo {
   scope: "map" | "spot" | "estimate";
 }
 
+/** A correction's GPU twin: GLSL statements on `St st` (vec2 s, f; float w, k, gk) with `float elev`
+ * in scope. Its uniforms are declared as u_<id>_<name>. */
+interface GpuPart {
+  uniforms: Record<string, "float" | "vec2" | "vec3" | "vec4">;
+  glsl: string;
+  /** Uniform values on the map (the map uses the selected model's global fit). */
+  values: (fit: FitUse | null) => Record<string, number[]>;
+}
+
 interface Correction {
   id: CorrId;
+  /** For map-wide corrections: the same thing for the layer shader. */
+  gpu?: GpuPart;
   label: (spot: Spot) => string;
   info: CorrInfo;
   /** Whether it exists here at all (listed in the steps). */
@@ -112,6 +125,11 @@ const wnTable = (spot: Spot) => spot.fit?.wn ?? spot.wn;
 const CORRECTIONS: Correction[] = [
   {
     id: "height", label: () => "Height blend", info: INFO.height,
+    gpu: {
+      uniforms: { band: "vec2" },
+      glsl: "st.w = smoothstep(u_height_band.x, u_height_band.y, elev);",
+      values: () => ({ band: [BLEND[0], BLEND[1]] }),
+    },
     has: (spot) => blendWeight(2, spot.elev, BLEND) > 0,
     apply: (st, spot) => {
       const w = blendWeight(2, spot.elev, BLEND);
@@ -132,6 +150,11 @@ const CORRECTIONS: Correction[] = [
   {
     id: "fit", label: (spot) => spot.fit?.source === "default" ? "No fit yet: 10 m wind" : spot.fit?.station ? "Fitted to this station" : "Fitted to stations",
     info: INFO.fit,
+    gpu: {
+      uniforms: { rule: "vec4" }, // lo, hi, wmax, scale
+      glsl: "st.w = u_fit_rule.z * smoothstep(u_fit_rule.x, u_fit_rule.y, elev); st.k = u_fit_rule.w; st.gk *= u_fit_rule.w;",
+      values: (fit) => ({ rule: fit ? [fit.blend[0], Math.max(fit.blend[1], fit.blend[0] + 1), fit.blend[2], fit.blend[3]] : [0, 1, 0, 1] }),
+    },
     has: (spot) => !!spot.fit,
     apply: (st, spot) => {
       const f = spot.fit!, w = fitW(f, spot.elev), k = f.blend[3];
@@ -299,3 +322,64 @@ export const PRESETS: { key: "10m" | "wn" | "blend" | "700" | "fit"; choice: Cho
 
 /** Whether a correction exists at the spot (e.g. WindNinja only where there is a table). */
 export const available = (id: CorrId, spot: Spot): boolean => BY_ID[id].has(spot);
+
+// ---------------------------------------------------------------- the map (GPU shader, arrows, snow)
+
+const GPU = CORRECTIONS.filter((c) => c.gpu);
+
+/**
+ * GLSL for the layer shader: the chain's state, every map-wide correction's uniforms, and
+ * `St chain(vec4 uv, float elev)`, which runs the corrections switched on by u_on_<id> in chain order.
+ * Wind = st.k * mix(st.s, st.f, st.w), as `out` below.
+ */
+export function mapShaderChain(): string {
+  const decl = GPU.flatMap((c) => [`uniform int u_on_${c.id};`, ...Object.entries(c.gpu!.uniforms).map(([n, t]) => `uniform ${t} u_${c.id}_${n};`)]);
+  const body = GPU.map((c) => `  if (u_on_${c.id} == 1) { ${c.gpu!.glsl} }`);
+  return [
+    "struct St { vec2 s; vec2 f; float w; float k; float gk; };",
+    "uniform int u_base;   // 0 = the model's 10 m wind, 1 = 700 hPa",
+    ...decl,
+    "St chain(vec4 uv, float elev) {",
+    "  St st = St(uv.xy, uv.zw, u_base == 1 ? 1.0 : 0.0, 1.0, 1.0);",
+    "  if (u_base == 0) {",
+    ...body.map((l) => "  " + l),
+    "  }",
+    "  return st;",
+    "}",
+  ].join("\n");
+}
+
+/** Which corrections run on the map: the user's choice, map-wide ones only, conflicts settled as at a spot. */
+function mapActive(choice: Choice, fit: FitUse | null): Set<CorrId> {
+  const spot: Spot = { elev: 1e5, wn: null, fit }; // every elevation-dependent correction exists somewhere
+  const { act } = resolve({ base: choice.base, on: new Set([...choice.on].filter((id) => BY_ID[id].gpu)) }, spot);
+  return act;
+}
+
+export interface MapUniforms {
+  ints: Record<string, number>;
+  floats: Record<string, number[]>;
+}
+
+/** Uniform values for mapShaderChain under a choice (the map uses the selected model's global fit). */
+export function mapUniforms(choice: Choice, fit: FitUse | null): MapUniforms {
+  const act = mapActive(choice, fit);
+  const ints: Record<string, number> = { u_base: choice.base === "700" ? 1 : 0 }, floats: Record<string, number[]> = {};
+  for (const c of GPU) {
+    ints[`u_on_${c.id}`] = act.has(c.id) ? 1 : 0;
+    for (const [n, v] of Object.entries(c.gpu!.values(fit))) floats[`u_${c.id}_${n}`] = v;
+  }
+  return { ints, floats };
+}
+
+/**
+ * The map's wind at one place (the CPU twin of the shader, for arrows and snow): m/s toward
+ * east/north. `scaled` false leaves out the speed scale (snow transport mixes heights, not speeds).
+ */
+export function mapWind(uv: readonly number[], elev: number, choice: Choice, fit: FitUse | null, scaled = true): [number, number] {
+  const act = mapActive(choice, fit);
+  let st = start(uv, choice.base);
+  const spot: Spot = { elev, wn: null, fit };
+  for (const c of GPU) if (act.has(c.id) && c.has(spot)) st = c.apply(st, spot).st;
+  return scaled ? out(st) : out({ ...st, k: 1 });
+}

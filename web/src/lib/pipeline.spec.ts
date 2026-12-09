@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { choiceOf, corrected, correctedGust, shownStep, toggle, trace, type Spot } from "./pipeline";
+import { choiceOf, corrected, correctedGust, mapShaderChain, mapUniforms, mapWind, shownStep, toggle, trace, type Spot } from "./pipeline";
 import type { FitUse } from "./calib";
 
 // WindNinja: ×1.5 for a wind from the west (270°), ×0.5 from everywhere else
@@ -59,5 +59,29 @@ describe("correction pipeline", () => {
     expect(toggle("fit", false, 3)).toEqual({ level: 0 });
     expect(toggle("fit", false, 2)).toEqual({ level: 2 });
     expect(toggle("wn", false, 2)).toEqual({ wn: false });
+  });
+});
+
+describe("the map's wind", () => {
+  it("is the pipeline's wind without the spot-only corrections, at every level and elevation", () => {
+    for (const level of [0, 1, 2, 3] as const)
+      for (const elev of [800, 1800, 2200, 3200]) {
+        const c = corrected(uv, { elev, wn: null, fit }, choiceOf(level, true)); // WindNinja exists only at pins
+        const [u, v] = mapWind(uv, elev, choiceOf(level, true), fit);
+        expect(u).toBeCloseTo(c.u);
+        expect(v).toBeCloseTo(c.v);
+      }
+  });
+  it("switches on in the shader what is on, and carries the fit's numbers", () => {
+    const m = mapUniforms(choiceOf(3, true), fit);
+    expect(m.ints).toMatchObject({ u_base: 0, u_on_fit: 1, u_on_height: 0 });
+    expect(m.floats.u_fit_rule).toEqual([1000, 3000, 0.5, 1.2]);
+    expect(mapUniforms(choiceOf(1, false), fit).ints.u_base).toBe(1);
+    for (const n of Object.keys(m.floats)) expect(mapShaderChain()).toContain(` ${n};`);
+    expect(mapShaderChain()).toContain("St chain(vec4 uv, float elev)");
+  });
+  it("leaves the speed scale out of snow transport", () => {
+    const [u] = mapWind(uv, 3200, choiceOf(3, false), fit, false);
+    expect(u).toBeCloseTo(5 + (20 - 5) * 0.5);
   });
 });
