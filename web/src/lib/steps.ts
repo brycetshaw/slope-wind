@@ -109,13 +109,16 @@ function fittedSteps(uv: readonly number[], elev: number, model: string, fit: Fi
   } else if (wn && kmh(u10, v10) > 0) {
     const a = wnApply(u10, v10, wn);
     steps.push({ key: "wn", label: "WindNinja terrain", on: false, source: SRC_WN, speed: kmh(a.u, a.v), from: from(a.u, a.v),
-      detail: `${a.what}. Not used with the fitted wind: the fit was made on the plain 10 m wind, and would count the terrain twice` });
+      detail: `${a.what}. Not used: ${fit.source === "default" ? "with no fit, the Fitted level shows the model's plain 10 m wind (the 10 m level shows it with WindNinja)" : "the fit was made on the plain 10 m wind, so it would count the terrain twice"}` });
   }
   const w = fitW(fit, elev), k = fit.blend[3];
   const u = (bu * (1 - w) + u7 * w) * k, v = (bv * (1 - w) + v7 * w) * k;
+  const none = fit.source === "default";
   steps.push({
-    key: "fit", label: fit.station ? "Fitted to this station" : "Fitted to stations", toggle: "fit", source: fit.about,
-    detail: `${Math.round(w * 100)}% of the way to the 700 hPa wind (${Math.round(kmh(u7, v7))} from ${compass(from(u7, v7))}), then ×${k.toFixed(2)}`,
+    key: "fit", toggle: "fit", source: fit.about,
+    label: none ? `No ${model} fit yet: 10 m wind` : fit.station ? "Fitted to this station" : "Fitted to stations",
+    detail: none ? `${fit.how}.`
+      : `${fit.station ? "" : `${Math.round(elev)} m: `}${Math.round(w * 100)}% of the way to the 700 hPa wind (${Math.round(kmh(u7, v7))} from ${compass(from(u7, v7))}), then ×${k.toFixed(2)}. How: ${fit.how}.`,
     speed: kmh(u, v), from: from(u, v),
   });
   return steps;

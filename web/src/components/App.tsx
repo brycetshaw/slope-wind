@@ -296,7 +296,7 @@ export function App() {
           <button id="collapse" className="icon" aria-expanded={!collapsed} title={collapsed ? "Show panel" : "Hide panel"}
             onClick={() => setCollapsed((c) => !c)}>{collapsed ? "▸" : "▾"}</button>
         </header>
-        <Controls s={s} set={set} manifest={manifest} hidden={tab !== "map"} />
+        <Controls s={s} set={set} manifest={manifest} hidden={tab !== "map"} fit={globalFit} />
         <PinsTab hidden={tab !== "pins"} api={pinsApi} views={pinViews} bearing={bearing} onOpen={openPin} toast={toast} />
         <StationsTab hidden={tab !== "stations"} data={stationData} t={now} center={center} onOpen={(st) => openStation(st, true)} />
       </aside>
@@ -304,7 +304,7 @@ export function App() {
       <TimeBar times={times} t={s.t} setTime={setTime} status={status} warn={statusWarn} />
 
       {point && pointInfo && (
-        <Detail key={point.id} point={point} pin={pin} station={station} info={pointInfo} wx={pointWx} snow={pointSnow} wnTable={wnAvail} fit={pointFit} run={wind?.A ? describeRun(manifest!, s.a, wind.A) : null} uv={pointUv} gap={gapFile} bearing={bearing}
+        <Detail key={point.id} point={point} pin={pin} station={station} info={pointInfo} wx={pointWx} snow={pointSnow} wnTable={wnAvail} fit={pointFit} fits={pointFits} run={wind?.A ? describeRun(manifest!, s.a, wind.A) : null} uv={pointUv} gap={gapFile} bearing={bearing}
           modelLabel={label(s.a)} s={s} set={set} series={series} corrSeries={corrSeries} loading={loading} setTime={setTime}
           onClose={requestClose} onPin={addPin} />
       )}

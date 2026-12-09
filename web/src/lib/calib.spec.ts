@@ -52,3 +52,14 @@ describe("station fit on the skill page", () => {
     expect(stats([12, 8], [10, 10])).toMatchObject({ n: 2, mae: 2, bias: 0 });
   });
 });
+
+describe("a model without a fit", () => {
+  it("falls back to the plain 10 m wind and says why", () => {
+    const c = calib(false, false);
+    const fu = fitUse(c, null, "hrdps", null, null);
+    expect(fu.source).toBe("default");
+    expect(fitW(fu, 3000)).toBe(0);
+    expect(fu.blend[3]).toBe(1);
+    expect(fu.how).toContain("plain 10 m wind");
+  });
+});

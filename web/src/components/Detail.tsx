@@ -37,6 +37,8 @@ interface Props {
   wnTable?: WnTable | null;
   /** The fitted level's recipe here (station fit or global). */
   fit?: FitUse | null;
+  /** Every model's fit here (for the per-model list). */
+  fits?: Record<string, FitUse> | null;
   /** The selected model's run at this time, in words. */
   run?: string | null;
   /** The selected model's [u10, v10, u700, v700] (m/s) here now. */
@@ -79,11 +81,22 @@ function gustAt(s: ChartSeries | undefined, t: number): { gust: number; gf: numb
   return g == null ? null : { gust: g, gf: s.gf?.[best] ?? null };
 }
 
+/** On the fitted level, which correction each model gets here: "HRDPS, GDPS: this station's fit; RRFS: plain 10 m (no fit yet)". */
+function fitSummary(vals: { key: string; label: string }[], fits: Record<string, FitUse>): string {
+  const kind = (f: FitUse | undefined) => !f || f.source === "default" ? "plain 10 m wind (no fit yet)"
+    : `${f.source === "tuned" ? "your tuned" : "the fitted"} ${f.station ? "station" : "global"} correction${f.wn ? " (with WindNinja)" : ""}`;
+  const groups = new Map<string, string[]>();
+  for (const v of vals) { const k = kind(fits[v.key]); groups.set(k, [...(groups.get(k) ?? []), v.label.replace(/ \d.*$/, "")]); }
+  return [...groups].map(([k, ms]) => `${ms.join(", ")}: ${k}`).join("; ");
+}
+
 /**
  * Whether the models agree here at time t (a range, never an average), then each model's wind with
  * its gust in brackets, corrected the same way as the number above. Click one to show that model.
  */
-function ModelWinds({ series, t, model, steps, onPick }: { series: ChartSeries[] | null; t: number; model: string; steps: WindStep[] | null; onPick: (m: string) => void }) {
+function ModelWinds({ series, t, model, steps, fits, level, onPick }: {
+  series: ChartSeries[] | null; t: number; model: string; steps: WindStep[] | null; fits: Record<string, FitUse> | null; level: number; onPick: (m: string) => void;
+}) {
   const a = series ? agreementAt(series, t) : null;
   const txt = agreementText(a);
   const vals = series ? modelValuesAt(series, t) : [];
@@ -103,7 +116,7 @@ function ModelWinds({ series, t, model, steps, onPick }: { series: ChartSeries[]
           </li>
         ))}
       </ul>
-      <div className="st-src">km/h, gust in brackets; each model {applied.length ? `with the same corrections: ${applied.join(", ")}` : "as is, no corrections"}.</div>
+      <div className="st-src">km/h, gust in brackets; {level === 3 && fits ? fitSummary(vals, fits) : `each model ${applied.length ? `with the same corrections: ${applied.join(", ")}` : "as is, no corrections"}`}.</div>
     </div>
   );
 }
@@ -201,7 +214,7 @@ function WxLine({ wx }: { wx: PointWx | null }) {
   );
 }
 
-export function Detail({ point, pin, station, info, wx, snow, wnTable = null, fit = null, run = null, uv = null, gap = null, bearing, modelLabel, s, set, series, corrSeries = null, loading, setTime, onClose, onPin }: Props) {
+export function Detail({ point, pin, station, info, wx, snow, wnTable = null, fit = null, fits = null, run = null, uv = null, gap = null, bearing, modelLabel, s, set, series, corrSeries = null, loading, setTime, onClose, onPin }: Props) {
   const gust = gustAt(series?.find((x) => x.key === s.a), Number.isFinite(s.t) ? s.t : Date.now());
   const header = useHeightVar("--hd-h", 6);
   const [name, setName] = useState("");
@@ -234,7 +247,7 @@ export function Detail({ point, pin, station, info, wx, snow, wnTable = null, fi
       {station && <Observed st={station} t={now} />}
       <WindCard info={info} bearing={bearing} gust={gust} />
       {steps && info.wind && <Steps steps={steps} s={s} set={set} gap={gap} model={s.a} modelLabel={modelLabel} now={now} />}
-      <ModelWinds series={series} t={now} model={s.a} steps={steps} onPick={(a) => set({ a })} />
+      <ModelWinds series={series} t={now} model={s.a} steps={steps} fits={fits} level={s.level} onPick={(a) => set({ a })} />
       <WxLine wx={wx} />
       {snow && <div id="ptSnow" className={snow.reverse ? "reverse" : snow.kind}>{snowText(snow)}</div>}
       {!pin && (

@@ -3,7 +3,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { DEFAULT_FIT, emptyTune, loadCalib, loadTune, saveTune, type CalibFile, type Fit, type StationFit, type Tune } from "../lib/calib";
+import { DEFAULT_FIT, NO_FIT, emptyTune, loadCalib, loadTune, saveTune, type CalibFile, type Fit, type StationFit, type Tune } from "../lib/calib";
 import { MODEL_COLORS } from "../lib/point";
 import {
   OBS_COLOR, VARIANTS, dailyMae, fitStation, globalMix, loadPairs, mixSpeed, speeds, stationMix, stationPairs, stats,
@@ -30,7 +30,7 @@ function useTune(): [Tune, (t: Tune) => void] {
 /** How each variant mixes the wind at a station. */
 function mixer(calib: CalibFile | null, tune: Tune, model: string, wn: WnFile | null) {
   const cm = calib?.models[model];
-  const glob: Fit = cm?.global.ready ? cm.global : DEFAULT_FIT;
+  const glob: Fit = cm?.global.ready ? cm.global : NO_FIT;
   const table = (sid: string): WnTable | null => {
     const t = wn?.sites[`st:${sid}`]?.table;
     return t && Object.keys(t).length >= 16 ? t : null;

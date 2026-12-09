@@ -1,3 +1,4 @@
+import type { FitUse } from "../lib/calib";
 import { useState } from "react";
 import type { SetSettings } from "../hooks/useSettings";
 import { fmtTime } from "../lib/format";
@@ -46,7 +47,7 @@ function ModelSelect({ id, label, value, manifest, disabled, onChange }: {
   );
 }
 
-export function Controls({ s, set, manifest, hidden }: { s: Settings; set: SetSettings; manifest: Manifest | null; hidden: boolean }) {
+export function Controls({ s, set, manifest, hidden, fit = null }: { s: Settings; set: SetSettings; manifest: Manifest | null; hidden: boolean; fit?: FitUse | null }) {
   return (
     <div id="controls" role="tabpanel" aria-labelledby="tabMap" hidden={hidden}>
       <p className="lede">Model wind blowing <b className="up">up</b> or <b className="down">down</b> each slope, or <b className="xl">across</b> it; <b className="fl">flat ground</b> by total wind. Click the map for a forecast at that spot.</p>
@@ -80,7 +81,8 @@ export function Controls({ s, set, manifest, hidden }: { s: Settings; set: SetSe
         <Seg name="level" value={s.level} onChange={(level) => set({ level })} options={[[0, "10 m"], [1, "700 hPa"], [2, "Blend"], [3, "Fitted"]]} />
         {s.level === 3
           ? <p className="hint">Fitted: the 10 m wind blended toward 700 hPa and scaled, as fitted to the open weather stations (at a station, its own fit).
-              About half the error of 10 m or Blend at those stations; still a model, not the wind at your spot. <a href="/skill">Model vs stations, and tuning →</a></p>
+              Still a model, not the wind at your spot. <a href="/skill">Model vs stations, and tuning →</a>
+              {fit && <><br /><b>{manifest?.models[s.a]?.label ?? s.a} on the map:</b> {fit.how}. <i>{fit.about}.</i></>}</p>
           : <p className="hint">10 m is closest at the stations, sheltered or not. Blend: 10 m on valley floors, 700 hPa (~3000 m) on ridges, mixed between {BLEND[0]}–{BLEND[1]} m; it ran 15–35 km/h high at high stations, so read it as an upper bound on exposed ridgetops. <a href="/skill">Model vs stations →</a></p>}
       </fieldset>
 

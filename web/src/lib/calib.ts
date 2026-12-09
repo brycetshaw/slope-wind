@@ -50,6 +50,8 @@ export interface CalibFile {
 
 /** The app's blend before calibration: 1600-2600 m, full 700 hPa above, no scale. */
 export const DEFAULT_FIT: Fit = { lo: 1600, hi: 2600, wmax: 1, scale: 1 }; // = point.ts BLEND
+/** A model without a fit: the plain 10 m wind (the blend runs high on ridges, so it's no safe fallback). */
+export const NO_FIT: Fit = { lo: 1600, hi: 2600, wmax: 0, scale: 1 };
 
 /** Hand tuning from the /skill page. Per model; `on` = use it on the map instead of the fitted values. */
 export interface Tune {
@@ -96,7 +98,7 @@ export function activeFit(calib: CalibFile | null, tune: Tune | null, model: str
   const c = calib?.models[model];
   if (t) return { fit: t, source: "tuned", n: c?.n ?? 0 };
   if (c?.global.ready) return { fit: c.global, source: "fitted", n: c.global.n ?? c.n };
-  return { fit: DEFAULT_FIT, source: "default", n: c?.n ?? 0 };
+  return { fit: NO_FIT, source: "default", n: c?.n ?? 0 };
 }
 
 /** A station's own fit for a model, if tuned or fitted and ready; else null (use the global fit). */
@@ -123,26 +125,44 @@ export interface FitUse {
   n: number;
   /** Where the numbers come from, in words (for the point view). */
   about: string;
+  /** How the correction is arrived at, in words. */
+  how: string;
 }
 
 const day = (iso: string | undefined) => (iso ? iso.slice(0, 10) : "?");
-const km = (v: number | undefined) => (v == null ? "?" : v.toFixed(1));
+const km = (v: number | undefined | null) => (v == null ? "?" : v.toFixed(1));
+const pc = (x: number) => `${Math.round(x * 100)}%`;
+const rule = (f: Fit) => f.wmax <= 0 ? `no 700 hPa wind, ×${f.scale.toFixed(2)}`
+  : `share of 700 hPa wind rising 0 → ${pc(f.wmax)} from ${Math.round(f.lo)} to ${Math.round(f.hi)} m, then ×${f.scale.toFixed(2)}`;
+
+/** Why a model has no global fit yet, in words. */
+export function noFitReason(calib: CalibFile | null, model: string): string {
+  const g = calib?.models[model]?.global, min = calib?.min_global_h ?? 240;
+  if (!calib) return "the calibration file hasn't loaded";
+  if (!g || (g.n ?? 0) < min) return `only ${(g?.n ?? 0).toLocaleString()} station-hours of this model against observations (needs ${min})`;
+  if (g.mae?.cv_cal == null) return "not enough separate days yet to check a fit out of sample";
+  return `a fit didn't beat the plain blend out of sample (${km(g.mae.cv_raw)} vs ${km(g.mae.cv_cal)} km/h)`;
+}
 
 export function fitUse(calib: CalibFile | null, tune: Tune | null, model: string, stationId: string | null, wnTable: WnTable | null): FitUse {
   const sf = activeStationFit(calib, tune, model, stationId);
   const cm = calib?.models[model];
-  if (sf) {
-    const st = cm?.stations[stationId!];
-    const about = sf.source === "tuned" ? "your tuning for this station on /skill (this browser only)"
-      : `this station's own fit on ${sf.n} h of observations; out of sample ${km(st?.mae.cv_global)} → ${km(st?.mae.cv_station)} km/h mean error against the global fit (calibration of ${day(calib?.generated)})`;
-    return { blend: [-1e6, -1e6 + 1, sf.fit.w, sf.fit.scale], wn: sf.fit.wn ? wnTable : null, source: sf.source, station: true, n: sf.n, about };
-  }
   const g = activeFit(calib, tune, model);
   const gm = cm?.global;
+  const globalHow = g.source === "default" ? `no fit for this model yet: ${noFitReason(calib, model)}, so the plain 10 m wind` : `global rule: ${rule(g.fit)}`;
+  if (sf) {
+    const st = cm?.stations[stationId!];
+    const f = sf.fit, own = `${pc(f.w)} of the way to the 700 hPa wind, ×${f.scale.toFixed(2)}${f.wn ? ", on WindNinja's 10 m wind" : ""}`;
+    const about = sf.source === "tuned" ? "your tuning for this station on /skill (this browser only)"
+      : `this station's own fit on ${sf.n} h of observations; out of sample ${km(st?.mae.cv_global)} → ${km(st?.mae.cv_station)} km/h mean error against the global fit (calibration of ${day(calib?.generated)})`;
+    const how = sf.source === "tuned" || !st ? `set to ${own}`
+      : `best fit on this station's own data alone: ${pc(st.w_fit)}, ×${st.scale_fit.toFixed(2)}; weighted ${pc(st.weight)} toward it, the rest toward ${g.source === "default" ? "the plain 10 m wind (no global fit for this model yet)" : `the global rule (${rule(g.fit)})`}, because it has ${st.n} h (weight = n ÷ (n + ${calib?.n0 ?? 72} h))${f.wn ? "; applied to WindNinja's 10 m wind" : ""}`;
+    return { blend: [-1e6, -1e6 + 1, f.w, f.scale], wn: f.wn ? wnTable : null, source: sf.source, station: true, n: sf.n, about, how };
+  }
   const about = g.source === "tuned" ? "your tuning on /skill (this browser only)"
-    : g.source === "fitted" ? `fitted on ${gm?.stations_open ?? "the"} open weather stations (${(gm?.n ?? g.n).toLocaleString()} station-hours); out of sample ${km(gm?.mae?.cv_raw)} → ${km(gm?.mae?.cv_cal)} km/h mean error against the plain blend (calibration of ${day(calib?.generated)})`
-    : `no fit for this model yet (needs ${calib?.min_global_h ?? 240} station-hours and an out-of-sample gain), so the app's default blend`;
-  return { blend: [g.fit.lo, g.fit.hi, g.fit.wmax, g.fit.scale], wn: null, source: g.source, station: false, n: g.n, about };
+    : g.source === "fitted" ? `fitted on ${gm?.stations_open ?? "the"} open weather stations (${(gm?.n ?? g.n).toLocaleString()} station-hours, observed mean ≥ ${calib?.open_kmh ?? 7} km/h, each station counted once); out of sample ${km(gm?.mae?.cv_raw)} → ${km(gm?.mae?.cv_cal)} km/h mean error against the plain blend (calibration of ${day(calib?.generated)})`
+    : `calibration of ${day(calib?.generated)}; a model gets a fit once it has ${calib?.min_global_h ?? 240} station-hours and the fit beats the plain blend on days it wasn't fitted on`;
+  return { blend: [g.fit.lo, g.fit.hi, g.fit.wmax, g.fit.scale], wn: null, source: g.source, station: false, n: g.n, about, how: globalHow };
 }
 
 /** [u10, v10, u700, v700] made ready for slopeWind with fitW: WindNinja's 10 m wind if used, times the scale. */
