@@ -15,6 +15,8 @@ export interface Settings {
   comp: 0 | 1 | 2;
   arrows: boolean;
   stations: boolean;
+  /** Draw the provisional pins (researched candidate sites) on the map. */
+  prov: boolean;
   chartView: ChartView;
   base: "light" | "topo" | "satellite";
   labels: boolean;
@@ -56,6 +58,7 @@ export function parseSettings(search: string): Settings {
     comp: ([0, 1, 2] as const).find((c) => c === num("comp", 0)) ?? 0,
     arrows: q.get("arr") === "1",
     stations: q.get("st") !== "0",
+    prov: q.get("prov") !== "0",
     chartView: oneOf("cv", ["wind", "weather", "cloud"], "wind"),
     base: oneOf("base", ["light", "topo", "satellite"], "topo"),
     labels: q.get("lbl") !== "0",
@@ -83,6 +86,7 @@ export function settingsQuery(s: Settings): string {
   });
   if (!s.wn) p.set("wn", "0");
   if (!s.gap) p.set("gap", "0");
+  if (!s.prov) p.set("prov", "0");
   if (s.lines === "corr") p.set("ln", "corr");
   if (s.compare !== "off") p.set("b", s.b);
   if (Number.isFinite(s.t)) p.set("t", new Date(s.t).toISOString().slice(0, 13) + ":00Z");

@@ -133,6 +133,13 @@ LAN only for now (`http://cube:8097`).
   `sqlite3 pins.db "UPDATE pins SET deleted = NULL WHERE id = '...'"`.
   Pins saved in a browser by older versions are offered for upload in the Pins tab. The pin list shows wind speed/direction and the up/down and
   cross-slope components for the selected time and model; clicking flies there.
+- Provisional pins tab (0.26): 35 researched kite-skiing candidate areas around Canmore
+  (`web/src/lib/provisional.json`, bundled; day trips, hut and lodge bases, big objectives), each
+  with the wind directions it can work for, a short reason, details and sources. Filter by wind
+  direction; "Add to pins" creates a shared pin (the same `POST /api/pins` as the point view's Pin
+  button; shown as "Added ✓" once a pin is within 300 m or has the same name); "Bad idea" hides it
+  (in this browser's localStorage, with undo). Drawn on the map as dashed circles (`prov=0` in the
+  URL hides them). Not verified spots: Jasper bans land kiting, Banff/Yoho/Kootenay need a check.
 
 ## Verification (v2)
 

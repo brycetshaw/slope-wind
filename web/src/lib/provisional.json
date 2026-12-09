@@ -1,0 +1,911 @@
+[
+ {
+  "id": "spray-lakes-reservoir",
+  "name": "Spray Lakes Reservoir",
+  "category": "day",
+  "lat": 50.9117,
+  "lng": -115.3394,
+  "elev_m": 1700,
+  "winds": [
+   "N",
+   "NW",
+   "S",
+   "SE",
+   "SW"
+  ],
+  "aspects": "~16 km NNW–SSE frozen reservoir in a deep valley; wind channels along its length",
+  "terrain": "Flat lake ice/snow, several km² of open surface; forested shores; Spray/Kananaskis Range walls produce gusts when wind is cross-valley (W/E)",
+  "access": "Smith-Dorrien/Spray Trail (Hwy 742), ~30 min from Canmore; launch from Spray Lakes West / Three Sisters Dam pullouts, 0–5 min walk",
+  "hut": null,
+  "why": "The established local snowkite spot, 30 minutes from Canmore. Good for quick sessions in N or S along-valley flow and for testing gear before a big alpine day.",
+  "cautions": "Spray Valley Provincial Park: Alberta Parks' permitted-activities table doesn't mention kiting, but kiters use the lake regularly. Kananaskis Conservation Pass required. Reservoir drawdown leaves ice shelves, cracks and pressure ridges near shore and the dam. Gusty in W/E cross-winds.",
+  "sources": [
+   "https://kiterr.com/?p=7040442",
+   "https://albertaparks.ca/parks/kananaskis/kananaskis-country/activities-and-events/permitted-activities-regulations/",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Spray%20Lakes%20Reservoir"
+  ]
+ },
+ {
+  "id": "upper-kananaskis-lake",
+  "name": "Upper Kananaskis Lake",
+  "category": "day",
+  "lat": 50.6181,
+  "lng": -115.1542,
+  "elev_m": 1720,
+  "winds": [
+   "N",
+   "NW",
+   "W",
+   "SE",
+   "S"
+  ],
+  "aspects": "~4 km basin with islands, open N down the Kananaskis valley and W toward the Divide (Hidden/Three Isle side)",
+  "terrain": "Flat lake surface; forested shores; Lower Kananaskis Lake (50.656,-115.137) is a second, more N–S runway",
+  "access": "Kananaskis Lakes Trail to North Interlakes/Upper Lake day use, ~1 h from Canmore; 0–10 min to the ice",
+  "hut": null,
+  "why": "Two big frozen lakes at the head of the Kananaskis valley. A fallback when the alpine is socked in, and the start of Elk Pass and Three Isle tours.",
+  "cautions": "Peter Lougheed Provincial Park: kiting isn't addressed in Alberta Parks rules, so ask the visitor centre. Hydro reservoir: drawdown shelf ice and cracks near shore. Hwy 40 south of Kananaskis Lakes Trail is closed Dec 1–Jun 14. Conservation Pass required.",
+  "sources": [
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Upper%20Kananaskis%20Lake",
+   "https://www.albertaparks.ca/parks/kananaskis/kananaskis-country/advisories-and-public-safety/annual-road-closures/"
+  ]
+ },
+ {
+  "id": "barrier-lake",
+  "name": "Barrier Lake",
+  "category": "day",
+  "lat": 51.0172,
+  "lng": -115.0786,
+  "elev_m": 1390,
+  "winds": [
+   "N",
+   "NE",
+   "S",
+   "SW"
+  ],
+  "aspects": "~4 km N–S reservoir at the mouth of the Kananaskis valley, open N to the Bow corridor and foothills",
+  "terrain": "Flat lake, often wind-polished ice or thin snow; open grassy shores on the east side",
+  "access": "Hwy 40, ~35 min from Canmore; Barrier Lake day use, minutes to the ice",
+  "hut": null,
+  "why": "The nearest east-slope lake that sits in line with NE/N upslope flow coming in off the Bow corridor. Worth a look when Canmore has an east wind.",
+  "cautions": "Kananaskis Country (provincial): kiting not addressed, so check with Alberta Parks. Reservoir level changes cause cracked shore ice. Chinook W winds are very gusty here. Snow is often thin or bare ice, so plan for ice edges or wait for fresh snow.",
+  "sources": [
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Barrier%20Lake",
+   "https://albertaparks.ca/parks/kananaskis/kananaskis-country/activities-and-events/permitted-activities-regulations/"
+  ]
+ },
+ {
+  "id": "ghost-lake-ghost-reservoir",
+  "name": "Ghost Lake (Ghost Reservoir)",
+  "category": "day",
+  "lat": 51.205,
+  "lng": -114.77,
+  "elev_m": 1190,
+  "winds": [
+   "W",
+   "SW",
+   "E",
+   "NE"
+  ],
+  "aspects": "~12 km E–W reservoir on the Bow River where it exits the foothills, wide open to both the mountains and the prairie",
+  "terrain": "Huge flat ice sheet, usually wind-scoured ice with patchy snow; no trees on the lake",
+  "access": "Hwy 1A via Ghost Reservoir Provincial Recreation Area, ~45 min from Canmore; drive-up",
+  "hut": null,
+  "why": "Calgary's famous ice-sailing lake, where wind funnels along the Bow Valley. It is the best close-in option for a NE/E upslope or arctic-outflow event, and it also works in strong W chinooks.",
+  "cautions": "Outside national/provincial parks rules for kiting (recreation area plus reservoir); shared with ice sailors and vehicles on the ice. Often bare ice, so a fall at speed is hard and ski edges need to be sharp. Ice thickness varies with dam operations. Chinooks can be violently gusty.",
+  "sources": [
+   "https://www.avenuecalgary.com/city-life/ghost-lake-ice-sailing-club/",
+   "https://dailyhive.com/calgary/ice-sailing-alberta-ghost-lake-january-2019",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Ghost%20Lake"
+  ]
+ },
+ {
+  "id": "lake-minnewanka",
+  "name": "Lake Minnewanka",
+  "category": "day",
+  "lat": 51.2581,
+  "lng": -115.3731,
+  "elev_m": 1480,
+  "winds": [
+   "W",
+   "SW",
+   "E",
+   "NE"
+  ],
+  "aspects": "~21 km long, trending WSW–ENE through the Front Ranges toward Devil's Gap and the Ghost",
+  "terrain": "Long flat ice runway between steep walls; skiable once snow-covered; the east end is remote",
+  "access": "Lake Minnewanka day use via the open part of the Minnewanka Loop, ~20 min from Canmore; drive-up",
+  "hut": null,
+  "why": "The longest lake near Canmore. It is aligned so that both W chinooks and E/NE upslope flow through Devil's Gap run straight down it, and you can cover serious distance.",
+  "cautions": "Banff National Park. Parks Canada's national traction-kiting guideline says kiting is allowed only at locations that approve it, and I found no Banff approval or ban for snowkiting, so ask Banff Visitor Centre first. Banff's water rules ban kiteboards and watercraft on Minnewanka (an open-water rule; ice isn't addressed). The western loop road is closed Nov–May for a wildlife corridor, and Sheep Point closes in spring. Parks Canada says the reservoir freezes late, the west end last, and shore ice cracks.",
+  "sources": [
+   "https://parks.canada.ca/agence-agency/bib-lib/politiques-policies/visiteur-visitor/dav-vag02",
+   "https://parks.canada.ca/pn-np/ab/banff/visit/fermetures-closures",
+   "https://parks.canada.ca/pn-np/ab/banff/activ/patinage-skating",
+   "https://parks.canada.ca/pn-np/ab/banff/activ/nautiques-sports"
+  ]
+ },
+ {
+  "id": "bow-lake-and-bow-glacier-flats",
+  "name": "Bow Lake and Bow Glacier flats",
+  "category": "day",
+  "lat": 51.6644,
+  "lng": -116.4486,
+  "elev_m": 1920,
+  "winds": [
+   "NW",
+   "W",
+   "N",
+   "SE",
+   "S"
+  ],
+  "aspects": "~3 km lake trending NW–SE, continuing as open outwash flats toward the Bow Glacier canyon",
+  "terrain": "Flat lake plus open flats; forested lower shores; Crowfoot/Bow Peak walls to the E",
+  "access": "Icefields Parkway, ~1 h 15 min from Canmore; Bow Lake pullout/lodge, drive-up",
+  "hut": "The Lodge at Bow Lake (Num-Ti-Jah): open in winter end of January to early April, Thursday–Monday only. Bow Hut (ACC) is above.",
+  "why": "Drive-up snow-covered lake at 1,900 m that gets katabatic NW flow off the Wapta. A good warm-up or bad-weather day, and the start of Bow Hut.",
+  "cautions": "Banff NP: snowkiting isn't designated, so check with Parks Canada. Avalanche paths come off Crowfoot Mountain and the canyon walls toward Bow Hut. Inlet areas can stay open.",
+  "sources": [
+   "https://lodgeatbowlake.com/",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Bow%20Lake",
+   "https://parks.canada.ca/agence-agency/bib-lib/politiques-policies/visiteur-visitor/dav-vag02"
+  ]
+ },
+ {
+  "id": "peyto-lake-bow-summit-meadows",
+  "name": "Peyto Lake & Bow Summit meadows",
+  "category": "day",
+  "lat": 51.725,
+  "lng": -116.5222,
+  "elev_m": 1860,
+  "winds": [
+   "N",
+   "S",
+   "SW",
+   "W",
+   "NW"
+  ],
+  "aspects": "Peyto Lake ~2.5 km roughly N–S below Bow Summit (2,069 m), with open subalpine meadows on the summit bench",
+  "terrain": "Flat lake plus rolling, sparsely treed meadows on Bow Summit; 250 m descent from the summit to the lake (moderate, treed)",
+  "access": "Bow Summit on the Icefields Parkway, ~1 h 20 min from Canmore; about 2.8 km to the lake (a kite skier covered it in ~10 min)",
+  "hut": "The Lodge at Bow Lake (10 min drive); HI Mosquito Creek",
+  "why": "A short-approach lake and meadow combination that local kite skiers already use. It works in along-valley N or S flow when the Wapta is too windy.",
+  "cautions": "Banff NP: snowkiting isn't designated, so check with Parks Canada. The slopes from Bow Summit to the lake and the Peyto Glacier outwash have avalanche runouts. The coordinate is Peyto Lake; the summit meadows are ~2 km SE.",
+  "sources": [
+   "https://kootenaymountainculture.com/kite-skiing-rockies/",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Peyto%20Lake"
+  ]
+ },
+ {
+  "id": "helen-lake-dolomite-pass-katherine-lake",
+  "name": "Helen Lake – Dolomite Pass – Katherine Lake",
+  "category": "day",
+  "lat": 51.6861,
+  "lng": -116.4133,
+  "elev_m": 2400,
+  "winds": [
+   "W",
+   "SW",
+   "NW",
+   "N",
+   "E"
+  ],
+  "aspects": "Open alpine bench below Cirque Peak, with Helen Lake facing SE, a shoulder over to Katherine Lake and Dolomite Pass (51.696,-116.384) facing N/NE",
+  "terrain": "Rolling alpine meadows of 5–25°, roughly 3 × 1.5 km above treeline; Cirque Peak slopes reach 30–35°",
+  "access": "Helen Lake trailhead opposite Crowfoot Glacier viewpoint, ~1 h 15 min from Canmore; ~6 km and ~450 m gain, about 2 h through trees to treeline",
+  "hut": "HI Mosquito Creek or the Lodge at Bow Lake",
+  "why": "Above-treeline rolling terrain facing several ways right off the Parkway, and Cirque Peak has already been climbed by kite. You can link Helen, Katherine and Dolomite Pass under kite.",
+  "cautions": "Banff NP: snowkiting isn't designated, so check with Parks Canada. Cirque Peak and the Helen headwall are avalanche terrain, and the Dolomite Pass descent N has cornices. Exposed to gusts and whiteout.",
+  "sources": [
+   "https://kootenaymountainculture.com/kite-skiing-rockies/",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Helen%20Lake",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Dolomite%20Pass"
+  ]
+ },
+ {
+  "id": "molar-meadows-molar-pass-north-molar-pass",
+  "name": "Molar Meadows (Molar Pass – North Molar Pass)",
+  "category": "day",
+  "lat": 51.6425,
+  "lng": -116.2583,
+  "elev_m": 2350,
+  "winds": [
+   "W",
+   "SW",
+   "N",
+   "E",
+   "NE"
+  ],
+  "aspects": "Broad high basin between Molar Pass and North Molar Pass (51.656,-116.225), draining E toward the Pipestone; open to E and NE as well as W",
+  "terrain": "Large rolling alpine meadows, mostly 0–15°, several km²; sparse larch and fir at the edges; steeper only on the passes and the Molar/Noseeum flanks",
+  "access": "Mosquito Creek trailhead, Icefields Parkway km 24, ~1 h 10 min from Canmore; ~9 km and ~580 m gain to the meadows, mostly flat along Mosquito Creek (one ski report: 17.9 km round trip)",
+  "hut": "HI Mosquito Creek Wilderness Hostel at the trailhead (seasonal; check winter dates)",
+  "why": "One of the biggest mellow alpine meadows off the Parkway. It opens east, so it can catch NE upslope flow, and its many aspects suit kite-assisted laps.",
+  "cautions": "Banff NP: snowkiting isn't designated, so check with Parks Canada. The approach is long but low-angle. The confined cirques below Bolt/Mosquito Col and the pass headwalls are avalanche terrain. Remote, with no cell coverage.",
+  "sources": [
+   "https://sonnybou.ca/ssbou2022/molarmeadows.html",
+   "https://hikingwalking.com/destinations/ab/ab_rockies/banff/north_molar",
+   "https://hihostels.ca/en/destinations/alberta/hi-mosquito-creek",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Molar%20Pass"
+  ]
+ },
+ {
+  "id": "hector-lake",
+  "name": "Hector Lake",
+  "category": "day",
+  "lat": 51.5856,
+  "lng": -116.3597,
+  "elev_m": 1750,
+  "winds": [
+   "NW",
+   "N",
+   "SE",
+   "S"
+  ],
+  "aspects": "~5 km lake trending NW–SE under Mt Hector and the Waputik Range, with the Balfour Creek valley opening to the W",
+  "terrain": "Flat lake; forested shores; inlet flats toward Balfour Creek",
+  "access": "Small unsigned plowed pullout on the Icefields Parkway, ~1 h 05 min from Canmore; ~2 km down to the Bow River and lake",
+  "hut": "Rob Ritchie (Balfour) Hut via Balfour Creek/Glacier",
+  "why": "A big frozen lake that sees few people and has a long NW–SE fetch. It doubles as the quiet winter approach to Balfour Hut and the Waputik.",
+  "cautions": "Banff NP: snowkiting isn't designated, so check with Parks Canada. The multi-channel Bow River crossing at the outlet is the crux and can be open water. Avalanche paths reach the lake from Mt Hector/Little Hector on the E shore.",
+  "sources": [
+   "https://autumnsky.zenfolio.com/rockies/icefields/hectorlake",
+   "https://www.summitpost.org/mount-balfour/879166",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Hector%20Lake"
+  ]
+ },
+ {
+  "id": "sunshine-meadows-rock-isle-quartz-hill-howard-douglas-citadel-pass",
+  "name": "Sunshine Meadows (Rock Isle – Quartz Hill – Howard Douglas – Citadel Pass)",
+  "pin": "Sunshine Meadows",
+  "category": "day",
+  "lat": 51.04,
+  "lng": -115.755,
+  "elev_m": 2300,
+  "winds": [
+   "SW",
+   "W",
+   "NW",
+   "N",
+   "S",
+   "E"
+  ],
+  "aspects": "~6 km N–S rolling alpine plateau on the Divide, from Rock Isle Lake (51.063,-115.783) to Citadel Pass (51.020,-115.710), with slopes facing every direction",
+  "terrain": "Rolling meadows mostly 5–20°, larch clumps; Quartz Hill and the Citadel Pass approaches are steeper",
+  "access": "Sunshine Village, ~35 min from Canmore; upload by gondola/lift with a ticket, or skin the designated uphill route. Meadows are reached via the ski-area backcountry access, 0.5–1.5 h",
+  "hut": "Sunshine Mountain Lodge (slopeside hotel); Mount Assiniboine Lodge/Naiset huts beyond Citadel",
+  "why": "The biggest rolling alpine plateau with lift access near Canmore. It is named as a beginner-friendly kite area and has slopes facing every way, so almost any wind works somewhere.",
+  "cautions": "Banff NP and Mt Assiniboine PP (BC): snowkiting isn't designated, so check with both. Respect Sunshine's uphill and boundary rules, and you need a ticket for lifts. Parks Canada calls the Citadel Pass area especially avalanche-prone, and the Valley of the Rocks is easy to get lost in. Whiteouts are common.",
+  "sources": [
+   "https://bcparks.ca/mount-assiniboine-park/skiing/",
+   "https://www.skibanff.com/resort-policy-uphill-travel/",
+   "https://www.sunshinemountainlodge.com/",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Quartz%20Hill"
+  ]
+ },
+ {
+  "id": "glacier-lake-banff",
+  "name": "Glacier Lake (Banff)",
+  "category": "day",
+  "lat": 51.9206,
+  "lng": -116.8589,
+  "elev_m": 1430,
+  "winds": [
+   "W",
+   "SW",
+   "E"
+  ],
+  "aspects": "~4 km lake trending E–W, running straight up the valley toward the Lyell Icefield",
+  "terrain": "Flat lake with forested shores; the Glacier River flats continue W",
+  "access": "Glacier Lake trailhead near Saskatchewan Crossing, ~1 h 55 min from Canmore; ~9 km, ~2.5–3 h through forest with a drop to the Howse/North Saskatchewan flats",
+  "hut": null,
+  "why": "A remote E–W lake that takes W flow off the Lyell or E upslope straight along its length. It is also the gateway to a Lyell Icefield objective.",
+  "cautions": "Banff NP: snowkiting isn't designated, so check with Parks Canada. Long forested approach. Overnights need a Banff backcountry permit. Avalanche runouts reach the shore from the walls. River crossings on the approach can be open.",
+  "sources": [
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Glacier%20Lake",
+   "https://parks.canada.ca/agence-agency/bib-lib/politiques-policies/visiteur-visitor/dav-vag02"
+  ]
+ },
+ {
+  "id": "howse-river-north-saskatchewan-flats-saskatchewan-crossing",
+  "name": "Howse River / North Saskatchewan flats (Saskatchewan Crossing)",
+  "pin": "Howse River flats (Saskatchewan Crossing)",
+  "category": "day",
+  "lat": 51.9581,
+  "lng": -116.7506,
+  "elev_m": 1390,
+  "winds": [
+   "SW",
+   "S",
+   "N",
+   "NE",
+   "E"
+  ],
+  "aspects": "Kilometre-wide braided gravel floodplain where the Howse, Mistaya and North Saskatchewan valleys meet; the N Sask valley opens E to the Kootenay Plains",
+  "terrain": "Flat outwash, several km long; open with willow islands; snow is often thin and wind-scoured",
+  "access": "Pullouts near Saskatchewan Crossing / Howse Pass viewpoint, ~1 h 50 min from Canmore; 0–20 min",
+  "hut": null,
+  "why": "The flattest, widest valley floor on the Parkway, at the junction of three valleys. E/NE upslope can funnel up the North Saskatchewan from Abraham Lake, and SW flow comes down the Howse.",
+  "cautions": "Banff NP: snowkiting isn't designated, so check with Parks Canada. Braided channels hide open water and thin ice. Snow cover is often too thin. The coordinate is the official Howse River label near the confluence; the flats extend several km SW, so confirm the exact zone on imagery.",
+  "sources": [
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Howse%20River",
+   "https://parks.canada.ca/agence-agency/bib-lib/politiques-policies/visiteur-visitor/dav-vag02"
+  ]
+ },
+ {
+  "id": "nigel-pass-upper-nigel-creek",
+  "name": "Nigel Pass & upper Nigel Creek",
+  "category": "day",
+  "lat": 52.2442,
+  "lng": -117.1083,
+  "elev_m": 2195,
+  "winds": [
+   "N",
+   "S",
+   "SW"
+  ],
+  "aspects": "N–S valley of open meadows rising to Nigel Pass on the Banff/Jasper boundary",
+  "terrain": "Gentle meadows of 5–15° with sparse trees in the upper valley; steeper slopes on the Nigel Peak and Parker Ridge flanks",
+  "access": "Nigel Pass trailhead near Big Bend/Hilda Creek, ~2 h 20 min from Canmore; ~7 km and ~370 m gain, about 2 h",
+  "hut": "HI Hilda Creek / Rampart Creek (check winter operation)",
+  "why": "A mellow N–S alpine corridor next to Parker Ridge, giving clean along-valley runs in N or S flow, with extra terrain once you've packed the kite at the pass.",
+  "cautions": "Banff side only: snowkiting isn't designated, so check with Parks Canada. North of the pass is Jasper NP, where Parks Canada bans traction kiting on land and the Brazeau caribou-range winter closure (about Nov 1–May 15) runs to the height of land NW of Nigel Pass. Avalanche paths come off Nigel Peak.",
+  "sources": [
+   "https://parks.canada.ca/pn-np/ab/jasper/activ/experience/cerfvolantdetraction-kitesurfing",
+   "https://parks.canada.ca/pn-np/ab/jasper/bulletins/f5abd01d-f731-497e-ab08-8425b6e1f000",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Nigel%20Pass"
+  ]
+ },
+ {
+  "id": "lake-windermere-invermere",
+  "name": "Lake Windermere (Invermere)",
+  "category": "day",
+  "lat": 50.45,
+  "lng": -115.9889,
+  "elev_m": 800,
+  "winds": [
+   "N",
+   "S"
+  ],
+  "aspects": "~15 km N–S lake in the Rocky Mountain Trench; trench winds blow straight along it",
+  "terrain": "Flat lake ice with snow, open shores, and a 30 km groomed skating loop (the Whiteway) on part of it",
+  "access": "Hwy 93 through Kootenay NP to Invermere, ~2 h from Canmore; drive-up",
+  "hut": null,
+  "why": "Outside the parks, with no rules ambiguity, and lined up with the Trench's N–S flow. Arctic outflow down the Trench gives strong N wind when the Alberta side is calm or upslope.",
+  "cautions": "Not a park. Ice is variable: the District of Invermere has advised staying off at times, and the Whiteway is maintained only on ≥20 cm of clear ice. Keep well away from skaters and the groomed track. Winter driving through Kootenay NP.",
+  "sources": [
+   "https://hikebiketravel.com/lake-windermere-whiteway",
+   "https://invermerepanorama.com/news/nordic-adventures-on-invermeres-lakes/",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Windermere%20Lake"
+  ]
+ },
+ {
+  "id": "plateau-mountain",
+  "name": "Plateau Mountain",
+  "category": "day",
+  "lat": 50.2072,
+  "lng": -114.5206,
+  "elev_m": 2500,
+  "winds": [
+   "W",
+   "SW",
+   "NW",
+   "N",
+   "NE",
+   "E",
+   "S"
+  ],
+  "aspects": "Flat-topped summit plateau several km long, open to every direction above the foothills",
+  "terrain": "Near-flat tundra, 0–5°; edges drop steeply; often wind-scoured to rock/grass",
+  "access": "About 3 h: via Longview, Hwy 22, then 533/940 from the south. Hwy 532 and Hwy 940 north of Plateau Mountain Rd are closed Dec 1–Apr 30, so confirm winter access. Then the wellsite road climbs to the top",
+  "hut": null,
+  "why": "The only true flat-top plateau on the Alberta east slopes, completely exposed to NE upslope or arctic flow. It is a wildcard for an easterly event if there is enough snow.",
+  "cautions": "Plateau Mountain Ecological Reserve: ecological reserves are restrictive and I found nothing on kiting, so ask Alberta Parks first. Usually wind-scoured with little snow, and extreme chinook winds. Exceeds the 2 h drive limit; low priority.",
+  "sources": [
+   "https://albertaparks.ca/parks/kananaskis/plateau-mountain-er/",
+   "https://www.albertaparks.ca/parks/kananaskis/kananaskis-country/advisories-and-public-safety/annual-road-closures/",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Plateau%20Mountain"
+  ]
+ },
+ {
+  "id": "abraham-lake-david-thompson-corridor",
+  "name": "Abraham Lake (David Thompson corridor)",
+  "category": "hut",
+  "lat": 52.2236,
+  "lng": -116.4272,
+  "elev_m": 1340,
+  "winds": [
+   "SW",
+   "W",
+   "NE",
+   "N"
+  ],
+  "aspects": "~30 km NNE–SSW reservoir where the North Saskatchewan leaves the Front Ranges; Kootenay Plains at the SW end",
+  "terrain": "Vast flat lake, usually wind-polished clear ice with bubbles and little snow; open shores",
+  "access": "Icefields Parkway to Saskatchewan Crossing, then Hwy 11 east, ~2.5 h from Canmore; drive-up",
+  "hut": "Lodges along the David Thompson corridor (e.g., Aurum Lodge, David Thompson Resort) or Nordegg",
+  "why": "One of the windiest big lakes in the Rockies, on public land rather than in a park. The SW gap winds are reliable, and NE winds come straight up the lake from the plains. Best as a weekend.",
+  "cautions": "Public land, not a park. Mostly bare ice, so expect very fast, hard falls; skates or ice skis may be better than snow skis. Pressure cracks, and thin ice near inflows. Winds often exceed kiteable strength.",
+  "sources": [
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Abraham%20Lake",
+   "https://kootenaymountainculture.com/kite-skiing-rockies/"
+  ]
+ },
+ {
+  "id": "skoki-baker-lake-deception-pass",
+  "name": "Skoki – Baker Lake & Deception Pass",
+  "category": "hut",
+  "lat": 51.4911,
+  "lng": -116.0406,
+  "elev_m": 2210,
+  "winds": [
+   "W",
+   "NW",
+   "SE",
+   "E"
+  ],
+  "aspects": "Open alpine basin around Baker Lake and Tilted Lake, joined to Ptarmigan Lake over Deception Pass (51.496,-116.062) and draining SE down Baker Creek",
+  "terrain": "Rolling meadows and frozen lakes of 0–20° above or near treeline; Fossil/Brachiopod slopes are steeper",
+  "access": "Fish Creek parking (Lake Louise ski area), ~50 min from Canmore; ~11 km to Skoki Lodge via Boulder and Deception passes, or ~12 km to Baker Lake",
+  "hut": "Skoki Lodge (winter season, catered)",
+  "why": "It extends your existing Ptarmigan Lake pin into a second, differently oriented basin. Baker Lake and Tilted Lake add SE-to-NW runs and a short kite traverse between basins.",
+  "cautions": "Banff NP: snowkiting isn't designated, so check with Parks Canada. Deception Pass and the Ptarmigan/Fossil slopes are avalanche terrain. Whiteouts are common on Boulder Pass.",
+  "sources": [
+   "https://www.skoki.com/",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Baker%20Lake",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Deception%20Pass"
+  ]
+ },
+ {
+  "id": "skoki-red-deer-lakes-upper-red-deer-valley",
+  "name": "Skoki – Red Deer Lakes & upper Red Deer valley",
+  "category": "hut",
+  "lat": 51.5408,
+  "lng": -116.0342,
+  "elev_m": 2100,
+  "winds": [
+   "NE",
+   "E",
+   "SW",
+   "W"
+  ],
+  "aspects": "Broad meadow valley running NE from Skoki toward the Front Ranges; the Red Deer Lakes sit in open subalpine flats",
+  "terrain": "Flat-to-gentle meadows and small lakes, 0–10°, scattered trees; km-scale open ground",
+  "access": "From Skoki Lodge, ~3–4 km NE (14–15 km total from Fish Creek parking)",
+  "hut": "Skoki Lodge",
+  "why": "A rare Banff valley that opens toward the plains, so NE upslope can run up it. Pair it with Skoki for a hut trip that works whether the wind is SW or NE.",
+  "cautions": "Banff NP backcountry: snowkiting isn't designated, so check with Parks Canada. Remote, with self-rescue only. Little Pipestone/Cyclone slopes above are avalanche terrain.",
+  "sources": [
+   "https://www.skoki.com/",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Red%20Deer%20Lakes"
+  ]
+ },
+ {
+  "id": "lake-o-hara-opabin-plateau",
+  "name": "Lake O'Hara – Opabin Plateau",
+  "category": "hut",
+  "lat": 51.3408,
+  "lng": -116.3114,
+  "elev_m": 2280,
+  "winds": [
+   "W",
+   "SW",
+   "E",
+   "S"
+  ],
+  "aspects": "Benched hanging plateau SE of Lake O'Hara, rising to Opabin Pass; Lake O'Hara (51.355,-116.332) below",
+  "terrain": "Rolling benches of 5–20°, larch clumps; small area (~1–2 km) hemmed in by big walls; Lake O'Hara is ~1 km of flat",
+  "access": "Lake O'Hara parking near Wapta Lake (Hwy 1, Yoho), ~1 h 05 min from Canmore; ~12 km up the closed road, ~400 m gain, 4–5 h",
+  "hut": "Elizabeth Parker Hut (ACC, open all year; winter rates Dec 1–Apr 30)",
+  "why": "An easy hut to reach and a classic area. The kite terrain is modest and gusty, so it is a scenic hut trip with some kiting rather than a destination for distance.",
+  "cautions": "Yoho NP: snowkiting isn't designated, so check with Parks Canada. The approach is ATES Class 1, but Opabin, Oesa and the Wiwaxy slopes are serious avalanche terrain. Rotors near the cliffs.",
+  "sources": [
+   "https://alpineclubofcanada.ca/hut/elizabeth-parker-hut/",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Opabin%20Lake"
+  ]
+ },
+ {
+  "id": "yoho-glacier-wapta-north-west-lobe-guy-hut",
+  "name": "Yoho Glacier & Wapta north–west lobe (Guy Hut)",
+  "category": "hut",
+  "lat": 51.5997,
+  "lng": -116.5511,
+  "elev_m": 2700,
+  "winds": [
+   "W",
+   "SW",
+   "NW",
+   "N",
+   "E"
+  ],
+  "aspects": "The Yoho Glacier spills NW-to-SE from the Wapta plateau; open icefield above facing every way",
+  "terrain": "Gentle glacier and icefield, 5–15°, many km²; the icefall/snout is steeper and crevassed",
+  "access": "Usually via Bow Hut and the Wapta (Bow Lake, 7 km, ~580 m to Bow Hut, then ~5 km across the icefield)",
+  "hut": "Louise and Richard Guy (Yoho Peak) Hut; Bow Hut; Stanley Mitchell Hut lower down",
+  "why": "Kite terrain on the less-visited west side of the Wapta, away from the busy Bow Hut and St. Nick col area, on the Bow–Yoho line.",
+  "cautions": "Yoho/Banff NP boundary: snowkiting isn't designated, so check with Parks Canada. Crevasses: kite speed loads snow bridges more than skinning does, so rope up or stay on known lines. Whiteout navigation. Avalanche terrain on descents to Little Yoho.",
+  "sources": [
+   "https://alpineclubofcanada.ca/ski-traverses/",
+   "https://alpineclubofcanada.ca/hut/louise-and-richard-guy-hut/",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Yoho%20Glacier"
+  ]
+ },
+ {
+  "id": "waputik-icefield-balfour-daly-glaciers",
+  "name": "Waputik Icefield – Balfour & Daly glaciers",
+  "category": "hut",
+  "lat": 51.5647,
+  "lng": -116.4325,
+  "elev_m": 2750,
+  "winds": [
+   "W",
+   "SW",
+   "NW",
+   "N",
+   "S",
+   "E"
+  ],
+  "aspects": "Icefield between Mt Balfour (51.566,-116.465) and Mt Daly (51.519,-116.396), with the Balfour Glacier draining NE and the Daly Glacier S",
+  "terrain": "Broad glacier, 5–15° on the icefield proper; the Balfour High Col approach is steeper and seracs threaten it",
+  "access": "Via Bow Hut/Vulture Col from Bow Lake, or via Hector Lake and Balfour Creek; Sherbrooke Lake exit to Hwy 1 (Yoho). Usually 1–2 days in",
+  "hut": "Rob Ritchie (Balfour) Hut; Scott Duncan (Mt Daly) Hut",
+  "why": "The southern half of the Wapta system, less travelled than the Bow Hut area. Long gentle glacier from Balfour to Daly, and Mt Balfour (3,272 m) is a kite-assisted summit objective.",
+  "cautions": "Banff/Yoho NP: snowkiting isn't designated, so check with Parks Canada. Serac hazard under Mt Olive/Balfour at the Balfour High Col. Crevasses. Cornices on the Niles/Daly side. Whiteouts.",
+  "sources": [
+   "https://alpineclubofcanada.ca/hut/rob-ritchie-balfour-hut/",
+   "https://alpineclubofcanada.ca/hut/scott-duncan-hut/",
+   "https://www.summitpost.org/mount-balfour/879166",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Waputik%20Icefield"
+  ]
+ },
+ {
+  "id": "saskatchewan-glacier-to-the-columbia-icefield-castleguard-andromeda-col",
+  "name": "Saskatchewan Glacier to the Columbia Icefield (Castleguard–Andromeda col)",
+  "pin": "Saskatchewan Glacier to Columbia Icefield",
+  "category": "lofty",
+  "lat": 52.1494,
+  "lng": -117.1744,
+  "elev_m": 2400,
+  "winds": [
+   "E",
+   "NE",
+   "SE",
+   "W",
+   "NW"
+  ],
+  "aspects": "~13 km valley glacier trending roughly ESE–WNW from Big Bend up to the icefield rim; the icefield opens to all directions",
+  "terrain": "Long, consistently gentle glacier (two short icefalls/rolls low down); the icefield above is near-flat at ~2,900–3,000 m",
+  "access": "Big Bend pullout on the Icefields Parkway, ~2 h 15 min from Canmore; ~8–9 km of flats and old road to the toe, then ~10+ km of glacier to the col. 35–45 km round trip",
+  "hut": null,
+  "why": "The best kite runway in the Rockies, and it is on the Banff side. NE upslope pushes you straight up it and W flow brings you home, so it fits your one-day Columbia style.",
+  "cautions": "Banff NP: snowkiting isn't designated, so check with Parks Canada. Crevasses throughout. Kite falls on hard glacier ice. Some avalanche exposure on the approach below Big Bend Peak. Wet slides from Athabasca/Andromeda S faces in spring. Overnights need a Banff backcountry permit.",
+  "sources": [
+   "https://www.summitpost.org/mount-castleguard/932563",
+   "https://mountainconditions.ca/node/79",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Saskatchewan%20Glacier"
+  ]
+ },
+ {
+  "id": "castleguard-meadows",
+  "name": "Castleguard Meadows",
+  "category": "lofty",
+  "lat": 52.1175,
+  "lng": -117.1931,
+  "elev_m": 2300,
+  "winds": [
+   "S",
+   "SW",
+   "N",
+   "NE",
+   "E"
+  ],
+  "aspects": "Large rolling alpine bench S of the Saskatchewan Glacier, open S down the Castleguard valley and NE over the glacier",
+  "terrain": "Rolling tundra/meadow of 0–15°, km-scale; steep moraine (lateral) between it and the glacier",
+  "access": "Via the Saskatchewan Glacier, leaving it ~4–7 km up on the S (right) side through a moraine break; ~15 km from Big Bend. Best as an overnight camp",
+  "hut": null,
+  "why": "The most remote large alpine meadow near a road on the east slopes. It combines with the Saskatchewan Glacier and Castleguard Mountain (3,083 m) into a two-day kite tour of glacier, meadow and summit.",
+  "cautions": "Banff NP: snowkiting isn't designated, so check with Parks Canada. Backcountry camping permit required. Steep, crevassed lateral moraine access. Cave entrances are restricted. Very exposed weather.",
+  "sources": [
+   "https://www.summitpost.org/mount-castleguard/932563",
+   "https://canadianrockiestrailguide.com/?p=8119",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Castleguard%20Meadows"
+  ]
+ },
+ {
+  "id": "columbia-icefield-plateau-snow-dome-castleguard-columbia-circuit",
+  "name": "Columbia Icefield plateau – Snow Dome / Castleguard / Columbia circuit",
+  "pin": "Columbia Icefield plateau",
+  "category": "lofty",
+  "lat": 52.1583,
+  "lng": -117.3167,
+  "elev_m": 3000,
+  "winds": [
+   "N",
+   "NE",
+   "E",
+   "SE",
+   "S",
+   "SW",
+   "W",
+   "NW"
+  ],
+  "aspects": "~200 km² icefield plateau on the Divide; open in every direction",
+  "terrain": "Near-flat to gentle (0–10°) firn plateau for tens of km; peaks rise 300–500 m above it",
+  "access": "Via the Saskatchewan Glacier (Banff side, see above), or the Athabasca Glacier (Jasper side, ~2 h 30 min from Canmore)",
+  "hut": null,
+  "why": "The largest kiteable surface in the range, with every wind direction usable. A Saskatchewan Glacier → Castleguard → Snow Dome loop is a bigger follow-up to your Columbia day.",
+  "cautions": "The plateau straddles Banff NP, Jasper NP and BC. Parks Canada states traction kiting is not permitted on land anywhere in Jasper, which includes the Athabasca/Snow Dome side, so pack the kite there. Banff portion: undesignated, so check with Parks Canada. Severe crevasses, especially on the Athabasca. Whiteouts and storms build fast. Self-rescue is very remote.",
+  "sources": [
+   "https://parks.canada.ca/pn-np/ab/jasper/activ/experience/cerfvolantdetraction-kitesurfing",
+   "https://www.alpinebaking.com/2020/04/columbia-icefields.html",
+   "https://kootenaymountainculture.com/kite-skiing-rockies/",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Columbia%20Icefield"
+  ]
+ },
+ {
+  "id": "full-wapta-waputik-traverse-by-kite-peyto-bow-balfour-scott-duncan-sherbrooke",
+  "name": "Full Wapta–Waputik traverse by kite (Peyto → Bow → Balfour → Scott Duncan → Sherbrooke)",
+  "pin": "Wapta–Waputik kite traverse",
+  "category": "lofty",
+  "lat": 51.6394,
+  "lng": -116.5264,
+  "elev_m": 2700,
+  "winds": [
+   "W",
+   "SW",
+   "NW",
+   "N",
+   "S",
+   "E"
+  ],
+  "aspects": "Icefield chain trending roughly N–S along the Divide, so N or S winds give a downwind traverse",
+  "terrain": "Mostly gentle icefield, 5–15°, with cruxes at Balfour High Col (steep, seracs) and the descent to Sherbrooke",
+  "access": "Start at Peyto Lake/Bow Summit or Bow Lake; finish at the West Louise Lodge/Sherbrooke trailhead (Hwy 1). ACC: ~50 km, ~2,400 m up and 2,700 m down; usually 4–6 days",
+  "hut": "Peyto, Bow, Balfour and Scott Duncan huts",
+  "why": "With a N or S wind the whole traverse could be done by kite in one or two big days. That is the same scale as your Columbia day, and all four huts are there as bail-outs.",
+  "cautions": "Banff/Yoho NP: snowkiting isn't designated, so check with Parks Canada. Crevasses. Seracs at Balfour High Col. Cornices on the Daly/Niles descent. Whiteouts. Hut bookings required.",
+  "sources": [
+   "https://alpineclubofcanada.ca/ski-traverses/",
+   "https://www.summitpost.org/wapta-icefield-bow-to-yoho-traverse-mont-des-poilus/777188",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Wapta%20Icefield"
+  ]
+ },
+ {
+  "id": "bow-yoho-traverse-by-kite-wapta-yoho-des-poilus-glaciers",
+  "name": "Bow–Yoho traverse by kite (Wapta → Yoho → Des Poilus glaciers)",
+  "pin": "Bow–Yoho kite traverse",
+  "category": "lofty",
+  "lat": 51.5667,
+  "lng": -116.5833,
+  "elev_m": 2650,
+  "winds": [
+   "E",
+   "NE",
+   "W",
+   "SW",
+   "N"
+  ],
+  "aspects": "An E–W crossing: Bow Glacier → Wapta → Yoho Glacier → Glacier des Poilus → Little Yoho",
+  "terrain": "Gentle icefields and glaciers 5–15°; steeper descent into the Little Yoho/Yoho valley",
+  "access": "Bow Lake to Yoho valley/Field; ACC: ~50 km, ~2,100 m up and 2,800 m down, typically 3 days. In winter the Yoho valley exit uses the closed road",
+  "hut": "Bow Hut, Guy Hut, Stanley Mitchell Hut",
+  "why": "An E–W traverse to pair with the N–S Wapta, so an easterly event becomes a downwind ride across the Divide.",
+  "cautions": "Yoho/Banff NP: snowkiting isn't designated, so check with Parks Canada. Crevasses. Avalanche terrain on the descent to Little Yoho and Iceline. A long road exit in winter.",
+  "sources": [
+   "https://alpineclubofcanada.ca/ski-traverses/",
+   "https://www.summitpost.org/wapta-icefield-bow-to-yoho-traverse-mont-des-poilus/777188",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Des%20Poilus%20Glacier"
+  ]
+ },
+ {
+  "id": "mount-hector-hector-glacier-plateau",
+  "name": "Mount Hector – Hector Glacier plateau",
+  "category": "lofty",
+  "lat": 51.59,
+  "lng": -116.26,
+  "elev_m": 3000,
+  "winds": [
+   "W",
+   "SW",
+   "N",
+   "NE",
+   "E"
+  ],
+  "aspects": "Broad upper glacier bench N/NE of the summit (Mt Hector 3,394 m at 51.575,-116.259)",
+  "terrain": "Upper glacier gentle (5–15°) for ~2–3 km; the lower approach is steep (Hector Creek headwall, 30°+) and needs the kite packed away",
+  "access": "Hector Creek pullout on the Icefields Parkway, ~1 h from Canmore; ~1,600 m gain in a day, about 3–4 h to the glacier",
+  "hut": null,
+  "why": "The highest peak near the Parkway with a real glacier plateau on top. A kite could take you across the upper glacier to the summit block on a classic one-day ski ascent.",
+  "cautions": "Banff NP: snowkiting isn't designated, so check with Parks Canada. Avalanche-prone approach (Hector Creek gully/headwall). Crevasses. Summit cornices. Exposed to strong W winds.",
+  "sources": [
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Hector%20Glacier",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Mount%20Hector"
+  ]
+ },
+ {
+  "id": "french-haig-robertson-traverse-haig-glacier",
+  "name": "French – Haig – Robertson traverse (Haig Glacier)",
+  "category": "lofty",
+  "lat": 50.7067,
+  "lng": -115.2958,
+  "elev_m": 2700,
+  "winds": [
+   "W",
+   "SW",
+   "NW",
+   "E",
+   "NE"
+  ],
+  "aspects": "Broad gentle ice on the Continental Divide between Mt Haig and Mt Sir Douglas; open both E and W",
+  "terrain": "Haig Glacier: easy, open glacier travel (summer ski-training site); the French Glacier has steep moraines, and the Robertson col has avalanche exposure",
+  "access": "Burstall Pass parking (Smith-Dorrien), ~45 min from Canmore; ~7 km up French Creek. Full loop 19–24 km, 1,000–1,500 m, 7–10 h",
+  "hut": null,
+  "why": "The closest real glacier plateau to Canmore. You can kite across the Haig and then cross to the Robertson Glacier and down Burstall, so it is a full glacier traverse within an hour of home.",
+  "cautions": "Kananaskis: the Haig sits on the AB/BC boundary (Peter Lougheed/Spray Valley PP and BC Crown land); kiting isn't addressed in Alberta rules. Crevasses; rope up on the French. Avalanche-prone at the Sir Douglas–Robertson col. Snow bridges on French Creek.",
+  "sources": [
+   "https://www.explor8ion.com/2021/04/17/haig-ridge-fhr-ski-traverse/",
+   "https://summitpost.org/haig-glacier/492533",
+   "https://www.ubc-voc.com/2018/05/28/french-haig-robertson-traverse-may-18-19-2018",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Haig%20Glacier"
+  ]
+ },
+ {
+  "id": "sunshine-mount-assiniboine-traverse-citadel-pass-golden-valley",
+  "name": "Sunshine → Mount Assiniboine traverse (Citadel Pass, Golden Valley)",
+  "pin": "Sunshine → Assiniboine traverse",
+  "category": "lofty",
+  "lat": 50.9833,
+  "lng": -115.6833,
+  "elev_m": 2150,
+  "winds": [
+   "N",
+   "NW",
+   "S",
+   "SE",
+   "SW"
+  ],
+  "aspects": "N–S line: Sunshine Meadows → Citadel Pass → Golden Valley / Valley of the Rocks → Og Pass → Assiniboine",
+  "terrain": "Rolling alpine to Citadel, then open larch meadows and boulder-strewn valleys; ~30 km",
+  "access": "Sunshine Village (upload by lift with a ticket) to Mount Assiniboine Lodge or Naiset huts; ski or fly out",
+  "hut": "Mount Assiniboine Lodge, Naiset Huts (BC Parks), Sunshine Mountain Lodge",
+  "why": "A classic tour that links two of your existing pins (Sunshine and Assiniboine Meadows). With a N wind it becomes a downwind kite traverse to the lodge.",
+  "cautions": "Banff NP and Mt Assiniboine PP: snowkiting isn't designated, so check with both. Parks Canada and BC Parks call the Citadel Pass area especially avalanche-prone and say skiers often get lost in the Valley of the Rocks. Fly-out must be booked.",
+  "sources": [
+   "https://bcparks.ca/mount-assiniboine-park/skiing/",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Golden%20Valley",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Citadel%20Pass"
+  ]
+ },
+ {
+  "id": "molar-fish-lakes-pipestone-highland-kite-traverse",
+  "name": "Molar – Fish Lakes – Pipestone highland kite traverse",
+  "category": "lofty",
+  "lat": 51.6564,
+  "lng": -116.225,
+  "elev_m": 2590,
+  "winds": [
+   "W",
+   "SW",
+   "E",
+   "NE",
+   "N"
+  ],
+  "aspects": "Chain of high passes and basins (Molar Pass → North Molar Pass → Fish Lakes 51.644,-116.193 → Pipestone/Clearwater passes 51.69–51.72,-116.26) on Banff's eastern main ranges",
+  "terrain": "Mostly open alpine and subalpine, 0–20°; short steeper pass crossings; ~25–40 km of linked open terrain",
+  "access": "Mosquito Creek trailhead, ~1 h 10 min from Canmore; a big day or overnight (winter camping)",
+  "hut": "HI Mosquito Creek",
+  "why": "A big kite tour without a glacier. It is an unbroken string of rolling alpine passes, many facing E, so it suits easterly or upslope days when the icefields are in cloud.",
+  "cautions": "Banff NP wilderness: snowkiting isn't designated, so check with Parks Canada. Overnights need a backcountry permit. Very remote. N Molar Pass has cornices and steep lee slopes. No kiting reports found, so the terrain assessment is from maps and summer descriptions.",
+  "sources": [
+   "https://hikingwalking.com/destinations/ab/ab_rockies/banff/north_molar",
+   "https://sonnybou.ca/ssbou2022/molarmeadows.html",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=North%20Molar%20Pass"
+  ]
+ },
+ {
+  "id": "lyell-icefield",
+  "name": "Lyell Icefield",
+  "category": "lofty",
+  "lat": 51.9339,
+  "lng": -117.0514,
+  "elev_m": 3000,
+  "winds": [
+   "W",
+   "SW",
+   "NW",
+   "E",
+   "NE",
+   "S"
+  ],
+  "aspects": "Broad icefield on the Divide under the five Lyell peaks (Mt Lyell 3,504 m at 51.957,-117.103)",
+  "terrain": "Gentle plateau, 5–10°, ~8–10 km across; glacier tongues (Southeast Lyell, East Lyell) are steeper and crevassed",
+  "access": "From Glacier Lake (9 km) then up the Glacier River and Southeast Lyell Glacier; realistically 2–3 days. Also a section of the Great Divide Traverse",
+  "hut": null,
+  "why": "A large, flat, rarely visited icefield above Glacier Lake. You can kite the lake on the way in and the plateau on top, with the Lyell peaks as summits.",
+  "cautions": "Banff NP / BC: snowkiting isn't designated, so check with Parks Canada. Long, committing approach. Crevassed glacier tongues. Big avalanche exposure in the Glacier River valley. Backcountry permit required.",
+  "sources": [
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Lyell%20Icefield",
+   "https://www.everand.com/book/269057919/Summits-Icefields-1-Alpine-Ski-Tours-in-the-Canadian-Rockies"
+  ]
+ },
+ {
+  "id": "freshfield-icefield",
+  "name": "Freshfield Icefield",
+  "category": "lofty",
+  "lat": 51.7389,
+  "lng": -116.8872,
+  "elev_m": 2800,
+  "winds": [
+   "W",
+   "SW",
+   "NW",
+   "E",
+   "NE"
+  ],
+  "aspects": "Large icefield W of the Mistaya/Howse valleys on the Divide, with the Freshfield Glacier draining E",
+  "terrain": "Broad, gentle upper icefield, 5–15°; long valley-glacier tongue (Freshfield Glacier, 51.749,-116.903)",
+  "access": "Up the Howse River from Saskatchewan Crossing (~25–30 km to the toe), or linked from the Wapta/Mistaya side on a Great Divide traverse; multi-day",
+  "hut": null,
+  "why": "One of the big Banff icefields that lies E–W. A kite could turn the long Howse valley approach and the gentle icefield into a single committing push.",
+  "cautions": "Banff NP / BC: snowkiting isn't designated, so check with Parks Canada. Very remote. Howse River crossings and open water. Crevasses. Backcountry permit.",
+  "sources": [
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Freshfield%20Icefield",
+   "https://www.everand.com/book/269057919/Summits-Icefields-1-Alpine-Ski-Tours-in-the-Canadian-Rockies"
+  ]
+ },
+ {
+  "id": "great-divide-icefields-traverse-wapta-freshfield-mons-lyell-columbia",
+  "name": "Great Divide icefields traverse (Wapta → Freshfield → Mons → Lyell → Columbia)",
+  "pin": "Great Divide icefields traverse",
+  "category": "lofty",
+  "lat": 51.8667,
+  "lng": -116.9833,
+  "elev_m": 2700,
+  "winds": [
+   "S",
+   "SE",
+   "SW",
+   "N",
+   "W"
+  ],
+  "aspects": "Chain of icefields trending NNW along the Divide; Mons Icefield (shown) is the middle link",
+  "terrain": "Mostly gentle icefields linked by steeper glacier passes and valley descents (one party rappelled at the Mons Glacier)",
+  "access": "Multi-week. The full Jasper → Lake Louise route is ~320 km and about 21 days; the Wapta → Columbia section is perhaps 120–150 km (my estimate)",
+  "hut": "Wapta huts at the south end only",
+  "why": "The ultimate kite objective in the range. A S or SE wind could carry a kite party along the whole chain much faster than skiing it.",
+  "cautions": "Banff/Jasper NP and BC. The Jasper end (Columbia) is no-kite on land. Banff is undesignated, so check with Parks Canada. Needs food caches or airdrops. Crevasses and passes with rappels. Expedition-level commitment.",
+  "sources": [
+   "https://amp.cbc.ca/lite/story/1.4096664",
+   "https://www.backcountryskiingcanada.com/forum/bcs/category/general-talk/topic/great-divide-ski-traverse-completed",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Mons%20Icefield"
+  ]
+ },
+ {
+  "id": "clemenceau-chaba-icefields",
+  "name": "Clemenceau & Chaba icefields",
+  "category": "lofty",
+  "lat": 52.1833,
+  "lng": -117.8,
+  "elev_m": 2800,
+  "winds": [
+   "W",
+   "SW",
+   "NW",
+   "N",
+   "E",
+   "NE",
+   "S"
+  ],
+  "aspects": "Large icefields W of the Columbia Icefield; Chaba (52.217,-117.750) on the AB/BC boundary, Clemenceau in BC",
+  "terrain": "Broad glaciated plateaus, gentle in their central parts; Mt Clemenceau 3,658 m",
+  "access": "Typically a helicopter from Golden or Valemount to the Tusk Glacier, or a multi-day overland trek up the Athabasca/Chaba to Fortress Lake (Hamber PP) or up the Bush River. Far outside the 2 h day criterion",
+  "hut": "No confirmed hut; guided trips use camps",
+  "why": "Kiteable icefields outside the national parks (Clemenceau is BC Crown land). A heli drop would allow a legal multi-day kite expedition.",
+  "cautions": "Clemenceau side is BC, outside the national parks. The Chaba side is partly Jasper NP, where land kiting is banned. The most difficult area to reach in the Rockies. Crevasses. Expedition logistics.",
+  "sources": [
+   "https://altusmountainguides.com/blog/mt-clemenceau-ski-tour",
+   "https://stevensong.com/mount-clemenceau/",
+   "https://geogratis.gc.ca/services/geoname/en/geonames.html?q=Clemenceau%20Icefield"
+  ]
+ }
+]
