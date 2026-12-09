@@ -359,8 +359,8 @@ def build(manifest: dict, conn=None) -> dict:
     for model, mm in (manifest.get("models") or {}).items():
         fit = fits.get(model) or {}
         ready = bool(fit.get("ready"))
-        k_m = float(fit["k"]) if ready else GAP_K
-        method = fit.get("method", "floor") if ready else "floor"
+        k_m = float(fit.get("k") or GAP_K)
+        method = fit.get("method", "floor")
         if f is None:
             break
         try:
@@ -368,9 +368,13 @@ def build(manifest: dict, conn=None) -> dict:
                     .reshape(G.WIND.ny, G.WIND.nx).astype(float))
         except (FileNotFoundError, ValueError):
             hgt = None
+        per_st = fit.get("stations_fit") or {}
         for k in keys:
+            # a station uses its own fit where it has one (k and readiness); pins use the model's
+            sf = per_st.get(k[3:]) if k.startswith("st:") else None
             series[k][model] = {"t": [], "dp": [], "frm": [], "est": [], "along": [], "fr": [],
-                                "k": k_m, "method": method, "ready": ready}
+                                "k": float(sf["k"]) if sf else k_m, "method": method,
+                                "ready": bool(sf["ready"]) if sf else ready}
         for key in sorted(k for k in mm.get("mslp", {}) if k in mm.get("hours", {})):
             p, w = _read("mslp", model, key, 1), _read("wind", model, key, 4)
             if p is None or w is None:
@@ -391,7 +395,8 @@ def build(manifest: dict, conn=None) -> dict:
                     e = [float(to_floor(pf[j + n], hgt[j + n], mt[0][j + n] / 100, v["z"])) for n in (1, 2)]
                     dpf = e[0] - e[1]
                     frmf = v["axis"] if dpf > 0 else (v["axis"] + 180) % 360
-                use_f = method == "floor" and dpf is not None
+                s = series[k][model]
+                use_f = s["method"] == "floor" and dpf is not None
                 dpu, frmu = (abs(dpf), frmf) if use_f else (abs(dp), frm)
                 ax = math.radians(v["axis"])
                 along = abs(float(u7[j]) * math.sin(ax) + float(v7[j]) * math.cos(ax)) * 3.6
@@ -399,8 +404,7 @@ def build(manifest: dict, conn=None) -> dict:
                 if mt is not None and hgt is not None:
                     fr = froude(math.hypot(float(u7[j]), float(v7[j])), mt[0][j] / 100, mt[1][j] / 100,
                                 float(mt[2][j]), float(hgt[j]), v["wall"])
-                s = series[k][model]
-                est = round(estimate(dpu, k_m), 1)
+                est = round(estimate(dpu, s["k"]), 1)
                 s["t"].append(t); s["dp"].append(round(dpu, 2)); s["frm"].append(frmu)
                 s["est"].append(est); s["along"].append(round(along, 1))
                 s["fr"].append(None if fr is None else round(fr, 2))

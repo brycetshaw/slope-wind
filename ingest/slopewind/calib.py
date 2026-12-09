@@ -376,10 +376,16 @@ def _gap_rows(model_rows: list[tuple], conn) -> dict | None:
 
 
 def fit_gap(model_rows: list[tuple], conn) -> dict:
-    """k per model for the gap-flow estimate k * sqrt(2 dp / rho), and which pressure (MSLP or the
-    valley-floor reduction), on the channelled stations. Scored as a floor under the model's 10 m
-    wind, max(10 m, estimate), against the 10 m wind alone; whole-week cross-validation, each station
-    counted equally. `ready` (the browser shows only ready models) needs a win of MARGIN km/h."""
+    """k for the gap-flow estimate k * sqrt(2 dp / rho), and which pressure (sea-level or the
+    valley-floor reduction), on the channelled valley, pass and basin stations.
+
+    The question is whether the pressure difference adds anything the station fit doesn't: a
+    station whose 10 m wind is simply too low is fixed by its scale, with no pressure needed. So the
+    baseline is each station's 10 m wind times its own scale (MAE-fitted, the Fitted level's job),
+    and the gap version is max(that, k x Bernoulli speed): the pressure difference as a floor.
+    Both are fitted on training weeks and scored on hidden weeks (CV_FOLDS whole-week folds).
+    Per model (pins use it): one k over all channelled stations, each counted equally.
+    Per station: its own k. Either is `ready` (shown in the browser) only after a MARGIN win."""
     a = _gap_rows(model_rows, conn)
     if a is None or len(a["obs"]) < 24:
         return {"ready": False, "n": 0}
@@ -387,40 +393,70 @@ def fit_gap(model_rows: list[tuple], conn) -> dict:
     if both.sum() < 24:
         return {"ready": False, "n": int(both.sum())}
     st, o, s10 = a["st"][both], a["obs"][both], a["s10"][both]
+    sids = sorted(set(st))
     wt = np.zeros(len(o))
-    for sid in set(st):
+    for sid in sids:
         wt[st == sid] = 1.0 / (st == sid).sum()
     wk = a["t"][both].astype(np.int64) // WEEK
     fold = (wk - wk.min()) % CV_FOLDS
 
-    def best_k(ub, m):
-        errs = [_mae(np.fmax(s10[m], k * ub[m]), o[m], wt[m]) for k in KGRID]
+    def scaled(tr):
+        """s10 times each station's scale fitted on the rows in tr."""
+        out = s10.copy()
+        for sid in sids:
+            m = st == sid
+            if (tr & m).sum() >= 24:
+                out[m] = s10[m] * mae_scale(s10[tr & m], o[tr & m])
+        return out
+
+    def best_k(base, ub, m):
+        errs = [_mae(np.fmax(base[m], k * ub[m]), o[m], wt[m]) for k in KGRID]
         return float(KGRID[int(np.argmin(errs))])
 
-    res = {"n": int(both.sum()), "stations": int(len(set(st))), "mae": {"10m": round(_mae(s10, o, wt), 2)}}
-    cv = {}
+    folds = [(fold != f, fold == f) for f in range(CV_FOLDS) if (fold == f).sum() >= 12 and (fold != f).sum() >= 24]
+    base_cv = np.full(len(o), np.nan)
+    bases = []
+    for tr, te in folds:
+        b = scaled(tr)
+        bases.append(b)
+        base_cv[te] = b[te]
+    sc = ~np.isnan(base_cv)
+    if not sc.any():
+        return {"ready": False, "n": int(both.sum())}
+    res = {"n": int(both.sum()), "stations": len(sids),
+           "mae": {"10m": round(_mae(s10, o, wt), 2), "cv_scaled": round(_mae(base_cv[sc], o[sc], wt[sc]), 2)}}
+    cv, preds = {}, {}
     for name in ("mslp", "floor"):
         ub = a["ub"][name][both]
         pred = np.full(len(o), np.nan)
-        for f in range(CV_FOLDS):
-            te = fold == f
-            if te.sum() < 12 or (~te).sum() < 24:
-                continue
-            pred[te] = np.fmax(s10[te], best_k(ub, ~te) * ub[te])
-        sc = ~np.isnan(pred)
-        k = best_k(ub, np.ones(len(o), bool))
-        cv[name] = round(_mae(pred[sc], o[sc], wt[sc]), 2) if sc.any() else None
-        res[f"k_{name}"] = k
-        res["mae"][f"fit_{name}"] = round(_mae(np.fmax(s10, k * ub), o, wt), 2)
+        for (tr, te), b in zip(folds, bases):
+            pred[te] = np.fmax(b[te], best_k(b, ub, tr) * ub[te])
+        preds[name] = pred
+        cv[name] = round(_mae(pred[sc], o[sc], wt[sc]), 2)
+        res[f"k_{name}"] = best_k(scaled(np.ones(len(o), bool)), ub, np.ones(len(o), bool))
         res["mae"][f"cv_{name}"] = cv[name]
-        if sc.any():
-            res["mae"]["cv_10m"] = round(_mae(s10[sc], o[sc], wt[sc]), 2)
-    ok = {k: v for k, v in cv.items() if v is not None}
-    if not ok or "cv_10m" not in res["mae"]:
-        return {**res, "ready": False}
-    method = min(ok, key=ok.get)
+    method = min(cv, key=cv.get)
     res.update(method=method, k=res[f"k_{method}"],
-               ready=bool(res["n"] >= MIN_GAP_H and ok[method] < res["mae"]["cv_10m"] - MARGIN))
+               ready=bool(res["n"] >= MIN_GAP_H and cv[method] < res["mae"]["cv_scaled"] - MARGIN))
+    # Per station (the first week showed gap flow decides the wind at a few stations and not at most)
+    ub = a["ub"][method][both]
+    full = scaled(np.ones(len(o), bool))
+    res["stations_fit"] = {}
+    for sid in sids:
+        ms = st == sid
+        if ms.sum() < MIN_GAP_H // 2:
+            continue
+        pred = np.full(len(o), np.nan)
+        for (tr, te), b in zip(folds, bases):
+            if (tr & ms).sum() >= 24 and (te & ms).sum() >= 12:
+                pred[te & ms] = np.fmax(b[te & ms], best_k(b, ub, tr & ms) * ub[te & ms])
+        m = ms & ~np.isnan(pred) & sc
+        if m.sum() < 24:
+            continue
+        a0, ag = _mae(base_cv[m], o[m]), _mae(pred[m], o[m])
+        res["stations_fit"][sid] = {"n": int(ms.sum()), "k": best_k(full, ub, ms), "cv_scaled": round(a0, 2),
+                                    "cv_10m": round(_mae(s10[m], o[m]), 2), "cv_gap": round(ag, 2),
+                                    "ready": bool(ag < a0 - MARGIN)}
     return res
 
 
