@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import archive, calib, gap, grib, met, series, snow, stations, tiles, verify
+from . import archive, calib, gap, grib, met, series, snow, stability, stations, tiles, verify
 from . import grid as G
 from .sources import ENABLED, LEVELS, MODELS, Http, NotAvailable, utcnow
 from .store import DATA, WIND_SCALE, read_json, remove, write_bin, write_json
@@ -99,6 +99,36 @@ def _read_hgt(model: str):
         return None
 
 
+def _stab_met(model, key: str, http: Http, run: datetime, lead: int, tmp: Path, a: np.ndarray, hgt,
+              vconn, samplers, stats: dict) -> None:
+    """stability.py: the met fields just loaded, plus boundary-layer height and (if switched on) humidity
+    every 3 h, sampled at the stations and pins. Never blocks the forecast."""
+    if not (vconn and stability.ON and lead <= stability.MAX_LEAD):
+        return
+    f = {"t2": a[..., 0] / met.SCALE_T, "t7": a[..., 1] / met.SCALE_T, "z7": a[..., 2], "hgt": hgt}
+    if stability.extra_due(lead):
+        try:
+            f["pbl"] = grib.warp(str(model.fetch_pbl(http, run, lead, tmp)))[0]
+        except NotAvailable:
+            pass  # not published by this model
+        except Exception as e:  # noqa: BLE001 - collection never blocks the forecast
+            log.warning("%s %s f%03d pbl: %s", key, _key(run), lead, e)
+        if stability.HUMID:
+            try:
+                h = model.fetch_humid(http, run, lead, tmp)
+                f.update(td2=met._celsius(grib.warp(str(h["td2"]))[0]), t5=met._celsius(grib.warp(str(h["t5"]))[0]),
+                         rh7=stability.percent(grib.warp(str(h["rh7"]))[0]),
+                         rh5=stability.percent(grib.warp(str(h["rh5"]))[0]))
+            except Exception as e:  # noqa: BLE001
+                log.warning("%s %s f%03d humidity: %s", key, _key(run), lead, e)
+    try:
+        with vconn:
+            for smp in samplers:
+                stats["stab_rows"] = stats.get("stab_rows", 0) + stability.record(vconn, smp, key, run, lead, **f)
+    except Exception:  # noqa: BLE001 - collection is a bonus
+        log.exception("%s stability record failed", key)
+
+
 def prune(m: dict, now: datetime) -> set[str]:
     cutoff = now - timedelta(days=HISTORY_DAYS)
     changed = set()
@@ -142,6 +172,8 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
     cutoff = now - timedelta(days=HISTORY_DAYS)
     sampler = verify.Sampler.from_disk()
     vconn = verify.connect() if sampler else None
+    pin_sampler = verify.Sampler(stability.pins()) if vconn and stability.ON else None
+    samplers = [x for x in (sampler, pin_sampler) if x and x.ids]
     hgt = _read_hgt(model_key)
     tmp = Path(tempfile.mkdtemp(prefix=f"sw-{model_key}-"))
     try:
@@ -209,7 +241,10 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
                             hp = model.fetch_hgt(http, run, lead, tmp)
                             if hp:
                                 met.store_hgt(model_key, grib.warp(str(hp))[0], "model")
-                        met.store(model_key, _key(valid), met.load(model.fetch_met(http, run, lead, tmp)))
+                            hgt = _read_hgt(model_key)
+                        a = met.load(model.fetch_met(http, run, lead, tmp))
+                        met.store(model_key, _key(valid), a)
+                        _stab_met(model, model_key, http, run, lead, tmp, a, hgt, vconn, samplers, stats)
                         methours[_key(valid)] = [rk, lead]
                         stats["met_hours"] += 1
                     except NotAvailable as e:
@@ -243,6 +278,13 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
                         stats["verify_rows"] = stats.get("verify_rows", 0) + len(sampler.ids)
                     except Exception:  # verification is a bonus; never block the forecast
                         log.exception("%s verify record failed", model_key)
+                    if pin_sampler and pin_sampler.ids and stability.ON and lead <= stability.MAX_LEAD:
+                        try:  # pins have no row in fc: their winds go with their stability inputs
+                            with vconn:
+                                stability.record(vconn, pin_sampler, model_key, run, lead, u10=uv["10m"][0],
+                                                 v10=uv["10m"][1], u7=uv["700"][0], v7=uv["700"][1])
+                        except Exception:  # noqa: BLE001
+                            log.exception("%s pin wind record failed", model_key)
                 if max_hours and stats["hours"] >= max_hours:
                     return stats
     finally:

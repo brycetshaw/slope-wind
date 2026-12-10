@@ -14,6 +14,7 @@
   gapfill    past surface pressure at the gap-flow valley ends from the ECCC mirror (--days, --models)
   exposure   compare the calibration with and without the terrain exposure term (0.21 test)
   calib      fit the station calibration now and print it (writes verify/calib.json, pairs.json)
+  stab       what stability.py has collected at the stations and pins, per model (--days, default 30)
   backfill   past observations (avcan months, GeoMet 30 d, winds.mobi 7 d) and Open-Meteo's model
              archive at every station, --days N (default 30); run once, or after adding stations
   loop       terrain if missing, then ingest every SW_INTERVAL_MIN minutes
@@ -276,6 +277,22 @@ def selftest() -> int:
         check("empty terrain tiles skipped", len(files) == 15 and have == [c >= 2 for r in range(5) for c in range(5)], f"{len(files)} files")
         check("no-data pixels marked", (planes[0, :, 5] == 0).all() and (planes[1, :, 5] == 0).all()
               and (np.hypot(planes[0, :, 4] / 127.5 - 1, planes[1, :, 4] / 127.5 - 1) < 1.01).all())
+    # Stability (stability.py): an inversion is stable, a deep mixed layer under strong shear isn't,
+    # a warm moist parcel under a cold 500 hPa is unstable, and the Haines index spans 2..6.
+    from . import stability as S
+    ps = float(S.ground_pressure(0.0, -20.0, 3000.0, 0.0))
+    check("ground pressure from the 700 hPa height", 1000 < ps < 1060, f"{ps:.0f} hPa")
+    inv = S.bulk_ri(-15.0, -5.0, 3000.0, 1000.0, 1.0, 0.0, 3.0, 0.0)
+    mix = S.bulk_ri(5.0, -14.0, 3000.0, 1000.0, 2.0, 0.0, 17.0, 0.0)
+    check("Richardson: inversion stable, mixed layer not", inv > 1 and mix < 0.25, f"{inv:.2f} {mix:.2f}")
+    check("Richardson: none when the ground is near 700 hPa", S.bulk_ri(-5.0, -6.0, 3000.0, 2900.0, 0, 0, 5, 0) is None)
+    wet = S.lifted_index(30.0, 22.0, 1000.0, -12.0)
+    cold = S.lifted_index(-10.0, -15.0, 900.0, -30.0)
+    check("lifted index: humid summer unstable, cold winter stable", wet < -3 and cold > 3, f"{wet:.1f} {cold:.1f}")
+    check("Haines index 6 dry/unstable, 2 moist/stable",
+          S.haines_high(5.0, -20.0, 10.0) == 6 and S.haines_high(-5.0, -20.0, 95.0) == 2)
+    d = S.derive({"t2": -15.0, "t7": -5.0, "z7": 3000.0, "hgt": 1000.0, "u10": 1.0, "v10": 0.0, "u7": 3.0, "v7": 0.0})
+    check("derive: dry set gives Ri and lapse rate only", d["ri"] > 1 and d["lapse_g7"] < 0 and d["li"] is None)
     print(f"terrain grid {G.TERRAIN.nx}x{G.TERRAIN.ny}, wind grid {G.WIND.nx}x{G.WIND.ny}")
     return 0 if ok else 1
 
@@ -345,7 +362,7 @@ def loop() -> int:
 def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     p = argparse.ArgumentParser(prog="slopewind")
-    p.add_argument("cmd", choices=["selftest", "probe", "terrain", "check", "once", "verify", "calib", "exposure", "backfill", "gapfill", "heights", "interp", "mixing", "pbl", "pblfill", "loop"])
+    p.add_argument("cmd", choices=["selftest", "probe", "terrain", "check", "once", "verify", "calib", "exposure", "backfill", "gapfill", "heights", "interp", "mixing", "pbl", "pblfill", "stab", "loop"])
     p.add_argument("--days", type=float, default=30)
     p.add_argument("--force", action="store_true")
     p.add_argument("--models")
@@ -371,6 +388,10 @@ def main(argv=None) -> int:
     if a.cmd in ("heights", "interp", "mixing"):
         from . import checks
         print(json.dumps(getattr(checks, a.cmd)(a.days, a.models or "hrdps"), indent=1))
+        return 0
+    if a.cmd == "stab":
+        from . import stability
+        print(json.dumps(stability.summary(a.days), indent=1))
         return 0
     if a.cmd == "gapfill":
         from . import gap

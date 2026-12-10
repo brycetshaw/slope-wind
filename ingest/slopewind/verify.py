@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 import numpy as np
 
 from . import grid as G
+from . import stability
 from .store import DATA, read_json, write_json
 
 log = logging.getLogger(__name__)
@@ -53,7 +54,7 @@ CREATE TABLE IF NOT EXISTS gap(model TEXT, t INTEGER, station TEXT, dp REAL, frm
 def connect() -> sqlite3.Connection:
     DB.parent.mkdir(parents=True, exist_ok=True)
     c = sqlite3.connect(DB, timeout=30)
-    c.executescript(SCHEMA)
+    c.executescript(SCHEMA + stability.SCHEMA)  # 0.30.3: stab, stability inputs at stations and pins
     cols = {r[1] for r in c.execute("PRAGMA table_info(gap)")}
     for col in ("dpf", "frmf"):  # 0.22: pressure difference at the valley floor (from surface pressure)
         if col not in cols:
@@ -130,6 +131,7 @@ def prune_fc(conn: sqlite3.Connection):
     conn.execute("DELETE FROM fc WHERE run < ?", (int(time.time()) - KEEP_DAYS * 86400,))
     conn.execute("DELETE FROM gap WHERE t < ?", (int(time.time()) - KEEP_DAYS * 86400,))
     conn.execute("DELETE FROM fc_arch WHERE t < ?", (int(time.time()) - KEEP_DAYS * 86400,))
+    conn.execute("DELETE FROM stab WHERE run < ?", (int(time.time()) - KEEP_DAYS * 86400,))
 
 
 # ---------- scores ----------
