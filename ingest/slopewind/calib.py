@@ -38,6 +38,18 @@ leak: an odd day is rarely independent of the even days around it). Weeks are de
 CV_FOLDS folds; each fold is scored by a fit made without it. `ready` is set only where the fit
 beats what it replaces out of sample by at least MARGIN km/h (a fit that only ties is noise).
 
+0.31 (Andrew's review, plan of 10 Dec 2026):
+- Station QC first (qc.py): dead and stuck sensors' hours are dropped everywhere; < 0.5 m/s is zero.
+- Open = at least OPEN_SHARE (2 %) of QC-clean hours reach WINDY (20 km/h), over >= OPEN_MIN_H hours,
+  from the observations alone (the same stations for every model).
+- The gate scores windy hours (>= 20 km/h observed or forecast) against the better of the plain 10 m
+  wind and the fixed blend, with a guard: no more than MARGIN worse on all hours. The map falls back
+  to that opponent. "Kiteable or not" (10-60 km/h) is reported beside it.
+- A physics baseline with no tuning (700 hPa share = height above the model's ground over the depth to
+  700 hPa) is scored beside it; the map can't draw it yet.
+- Hidden stations: stations dealt into GROUPS, each predicted by a fit made without it; their windy-hour
+  errors, by elevation and distance to the nearest open station, give the typical miss at pins (err).
+
 Data: verify.hourly_pairs, one forecast per model, station and observed hour (our runs at
 0-24 h lead, else Open-Meteo's archive). Output DATA/verify/calib.json (read by the map and
 the /skill page) and DATA/verify/pairs.json (the hourly pairs, for the /skill page's tuning).
