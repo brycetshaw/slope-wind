@@ -113,7 +113,7 @@ footer a{color:#8fd6ee}
   <p class="back"><a href="/">← Back to the map</a></p>
   <div class="lede">
    <h1>How the slope-wind map works, and where it can be wrong</h1>
-   <p>A course in twenty short lessons on everything behind the map: the weather models, the ingest, the terrain maths, the corrections, katabatic flow, verification, and what would make it better. Steer the wind below: this is the app's own formula, running on a made-up massif.</p>
+   <p>A course in twenty-three short lessons on everything behind the map: the weather models, the ingest, the terrain maths, the corrections, katabatic flow, verification, and what would make it better. Steer the wind below: this is the app's own formula, running on a made-up massif.</p>
   </div>
   <div class="map" id="hmap"><canvas id="hcv" role="img" aria-label="Shaded terrain coloured red where the wind blows uphill, blue where it blows downhill, gold on flat valley floors"></canvas></div>
   <p class="readout" id="hread" aria-live="polite">Move over the terrain to read a slope.</p>
@@ -169,7 +169,7 @@ cross   = −u·dₙ + v·dₑ               + = from your left as you face uphi
  <p class="code-ref">In the code: <code>web/src/lib/layer.ts</code> (the fragment shader), <code>web/src/lib/data.ts</code> <code>slopeWind()</code>, defaults in <code>web/src/lib/settings.ts</code>.</p>
  <div class="check"><h3>Check yourself</h3>
   <details class="q"><summary>A 20 km/h wind from the south hits a north-facing slope. Red or blue?</summary><p>Blue. A north-facing slope falls toward the north, so its downslope vector points north. A south wind also blows toward the north, i.e. down the slope: upslope = −(0 + v·1) with v &gt; 0, so negative. On the opposite, south-facing slope the same wind is red.</p></details>
-  <details class="q"><summary>Why can two neighbouring 30 m pixels be bright red and deep blue when the wind is identical over both?</summary><p>Because the wind is the same but the slope direction flips, e.g. either side of a ridge crest or gully. The colour is geometry multiplied by a smooth wind. That is also its main weakness: real wind is not the same on both sides of a ridge (Lessons 13 and 17).</p></details>
+  <details class="q"><summary>Why can two neighbouring 30 m pixels be bright red and deep blue when the wind is identical over both?</summary><p>Because the wind is the same but the slope direction flips, e.g. either side of a ridge crest or gully. The colour is geometry multiplied by a smooth wind. That is also its main weakness: real wind is not the same on both sides of a ridge (Lessons 13 and 18).</p></details>
  </div>
 </div>
 </section>
@@ -339,7 +339,7 @@ v_true = u·sin θ + v·cos θ</div>
   <li><b>Pyramid.</b> 270 m (one tile, first load), 90 m tiles from zoom 9, 30 m tiles from zoom 11. Each tile is built with a one-pixel halo so slopes are seamless at tile edges. The levels follow the area's size (0.29): the first load is always one tile of at most about a thousand pixels a side, so all of BC and Alberta starts from a 2,430 m tile and adds 810 m tiles from zoom 5 and 270 m from zoom 7; each finer level starts where a screen pixel covers about two of its pixels. The DEM is Canada's, so the sea, the US and Alaska have no data: those pixels are drawn see-through, and squares with nothing in them aren't stored at all (the browser is told which exist, so it never asks for them).</li>
  </ul>
  <h3>What 30 m does and doesn't capture</h3>
- <p>30 m resolves gullies, rolls and the sides of moraines, so you can see which face of a bowl is lit red. It doesn't resolve wind lips, cornices, small rolls or individual trees, and a 30 m pixel straddling a ridge crest has an average slope that belongs to neither side. More importantly, the wind feeding every pixel in a 2 km cell is the same; the terrain only decides how that one wind projects. The terrain's real effect on the wind itself (speed-up over crests, sheltering in lees, channelling up valleys) is not in the colours. That is the job of WindNinja (Lesson 13) and, for drainage flow, of a future katabatic term (Lesson 16).</p>
+ <p>30 m resolves gullies, rolls and the sides of moraines, so you can see which face of a bowl is lit red. It doesn't resolve wind lips, cornices, small rolls or individual trees, and a 30 m pixel straddling a ridge crest has an average slope that belongs to neither side. More importantly, the wind feeding every pixel in a 2 km cell is the same; the terrain only decides how that one wind projects. The terrain's real effect on the wind itself (speed-up over crests, sheltering in lees, channelling up valleys) is not in the colours. That is the job of WindNinja (Lesson 13) and, for drainage flow, of a future katabatic term (Lesson 17).</p>
  <h3>The 3D view (0.27)</h3>
  <p>Tilt the map (two fingers up or down on a phone, right-drag or Ctrl-drag on a computer, or the <b>3D</b> button) and the mountains stand up. The relief, the shape you see, comes from a public DEM, Mapzen's Terrain Tiles on AWS (Canada's CDEM, SRTM elsewhere), exaggerated 1.2 times; the colours on it are still computed from the app's own 30 m MRDEM, exactly as on the flat map. The two DEMs don't agree to the metre, but that can't change a colour: the relief only carries the colours, it doesn't compute them. The slope-wind layer draws MapLibre's terrain grid itself, lifted by the same elevation tiles, so the colours lie on the surface rather than floating flat under it. The tip: look up a slope toward the wind, the way you'd stand at its foot, and the red faces are what you would ride.</p>
  <p class="code-ref">In the code: <code>ingest/slopewind/terrain.py</code>, browser tile loading in <code>web/src/lib/data.ts</code> and <code>hooks/useTerrain.ts</code>; the 3D view in <code>web/src/lib/relief.ts</code> and <code>lib/layer.ts</code>.</p>
@@ -361,8 +361,8 @@ v_true = u·sin θ + v·cos θ</div>
    <div class="formula">k = clamp((elev − 1600) / 1000, 0, 1)
 w = k²(3 − 2k)                 smoothstep
 wind = (1 − w)·wind₁₀ + w·wind₇₀₀</div>
-   <p>That 1,600–2,600 m band was a guess, and against the stations the blend ran high on ridges. The <b>Fitted</b> level (0.17) keeps the same shape but lets the stations choose it: the band, a maximum share of 700 hPa wind, and a speed scale, per model; at a station with enough data, its own share and scale. HRDPS's first fit: 700 hPa share rising from 1,000 m to 3,800 m but never past 60 %, × 1.23. See <a href="/skill">Model vs stations</a>.</p>
-   <p>Click a spot and the panel shows <b>every model</b> side by side at the selected time: wind, direction, gust, how much of it blows up or across the slope, and a small slope glyph each, under the models' range and whether they agree. The model chosen for the map is only marked "map": the point view never picks one model for you. The <b>corrections</b> are switches shared by all models (and with the map's wind level): height blend, fitted to stations, WindNinja and gap flow at pins and stations, or the 700 hPa wind instead. Each has an <i>i</i> with what it does, where its numbers come from and its limits. Tap a model to see how its number was made, step by step, each with its source (model run, WindNinja, the fixed blend rule, or the fit: how many station-hours and its out-of-sample error); a correction that isn't applied is still listed with what it would give and why it is off. On the Fitted level the gust gets the same scale as the wind, and is never less than it. A model with no fit yet (RRFS for now) shows its plain 10 m wind on the Fitted level. Night is shaded on the chart and under the time slider.</p>
+   <p>That 1,600–2,600 m band was a guess, and against the stations the blend ran high on ridges. The <b>Fitted</b> level (0.17) keeps the same shape but lets the stations choose it: the band, a maximum share of 700 hPa wind, and a speed scale, per model; at a station with enough data, its own share and scale. Every model's fit pushed the band far higher than the guess: on 10 December HRDPS's share rises from 1,400 m to 3,800 m and never passes 80 %, then × 1.05. Lesson 14 explains how the fit is made, and Lesson 15 shows every model's current fit live and how to check it yourself on <a href="/skill">Model vs stations</a>.</p>
+   <p>Click a spot and the panel shows <b>every model</b> side by side at the selected time: wind, direction, gust, how much of it blows up or across the slope, and a small slope glyph each, under the models' range and whether they agree. The model chosen for the map is only marked "map": the point view never picks one model for you. The <b>corrections</b> are switches shared by all models (and with the map's wind level): height blend, fitted to stations, WindNinja and gap flow at pins and stations, or the 700 hPa wind instead. Each has an <i>i</i> with what it does, where its numbers come from and its limits. Tap a model to see how its number was made, step by step, each with its source (model run, WindNinja, the fixed blend rule, or the fit: how many station-hours and its out-of-sample error); a correction that isn't applied is still listed with what it would give and why it is off. On the Fitted level the gust gets the same scale as the wind, and is never less than it. A model whose fit hasn't passed its test yet shows its plain 10 m wind on the Fitted level. Night is shaded on the chart and under the time slider.</p>
    <div class="formula">wind = scale · ((1 − w)·wind₁₀ + w·wind₇₀₀)
 w = wmax · smoothstep((elev − lo) / (hi − lo))</div>
   </div>
@@ -465,7 +465,7 @@ w = wmax · smoothstep((elev − lo) / (hi − lo))</div>
  <p>So nothing on the map changes. Height above the valley floor already carries the stability signal the fit can use. What stays true for you, reading the forecast:</p>
  <ul>
   <li><b>Clear, calm nights and mornings</b> in valleys: expect calmer than the models down low, and the ridge wind to arrive later, once the sun has stirred the layer up to the ridges (or not at all in a deep winter cold pool).</li>
-  <li><b>Sunny afternoons</b>: gustier, the wind turns toward the wind aloft, and thermal slope winds join in (Lesson 16).</li>
+  <li><b>Sunny afternoons</b>: gustier, the wind turns toward the wind aloft, and thermal slope winds join in (Lesson 17).</li>
   <li><b>Showers or storms in the forecast</b>, with CAPE: treat the gust line as a floor, not a ceiling, and watch the sky upwind.</li>
  </ul>
  <p class="code-ref">In the code: <code>ingest/slopewind/checks.py</code> (<code>mixing</code>, <code>pbl</code>, <code>pbl_backfill</code>); temperatures and CAPE come with the archive (<code>archive.py</code>, table <code>fc_arch</code>); <code>python -m slopewind mixing --models gdps</code> re-runs the test.</p>
@@ -578,7 +578,7 @@ w = wmax · smoothstep((elev − lo) / (hi − lo))</div>
   <li><b>Symmetric under reversal.</b> The mass-consistent equations are linear, so reversing the inflow reverses the output exactly: a crest gets the same speed-up from a westerly as from an easterly. Real lee slopes are sheltered; WindNinja's aren't.</li>
   <li><b>No flow separation.</b> Lee eddies, rotors and the reversed flow on a steep lee face need momentum (inertia), which this solver doesn't have.</li>
   <li><b>Neutral stability only.</b> No cold-air pooling, no drainage, no daytime upslope flow. The diurnal option was off in the spike.</li>
-  <li><b>No gap flow.</b> Started from one uniform wind it has no along-valley pressure difference, so it can't speed wind up along a valley: its Lac des Arcs table slows the wind for every direction (Lesson 17).</li>
+  <li><b>No gap flow.</b> Started from one uniform wind it has no along-valley pressure difference, so it can't speed wind up along a valley: its Lac des Arcs table slows the wind for every direction (Lesson 18).</li>
   <li><b>Garbage in.</b> If the model's synoptic wind or direction is wrong, the adjusted wind is wrong too, just more confidently shaped.</li>
  </ul>
  <p class="code-ref">In the code: <code>windninja/spike.py</code> (<code>table_for</code>), <code>windninja/worker.py</code>, <code>web/src/lib/windninja.ts</code> (<code>wnLookup</code>, <code>wnAdjust</code>, <code>wnModelTable</code>), scored as <code>windninja</code> in <code>verify.py</code>.</p>
@@ -599,28 +599,45 @@ w = wmax · smoothstep((elev − lo) / (hi − lo))</div>
  <p class="result" style="font-size:clamp(20px,2.6vw,28px)">wind = scale × | V<sub>10</sub> + w · (V<sub>700</sub> − V<sub>10</sub>) |</p>
  <ul>
   <li><b>w</b>, the share of the free wind mixed in. Globally it rises with elevation along a smooth S-curve whose start, end and ceiling are fitted (low ground stays on the 10 m wind, high ground leans toward 700 hPa).</li>
-  <li><b>scale</b>, an overall speed factor. It soaks up whatever the model's boundary-layer scheme (Lesson 2) gets wrong on average in this terrain. GDPS needs about ×1.9, because its 15 km ground is so smooth that its surface wind is slowed everywhere. ECMWF needs about ×0.7, because its full 700 hPa share overshoots and the scale brings it back.</li>
+  <li><b>scale</b>, an overall speed factor. It soaks up whatever the model's boundary-layer scheme (Lesson 2) gets wrong on average in this terrain. The two numbers trade off: in early December, on the Rockies stations alone, GDPS needed ×1.9 because its 15 km ground is so smooth that its surface wind is slowed everywhere, and ECMWF ×0.7 because its full 700 hPa share overshot. With six weeks of data and the British Columbia and Alberta stations, all five models sit between ×0.83 and ×1.11 (10 December); Lesson 15 shows the current values.</li>
  </ul>
  <p>Only two or four numbers, on purpose: a fit with few knobs can't memorise noise. That is also why the fit is per model. The same w would mean different things for a 2.5 km and a 25 km model, since they see different terrain.</p>
+ <h3>How the global fit is found</h3>
+ <p>By brute force, because the problem is small. The fitter tries every combination of a start elevation (600 to 3,400 m in 200 m steps), an end 400 to 2,800 m above it (in 400 m steps) and a ceiling (10 to 100 % in 10 % steps): about a thousand curves. For each curve it works out the wind at every open station for every hour, finds the best scale (next section), and keeps the curve with the smallest typical miss. It takes about ten seconds per model on cube and runs every 3 hours on the last 45 days.</p>
+ <p>Every open station counts <b>equally</b>, whatever its number of hours: each hour is weighted by one over its station's hours. Otherwise the stations with the longest history, or the networks that report most often, would choose the curve for everyone.</p>
  <h3>Typical miss, not squared miss</h3>
  <p>"Best" needs a definition. The classic choice, least squares, minimises the <i>squared</i> errors, so one hour where a gust front put 40 km/h on the anemometer counts 16 times as much as a 10 km/h miss. For a kite decision the typical miss matters more than the rare outlier, so since 0.19 both numbers minimise the <b>mean absolute error</b> (MAE). For the scale, the answer has a neat form: the median of observed ÷ forecast, with each hour weighted by its forecast speed.</p>
  <div class="warn">Four hours, forecast 10 km/h each, observed 5, 8, 9 and 40. Least squares picks ×1.55 (dragged up by the 40). The MAE scale picks ×0.8: three of the four hours were a little below forecast, and one was a gust. Before 0.19 the scale was least squares while w was chosen by MAE, two definitions of "best" in one fit.</div>
  <h3>Testing on weeks the fit never saw</h3>
  <p>Any fit looks good on the data it was fitted to. The honest check is <i>cross-validation</i>: hide part of the data, fit on the rest, score on the hidden part, repeat. The question is <b>what</b> to hide. Until 0.18 it hid alternate days. But weather comes in regimes: a ridge of high pressure or a stormy westerly flow lasts 2 to 5 days, so Tuesday looks a lot like the Monday and Wednesday around it. A fit trained on Monday and Wednesday had effectively seen Tuesday's weather. That is leakage, and it flatters the fit.</p>
- <p>Since 0.19 whole weeks are hidden: the weeks are dealt into four groups, and each group is scored by a fit made without any of its days. A fit is then <b>used only if it beats what it replaces by at least 0.3 km/h</b> on those hidden weeks. A win smaller than that is within the noise of a few weeks of data, and switching on noise makes the map worse half the time.</p>
+ <p>Since 0.19 whole weeks are hidden: the weeks are dealt into four groups, and each group is scored by a fit made without any of its days. A fit is then <b>used only if it beats what it replaces by at least 0.3 km/h</b> on those hidden weeks. A win smaller than that is within the noise of a few weeks of data, and switching on noise makes the map worse half the time. Each fit has its own opponent:</p>
+ <ul>
+  <li>a model's <b>global fit</b> must beat the fixed 1,600–2,600 m blend, and needs at least 240 station-hours;</li>
+  <li>a <b>station's own fit</b> must beat the global fit at that station, and needs 48 hours;</li>
+  <li>a station fit on <b>WindNinja's wind</b> must beat the same station's fit on the model's own 10 m wind.</li>
+ </ul>
+ <p>A model whose global fit fails stays on its plain 10 m wind on the Fitted level, not the fixed blend, which runs high on ridges.</p>
  <h3>What changed when we got stricter</h3>
  <div class="scroll"><table>
   <thead><tr><th>Model</th><th class="n">Plain blend, hidden weeks</th><th class="n">Fitted, hidden weeks</th><th class="n">Station fits used (0.18 → 0.19)</th><th class="n">On WindNinja's wind</th></tr></thead>
   <tbody id="fitrows"><tr><td>HRDPS</td><td class="n">10.05</td><td class="n">6.29</td><td class="n">57 → 47</td><td class="n">42 → 0</td></tr><tr><td>RDPS</td><td class="n">11.59</td><td class="n">7.04</td><td class="n">60 → 49</td><td class="n">34 → 3</td></tr><tr><td>GDPS</td><td class="n">10.46</td><td class="n">6.84</td><td class="n">60 → 45</td><td class="n">37 → 1</td></tr><tr><td>ECMWF</td><td class="n">11.21</td><td class="n">6.86</td><td class="n">59 → 42</td><td class="n">33 → 2</td></tr><tr><td>RRFS 3 km</td><td class="n">—</td><td class="n">—</td><td class="n">not ready (one week of runs)</td><td class="n">—</td></tr></tbody>
  </table></div>
- <p>Speed MAE in km/h at the open stations, scored only on weeks the fit never saw; 63 stations, 45 days, 3-hourly model hours paired with the hourly observations. The global fit barely moved (it already had thousands of hours behind it). What changed is how many <i>station</i> fits survive: with whole hidden weeks and a 0.3 km/h margin, 13–18 stations per model no longer beat the global fit honestly, and they go back to it. The fits that remain are the ones that hold on weeks they weren't fitted on.</p>
+ <p>Speed MAE in km/h at the open stations, scored only on weeks the fit never saw; early December, when the map covered only the Rockies: 63 stations, 45 days, 3-hourly model hours paired with the hourly observations. The global fit barely moved (it already had thousands of hours behind it). What changed is how many <i>station</i> fits survive: with whole hidden weeks and a 0.3 km/h margin, 13–18 stations per model no longer beat the global fit honestly, and they go back to it. The fits that remain are the ones that hold on weeks they weren't fitted on.</p>
  <p>The last column is the striking one. In 0.18, a station fit could choose WindNinja's terrain-adjusted wind, and 33–42 stations per model did. That was flattering WindNinja twice: each model got the full speed-up from a 10 km-smooth landscape to the spot, even HRDPS, whose 2.5 km cells already hold much of the ridge. With each model's own box (Lesson 13) and the margin, WindNinja's wind wins at 0–3 stations. Most stations sit in valleys and on benches, where WindNinja's mass-consistent flow speeds the wind up less than a 10 km box suggests and the model's own 10 m wind is already about right. WindNinja is still offered at pins, where there is no station to check it against, with that caveat in its info.</p>
  <h3>Station fits, shrunk toward the global one</h3>
- <p>At a station with its own data, a station's own w and scale can be fitted, but 48 hours of one station is a noisy estimate. So the station fit is <i>shrunk</i>: blended with the global fit, with weight n ÷ (n + 72 h) on its own fit. Three days of data is a 50/50 mix; after a month it is mostly its own. A station fit can also use WindNinja's terrain-adjusted 10 m wind instead of the model's (Lesson 13), but only if that wins on hidden weeks by the same 0.3 km/h.</p>
+ <p>At a station with its own data, a station's own w and scale can be fitted, but 48 hours of one station is a noisy estimate. So the station fit is <i>shrunk</i>: blended with the global fit, with weight n ÷ (n + 72 h) on its own fit. Three days of data is a 50/50 mix; after a month it is mostly its own. The scale is mixed on a log scale, so ×0.5 and ×2 average to ×1, not ×1.25. A station fit can also use WindNinja's terrain-adjusted 10 m wind instead of the model's (Lesson 13), but only if that wins on hidden weeks by the same 0.3 km/h.</p>
+ <h3>Which stations count as "open"</h3>
+ <p>The global fit is what the map uses at kite spots, and kite spots are open ground. Many avalanche stations are snow-study plots in clearings in the trees, which see a third of the model's wind or less. So the global fit uses only stations whose observed mean wind is <b>7 km/h or more</b>. The sheltered ones still get their own station fits, and still show on <a href="/skill">/skill</a> under "all, incl. sheltered".</p>
+ <p>The test is on each station's average over <b>the whole 45-day window</b>, recalculated with the fit every 3 hours. It isn't made day by day or hour by hour. So a calm day doesn't turn a ridge into a "sheltered" station: one calm day in six weeks barely moves its mean. And once a station counts as open, all its hours go into the fit, calm ones included. That is deliberate: the forecast has to get calm hours right too. (The "windy hours only" box on /skill is a different thing. It drops single hours under 15 km/h from the scores you see there, and doesn't change which stations are open.)</p>
+ <p>Where it can still flip:</p>
+ <ul>
+  <li><b>A long calm spell.</b> Two weeks of high pressure can pull a ridge's 45-day mean under 7 km/h, and it drops out until the wind comes back. Choosing stations by the very thing being predicted is circular. Lesson 16 tests the obvious fix, judging exposure from the terrain instead, and explains why the rule stays for now.</li>
+  <li><b>Stations near the line.</b> On 10 December, 43 of HRDPS's 365 stations averaged between 6 and 8 km/h.</li>
+  <li><b>Stations with little history.</b> Since the map grew to British Columbia and Alberta, most stations are new to the archive: on 10 December the middle station had about 130 hours of HRDPS pairs, and 20 of RRFS. For those the "45-day mean" covers a few days, and one calm day can decide it. Since every open station counts equally, a station with 20 hours pulls on the fit as hard as one with 1,000. Requiring some history before a station can count as open is the obvious next step.</li>
+ </ul>
  <h3>Where this still falls short</h3>
  <ul>
-  <li><b>Which stations count as "open".</b> The global fit uses only stations whose observed mean is 7 km/h or more, to keep sheltered snow-study plots from dragging the kite-spot wind down. But choosing stations by the very thing being predicted is circular: a ridge that had a calm month drops out. Lesson 15 tests the obvious fix, judging exposure from the terrain instead, and explains why the rule stays for now.</li>
-  <li><b>One rule for every direction and every hour.</b> A station can be sheltered from the west and wide open to the south, and night-time inversions decouple the surface from the free wind. Fits by direction sector and by stability are on the roadmap (Lesson 21).</li>
+  <li><b>One rule for every direction and every hour.</b> A station can be sheltered from the west and wide open to the south, and night-time inversions decouple the surface from the free wind. Fits by direction sector and by stability are on the roadmap (Lesson 22).</li>
   <li><b>Anemometer heights.</b> See the next section.</li>
  </ul>
  <h3>How high is the anemometer?</h3>
@@ -646,9 +663,78 @@ w = wmax · smoothstep((elev − lo) / (hi − lo))</div>
 </div>
 </section>
 
-<section class="band lesson" id="lexp" data-t="What terrain explains">
+<section class="band lesson" id="lskill" data-t="Blend and skill">
 <div class="wrap">
  <div class="lnum">Lesson 15</div>
+ <div class="lhead"><h2>The blend, the fit and the skill page, end to end</h2></div>
+ <p class="key">Every wind level on the map uses one formula with two dials: how much of the 700 hPa wind to mix into the 10 m wind, and a speed scale. The levels differ only in who sets the dials: nobody (10 m, 700 hPa), a fixed guess (Blend), the stations (Fitted), or you (your tuning on <a href="/skill">/skill</a>). This lesson puts them side by side with today's numbers, and shows how to check them yourself.</p>
+ <h3>One formula, five settings</h3>
+ <p class="result" style="font-size:clamp(20px,2.6vw,28px)">wind = scale × | V<sub>10</sub> + w · (V<sub>700</sub> − V<sub>10</sub>) |</p>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>Setting</th><th>700 hPa share w</th><th>Scale</th><th>Set by</th></tr></thead>
+  <tbody>
+   <tr><td><span><b>10 m</b> (the map's default)</span></td><td>0</td><td>×1</td><td>nobody: the model's own surface wind</td></tr>
+   <tr><td><b>700 hPa</b></td><td>1</td><td>×1</td><td>nobody: the free wind</td></tr>
+   <tr><td><b>Blend</b></td><td>0 below 1,600 m, rising smoothly to 1 at 2,600 m</td><td>×1</td><td>a guess (Lesson 7)</td></tr>
+   <tr><td><b>Fitted</b></td><td><span>0 below <i>lo</i>, rising to <i>wmax</i> at <i>hi</i>; at a station with its own fit, a constant share</span></td><td>fitted</td><td>the stations, per model (Lesson 14)</td></tr>
+   <tr><td><b>Tuned</b></td><td>whatever you set</td><td>yours</td><td>you, on /skill; this browser only</td></tr>
+  </tbody>
+ </table></div>
+ <p>Two things about the formula are easy to miss. First, the share is applied to the wind <b>as a vector</b>, east and north parts separately, not to the speeds. Where the two levels blow from the same direction it is a plain weighted average of the speeds. Where they differ, the parts partly cancel and the mix comes out slower than the average, and its direction swings between the two. In the figure, set "700 hPa turned by" to 90° and watch every model's number drop. Second, the scale multiplies the whole result, so at low elevations, where w is 0, the Fitted wind is just the 10 m wind × scale.</p>
+ <h3>Today's fits, live</h3>
+ <figure>
+  <div class="ctrl" style="margin-top:0">
+   <label>Elevation <input type="range" id="skelev" min="500" max="4000" step="50" value="2500"><output id="skelevO"></output></label>
+   <label>10 m <input type="number" id="sk10" value="20" min="0" max="150"> km/h</label>
+   <label>700 hPa <input type="number" id="sk700" value="60" min="0" max="200"> km/h</label>
+   <label>700 hPa turned by <input type="range" id="skturn" min="0" max="180" step="5" value="0"><output id="skturnO"></output></label>
+  </div>
+  <div class="fig" id="skfig" style="min-height:260px"><svg id="sksvg" role="img" aria-label="Share of the 700 hPa wind by elevation: the fixed blend and each model's fitted curve"></svg></div>
+  <div class="scroll"><table>
+   <thead><tr><th>Rule</th><th class="n">700 hPa share</th><th class="n">Scale</th><th class="n">Wind</th></tr></thead>
+   <tbody id="skrows"></tbody>
+  </table></div>
+  <figcaption id="skcap">The share of the 700 hPa wind each rule takes by elevation (dashed: the fixed blend), and the wind each rule makes from the same 10 m and 700 hPa input. In the app every model has its own input winds, so this compares the rules, not the models.</figcaption>
+ </figure>
+ <p>With the defaults (a 2,500 m ridge, 20 km/h at 10 m, 60 km/h at 700 hPa, both from the same direction), the fixed blend takes 97 % of the free wind and says 59 km/h. On 10 December every model's fit said 25 to 40 km/h: they took only a quarter to two fifths of the free wind at that height. That gap is the whole story of the blend so far. The guess put the "free wind" much too low, and the stations pushed it up to 3,400–4,000 m and capped it below 100 %.</p>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>Model</th><th>Fitted rule</th><th class="n">Scale</th><th class="n">Hidden weeks: blend → fitted (km/h)</th><th class="n">Open stations / hours</th><th class="n">Station fits used</th></tr></thead>
+  <tbody id="skfits"></tbody>
+ </table></div>
+ <p class="small" id="skfitcap">Mean absolute error at the open stations, each scored by a fit that never saw its week (Lesson 14). A fit is used only when it wins by at least 0.3 km/h.</p>
+ <h3>Which fit you get where</h3>
+ <ul>
+  <li><b>On the map, at pins and anywhere without a station:</b> the model's global fit, if it passed its test; otherwise the plain 10 m wind. The same rule runs for the shaded map, the arrows, the snow view and the point view (Lesson 7).</li>
+  <li><b>At a weather station you click:</b> the station's own share and scale, if its fit beat the global fit at that station by 0.3 km/h on hidden weeks; otherwise the global fit, as anywhere else.</li>
+  <li><b>Gusts:</b> the model's gust × the same scale, and never below the wind.</li>
+  <li><b>With "Use my tuning on the map" ticked on /skill:</b> your numbers replace the fitted ones, for the models and stations you tuned, in this browser only. The point view then says so ("your tuning").</li>
+ </ul>
+ <p>The fits change by themselves: the ingest refits every 3 hours on the last 45 days and writes <code>verify/calib.json</code>, which the map reads within a minute. Tap a model in the point view and the "Fitted" step says which fit it used, on how many station-hours, and its hidden-week score.</p>
+ <h3>Reading /skill</h3>
+ <p><a href="/skill">Model vs stations</a> is the score card behind all this. It loads every hourly pair of forecast and observation (up to 30 days) and recomputes every score in your browser, which is why its sliders answer instantly. From the top:</p>
+ <ul>
+  <li><b>Filters.</b> Model; window (3 to 30 days); forecasts from our own runs (0–24 h ahead), from Open-Meteo's archive of each run's first hours, or both; <b>open</b> stations (the ones the global fit uses) or all, sheltered included; and <b>windy hours only</b>, which drops hours with less than 15 km/h observed. The archive sits close to the model's starting analysis, so it flatters the model a little next to our own forecasts.</li>
+  <li><b>Error by model.</b> Mean absolute error, km/h, for each setting from the table above, with the bias (forecast − observed) in brackets. Each station counts once, however many hours it has. The lowest in each row is tagged "best". Under it, the model's hidden-week score from the ingest, which is the honest one.</li>
+  <li><b>Daily error over time.</b> One line per model for the setting you choose. Look for days when every model jumps at once: usually a weather event (a front, an inversion) that no rule handles, not a bad rule.</li>
+  <li><b>Tune, everywhere.</b> Sliders for the fitted rule's four numbers (from, to, max share, scale), a small chart of the share curves (default dashed, fitted, yours), and the error each gives on the stations in scope. <i>Use fitted</i> forgets your tuning for that model, <i>App default</i> loads the 1,600–2,600 m blend, and <i>Clear all</i> forgets everything.</li>
+  <li><b>Error by station elevation.</b> Each station's bias for the chosen setting against its height. Filled dots are open stations, rings sheltered. A cloud of rings well below zero is the snow-study plots; a tilt upward with height is a rule taking too much 700 hPa wind up high.</li>
+  <li><b>Stations.</b> Every station's error under each setting, its observed mean, and its own fit ("Own fit": share × scale, "WN" when on WindNinja's wind, "used" when it passed its test). Click a row for its chart: observed wind in white against every setting, with sliders to tune that station alone, and <i>Fit to this window</i>.</li>
+ </ul>
+ <div class="warn"><b>Your tuning is scored on the data you tuned it on.</b> The errors on /skill are measured on the same hours you are looking at, so any slider you nudge toward a lower number looks better than it will be next week. <i>Fit to this window</i> is worse still on a short window: on three days it will happily fit one weather event. The ingest's fit is scored on weeks it never saw (Lesson 14). Before you tick "Use my tuning on the map", check your numbers on a different window or source than the one you tuned on, and expect to give back some of the gain.</div>
+ <p>So what is the page for, if not beating the fit? Three things. Seeing how wrong each model is, where, and in which direction. Finding the stations that look like your spot (similar height, similar exposure) and reading their errors as a guide to the map's error there. And testing an idea, say "the ridges want more free wind", before it becomes a proposal for the fit itself.</p>
+ <p class="code-ref">In the code: <code>web/src/lib/calib.ts</code> (<code>fitWeight</code>, <code>activeFit</code>, <code>activeStationFit</code>, <code>fitUse</code>, <code>loadTune</code>/<code>saveTune</code>, key <code>sw-tune</code>), <code>web/src/lib/skill.ts</code> (<code>mixSpeed</code>, <code>maeScale</code>, <code>fitStation</code>), <code>web/src/skill/SkillApp.tsx</code>; the fitter is <code>ingest/slopewind/calib.py</code> and writes <code>verify/calib.json</code> and <code>verify/pairs.json</code>.</p>
+ <div class="check"><h3>Check yourself</h3>
+  <details class="q"><summary>At 1,000 m the Fitted wind differs from the 10 m wind, though the fit takes no 700 hPa wind there. Why?</summary><p>The scale. Below the fit's start elevation the share is 0, so the Fitted wind is the 10 m wind × the model's scale: a little more for GDPS (×1.11), less for RRFS (×0.83).</p></details>
+  <details class="q"><summary>The 10 m wind is 20 km/h from the south, the 700 hPa wind 60 km/h from the west, and the share is 50 %. Is the blend 40 km/h?</summary><p>No, about 32 km/h. The parts are mixed separately: half of 20 km/h northward and half of 60 km/h eastward give 10 and 30 km/h, and √(10² + 30²) ≈ 32, from about west-southwest. The 40 km/h answer only holds when both winds come from the same direction.</p></details>
+  <details class="q"><summary>You tune the scale on /skill and the error drops from 8.0 to 7.6 km/h. Should you put it on the map?</summary><p>Not yet. 0.4 km/h found on the same hours you are scoring is likely to shrink on new weather. Check it on another window (say, the last 3 days after tuning on 30, or archive hours after tuning on our runs). If it still wins there, it is worth proposing as a change to the fit, where it will be held to the hidden-week test.</p></details>
+  <details class="q"><summary>A station you care about shows "Own fit 20% ×0.60" without "used". What does the map show there?</summary><p>The global fit. The station's own numbers didn't beat the global fit at that station by 0.3 km/h on hidden weeks (or it has under 48 hours of data), so they are shown for reference only.</p></details>
+ </div>
+</div>
+</section>
+
+<section class="band lesson" id="lexp" data-t="What terrain explains">
+<div class="wrap">
+ <div class="lnum">Lesson 16</div>
  <div class="lhead"><h2>What the terrain around a station explains, and what it doesn't</h2></div>
  <p class="key">A station on a summit sees several times the model's wind, and one in a hollow a fraction of it. That pattern is real and strong. Yet a correction built on it made the forecast no better, because the fit already knew most of it. This lesson walks through a test that came out negative, and why that is still a result.</p>
  <h3>The idea: judge exposure from the map, not the wind</h3>
@@ -696,7 +782,7 @@ w = wmax · smoothstep((elev − lo) / (hi − lo))</div>
 
 <section class="band lesson" id="l13" data-t="Katabatic">
 <div class="wrap">
- <div class="lnum">Lesson 16</div>
+ <div class="lnum">Lesson 17</div>
  <div class="lhead"><h2>Katabatic and thermal winds: what no model here sees</h2></div>
  <p class="key">On snow and ice, air touching the surface cools, becomes denser than the air beside it, and runs downhill as a shallow river of cold air. These katabatic or drainage winds can override a forecast upslope breeze, and none of the models or WindNinja represent them.</p>
  <h3>The physics</h3>
@@ -746,7 +832,7 @@ g = 9.81 m/s²,  Δθ = surface cooling (K),  θ ≈ 270 K,  h = cold-layer dept
 
 <section class="band lesson" id="l13b" data-t="Gap winds">
 <div class="wrap">
- <div class="lnum">Lesson 17</div>
+ <div class="lnum">Lesson 18</div>
  <div class="lhead"><h2>Gap winds: valleys and passes that blow far harder than the models</h2></div>
  <p class="key">Some valleys, basins and passes run wind much faster than any model's 10 m forecast: Lac des Arcs in the Bow gap, Chester and Burstall Lakes, Ptarmigan Lake by Deception Pass. The models can't resolve those valleys, but they do get the pressure field right, and the pressure difference along a valley is what drives the flow. So the app estimates the valley wind from that.</p>
  <h3>The mechanisms</h3>
@@ -824,7 +910,7 @@ g = 9.81 m/s²,  Δθ = surface cooling (K),  θ ≈ 270 K,  h = cold-layer dept
 
 <section class="band lesson" id="lsep" data-t="Flow separation">
 <div class="wrap">
- <div class="lnum">Lesson 18</div>
+ <div class="lnum">Lesson 19</div>
  <div class="lhead"><h2>Flow separation: what happens behind a crest</h2></div>
  <p class="key">Wind can follow a windward slope up to a crest, but it can't turn sharply down the other side. At a sharp crest or a steep break in slope, the flow <b>separates</b>: it leaves the ground and carries on roughly level, leaving a slow, swirling pocket behind it. That pocket is where wind-blown snow settles, where cornices grow and where wind slab forms. No weather model here can see it, and it is the main thing missing from the snow-transport view.</p>
  <figure>
@@ -888,7 +974,7 @@ g = 9.81 m/s²,  Δθ = surface cooling (K),  θ ≈ 270 K,  h = cold-layer dept
    <tr><td><b>A full high-resolution weather model</b> (WRF/LES)</td><td>The physics properly, including rotors</td><td>Days of CPU per day of forecast: not practical here</td></tr>
   </tbody>
  </table></div>
- <p>Version 0.21 tested Sx against the anemometers (Lesson 15). It barely explained the stations' wind, but that doesn't settle it for loading. A station measures the wind at one point a few metres up, while loading is about where snow <i>lands</i>. Checking Sx for loading needs snow observations: depth surveys, wind-slab and cornice reports, or your own notes from the field. Putting an unchecked Sx on the snow view is an open decision for Bryce.</p>
+ <p>Version 0.21 tested Sx against the anemometers (Lesson 16). It barely explained the stations' wind, but that doesn't settle it for loading. A station measures the wind at one point a few metres up, while loading is about where snow <i>lands</i>. Checking Sx for loading needs snow observations: depth surveys, wind-slab and cornice reports, or your own notes from the field. Putting an unchecked Sx on the snow view is an open decision for Bryce.</p>
  <h3>In the field</h3>
  <ul>
   <li>Read the crest: a sharp edge or cornice means the slope below sits in the bubble. Expect slab just under it, and the wind on that slope gusting <i>up</i> toward you.</li>
@@ -907,7 +993,7 @@ g = 9.81 m/s²,  Δθ = surface cooling (K),  θ ≈ 270 K,  h = cold-layer dept
 
 <section class="band lesson" id="l14" data-t="Snow transport">
 <div class="wrap">
- <div class="lnum">Lesson 19</div>
+ <div class="lnum">Lesson 20</div>
  <div class="lhead"><h2>Snow transport: where the wind put the snow</h2></div>
  <p class="key">The snow-transport view adds up, for every model and hour, how much loose snow the wind could have moved over the last 24 hours and in which direction, then classes each steep 30 m slope as loading, cross-loading or scouring. It is an indicator, not an avalanche forecast.</p>
  <div class="cols">
@@ -929,14 +1015,14 @@ transport = Σ rate · available · hours  (as a vector, downwind)</div>
   <li>Otherwise <b>cross-loading</b>: gully sidewalls and the flanks of ribs.</li>
   <li><b>Reverse loading</b> (yellow stripes): loading now on a slope that the previous week scoured. In the Rockies this flags easterly upslope events loading west and southwest aspects that usually get stripped.</li>
  </ul>
- <p>The 10 m and 700 hPa transports are blended by elevation like the wind. Not modelled: snow carried well past the immediate lee in very strong wind (above ~75 km/h), where on a lee slope deposits really form (flow separation behind crests, Lesson 18), terrain under 30 m, and the actual snowpack. Thresholds for dry snow in the literature run from about 15 to 40 km/h depending on snow age and temperature. Always check avalanche.ca.</p>
+ <p>The 10 m and 700 hPa transports are blended by elevation like the wind. Not modelled: snow carried well past the immediate lee in very strong wind (above ~75 km/h), where on a lee slope deposits really form (flow separation behind crests, Lesson 19), terrain under 30 m, and the actual snowpack. Thresholds for dry snow in the literature run from about 15 to 40 km/h depending on snow age and temperature. Always check avalanche.ca.</p>
  <p class="code-ref">In the code: <code>ingest/slopewind/snow.py</code>, <code>web/src/lib/snow.ts</code>, the <code>u_comp == 2</code> branch of the shader in <code>layer.ts</code>.</p>
 </div>
 </section>
 
 <section class="band lesson" id="l15" data-t="Why it's wrong">
 <div class="wrap">
- <div class="lnum">Lesson 20</div>
+ <div class="lnum">Lesson 21</div>
  <div class="lhead"><h2>Every way the map can be wrong</h2></div>
  <p class="key">Errors stack up from the atmosphere down to your skis. Knowing which layer a miss came from tells you what to look at next time.</p>
  <div class="scroll">
@@ -947,8 +1033,8 @@ transport = Σ rate · available · hours  (as a vector, downwind)</div>
    <tr><td><b>Lead time</b></td><td>Errors grow with time; small-scale detail is unpredictable beyond ~1–2 days</td><td>Day-3 wind looks precise but isn't</td><td>Lead buckets in verification; coarse models for trend only</td></tr>
    <tr><td><b>Resolution</b></td><td>Terrain smaller than 5–7 grid cells is invisible; ridges too low, valleys too shallow</td><td>Ridge wind too low, valley wind too high</td><td>Blend by elevation; WindNinja; station elevation mismatch tracked</td></tr>
    <tr><td><b>Boundary layer</b></td><td>Turbulence and drag are parameterised; poor in stable, cold, calm air</td><td>Night and inversion winds wrong</td><td>Score by day/night and cloud; katabatic term (planned)</td></tr>
-   <tr><td><b>Gap flow</b></td><td>Valleys and passes narrower than the grid channel and accelerate wind down the pressure difference; lakes add a smooth fetch</td><td>Lac des Arcs, Chester, Burstall far windier than forecast</td><td>Gap-flow estimate from the models' pressure (Lesson 17), refitted per station</td></tr>
-   <tr><td><b>Thermal flows</b></td><td>Katabatic, glacier, anabatic and valley winds absent or too weak</td><td>Downslope wind where the map shows red, or calm</td><td>Lesson 16 plan; user wind readings</td></tr>
+   <tr><td><b>Gap flow</b></td><td>Valleys and passes narrower than the grid channel and accelerate wind down the pressure difference; lakes add a smooth fetch</td><td>Lac des Arcs, Chester, Burstall far windier than forecast</td><td>Gap-flow estimate from the models' pressure (Lesson 18), refitted per station</td></tr>
+   <tr><td><b>Thermal flows</b></td><td>Katabatic, glacier, anabatic and valley winds absent or too weak</td><td>Downslope wind where the map shows red, or calm</td><td>Lesson 17 plan; user wind readings</td></tr>
    <tr><td><b>Gust diagnostic</b></td><td>Each centre estimates gusts differently</td><td>Gust biases of opposite sign</td><td>Gust scores per model; trust the best one</td></tr>
    <tr><td><b>Interpolation</b></td><td>Bilinear in space onto 2 km; linear in time up to 6 h</td><td>Peaks between steps clipped</td><td>Prefer hourly HRDPS for timing</td></tr>
    <tr><td><b>Level choice</b></td><td>10 m is too slow on ridges; 700 hPa too fast almost everywhere; blend band is a guess</td><td>Blend +9 km/h bias at stations</td><td>Tune blend per site type from scores</td></tr>
@@ -968,7 +1054,7 @@ transport = Σ rate · available · hours  (as a vector, downwind)</div>
 
 <section class="band lesson" id="l16" data-t="Making it better">
 <div class="wrap">
- <div class="lnum">Lesson 21</div>
+ <div class="lnum">Lesson 22</div>
  <div class="lhead"><h2>What would make it better</h2></div>
  <p class="key">The roadmap follows one rule: measure first, then correct only where there is a score, and tell the user where the score came from.</p>
  <h3>Using the scores (first pass shipped in 0.17)</h3>
@@ -984,8 +1070,8 @@ transport = Σ rate · available · hours  (as a vector, downwind)</div>
  <ul>
   <li><b>WindNinja's diurnal option</b> (slope and valley flow) and its <b>momentum solver</b>, which conserves momentum and so produces lee sheltering and flow separation, at a much higher compute cost per table.</li>
   <li><b>Gap flow</b>: refit k per station and model as windy weeks come in; a land-cover map for real lake and forest roughness; pressure points that follow the valley instead of a straight line; WindNinja's momentum solver or model-gridded start for gap sites.</li>
-  <li><b>Lee-side shelter and flow separation, map-wide</b> (tested in 0.21, Lesson 15): the stations' wind barely responds to Winstral's Sx or MicroMet's slope term, and position adds nothing to the fit, so nothing shipped. For wind <i>loading</i> Sx is still the standard tool, but checking it needs snow observations, not anemometers.</li>
-  <li><b>The katabatic term</b> of Lesson 16, with flow accumulation and a glacier mask.</li>
+  <li><b>Lee-side shelter and flow separation, map-wide</b> (tested in 0.21, Lesson 16): the stations' wind barely responds to Winstral's Sx or MicroMet's slope term, and position adds nothing to the fit, so nothing shipped. For wind <i>loading</i> Sx is still the standard tool, but checking it needs snow observations, not anemometers.</li>
+  <li><b>The katabatic term</b> of Lesson 17, with flow accumulation and a glacier mask.</li>
   <li><b>Snow transport ridge term</b>: a topographic position index so deposits land just below ridges and in gullies, not evenly on lee faces.</li>
  </ul>
  <h3>More truth</h3>
@@ -1006,7 +1092,7 @@ transport = Σ rate · available · hours  (as a vector, downwind)</div>
 
 <section class="band lesson" id="l17" data-t="Field guide">
 <div class="wrap">
- <div class="lnum">Lesson 22</div>
+ <div class="lnum">Lesson 23</div>
  <div class="lhead"><h2>Field guide and glossary</h2></div>
  <div class="cols">
   <div>
