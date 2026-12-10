@@ -232,6 +232,17 @@ model and lead; `verify/skill.json` holds the same aggregates for the browser. S
 Each forecast is paired with the observation nearest its valid time (some stations report every
 15 min; before 0.17 one forecast could pair with two observations).
 
+**Stability collection (0.30.3, collect only, no map change).** For leads up to 48 h, table `stab`
+also keeps, at every station and every pin (`pin:<id>`, read from the pins API), the model ground
+height, 2 m and 700 hPa temperature and 700 hPa height (from fields every run already downloads),
+pins' 10 m and 700 hPa wind (stations have theirs in `fc`), and every 3 h HRDPS and RDPS
+boundary-layer height (+0.13 GB/day). `SW_STAB_HUMID=1` adds 2 m dewpoint and 700/500 hPa humidity
+and temperature every 3 h (~+0.5 GB/day; off until it has a use). `stability.derive()` computes the
+bulk Richardson number (ground to 700 hPa), lapse rates, surface-based lifted index and
+high-elevation Haines index the same way for every model; they aren't stored, so a change of method
+applies to all history. `python -m slopewind stab --days 2` shows what has been collected.
+`SW_STAB=0` turns it all off.
+
 ## Calibration and the /skill page (0.17)
 
 First pass at ground-truth corrections, built to improve by itself as data accumulates

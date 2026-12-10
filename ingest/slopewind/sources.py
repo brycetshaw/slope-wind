@@ -154,6 +154,15 @@ class Model:
     def fetch_mslp(self, http: Http, run: datetime, lead: int, tmp: Path) -> Path:
         raise NotAvailable(f"{self.key}: no MSLP")
 
+    # stability.py (collected at stations and pins only, never stored as grids)
+    def fetch_pbl(self, http: Http, run: datetime, lead: int, tmp: Path) -> Path:
+        """Boundary-layer height (m above ground) as the model publishes it."""
+        raise NotAvailable(f"{self.key}: no boundary-layer height")
+
+    def fetch_humid(self, http: Http, run: datetime, lead: int, tmp: Path) -> dict:
+        """{td2: 2 m dewpoint, rh7: 700 hPa RH %, t5: 500 hPa temperature, rh5: 500 hPa RH %}."""
+        raise NotAvailable(f"{self.key}: no humidity fields")
+
     def fetch_psfc(self, http: Http, run: datetime, lead: int, tmp: Path) -> Path:
         """Surface pressure at the model's ground (0.22: gap flow reduces it to the valley floor)."""
         raise NotAvailable(f"{self.key}: no surface pressure")
@@ -169,6 +178,8 @@ class _Eccc(Model):
     gust_name: ClassVar[str | None] = None
     mslp_name: ClassVar[str | None] = None
     psfc_name: ClassVar[str | None] = None
+    pbl_name: ClassVar[str | None] = None
+    humid_names: ClassVar[dict] = {}
 
     def url_field(self, host: str, run: datetime, lead: int, field: str) -> str:
         d, hh = run.strftime("%Y%m%d"), run.strftime("%H")
@@ -237,6 +248,23 @@ class _Eccc(Model):
         p.write_bytes(self._get_field(http, run, lead, self.met_names["t2"]))
         return p
 
+    def fetch_pbl(self, http, run, lead, tmp):
+        if not self.pbl_name:
+            return super().fetch_pbl(http, run, lead, tmp)
+        p = tmp / f"{self.key}_pbl.grib2"
+        p.write_bytes(self._get_field(http, run, lead, self.pbl_name))
+        return p
+
+    def fetch_humid(self, http, run, lead, tmp):
+        if not self.humid_names:
+            return super().fetch_humid(http, run, lead, tmp)
+        out = {}
+        for k, field in self.humid_names.items():
+            p = tmp / f"{self.key}_{k}.grib2"
+            p.write_bytes(self._get_field(http, run, lead, field))
+            out[k] = p
+        return out
+
     def fetch_mslp(self, http, run, lead, tmp):
         if not self.mslp_name:
             return super().fetch_mslp(http, run, lead, tmp)
@@ -266,6 +294,8 @@ class Hrdps(_Eccc):
     gust_name = "GUST_AGL-10m"
     mslp_name = "PRMSL_MSL"
     psfc_name = "PRES_Sfc"
+    pbl_name = "HPBL_Sfc"
+    humid_names = {"td2": "DPT_AGL-2m", "rh7": "RH_ISBL_0700", "t5": "TMP_ISBL_0500", "rh5": "RH_ISBL_0500"}
     has_hgt = True
     met_res_km = 2.5
 
@@ -284,6 +314,7 @@ class Gdps(_Eccc):
     gust_name = "WindGust_AGL-10m"
     mslp_name = "Pressure_MSL"
     psfc_name = "Pressure_Sfc"
+    humid_names = {"td2": "DewPoint_AGL-2m", "rh7": "RelativeHumidity_IsbL-0700", "t5": "AirTemp_IsbL-0500", "rh5": "RelativeHumidity_IsbL-0500"}
     met_res_km = 15.0  # no surface-height field: DEM smoothed to this resolution
 
 
@@ -297,6 +328,8 @@ class Rdps(_Eccc):
     gust_name = "WindGust_AGL-10m"
     mslp_name = "Pressure_MSL"
     psfc_name = "Pressure_Sfc"
+    pbl_name = "PlanetaryBoundaryLayerHeight_Sfc"
+    humid_names = {"td2": "DewPoint_AGL-2m", "rh7": "RelativeHumidity_IsbL-0700", "t5": "AirTemp_IsbL-0500", "rh5": "RelativeHumidity_IsbL-0500"}
     has_hgt = True
     met_res_km = 10.0
 
@@ -321,6 +354,11 @@ class Rrfs(Model):
         "hgt": ("2dfld.13km", "HGT", "surface"),
         "t700": ("prslev.13km", "TMP", "700 mb"),
         "z700": ("prslev.13km", "HGT", "700 mb"),
+        # stability.py humidity set (the 13 km file's dewpoint is 0.8 MB, the 3 km one 12 MB)
+        "td2": ("2dfld.13km", "DPT", "2 m above ground"),
+        "rh7": ("prslev.13km", "RH", "700 mb"),
+        "t5": ("prslev.13km", "TMP", "500 mb"),
+        "rh5": ("prslev.13km", "RH", "500 mb"),
     }
 
     def _url(self, run: datetime, lead: int, file: str) -> str:
@@ -408,6 +446,9 @@ class Rrfs(Model):
 
     def fetch_hgt(self, http, run, lead, tmp):
         return self._met_get(http, run, lead, tmp, ["hgt"])["hgt"]
+
+    def fetch_humid(self, http, run, lead, tmp):
+        return self._met_get(http, run, lead, tmp, ["td2", "rh7", "t5", "rh5"])
 
     def fetch_mslp(self, http, run, lead, tmp):
         # MSLET (Eta-model reduction) from the 13 km file; the 3 km file has it too but is much bigger
@@ -519,6 +560,10 @@ class Ecmwf(Model):
 
     def fetch_cloud(self, http, run, lead, tmp):
         return self._get(http, run, lead, tmp, {"total": ("tcc", None)})
+
+    def fetch_humid(self, http, run, lead, tmp):
+        return self._get(http, run, lead, tmp, {"td2": ("2d", None), "rh7": ("r", "700"),
+                                                "t5": ("t", "500"), "rh5": ("r", "500")})
 
     def fetch_mslp(self, http, run, lead, tmp):
         return self._get(http, run, lead, tmp, {"mslp": ("msl", None)})["mslp"]
