@@ -140,6 +140,50 @@ function bdraw(){
 for(const id of['belev','b10','b700'])$(id).addEventListener('input',bdraw);
 watch($('bfig'),bdraw);
 
+/* ---------- lesson 15: every model's fit, live from verify/calib.json (snapshot if it doesn't load) ---------- */
+{
+const SKM=[["hrdps","HRDPS 2.5 km"],["rrfs","RRFS 3 km"],["rdps","RDPS 10 km"],["gdps","GDPS 15 km"],["ecmwf","ECMWF 25 km"]];
+const SNAP={"generated":"2026-12-10T10:40:25Z","margin":0.3,"open_kmh":7.0,"models":{"ecmwf":{"global":{"lo":1200.0,"hi":4000.0,"wmax":0.9,"scale":0.965,"n":33902,"stations_open":173,"ready":true,"mae":{"cv_raw":9.98,"cv_cal":9.58}},"stations":365,"st_ready":44},"gdps":{"global":{"lo":1000.0,"hi":3800.0,"wmax":0.7,"scale":1.112,"n":33500,"stations_open":172,"ready":true,"mae":{"cv_raw":9.93,"cv_cal":8.95}},"stations":365,"st_ready":47},"hrdps":{"global":{"lo":1400.0,"hi":3800.0,"wmax":0.8,"scale":1.048,"n":35710,"stations_open":177,"ready":true,"mae":{"cv_raw":8.92,"cv_cal":8.0}},"stations":365,"st_ready":154},"rdps":{"global":{"lo":800.0,"hi":3600.0,"wmax":0.6,"scale":1.061,"n":33500,"stations_open":172,"ready":true,"mae":{"cv_raw":9.97,"cv_cal":8.79}},"stations":365,"st_ready":50},"rrfs":{"global":{"lo":1800.0,"hi":3400.0,"wmax":0.6,"scale":0.829,"n":3690,"stations_open":196,"ready":true,"mae":{"cv_raw":11.36,"cv_cal":7.91}},"stations":363,"st_ready":0}}};
+const norm=c=>({generated:c.generated,margin:c.margin??0.3,models:Object.fromEntries(Object.entries(c.models||{}).map(([k,m])=>[k,{global:m.global,
+ stations:typeof m.stations==='number'?m.stations:Object.keys(m.stations||{}).length,
+ st_ready:m.st_ready??Object.values(m.stations||{}).filter(s=>s.ready).length}]))});
+let CAL=norm(SNAP),live=false;
+const BL={lo:1600,hi:2600,wmax:1,scale:1};
+const share=(e,f)=>{const k=clamp((e-f.lo)/Math.max(1,f.hi-f.lo),0,1);return f.wmax*k*k*(3-2*k)};
+const pct=x=>`${Math.round(x*100)} %`,num=x=>Math.round(x).toLocaleString();
+const rules=()=>[{label:'Fixed blend',f:BL,col:'currentColor',sw:'var(--ink)',dash:true},
+ ...SKM.filter(([k])=>CAL.models[k]).map(([k,l])=>{const g=CAL.models[k].global;
+  return{label:g.ready?l:`${l} (no fit in use: 10 m)`,f:g.ready?g:{lo:BL.lo,hi:BL.hi,wmax:0,scale:1},col:cssv('--'+k),sw:cssv('--'+k)}})];
+function skdraw(){
+ const s=$('sksvg'),W=s.clientWidth,Hh=s.clientHeight;if(!W)return;
+ const e=+$('skelev').value,turn=+$('skturn').value*Math.PI/180,a10=Math.max(0,+$('sk10').value||0),a7=Math.max(0,+$('sk700').value||0);
+ const L=42,R=14,T=14,B=34,X=z=>L+(z-500)/3500*(W-L-R),Y=w=>T+(1-w)*(Hh-T-B),rs=rules();
+ let g='';for(const w of[0,.5,1])g+=`<line x1="${L}" x2="${W-R}" y1="${Y(w)}" y2="${Y(w)}" stroke="currentColor" opacity=".12"/><text x="${L-6}" y="${Y(w)+4}" text-anchor="end">${w*100}%</text>`;
+ for(let z=1000;z<=4000;z+=(W<520?1000:500))g+=`<text x="${X(z)}" y="${Hh-10}" text-anchor="middle">${z.toLocaleString()} m</text>`;
+ let p='';for(const r of rs){let d='';for(let z=500;z<=4000;z+=25)d+=`${z===500?'M':'L'}${X(z).toFixed(1)},${Y(share(z,r.f)).toFixed(1)}`;
+  p+=`<path d="${d}" fill="none" stroke="${r.col}" stroke-width="${r.dash?2:3}"${r.dash?' stroke-dasharray="6 4"':''}/>`}
+ let dots='';for(const r of rs)dots+=`<circle cx="${X(e)}" cy="${Y(share(e,r.f))}" r="5" fill="${r.col}"/>`;
+ s.innerHTML=`${g}${p}<line x1="${X(e)}" x2="${X(e)}" y1="${T}" y2="${Hh-B}" stroke="currentColor" stroke-dasharray="4 3"/>${dots}<text x="${L+6}" y="${T+12}">share of the 700 hPa wind</text>`;
+ // 10 m wind toward the north; the 700 hPa wind turned by the chosen angle; mixed as vectors
+ const v10=[0,a10],v7=[a7*Math.sin(turn),a7*Math.cos(turn)];
+ const wind=(w,sc)=>sc*Math.hypot(v10[0]+w*(v7[0]-v10[0]),v10[1]+w*(v7[1]-v10[1]));
+ const sw=c=>`<span class="sw" style="background:${c}"></span>`;
+ $('skrows').innerHTML=[[`10 m`,0,1,'transparent'],[`700 hPa`,1,1,'transparent'],...rs.map(r=>[r.label,share(e,r.f),r.f.scale,r.sw])]
+  .map(([l,w,sc,c])=>`<tr><td>${c==='transparent'?'':sw(c)}${l}</td><td class="n">${pct(w)}</td><td class="n">×${(+sc).toFixed(2)}</td><td class="n"><b>${Math.round(wind(w,sc))}</b> km/h</td></tr>`).join('');
+ $('skelevO').textContent=`${e.toLocaleString()} m`;$('skturnO').textContent=`${$('skturn').value}°`;
+}
+function skfits(){
+ $('skfits').innerHTML=SKM.filter(([k])=>CAL.models[k]).map(([k,l])=>{const m=CAL.models[k],g=m.global,mae=g.mae||{};
+  const f=v=>v==null?'–':v.toFixed(1);
+  return `<tr><td><span><span class="sw" style="background:var(--${k})"></span>${l}</span></td><td>${g.ready?`0 → ${pct(g.wmax)} from ${num(g.lo)} to ${num(g.hi)} m`:'not in use: the plain 10 m wind'}</td><td class="n">×${g.scale.toFixed(2)}</td><td class="n"><span>${f(mae.cv_raw)} → ${g.ready?'<b>':''}${f(mae.cv_cal)}${g.ready?'</b>':''}</span></td><td class="n">${g.stations_open??'–'} / ${(g.n??0).toLocaleString()}</td><td class="n">${m.st_ready} of ${m.stations}</td></tr>`}).join('');
+ const when=new Date(CAL.generated).toLocaleString('en-CA',{timeZone:'America/Edmonton',dateStyle:'medium',timeStyle:'short'});
+ $('skfitcap').textContent=`Mean absolute error at the open stations, each scored by a fit that never saw its week (Lesson 14); a fit is used only when it wins by at least ${CAL.margin} km/h. ${live?`Live from the current calibration (${when} Mountain time; refitted every 3 hours).`:`Snapshot of ${when} Mountain time: the live calibration didn't load.`}`;
+}
+for(const id of['skelev','sk10','sk700','skturn'])$(id).addEventListener('input',skdraw);
+watch($('skfig'),skdraw);skfits();
+fetch('/data/verify/calib.json',{cache:'no-cache'}).then(r=>r.ok?r.json():null).then(c=>{if(c&&c.models){CAL=norm(c);live=true;skfits();skdraw()}}).catch(()=>{});
+}
+
 /* ---------- lesson 10: averaging ---------- */
 function adraw(){
  const s=$('asvg'),W=s.clientWidth,Hh=s.clientHeight;if(!W)return;
@@ -229,6 +273,6 @@ $('snew').addEventListener('input',sdraw);
 watch($('sfig'),sdraw);
 
 /* ---------- glossary ---------- */
-const GL=[["u, v","Wind toward the east and toward the north, m/s."],["Wind direction","Where the wind comes from, in degrees clockwise from north."],["Run / cycle","One model forecast, named by its start time in UTC (00Z, 12Z)."],["Lead","Hours from the run's start to the valid time."],["Δx","Grid spacing. Effective resolution is about 5–7 Δx."],["700 hPa","A pressure surface around 3,000 m, usually above the boundary layer."],["Boundary layer","The lowest 0.5–2 km, where the ground's friction and heating mix the air."],["GRIB2","The binary format weather models publish in."],["Grid-relative","u and v measured along a model's own grid axes, not true east/north."],["Bias","Average of forecast minus observed."],["MAE","Mean absolute error: the typical size of a miss."],["Mass-consistent","A wind field adjusted to conserve air (no divergence), as in WindNinja."],["Katabatic","Wind driven downhill by cold, dense air at the surface."],["Anabatic","Upslope wind driven by sun-warmed slopes."],["Inversion","Temperature rising with height; traps cold air in valleys."],["Gust factor","Gust divided by mean wind."],["MOS","Model output statistics: corrections fitted on past forecasts and observations."],["Ensemble","Many runs from perturbed starts; their spread measures uncertainty."]];
+const GL=[["u, v","Wind toward the east and toward the north, m/s."],["Wind direction","Where the wind comes from, in degrees clockwise from north."],["Run / cycle","One model forecast, named by its start time in UTC (00Z, 12Z)."],["Lead","Hours from the run's start to the valid time."],["Δx","Grid spacing. Effective resolution is about 5–7 Δx."],["700 hPa","A pressure surface around 3,000 m, usually above the boundary layer."],["Boundary layer","The lowest 0.5–2 km, where the ground's friction and heating mix the air."],["GRIB2","The binary format weather models publish in."],["Grid-relative","u and v measured along a model's own grid axes, not true east/north."],["Bias","Average of forecast minus observed."],["MAE","Mean absolute error: the typical size of a miss."],["Mass-consistent","A wind field adjusted to conserve air (no divergence), as in WindNinja."],["Katabatic","Wind driven downhill by cold, dense air at the surface."],["Anabatic","Upslope wind driven by sun-warmed slopes."],["Inversion","Temperature rising with height; traps cold air in valleys."],["Gust factor","Gust divided by mean wind."],["Blend share (w)","How much of the 700 hPa wind is mixed into the 10 m wind, 0 to 1, mixed as vectors (Lessons 7 and 15)."],["Open station","A station whose mean observed wind over the 45-day fit window is at least 7 km/h; only these choose the global fit (Lesson 14)."],["Hidden weeks","Cross-validation by whole weeks: each block of weeks is scored by a fit made without it, and a fit is used only if it wins there by 0.3 km/h (Lesson 14)."],["MOS","Model output statistics: corrections fitted on past forecasts and observations."],["Ensemble","Many runs from perturbed starts; their spread measures uncertainty."]];
 $('gloss').innerHTML=GL.map(([t,d])=>`<dt style="font-weight:700;margin-top:8px">${t}</dt><dd style="margin:0">${d}</dd>`).join('');
 }
