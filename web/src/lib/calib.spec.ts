@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeFit, activeStationFit, DEFAULT_FIT, emptyTune, fitUse, fitW, type CalibFile, errorRange, suspectAt } from "./calib";
+import { activeFit, activeStationFit, borrowedTurn, DEFAULT_FIT, emptyTune, fitUse, fitW, type CalibFile, errorRange, suspectAt } from "./calib";
 import { corrected } from "./pipeline";
 import { fitStation, maeScale, stats, type StationPairs } from "./skill";
 
@@ -98,5 +98,26 @@ describe("0.32 station extras", () => {
   it("the power law is used only when it was the chosen speed fit", () => {
     expect(fitUse(withSt({ speed: "pow", b: 0.85 }), null, "hrdps", "s1", null).b).toBe(0.85);
     expect(fitUse(withSt({ speed: "scale", b: 0.85 }), null, "hrdps", "s1", null).b).toBeUndefined();
+  });
+});
+
+describe("0.33 borrowed turn at pins", () => {
+  const z = [1, 0.2, 0, 0, 0, 0, 0, 0, 0, 0];
+  const c = (rule: boolean): CalibFile => {
+    const f = calib(true, true);
+    Object.assign(f.models.hrdps.stations.s1, { turn: true, z });
+    f.models.hrdps.pin_turn = { rule: rule ? { max_km: 10, max_dz: 400, frac: 0.5, n: 30, gain: 5, worse: 6 } : null, targets: 100, donors: 40, bands: [] };
+    return f;
+  };
+  const sts = [{ id: "s1", name: "Ridge", lat: 50, lng: -120 }];
+  it("borrows the nearby station's turn within the rule, at its share", () => {
+    const bt = borrowedTurn(c(true), "hrdps", sts, 50.05, -120, 2400);
+    expect(bt?.z).toEqual(z);
+    expect(bt?.frac).toBe(0.5);
+  });
+  it("borrows nothing too far, too different in height, or with no rule", () => {
+    expect(borrowedTurn(c(true), "hrdps", sts, 50.2, -120, 2600)).toBeNull();
+    expect(borrowedTurn(c(true), "hrdps", sts, 50.05, -120, 1500)).toBeNull();
+    expect(borrowedTurn(c(false), "hrdps", sts, 50.05, -120, 2600)).toBeNull();
   });
 });

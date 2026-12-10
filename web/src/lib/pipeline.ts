@@ -46,7 +46,7 @@ interface State {
   w: number; k: number; gk: number;
   /** 0.32 station extras (spot only, no GPU twin): power-law exponent (1 = plain scale), the arrow's
    * coefficients when it sets the speed, and the turn's when it sets the direction. */
-  b?: number; az?: readonly number[] | null; tz?: readonly number[] | null;
+  b?: number; az?: readonly number[] | null; tz?: readonly number[] | null; tf?: number;
 }
 
 /** The popover text for a correction: what it does, where its numbers come from, its limits. */
@@ -163,10 +163,10 @@ const CORRECTIONS: Correction[] = [
       const f = spot.fit!, w = fitW(f, spot.elev), k = f.blend[3];
       const what = f.source === "default" ? `${f.how}.`
         : `${f.station ? "" : `${Math.round(spot.elev)} m: `}${pc(w)} of the way to the 700 hPa wind (${freeTxt(st)}), then ×${k.toFixed(2)}. How: ${f.how}.`;
-      const turn = f.turnZ ? ` Direction turned by this station's own fit: ${f.turnAbout}.` : "";
+      const turn = !f.turnZ ? "" : f.station ? ` Direction turned by this station's own fit: ${f.turnAbout}.` : ` Direction turned by ${f.turnAbout}.`;
       const speed = f.arrowZ ? " Speed from this station's arrow fit (it stretches the wind by direction)."
         : f.b != null ? ` Speed grows as speed^${f.b.toFixed(2)} (×${k.toFixed(2)} at ${POW_S0} km/h), this station's own power law.` : "";
-      return { st: { ...st, w, k, gk: st.gk * k, b: f.b ?? 1, az: f.arrowZ ?? null, tz: f.turnZ ?? null }, what: what + speed + turn };
+      return { st: { ...st, w, k, gk: st.gk * k, b: f.b ?? 1, az: f.arrowZ ?? null, tz: f.turnZ ?? null, tf: f.turnFrac ?? 1 }, what: what + speed + turn };
     },
   },
 ];
@@ -221,7 +221,7 @@ function out(st: State): [number, number] {
     ou = (u / sp) * s; ov = (v / sp) * s;
   } else { ou = st.k * u; ov = st.k * v; }
   if (st.tz) {  // the turn: rotate by the angle of c(θ)
-    const [cr, ci] = arrowC(st.tz, u, v), a = Math.atan2(ci, cr), c = Math.cos(a), s = Math.sin(a);
+    const [cr, ci] = arrowC(st.tz, u, v), a = Math.atan2(ci, cr) * (st.tf ?? 1), c = Math.cos(a), s = Math.sin(a);
     return [c * ou - s * ov, s * ou + c * ov];
   }
   return [ou, ov];

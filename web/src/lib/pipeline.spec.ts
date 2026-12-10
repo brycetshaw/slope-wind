@@ -110,3 +110,11 @@ describe("0.32 station turn, power law and arrow", () => {
     expect(correctedGust(8 / 3.6 * 3.6, r)).toBeGreaterThanOrEqual(sp(r) * 3.6);
   });
 });
+
+describe("0.33 turn share", () => {
+  it("half a borrowed turn rotates by half the angle", () => {
+    const z = [Math.cos(0.6), Math.sin(0.6), 0, 0, 0, 0, 0, 0, 0, 0];
+    const r = corrected([0, -5, 0, -5], { elev: 1500, wn: null, fit: { ...fit, turnZ: z, turnFrac: 0.5 } }, choiceOf(3, false));
+    expect(Math.atan2(r.v, r.u)).toBeCloseTo(Math.atan2(-5, 0) + 0.3, 6);
+  });
+});

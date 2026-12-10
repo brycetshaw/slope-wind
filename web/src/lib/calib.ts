@@ -76,6 +76,16 @@ export interface CalibModel {
   global: Fit & { n?: number; stations_open?: number; ready: boolean; mae?: Record<string, number>; bias?: Record<string, number>;
     score?: Scores; err?: ErrTable };
   stations: Record<string, CalibStation>;
+  /** 0.33: whether a place without a station may borrow a nearby station's turn, and under what rule. */
+  pin_turn?: PinTurn;
+}
+
+export interface PinTurn {
+  /** null: no rule passed (pins keep the model's direction). */
+  rule: { max_km: number; max_dz: number | null; frac: number; n: number; gain: number; worse: number } | null;
+  targets: number;
+  donors: number;
+  bands: { km: [number, number]; n: number; model: number; borrowed: number }[];
 }
 
 export interface CalibFile {
@@ -202,6 +212,8 @@ export interface FitUse {
   turnZ?: number[] | null;
   /** In words, the turn's evidence. */
   turnAbout?: string;
+  /** Share of the turn's angle used (a borrowed turn at a pin may use half). Default 1. */
+  turnFrac?: number;
 }
 
 /** The typical miss of the fitted wind on windy hours at a spot (0.31). */
@@ -229,6 +241,27 @@ export function nearestOpenKm(calib: CalibFile | null, model: string, stations: 
   let best: number | null = null;
   for (const s of stations) if (st[s.id]?.open) { const d = haversineKm(lat, lng, s.lat, s.lng); if (best == null || d < best) best = d; }
   return best;
+}
+
+/** 0.33: the turn a place without a station borrows: the nearest station whose turn passed, within the
+ * model's rule (distance and elevation difference), or null. */
+export function borrowedTurn(calib: CalibFile | null, model: string, stations: readonly { id: string; name: string; lat: number; lng: number }[],
+  lat: number, lng: number, elev: number): { z: number[]; frac: number; about: string } | null {
+  const cm = calib?.models[model], r = cm?.pin_turn?.rule;
+  if (!cm || !r) return null;
+  let best: { s: (typeof stations)[number]; km: number; z: number[]; dz: number; up: number } | null = null;
+  for (const s of stations) {
+    const st = cm.stations[s.id];
+    if (!st?.turn || !st.z) continue;
+    const km = haversineKm(lat, lng, s.lat, s.lng), up = st.elev - elev, dz = Math.abs(up);
+    if (km > r.max_km || (r.max_dz != null && dz > r.max_dz)) continue;
+    if (!best || km < best.km) best = { s, km, z: st.z, dz, up };
+  }
+  if (!best) return null;
+  return {
+    z: best.z, frac: r.frac,
+    about: `${r.frac < 1 ? `${Math.round(r.frac * 100)}% of ` : ""}the turn fitted at ${best.s.name}, ${best.km.toFixed(best.km < 10 ? 1 : 0)} km away and ${Math.round(best.dz)} m ${best.up >= 0 ? "higher" : "lower"}. Tested by treating each station as a pin with its nearest neighbour's turn (within ${r.max_km} km${r.max_dz != null ? ` and ${r.max_dz} m` : ""}): the median direction error fell by ${r.gain.toFixed(0)}° on average over ${r.n} stations (${r.worse} got worse)`,
+  };
 }
 
 const band = (v: number, edges: readonly number[]) => edges.filter((e) => v >= e).length;

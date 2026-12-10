@@ -256,6 +256,12 @@ it; hidden-station scores and the typical miss at pins (`global.err` in calib.js
 hidden weeks' windy hours (`speed` in calib.json), and the arrow's turn rotates the direction where it cuts the
 median direction error by 3° (`turn`, `dir`). Point view and /skill only; pins and the map are unchanged.
 
+**0.33 pin turn** (`pin_turn` in calib.json per model): each station stands in for a pin and borrows the
+nearest other station's turn (fitted on other weeks). A rule (max km, max elevation difference, share of the
+angle) is published only if it cuts the median direction error by 3° over ≥ 15 stations; the point view then
+turns pins accordingly. On 10 Dec no rule passed for any model (borrowing made direction worse), so pins
+keep the model's direction.
+
 First pass at ground-truth corrections, built to improve by itself as data accumulates
 (`ingest/slopewind/calib.py`, docstring has the details):
 

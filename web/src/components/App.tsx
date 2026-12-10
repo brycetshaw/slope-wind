@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMap } from "../hooks/useMap";
 import { usePins } from "../hooks/usePins";
 import { useCalib, useGap, useQc, useManifest, usePinData, usePointSeries, useSnow, useStations, useTune, useWeather, useWeatherAll, useWind, useWindNinja } from "../hooks/queries";
-import { confidenceOf, errorRange, fitUse, nearestOpenKm, suspectAt } from "../lib/calib";
+import { borrowedTurn, confidenceOf, errorRange, fitUse, nearestOpenKm, suspectAt } from "../lib/calib";
 import { gapRelevant } from "../lib/gap";
 import { choiceOf, mapUniforms, mapWind } from "../lib/pipeline";
 import { wnTableFor, wnTablesFor } from "../lib/windninja";
@@ -239,6 +239,11 @@ export function App() {
     const sts = stationData?.stations ?? [];
     return Object.fromEntries(Object.keys(manifest.models).map((m) => {
       const fu = fitUse(calib, tune, m, sid, wnAvail?.[m] ?? null);
+      // 0.33: away from a station, the nearest station's turn where the model's tested rule allows it
+      if (!sid && fu.source !== "tuned") {
+        const bt = borrowedTurn(calib, m, sts, point.lat, point.lng, point.terrain.elev);
+        if (bt) { fu.turnZ = bt.z; fu.turnFrac = bt.frac; fu.turnAbout = bt.about; }
+      }
       // typical windy-hour miss: a station's own fit from its hidden weeks, else the hidden-station table
       const st = sid ? calib?.models[m]?.stations[sid] : undefined;
       if (fu.source === "fitted" && fu.station && st?.mae.cv_station_windy != null && (st.mae.cv_n_windy ?? 0) >= 24) {
