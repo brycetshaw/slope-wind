@@ -59,6 +59,10 @@ beats what it replaces out of sample by at least MARGIN km/h (a fit that only ti
   by TURN_MARGIN degrees with >= MIN_DIR_H hours, and the station isn't on WindNinja's wind (st["turn"],
   st["z"], st["dir"]). Speed is untouched by the turn.
 
+0.33: pin_turn() tests whether a place without a station gains from the nearest station's turn (each
+station standing in for a pin, its neighbour's turn fitted on other weeks). A rule is published only if it
+wins; on 10 Dec 2026 none did (turns are local to their site).
+
 Data: verify.hourly_pairs, one forecast per model, station and observed hour (our runs at
 0-24 h lead, else Open-Meteo's archive). Output DATA/verify/calib.json (read by the map and
 the /skill page) and DATA/verify/pairs.json (the hourly pairs, for the /skill page's tuning).
@@ -594,7 +598,102 @@ def calibrate_model(d: Data, exposure: bool | None = None, fit_on: str | None = 
         st["ready"] = speed is not None
         stations[str(sid)] = st
     out["stations"] = stations
+    out["pin_turn"] = pin_turn(d, allm, prior, stations)
     return out
+
+
+# 0.33: a pin borrows the turn of a nearby station. Rules tried: nearest station with a turn within
+# max_km and max_dz (elevation difference), applying frac of its angle.
+PIN_KM = (5.0, 10.0, 20.0, 35.0, 50.0)
+PIN_DZ = (200.0, 400.0, 800.0, 1e9)
+PIN_FRAC = (0.5, 1.0)
+PIN_MIN_N = 15  # stations a rule must cover
+
+
+def pin_turn(d: Data, allm: np.ndarray, prior: dict, stations: dict) -> dict:
+    """Does a station's turn help a place near it? Each station with at least MIN_DIR_H direction hours
+    stands in for a pin: no fit of its own, the global fit's 700 hPa share at its elevation, and the turn of
+    the nearest *other* station whose turn passed, fitted on the other weeks (so neither the place nor the
+    week scored was seen). For each rule (max distance, max elevation difference, share of the angle), the
+    gain is each covered station's median direction error (hours >= DIR_KMH) borrowed minus as the model
+    has it, averaged. The rule used is the one with the largest total gain whose mean gain is at least
+    TURN_MARGIN degrees over at least PIN_MIN_N stations; none if no rule qualifies."""
+    o = d.obs
+    folds = d.folds()
+    donors = {}
+    for sid, st in stations.items():
+        if not st.get("turn") or sid not in d.coords:
+            continue
+        ms = allm & (d.station == sid)
+        zs = []
+        for test in folds:
+            tr = ms & ~test
+            zs.append(fit_arrow(d, tr, st["z_w"], False, st["scale"]) if tr.sum() >= 6 else None)
+        donors[sid] = (d.coords[sid], st["elev"], zs)
+    res = {}  # (target, donor) -> (model median, borrowed median by frac)
+    targets = []
+    for sid, st in stations.items():
+        if sid not in d.coords:
+            continue
+        ms = allm & (d.station == sid) & (o >= DIR_KMH) & ~np.isnan(d.odir)
+        if ms.sum() < MIN_DIR_H:
+            continue
+        w_g = float(smooth(np.array([st["elev"]]), prior["lo"], prior["hi"], prior["wmax"])[0])
+        near = [(a, _km(d.coords[sid], c), abs(st["elev"] - e)) for a, (c, e, _) in donors.items() if a != sid]
+        near = sorted((x for x in near if x[1] <= PIN_KM[-1]), key=lambda x: x[1])
+        if not near:
+            targets.append((sid, []))
+            continue
+        V = station_vec(d, ms, w_g)
+        od = d.odir[ms]
+        e0 = float(np.median(_angdiff(verify._dir_from(V.real, V.imag), od)))
+        fk = [test[ms] for test in folds]
+        for a, km, dz in near:
+            ang = np.full(len(V), np.nan)
+            for k, sel in enumerate(fk):
+                z = donors[a][2][k]
+                if z is not None and sel.any():
+                    ang[sel] = np.angle(arrow_apply(z, V[sel]) / V[sel])
+            ok = ~np.isnan(ang)
+            if ok.sum() < MIN_DIR_H:
+                continue
+            eb = {}
+            for f in PIN_FRAC:
+                Vr = V[ok] * np.exp(1j * f * ang[ok])
+                eb[f] = float(np.median(_angdiff(verify._dir_from(Vr.real, Vr.imag), od[ok])))
+            res[(sid, a)] = (e0, eb)
+        targets.append((sid, [(a, km, dz) for a, km, dz in near if (sid, a) in res]))
+    rules = []
+    for km_ in PIN_KM:
+        for dz_ in PIN_DZ:
+            for f in PIN_FRAC:
+                g = []
+                for sid, near in targets:
+                    hit = next((a for a, km, dz in near if km <= km_ and dz <= dz_), None)
+                    if hit:
+                        e0, eb = res[(sid, hit)]
+                        g.append(eb[f] - e0)
+                if g:
+                    rules.append({"max_km": km_, "max_dz": None if dz_ >= 1e9 else dz_, "frac": f, "n": len(g),
+                                  "gain": round(-float(np.mean(g)), 1), "worse": int(sum(x > 0 for x in g)),
+                                  "total": -float(np.sum(g))})
+    ok_rules = [r for r in rules if r["n"] >= PIN_MIN_N and r["gain"] >= TURN_MARGIN]
+    best = max(ok_rules, key=lambda r: r["total"]) if ok_rules else None
+    # by distance to the nearest station with a turn, whole angle, any elevation difference (for the course)
+    bands = []
+    for lo_, hi_ in ((0, 5), (5, 10), (10, 20), (20, 35), (35, 50)):
+        g = []
+        for sid, near in targets:
+            if near and (lo_ < near[0][1] or lo_ == 0) and near[0][1] <= hi_:
+                e0, eb = res[(sid, near[0][0])]
+                g.append((e0, eb[1.0]))
+        if g:
+            bands.append({"km": [lo_, hi_], "n": len(g), "model": round(float(np.median([x[0] for x in g])), 1),
+                          "borrowed": round(float(np.median([x[1] for x in g])), 1)})
+    for r in rules:
+        r.pop("total")
+    return {"rule": best and {k: best[k] for k in ("max_km", "max_dz", "frac", "n", "gain", "worse")},
+            "targets": len(targets), "donors": len(donors), "bands": bands}
 
 
 def _err_table(d: Data, hid: np.ndarray, openm: np.ndarray, windy: np.ndarray, is_open: dict, grp: np.ndarray) -> dict:
