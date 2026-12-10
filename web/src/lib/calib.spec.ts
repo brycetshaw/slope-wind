@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeFit, activeStationFit, DEFAULT_FIT, emptyTune, fitUse, fitW, type CalibFile } from "./calib";
+import { activeFit, activeStationFit, DEFAULT_FIT, emptyTune, fitUse, fitW, type CalibFile, errorRange, suspectAt } from "./calib";
 import { corrected } from "./pipeline";
 import { fitStation, maeScale, stats, type StationPairs } from "./skill";
 
@@ -64,5 +64,22 @@ describe("a model without a fit", () => {
     expect(fitW(fu, 3000)).toBe(0);
     expect(fu.blend[3]).toBe(1);
     expect(fu.how).toContain("plain 10 m wind");
+  });
+});
+
+describe("0.31 error range and station QC", () => {
+  const err = { elev_bands: [1000, 1500, 2000, 2500], dist_bands_km: [15, 40], windy_kmh: 20,
+    cells: { "2:0": { p50: 9, p80: 15, n: 300, stations: 2 }, "2:*": { p50: 11, p80: 18, n: 900, stations: 6 }, "*:*": { p50: 8, p80: 14, n: 9000, stations: 150 } } };
+  const cal = { models: { hrdps: { n: 1, global: { lo: 1, hi: 2, wmax: 1, scale: 1, ready: true, err }, stations: {} } } } as unknown as CalibFile;
+  it("falls back to the elevation band when a cell rests on too few stations", () => {
+    const r = errorRange(cal, "hrdps", 1700, 5)!;
+    expect(r.p50).toBe(11);
+    expect(r.label).toBe("fair");
+  });
+  it("flags readings inside a QC stretch only", () => {
+    const qc = { generated: "", zero_kmh: 1.8, run_h: 12, flags: { "7": [[1000, 5000, "dead"]] as [number, number, string][] } };
+    expect(suspectAt(qc, "7", 3000 * 1000)).toBe("dead");
+    expect(suspectAt(qc, "7", 9000 * 1000)).toBeNull();
+    expect(suspectAt(qc, "8", 3000 * 1000)).toBeNull();
   });
 });

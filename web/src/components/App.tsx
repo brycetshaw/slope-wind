@@ -5,8 +5,8 @@ import maplibregl from "maplibre-gl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMap } from "../hooks/useMap";
 import { usePins } from "../hooks/usePins";
-import { useCalib, useGap, useManifest, usePinData, usePointSeries, useSnow, useStations, useTune, useWeather, useWeatherAll, useWind, useWindNinja } from "../hooks/queries";
-import { fitUse } from "../lib/calib";
+import { useCalib, useGap, useQc, useManifest, usePinData, usePointSeries, useSnow, useStations, useTune, useWeather, useWeatherAll, useWind, useWindNinja } from "../hooks/queries";
+import { confidenceOf, errorRange, fitUse, nearestOpenKm, suspectAt } from "../lib/calib";
 import { gapRelevant } from "../lib/gap";
 import { choiceOf, mapUniforms, mapWind } from "../lib/pipeline";
 import { wnTableFor, wnTablesFor } from "../lib/windninja";
@@ -132,6 +132,7 @@ export function App() {
 
   // the fitted level (calibration against the stations, or your tuning from /skill)
   const calib = useCalib();
+  const qc = useQc();
   const tune = useTune();
   const globalFit = useMemo(() => fitUse(calib, tune, s.a, null, null), [calib, tune, s.a]);
   const choice = useMemo(() => choiceOf(s.level, s.wn), [s.level, s.wn]);
@@ -235,8 +236,21 @@ export function App() {
   const pointFits = useMemo(() => {
     if (!point || !manifest) return null;
     const sid = point.stationId == null ? null : String(point.stationId);
-    return Object.fromEntries(Object.keys(manifest.models).map((m) => [m, fitUse(calib, tune, m, sid, wnAvail?.[m] ?? null)]));
-  }, [point, manifest, calib, tune, wnAvail]);
+    const sts = stationData?.stations ?? [];
+    return Object.fromEntries(Object.keys(manifest.models).map((m) => {
+      const fu = fitUse(calib, tune, m, sid, wnAvail?.[m] ?? null);
+      // typical windy-hour miss: a station's own fit from its hidden weeks, else the hidden-station table
+      const st = sid ? calib?.models[m]?.stations[sid] : undefined;
+      if (fu.source === "fitted" && fu.station && st?.mae.cv_station_windy != null && (st.mae.cv_n_windy ?? 0) >= 24) {
+        const v = st.mae.cv_station_windy;
+        fu.err = { p50: v, p80: null, label: confidenceOf(v), basis: `this station's own ${st.mae.cv_n_windy} windy hours, each predicted by a fit made without its week (mean miss)` };
+      } else if (fu.source === "fitted" && !fu.station) {
+        fu.err = errorRange(calib, m, point.terrain.elev, nearestOpenKm(calib, m, sts, point.lat, point.lng));
+      }
+      return [m, fu];
+    }));
+  }, [point, manifest, calib, tune, wnAvail, stationData]);
+  const suspect = station ? suspectAt(qc, String(station.id), Number.isFinite(s.t) ? s.t : Date.now()) : null;
   const pointFit = pointFits?.[s.a] ?? null;
   const seriesQ = usePointSeries(manifest, point, choice, station, wnAvail, pointFits);
   const baseSeries = point ? seriesQ.data ?? null : null;
@@ -379,7 +393,7 @@ export function App() {
       <TimeBar times={times} t={s.t} setTime={setTime} status={status} warn={statusWarn} sun={center && { lat: center.lat, lng: center.lng }} />
 
       {point && pointInfo && (
-        <Detail key={point.id} point={point} pin={pin} station={station} snow={pointSnow} wnTables={wnAvail} fits={pointFits} wx={pointWxAll} runOf={runOf}
+        <Detail key={point.id} point={point} pin={pin} station={station} suspect={suspect} snow={pointSnow} wnTables={wnAvail} fits={pointFits} wx={pointWxAll} runOf={runOf}
           gap={gapFile} bearing={bearing} labels={labels} s={s} set={set} series={baseSeries} loading={loading} setTime={setTime}
           onClose={requestClose} onPin={addPin} />
       )}

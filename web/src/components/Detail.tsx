@@ -4,7 +4,7 @@
 // step, how its number was made. The map's model is only highlighted here, never the only answer.
 
 import { useMemo, useState } from "react";
-import type { FitUse } from "../lib/calib";
+import type { ErrRange, FitUse } from "../lib/calib";
 import type { SetSettings } from "../hooks/useSettings";
 import { CLOUD_PANELS, WEATHER_PANELS, WIND_PANELS } from "../lib/chart";
 import { correctionSeries } from "../lib/corrections";
@@ -37,6 +37,8 @@ interface Props {
   point: DetailPoint;
   pin: Pin | null;
   station: Station | null;
+  /** Station QC: why this station's reading at the selected time is suspect, if it is (0.31). */
+  suspect?: string | null;
   /** Snow transport here (map model), when the snow view is on. */
   snow?: SnowHere | null;
   /** WindNinja terrain table for this pin or station, if there is one. */
@@ -66,13 +68,14 @@ const kmh = (x: number) => Math.round(x);
 const short = (label: string) => label.replace(/ \d.*$/, "");
 
 /** Observed wind at a station: what it measured comes first, as the models can be far off in a valley. */
-function Observed({ st, t }: { st: Station; t: number }) {
+function Observed({ st, t, suspect }: { st: Station; t: number; suspect?: string | null }) {
   const o = obsAt(st, t);
   if (!o || st.spd[o.i] == null) return null;
   return (
     <div id="ptObs">
       <b>Observed {fmtObsWind(st.spd[o.i], st.dir[o.i], st.gust[o.i])}</b>
       {o.stale > 0 && <span> · latest report, {fmtStale(o.stale)} before this time</span>}
+      {suspect && <span className="suspect" title="Left out of the fits and the scores (station QC)"> · sensor suspect ({suspect})</span>}
     </div>
   );
 }
@@ -84,6 +87,16 @@ function fitSummary(models: string[], labels: Record<string, string>, fits: Reco
   const groups = new Map<string, string[]>();
   for (const m of models) { const k = kind(fits[m]); groups.set(k, [...(groups.get(k) ?? []), short(labels[m] ?? m)]); }
   return [...groups].map(([k, ms]) => `${ms.join(", ")}: ${k}`).join("; ");
+}
+
+/** The fitted wind's typical miss on windy hours here (0.31). */
+function ErrLine({ err, label }: { err: ErrRange; label: string }) {
+  return (
+    <div id="ptErr" title={`From ${err.basis}.`}>
+      {label} fitted wind, typical miss on windy hours ±{Math.round(err.p50)} km/h
+      {err.p80 != null && <span> (8 in 10 within ±{Math.round(err.p80)})</span>} · confidence {err.label}
+    </div>
+  );
 }
 
 /** The corrections, as switches shared by every model (and the map, where they apply there). */
@@ -253,7 +266,7 @@ function WxLine({ wx, labels }: { wx: Record<string, PointWx | null> | null; lab
   );
 }
 
-export function Detail({ point, pin, station, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, labels, s, set, series, loading, setTime, onClose, onPin }: Props) {
+export function Detail({ point, pin, station, suspect = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, labels, s, set, series, loading, setTime, onClose, onPin }: Props) {
   const header = useHeightVar("--hd-h", 6);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -294,9 +307,10 @@ export function Detail({ point, pin, station, snow, wnTables = null, fits = null
         </div>
         <button id="ptClose" className="icon" title="Close" onClick={onClose}>✕</button>
       </header>
-      {station && <Observed st={station} t={now} />}
+      {station && <Observed st={station} t={now} suspect={suspect} />}
       {series && <Models series={series} t={now} s={s} set={set} spot={spot} wnTables={wnTables} fits={fits} gap={gap} terrain={t} flat={flat} bearing={bearing}
         runOf={runOf} open={open} setOpen={setOpen} />}
+      {s.level === 3 && fits?.[s.a]?.err && <ErrLine err={fits[s.a].err!} label={short(labels[s.a] ?? s.a)} />}
       <Corrections s={s} set={set} spot={{ ...spot, fit: fits?.[s.a] ?? null }} gap={gap} models={models} labels={labels} fits={fits} />
       <WxLine wx={wx} labels={labels} />
       {snow && <div id="ptSnow" className={snow.reverse ? "reverse" : snow.kind}>{short(labels[s.a] ?? s.a)}: {snowText(snow)}</div>}

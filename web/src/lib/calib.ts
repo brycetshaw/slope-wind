@@ -23,16 +23,41 @@ export interface CalibStation extends StationFit {
   weight: number;
   ready: boolean;
   obs_mean: number;
-  /** Observed mean ≥ open_kmh: an open site (the global fit is fitted on these). */
+  /** Open site (the global fit is fitted on these): since 0.31, at least open_share of its QC-clean hours reach windy_kmh. */
   open?: boolean;
+  /** Share of its hours with at least windy_kmh observed (0.31). */
+  share_windy?: number;
   exposure?: number;
   mae: Record<string, number>;
   bias: Record<string, number>;
 }
 
+/** Out-of-sample scores of one candidate (0.31): MAE on all hours and on windy hours (km/h), and the
+ * share of hours where "kiteable or not" (kite_kmh) came out right. */
+export interface Score { all: number | null; windy: number | null; kite: number | null }
+export type Candidate = "fit" | "10m" | "blend" | "phys";
+export interface Scores {
+  hidden_weeks: Record<Candidate, Score>;
+  hidden_stations: Record<Candidate, Score>;
+  rows: { scored: number; windy: number };
+  /** What the fit must beat (the better of 10m and blend on windy hours); also the map's fallback. */
+  opponent: "10m" | "blend";
+  fallback: "10m" | "blend";
+  phys_beats_fit?: boolean;
+}
+/** Typical error of the global fit where there is no station, from hidden stations (0.31). Cells are
+ * "elevBand:distBand", "elevBand:*" or "*:*". */
+export interface ErrTable {
+  elev_bands: number[];
+  dist_bands_km: number[];
+  windy_kmh: number;
+  cells: Record<string, { p50: number; p80: number; n: number; stations: number }>;
+}
+
 export interface CalibModel {
   n: number;
-  global: Fit & { n?: number; stations_open?: number; ready: boolean; mae?: Record<string, number>; bias?: Record<string, number> };
+  global: Fit & { n?: number; stations_open?: number; ready: boolean; mae?: Record<string, number>; bias?: Record<string, number>;
+    score?: Scores; err?: ErrTable };
   stations: Record<string, CalibStation>;
 }
 
@@ -41,6 +66,12 @@ export interface CalibFile {
   days: number;
   n0: number;
   open_kmh?: number;
+  /** 0.31 open-station rule: share of hours at windy_kmh or more, over at least open_min_h hours. */
+  open_share?: number;
+  open_min_h?: number;
+  windy_kmh?: number;
+  kite_kmh?: [number, number];
+  qc?: { stations: number; hours: Record<string, number>; zero_kmh: number; run_h: number };
   /** km/h a fit must win by out of sample before it is used. */
   margin?: number;
   /** How the cross-validation folds were made. */
@@ -81,6 +112,21 @@ export function saveTune(t: Tune): void {
   window.dispatchEvent(new StorageEvent("storage", { key: KEY }));
 }
 
+/** Station QC (0.31): per station, [start, end, reason] (unix s) of hours dropped as suspect. */
+export interface QcFile { generated: string; zero_kmh: number; run_h: number; flags: Record<string, [number, number, string][]> }
+
+export async function loadQc(): Promise<QcFile | null> {
+  const r = await fetch("/data/verify/qc.json", { cache: "no-cache" });
+  return r.ok ? r.json() : null;
+}
+
+/** The QC reason if a station's reading at time t (ms) falls in a flagged stretch, else null. */
+export function suspectAt(qc: QcFile | null, station: string, t: number): string | null {
+  const s = t / 1000;
+  for (const [a, b, why] of qc?.flags[station] ?? []) if (s >= a - 1800 && s <= b + 1800) return why;
+  return null;
+}
+
 export async function loadCalib(): Promise<CalibFile | null> {
   const r = await fetch("/data/verify/calib.json", { cache: "no-cache" });
   if (r.status === 404) return null;
@@ -102,7 +148,7 @@ export function activeFit(calib: CalibFile | null, tune: Tune | null, model: str
   const c = calib?.models[model];
   if (t) return { fit: t, source: "tuned", n: c?.n ?? 0 };
   if (c?.global.ready) return { fit: c.global, source: "fitted", n: c.global.n ?? c.n };
-  return { fit: NO_FIT, source: "default", n: c?.n ?? 0 };
+  return { fit: c?.global.score?.fallback === "blend" ? DEFAULT_FIT : NO_FIT, source: "default", n: c?.n ?? 0 };
 }
 
 /** A station's own fit for a model, if tuned or fitted and ready; else null (use the global fit). */
@@ -131,6 +177,54 @@ export interface FitUse {
   about: string;
   /** How the correction is arrived at, in words. */
   how: string;
+  /** Typical miss on windy hours here, where known (0.31). */
+  err?: ErrRange | null;
+}
+
+/** The typical miss of the fitted wind on windy hours at a spot (0.31). */
+export interface ErrRange {
+  /** Half the windy hours miss by less than this (km/h). */
+  p50: number;
+  /** Eight in ten miss by less than this (km/h); null for a station's own fit. */
+  p80: number | null;
+  label: "good" | "fair" | "rough";
+  /** What it rests on, in words. */
+  basis: string;
+}
+
+export const confidenceOf = (p50: number): ErrRange["label"] => (p50 <= 8 ? "good" : p50 <= 12 ? "fair" : "rough");
+
+export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const r = Math.PI / 180, x = (lng2 - lng1) * r * Math.cos(((lat1 + lat2) / 2) * r), y = (lat2 - lat1) * r;
+  return 6371 * Math.hypot(x, y);
+}
+
+/** Distance (km) to the nearest open station of a model's calibration. */
+export function nearestOpenKm(calib: CalibFile | null, model: string, stations: readonly { id: string; lat: number; lng: number }[], lat: number, lng: number): number | null {
+  const st = calib?.models[model]?.stations;
+  if (!st) return null;
+  let best: number | null = null;
+  for (const s of stations) if (st[s.id]?.open) { const d = haversineKm(lat, lng, s.lat, s.lng); if (best == null || d < best) best = d; }
+  return best;
+}
+
+const band = (v: number, edges: readonly number[]) => edges.filter((e) => v >= e).length;
+
+/** The global fit's typical windy-hour miss at an elevation and distance to the nearest open station,
+ * from the hidden-station table; falls back to the elevation band, then to all stations, where a
+ * cell rests on fewer than 3 stations. */
+export function errorRange(calib: CalibFile | null, model: string, elev: number, distKm: number | null): ErrRange | null {
+  const e = calib?.models[model]?.global.err;
+  if (!e) return null;
+  const eb = band(elev, e.elev_bands), db = distKm == null ? null : band(distKm, e.dist_bands_km);
+  const tries: [string, string][] = [];
+  if (db != null) tries.push([`${eb}:${db}`, "stations at a similar elevation and distance from an open station"]);
+  tries.push([`${eb}:*`, "stations at a similar elevation"], ["*:*", "all open stations"]);
+  for (const [k, basis] of tries) {
+    const c = e.cells[k];
+    if (c && c.stations >= 3) return { p50: c.p50, p80: c.p80, label: confidenceOf(c.p50), basis: `${basis} (${c.stations}), each predicted by a fit made without it` };
+  }
+  return null;
 }
 
 const day = (iso: string | undefined) => (iso ? iso.slice(0, 10) : "?");
@@ -145,6 +239,11 @@ export function noFitReason(calib: CalibFile | null, model: string): string {
   if (!calib) return "the calibration file hasn't loaded";
   if (!g || (g.n ?? 0) < min) return `only ${(g?.n ?? 0).toLocaleString()} station-hours of this model against observations (needs ${min})`;
   if (g.mae?.cv_cal == null) return "not enough separate weeks yet to check a fit out of sample";
+  const sc = g.score, w = calib?.windy_kmh ?? 20;
+  if (sc) {
+    const f = sc.hidden_weeks.fit, o = sc.hidden_weeks[sc.opponent], name = sc.opponent === "10m" ? "the plain 10 m wind" : "the fixed blend";
+    return `a fit didn't beat ${name} out of sample by ${calib?.margin ?? 0.3} km/h on hours with ${w} km/h or more (${km(o.windy)} vs ${km(f.windy)} km/h), or did but made all hours more than that worse (${km(o.all)} vs ${km(f.all)})`;
+  }
   return `a fit didn't beat the plain blend out of sample by ${calib?.margin ?? 0.3} km/h (${km(g.mae.cv_raw)} vs ${km(g.mae.cv_cal)} km/h)`;
 }
 
@@ -153,17 +252,21 @@ export function fitUse(calib: CalibFile | null, tune: Tune | null, model: string
   const cm = calib?.models[model];
   const g = activeFit(calib, tune, model);
   const gm = cm?.global;
-  const globalHow = g.source === "default" ? `no fit for this model yet: ${noFitReason(calib, model)}, so the plain 10 m wind` : `global rule: ${rule(g.fit)}`;
+  const fallback = gm?.score?.fallback === "blend" ? "the fixed blend (it scored better than the plain 10 m wind)" : "the plain 10 m wind";
+  const globalHow = g.source === "default" ? `no fit for this model yet: ${noFitReason(calib, model)}, so ${fallback}` : `global rule: ${rule(g.fit)}`;
   if (sf) {
     const st = cm?.stations[stationId!];
     const f = sf.fit, own = `${pc(f.w)} of the way to the 700 hPa wind, ×${f.scale.toFixed(2)}${f.wn ? ", on WindNinja's 10 m wind" : ""}`;
     const about = sf.source === "tuned" ? "your tuning for this station on /skill (this browser only)"
-      : `this station's own fit on ${sf.n} h of observations; out of sample ${km(st?.mae.cv_global)} → ${km(st?.mae.cv_station)} km/h mean error against the global fit (calibration of ${day(calib?.generated)})`;
+      : st?.mae.cv_station_windy != null && (st.mae.cv_n_windy ?? 0) >= 24
+        ? `this station's own fit on ${sf.n} h of observations; out of sample on its ${st.mae.cv_n_windy} windy hours ${km(st.mae.cv_global_windy)} → ${km(st.mae.cv_station_windy)} km/h mean error against the global fit (all hours ${km(st.mae.cv_global)} → ${km(st.mae.cv_station)}; calibration of ${day(calib?.generated)})`
+        : `this station's own fit on ${sf.n} h of observations; out of sample ${km(st?.mae.cv_global)} → ${km(st?.mae.cv_station)} km/h mean error against the global fit (calibration of ${day(calib?.generated)})`;
     const how = sf.source === "tuned" || !st ? `set to ${own}`
       : `best fit on this station's own data alone: ${pc(st.w_fit)}, ×${st.scale_fit.toFixed(2)}; weighted ${pc(st.weight)} toward it, the rest toward ${g.source === "default" ? "the plain 10 m wind (no global fit for this model yet)" : `the global rule (${rule(g.fit)})`}, because it has ${st.n} h (weight = n ÷ (n + ${calib?.n0 ?? 72} h))${f.wn ? "; applied to WindNinja's 10 m wind" : ""}`;
     return { blend: [-1e6, -1e6 + 1, f.w, f.scale], wn: f.wn ? wnTable : null, source: sf.source, station: true, n: sf.n, about, how };
   }
   const about = g.source === "tuned" ? "your tuning on /skill (this browser only)"
+    : g.source === "fitted" && gm?.score ? `fitted on ${gm.stations_open ?? "the"} open weather stations (${(gm.n ?? g.n).toLocaleString()} station-hours; open = at least ${pc(calib?.open_share ?? 0.02)} of hours with ${calib?.windy_kmh ?? 20} km/h or more; each station counted once); out of sample on windy hours ${km(gm.score.hidden_weeks[gm.score.opponent].windy)} → ${km(gm.score.hidden_weeks.fit.windy)} km/h mean error against ${gm.score.opponent === "10m" ? "the plain 10 m wind" : "the fixed blend"} (calibration of ${day(calib?.generated)})`
     : g.source === "fitted" ? `fitted on ${gm?.stations_open ?? "the"} open weather stations (${(gm?.n ?? g.n).toLocaleString()} station-hours, observed mean ≥ ${calib?.open_kmh ?? 7} km/h, each station counted once); out of sample ${km(gm?.mae?.cv_raw)} → ${km(gm?.mae?.cv_cal)} km/h mean error against the plain blend (calibration of ${day(calib?.generated)})`
     : `calibration of ${day(calib?.generated)}; a model gets a fit once it has ${calib?.min_global_h ?? 240} station-hours and the fit beats the plain blend by ${calib?.margin ?? 0.3} km/h on weeks it wasn't fitted on`;
   return { blend: [g.fit.lo, g.fit.hi, g.fit.wmax, g.fit.scale], wn: null, source: g.source, station: false, n: g.n, about, how: globalHow };
