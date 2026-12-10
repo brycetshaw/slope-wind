@@ -12,7 +12,7 @@ import { loadGap, type GapFile } from "../lib/gap";
 import { pointSeries, weatherAt } from "../lib/point";
 import { loadStations } from "../lib/stations";
 import type { Manifest, Pin, PointWx, Station, Terrain } from "../lib/types";
-import { loadCalib, loadTune, type FitUse, type Tune } from "../lib/calib";
+import { loadCalib, loadQc, loadTune, type FitUse, type Tune } from "../lib/calib";
 
 const MIN = 60e3;
 
@@ -191,6 +191,10 @@ export function useWindNinja(): WnFile | null {
 }
 
 /** The station calibration (data/verify/calib.json), polled hourly; null if there is none yet. */
+export function useQc() {
+  return useQuery({ queryKey: ["qc"], queryFn: loadQc, refetchInterval: 60 * MIN, staleTime: 30 * MIN }).data ?? null;
+}
+
 export function useCalib() {
   return useQuery({ queryKey: ["calib"], queryFn: loadCalib, refetchInterval: 60 * MIN, staleTime: 30 * MIN }).data ?? null;
 }

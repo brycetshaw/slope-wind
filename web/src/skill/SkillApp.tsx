@@ -3,7 +3,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { DEFAULT_FIT, NO_FIT, emptyTune, loadCalib, loadTune, saveTune, type CalibFile, type Fit, type StationFit, type Tune } from "../lib/calib";
+import { DEFAULT_FIT, NO_FIT, emptyTune, loadCalib, loadTune, saveTune, type Candidate, type CalibFile, type Fit, type Score, type StationFit, type Tune } from "../lib/calib";
 import { MODEL_COLORS } from "../lib/point";
 import {
   OBS_COLOR, VARIANTS, dailyMae, fitStation, globalMix, loadPairs, mixSpeed, speeds, stationMix, stationPairs, stats,
@@ -54,6 +54,56 @@ function mixer(calib: CalibFile | null, tune: Tune, model: string, wn: WnFile | 
   };
 }
 
+const CAND: { key: Candidate; label: string; note: string }[] = [
+  { key: "fit", label: "Fitted", note: "the global fit, made without the hours it is scored on" },
+  { key: "10m", label: "10 m", note: "the model's plain 10 m wind" },
+  { key: "blend", label: "Fixed blend", note: "1600–2600 m, the app's guess before calibration" },
+  { key: "phys", label: "Physics", note: "no tuning: the 700 hPa share is how far the spot rises from the model's ground toward 700 hPa (~3000 m)" },
+];
+
+/** Out-of-sample scores of the fit and its opponents (0.31). */
+function Scores({ calib, model }: { calib: CalibFile; model: string }) {
+  const g = calib.models[model].global, sc = g.score!, w = calib.windy_kmh ?? 20, k = calib.kite_kmh ?? [10, 60];
+  const best = (col: "hidden_weeks" | "hidden_stations", f: keyof Score, hi = false) => {
+    const v = CAND.map((c) => sc[col][c.key][f]).filter((x): x is number => x != null);
+    return v.length ? (hi ? Math.max(...v) : Math.min(...v)) : null;
+  };
+  const cell = (col: "hidden_weeks" | "hidden_stations", c: Candidate, f: keyof Score) => {
+    const v = sc[col][c][f], b = best(col, f, f === "kite");
+    return <td className={v != null && v === b ? "best" : ""}>{v == null ? "–" : f === "kite" ? `${Math.round(v * 100)}%` : r1(v)}</td>;
+  };
+  const name = sc.opponent === "10m" ? "the plain 10 m wind" : "the fixed blend";
+  return (
+    <>
+      <h3>Out of sample, {MODEL_LABEL[model] ?? model}</h3>
+      <p className="muted small">Each candidate scored where it wasn't fitted. <b>Hidden weeks</b>: each block of whole weeks predicted by a fit made without it (open stations). <b>Hidden stations</b>: each quarter of the stations predicted by a fit made without them, so it says how good the map is where there is no station. Windy = {w} km/h or more observed or forecast; kiteable = {k[0]}–{k[1]} km/h, scored as the share of hours where "kiteable or not" came out right.</p>
+      <div className="scroll">
+        <table className="board">
+          <thead>
+            <tr><th rowSpan={2}>Candidate</th><th colSpan={3}>Hidden weeks</th><th colSpan={3}>Hidden stations</th></tr>
+            <tr><th>windy</th><th>all hours</th><th>kiteable right</th><th>windy</th><th>all hours</th><th>kiteable right</th></tr>
+          </thead>
+          <tbody>
+            {CAND.map((c) => (
+              <tr key={c.key} title={c.note}>
+                <td>{c.label}{c.key === sc.opponent ? <span className="tag">opponent</span> : null}</td>
+                {cell("hidden_weeks", c.key, "windy")}{cell("hidden_weeks", c.key, "all")}{cell("hidden_weeks", c.key, "kite")}
+                {cell("hidden_stations", c.key, "windy")}{cell("hidden_stations", c.key, "all")}{cell("hidden_stations", c.key, "kite")}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="small">
+        {g.ready ? `The global fit is in use: it beats ${name} on windy hours by more than ${calib.margin ?? 0.3} km/h without losing more than that on all hours.`
+          : `Not in use: it needs ${calib.min_global_h} h and to beat ${name} on windy hours by ${calib.margin ?? 0.3} km/h without losing more than that on all hours. The map shows ${name} instead.`}
+        {sc.phys_beats_fit ? " The physics baseline beats the fit on windy hours: a sign the fit's shape (a share rising with elevation) is the wrong one. The map can't draw the physics baseline yet." : ""}
+        {calib.qc ? ` Station QC left out ${Object.values(calib.qc.hours).reduce((a, b) => a + b, 0).toLocaleString()} suspect hours at ${calib.qc.stations} stations (${Object.entries(calib.qc.hours).map(([r, h]) => `${r}: ${h} h`).join(", ")}).` : ""}
+      </p>
+    </>
+  );
+}
+
 export function SkillApp() {
   const calibQ = useQuery({ queryKey: ["calib"], queryFn: loadCalib, staleTime: 10 * 60e3 });
   const pairsQ = useQuery({ queryKey: ["pairs"], queryFn: loadPairs, staleTime: 10 * 60e3 });
@@ -86,7 +136,7 @@ interface LoadedProps {
 function Loaded(p: LoadedProps) {
   const { calib, pairs, wn, tune, setTune, model, days, source, scope, windy, sel } = p;
   const models = Object.keys(pairs.models).sort((a, b) => Object.keys(MODEL_LABEL).indexOf(a) - Object.keys(MODEL_LABEL).indexOf(b));
-  const filter: Filter = { days, source, minObs: windy ? 15 : 0 };
+  const filter: Filter = { days, source, minObs: windy ? calib.windy_kmh ?? 20 : 0 };
   const isOpen = (m: string, sid: string) => {
     const st = calib.models[m]?.stations[sid];
     return st ? !!st.open : (pairs.obs[sid]?.spd.reduce((a, b) => a + b, 0) ?? 0) / (pairs.obs[sid]?.spd.length || 1) >= 7;
@@ -162,8 +212,8 @@ function Loaded(p: LoadedProps) {
         <label>Forecasts <select value={source} onChange={(e) => p.setSource(e.target.value as Source)}>
           <option value="all">all</option><option value="own">our runs only (0–24 h)</option><option value="archive">archive only</option></select></label>
         <label>Stations <select value={scope} onChange={(e) => p.setScope(e.target.value as "open" | "all")}>
-          <option value="open">open (mean ≥ {calib.open_kmh ?? 7} km/h)</option><option value="all">all, incl. sheltered</option></select></label>
-        <label className="check"><input type="checkbox" checked={windy} onChange={(e) => p.setWindy(e.target.checked)} /> windy hours only (observed ≥ 15 km/h)</label>
+          <option value="open">{calib.open_share != null ? `open (≥ ${Math.round(calib.open_share * 100)}% of hours at ${calib.windy_kmh ?? 20} km/h+)` : `open (mean ≥ ${calib.open_kmh ?? 7} km/h)`}</option><option value="all">all, incl. sheltered</option></select></label>
+        <label className="check"><input type="checkbox" checked={windy} onChange={(e) => p.setWindy(e.target.checked)} /> windy hours only (observed ≥ {calib.windy_kmh ?? 20} km/h)</label>
       </section>
 
       <p className="muted small">
@@ -193,7 +243,7 @@ function Loaded(p: LoadedProps) {
             </tbody>
           </table>
         </div>
-        {cm?.global.mae && (
+        {cm?.global.score ? <Scores calib={calib} model={model} /> : cm?.global.mae && (
           <p className="small">
             Out of sample (each block of whole weeks scored by a fit made without it), open stations: {model.toUpperCase()} blend {r1(cm.global.mae.cv_raw)} → fitted {r1(cm.global.mae.cv_cal)} km/h;
             windy hours {r1(cm.global.mae.raw_windy)} → {r1(cm.global.mae.cal_windy)}. {cm.global.ready ? "The global fit is in use." : `Not in use yet (needs ${calib.min_global_h} h and an out-of-sample gain).`}

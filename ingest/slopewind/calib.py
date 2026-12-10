@@ -49,12 +49,13 @@ import logging
 import math
 import os
 import time
+import zlib
 from contextlib import closing
 from datetime import datetime, timezone
 
 import numpy as np
 
-from . import verify
+from . import qc, verify
 from .store import DATA, read_json, write_json
 
 log = logging.getLogger(__name__)
@@ -68,7 +69,10 @@ WGRID = np.round(np.linspace(0, 1, 51), 2)
 DEFAULT = {"lo": 1600.0, "hi": 2600.0, "wmax": 1.0, "scale": 1.0}  # the app before calibration
 MIN_GLOBAL_H = 240   # observed station-hours before the global fit may replace the default
 MIN_STATION_H = 48   # and before a station's own fit is used at all
-OPEN_KMH = float(os.environ.get("SW_CALIB_OPEN_KMH", "7"))
+OPEN_KMH = float(os.environ.get("SW_CALIB_OPEN_KMH", "7"))  # before 0.31; kept in calib.json for reference
+# 0.31 open-station rule: on QC-cleaned hours, at least OPEN_SHARE of them reach WINDY, over OPEN_MIN_H hours
+OPEN_SHARE = float(os.environ.get("SW_CALIB_OPEN_SHARE", "0.02"))
+OPEN_MIN_H = 72
 MARGIN = float(os.environ.get("SW_CALIB_MARGIN", "0.3"))  # km/h a fit must win by, out of sample
 CV_FOLDS = int(os.environ.get("SW_CALIB_FOLDS", "4"))
 WEEK = 7 * 86400
@@ -76,7 +80,15 @@ FIT_ON = os.environ.get("SW_CALIB_FIT", "open")            # "open" stations, or
 EXPOSURE = os.environ.get("SW_CALIB_EXPOSURE", "0") == "1"  # also try the terrain exposure term
 TPI_CLIP = 150.0     # m: the exposure term stops growing beyond this (few stations sit further out)
 CGRID = np.round(np.arange(0, 1.501, 0.05), 2)  # exposure c, per 100 m of tpi
-WINDY = 15.0         # km/h: errors reported separately where observed or forecast wind is at least this
+WINDY = 20.0         # km/h (0.31, was 15): the headline score and the gate use hours with this much observed or forecast
+KITE = (10.0, 60.0)  # km/h: kiteable; "kiteable or not" is scored beside the error
+# Fits can weight hours by forecast speed squared ("speed2"). Tested 10 Dec 2026: no better on windy hours
+# out of sample (ECMWF 14.4 vs 14.1, RDPS 19.7 vs 19.4 km/h), so hours count equally.
+WEIGHT = os.environ.get("SW_CALIB_WEIGHT", "none")
+Z700 = 3000.0        # m: typical 700 hPa height, for the physics baseline
+GROUPS = 4           # stations dealt into this many groups for the hidden-station score
+ELEV_BANDS = (1000.0, 1500.0, 2000.0, 2500.0)
+DIST_BANDS = (15.0, 40.0)  # km to the nearest open station
 
 
 def smooth(elev: np.ndarray, lo: float, hi: float, wmax: float) -> np.ndarray:
@@ -107,7 +119,8 @@ def mae_scale(s, o, wt=None):
 class Data:
     """Hourly pairs of one model as arrays; speeds precomputed for every w on the grid."""
 
-    def __init__(self, rows: list[tuple], elev: dict, wn: dict, model: str = "", tpi: dict | None = None):
+    def __init__(self, rows: list[tuple], elev: dict, wn: dict, model: str = "", tpi: dict | None = None,
+                 zg: dict | None = None, coords: dict | None = None):
         c = list(zip(*rows)) if rows else [[]] * len(verify.HOURLY_COLS)
         self.station = np.array(c[1], dtype=object)
         self.t = np.array(c[2], dtype=np.int64)
@@ -115,6 +128,8 @@ class Data:
         self.u10, self.v10, self.u7, self.v7 = f(4), f(5), f(6), f(7)
         self.obs = f(9)
         self.elev = np.array([elev.get(s, np.nan) for s in self.station], float)
+        self.zg = np.array([(zg or {}).get(s, np.nan) for s in self.station], float)  # model ground height
+        self.coords = coords or {}
         tp = np.array([(tpi or {}).get(s, 0.0) for s in self.station], float)
         self.tpi = np.clip(tp, -TPI_CLIP, TPI_CLIP) / 100
         wk = self.t // WEEK
@@ -194,13 +209,14 @@ def global_pred(d: Data, m: np.ndarray, g: dict) -> np.ndarray:
     return g["scale"] * d.at(smooth(d.elev[m], g["lo"], g["hi"], g["wmax"]), m) * np.exp(g.get("exp_c", 0.0) * d.tpi[m])
 
 
-def fit_station(d: Data, m: np.ndarray, wn: bool) -> tuple[float, float]:
-    """Best (w, scale) for one station's rows m."""
+def fit_station(d: Data, m: np.ndarray, wn: bool, wt: np.ndarray | None = None) -> tuple[float, float]:
+    """Best (w, scale) for one station's rows m (row weights wt over all rows, or equal)."""
     o, best = d.obs[m], None
+    ww = None if wt is None else wt[m]
     for j, w in enumerate(WGRID):
         s = (d.Swn if wn else d.S)[j, np.nonzero(m)[0]]
-        b = mae_scale(s, o)
-        err = _mae(b * s, o)
+        b = mae_scale(s, o, ww)
+        err = _mae(b * s, o, ww)
         if best is None or err < best[0]:
             best = (err, float(w), b)
     return best[1], best[2]
@@ -221,16 +237,44 @@ def prior_scale(d: Data, m: np.ndarray, g: dict) -> float:
     return float(g["scale"] * np.exp(g.get("exp_c", 0.0) * d.tpi[m][0]))
 
 
-def _station_params(d: Data, m: np.ndarray, g: dict, elev: float) -> dict:
+def phys_w(d: Data, m: np.ndarray) -> np.ndarray:
+    """Physics baseline (0.31), no station tuning: the 700 hPa share is how far the spot rises from the
+    model's own ground toward the 700 hPa level, clip((elev - ground) / (Z700 - ground), 0, 1)."""
+    zg = np.nan_to_num(d.zg[m], nan=0.0)
+    return np.nan_to_num(np.clip((d.elev[m] - zg) / np.maximum(Z700 - zg, 300.0), 0, 1))
+
+
+def _station_params(d: Data, m: np.ndarray, g: dict, elev: float, wt: np.ndarray | None = None) -> dict:
     """Shrunk station parameters fitted on rows m (WindNinja base only if the station has a table)."""
     n = int(m.sum())
     w_g = float(smooth(np.array([elev]), g["lo"], g["hi"], g["wmax"])[0])
-    w_s, b_s = fit_station(d, m, False)
+    w_s, b_s = fit_station(d, m, False, wt)
     w, b, a = shrink(n, w_s, b_s, w_g, prior_scale(d, m, g))
     return {"w": round(w, 3), "scale": round(b, 3), "wn": False, "w_fit": w_s, "scale_fit": round(b_s, 3), "weight": round(a, 2)}
 
 
-def calibrate_model(d: Data, exposure: bool | None = None, fit_on: str | None = None) -> dict:
+def _km(a, b) -> float:
+    (la1, lo1), (la2, lo2) = a, b
+    x = math.radians(lo2 - lo1) * math.cos(math.radians((la1 + la2) / 2))
+    return 6371.0 * math.hypot(x, math.radians(la2 - la1))
+
+
+def _band(v: float, edges) -> int:
+    return int(np.searchsorted(np.asarray(edges), v, side="right"))
+
+
+def open_stations(rows: list[tuple]) -> dict:
+    """{station: open?} from the (QC-cleaned) observations, the same for every model: at least
+    OPEN_MIN_H observed hours, of which at least OPEN_SHARE reach WINDY."""
+    obs = {(r[1], r[2]): r[9] for r in rows if r[9] is not None}
+    n, w = {}, {}
+    for (sid, _), v in obs.items():
+        n[sid] = n.get(sid, 0) + 1
+        w[sid] = w.get(sid, 0) + (v >= WINDY)
+    return {sid: n[sid] >= OPEN_MIN_H and w[sid] / n[sid] >= OPEN_SHARE for sid in n}
+
+
+def calibrate_model(d: Data, exposure: bool | None = None, fit_on: str | None = None, open_ids: dict | None = None) -> dict:
     exposure = EXPOSURE if exposure is None else exposure
     fit_on = fit_on or FIT_ON
     allm = ~np.isnan(d.obs) & ~np.isnan(d.elev)
@@ -238,17 +282,47 @@ def calibrate_model(d: Data, exposure: bool | None = None, fit_on: str | None = 
     if out["n"] < 24:
         return {**out, "global": {**DEFAULT, "ready": False}, "stations": {}}
     o = d.obs
-    raw = d.at(smooth(d.elev, DEFAULT["lo"], DEFAULT["hi"], 1.0), np.ones(len(o), bool))
-    # exposure per station: observed mean / model 10 m mean; open stations carry the global fit
-    exposure, wt = {}, np.zeros(len(o))
+    one = np.ones(len(o), bool)
+    raw = d.at(smooth(d.elev, DEFAULT["lo"], DEFAULT["hi"], 1.0), one)   # the fixed blend
+    s10 = d.S[0]
+    phys = d.at(phys_w(d, one), one)
+    windy = allm & ((o >= WINDY) | (raw >= WINDY) | (s10 >= WINDY))     # same hours for every candidate
+    # Weights. wt: each station counts equally (scores). fw: the same, and within a station each hour by
+    # its forecast speed squared (fits: the hours that matter for kiting carry the fit).
+    exposure_r, obs_mean, share, nst = {}, {}, {}, {}
+    wt, fw = np.zeros(len(o)), np.zeros(len(o))
+    f2 = np.maximum(raw, 5.0) ** 2
     for sid in set(d.station[allm]):
         ms = allm & (d.station == sid)
-        m10 = float(d.S[0, np.nonzero(ms)[0]].mean())
-        exposure[sid] = round(float(o[ms].mean()) / m10, 2) if m10 > 0 else 0.0
+        m10 = float(s10[ms].mean())
+        exposure_r[sid] = round(float(o[ms].mean()) / m10, 2) if m10 > 0 else 0.0
+        obs_mean[sid] = float(o[ms].mean())
+        share[sid] = float((o[ms] >= WINDY).mean())
+        nst[sid] = int(ms.sum())
         wt[ms] = 1.0 / ms.sum()
-    obs_mean = {sid: float(o[allm & (d.station == sid)].mean()) for sid in exposure}
-    openm = allm & np.array([obs_mean.get(sid, 0) >= OPEN_KMH for sid in d.station])  # for reporting only
+        fw[ms] = f2[ms] / f2[ms].sum() if WEIGHT == "speed2" else 1.0 / ms.sum()
+    is_open = open_ids if open_ids is not None else {sid: nst[sid] >= OPEN_MIN_H and share[sid] >= OPEN_SHARE for sid in nst}
+    openm = allm & np.array([is_open.get(sid, False) for sid in d.station])
     fitm = openm if fit_on == "open" and openm.sum() >= 24 else allm
+
+    def score(pred, m):
+        """MAE over rows m (where pred exists), each station counting equally."""
+        m = m & ~np.isnan(pred)
+        if not m.any():
+            return None
+        _, inv, cnt = np.unique(d.station[m], return_inverse=True, return_counts=True)
+        return round(_mae(pred[m], o[m], 1.0 / cnt[inv]), 2)
+
+    def kite(pred, m):
+        m = m & ~np.isnan(pred)
+        if not m.any():
+            return None
+        _, inv, cnt = np.unique(d.station[m], return_inverse=True, return_counts=True)
+        agree = ((pred[m] >= KITE[0]) & (pred[m] <= KITE[1])) == ((o[m] >= KITE[0]) & (o[m] <= KITE[1]))
+        return round(float(np.average(agree, weights=1.0 / cnt[inv])), 3)
+
+    def scores(pred, m):
+        return {"all": score(pred, m), "windy": score(pred, m & windy), "kite": kite(pred, m)}
 
     def cv_pred(exposure_on: bool) -> np.ndarray:
         """Each row predicted by a global fit made without its block of weeks (nan where not scored)."""
@@ -257,37 +331,66 @@ def calibrate_model(d: Data, exposure: bool | None = None, fit_on: str | None = 
             tr, te = fitm & ~test, fitm & test
             if tr.sum() < 24 or te.sum() < 24:
                 continue
-            p[te] = global_pred(d, te, fit_global(d, tr, wt, exposure_on))
+            p[te] = global_pred(d, te, fit_global(d, tr, fw, exposure_on))
         return p
 
     def wmae(pred, m):
         m = m & ~np.isnan(pred)
         return round(_mae(pred[m], o[m], wt[m]), 2) if m.any() else None
 
-    g0, cv0 = fit_global(d, fitm, wt, False), cv_pred(False)
-    g1, cv1 = (fit_global(d, fitm, wt, True), cv_pred(True)) if exposure else ({**g0, "exp_c": 0.0}, cv0)
-    e0, e1 = wmae(cv0, fitm), wmae(cv1, fitm)
+    g0, cv0 = fit_global(d, fitm, fw, False), cv_pred(False)
+    g1, cv1 = (fit_global(d, fitm, fw, True), cv_pred(True)) if exposure else ({**g0, "exp_c": 0.0}, cv0)
+    e0, e1 = score(cv0, fitm & windy), score(cv1, fitm & windy)
     use_exp = e0 is not None and e1 is not None and e1 < e0 - MARGIN and g1["exp_c"] > 0
     g, cvp = (g1, cv1) if use_exp else ({**g0, "exp_c": 0.0}, cv0)
     gm = np.full(len(o), np.nan)
-    gm[fitm] = global_pred(d, fitm, g)
-    windy = fitm & ((o >= WINDY) | (raw >= WINDY))
+    gm[allm] = global_pred(d, allm, g)
+
+    # Hidden stations (0.31): stations dealt into GROUPS by id; each group predicted by a fit made
+    # without it, so the score says how good the map is where there is no station.
+    grp = np.array([zlib.crc32(str(s).encode()) % GROUPS for s in d.station])
+    hid = np.full(len(o), np.nan)
+    for k in range(GROUPS):
+        tr, te = fitm & (grp != k), allm & (grp == k)
+        if tr.sum() >= 24 and te.any():
+            hid[te] = global_pred(d, te, fit_global(d, tr, fw, use_exp))
+
+    scored = fitm & ~np.isnan(cvp)
+    opp = {"10m": s10, "blend": raw, "phys": phys}
+    sc = {"hidden_weeks": {"fit": scores(cvp, scored), **{k: scores(v, scored) for k, v in opp.items()}},
+          "hidden_stations": {"fit": scores(hid, openm), **{k: scores(v, openm & ~np.isnan(hid)) for k, v in opp.items()}},
+          "rows": {"scored": int(scored.sum()), "windy": int((scored & windy).sum())}}
+    hw = sc["hidden_weeks"]
+    # The opponent is what the map shows without the fit: the better of the plain 10 m wind and the
+    # fixed blend. The physics baseline is scored beside them but the map can't draw it yet (it needs
+    # the model's ground height in the shader): a fit that loses to it needs a better structure.
+    best = min(("10m", "blend"), key=lambda k: hw[k]["windy"] if hw[k]["windy"] is not None else 1e9)
+    sc["opponent"] = sc["fallback"] = best
+    sc["phys_beats_fit"] = bool(None not in (hw["phys"]["windy"], hw["fit"]["windy"]) and hw["phys"]["windy"] < hw["fit"]["windy"])
+
     glob = {**g, "exposure": use_exp, "exp_clip": TPI_CLIP, "exp_fit": g1["exp_c"] if exposure else None, "fit_on": fit_on,
             "n": int(fitm.sum()), "stations_fit": int(len(set(d.station[fitm]))),
-            "stations_open": int(len(set(d.station[openm]))), "open_kmh": OPEN_KMH,
-            "mae": {"10m": wmae(d.S[0], fitm), "raw": wmae(raw, fitm), "cal": wmae(gm, fitm),
-                    "raw_windy": round(_mae(raw[windy], o[windy]), 2), "cal_windy": round(_mae(gm[windy], o[windy]), 2),
+            "stations_open": int(len(set(d.station[openm]))), "open_kmh": OPEN_KMH, "open_share": OPEN_SHARE,
+            "weight": WEIGHT, "score": sc,
+            "mae": {"10m": wmae(s10, fitm), "raw": wmae(raw, fitm), "cal": wmae(gm, fitm), "phys": wmae(phys, fitm),
+                    "raw_windy": score(raw, fitm & windy), "cal_windy": score(gm, fitm & windy),
                     "raw_open": wmae(raw, openm), "cal_open": wmae(gm, openm),
                     "cv_noexp": e0, "cv_exp": e1 if exposure else None},
             "bias": {"raw": round(float(np.average(raw[fitm] - o[fitm], weights=wt[fitm])), 2),
                      "cal": round(float(np.average(gm[fitm] - o[fitm], weights=wt[fitm])), 2)}}
-    scored = fitm & ~np.isnan(cvp)
     if scored.any():
         glob["mae"]["cv_raw"] = wmae(raw, scored)
         glob["mae"]["cv_cal"] = wmae(cvp, scored)
         glob["mae"]["cv_raw_open"] = wmae(raw, scored & openm)
         glob["mae"]["cv_cal_open"] = wmae(cvp, scored & openm)
-    glob["ready"] = bool(glob["n"] >= MIN_GLOBAL_H and scored.any() and glob["mae"]["cv_cal"] < glob["mae"]["cv_raw"] - MARGIN)
+        glob["mae"]["cv_windy"] = hw["fit"]["windy"]
+        glob["mae"]["cv_opp_windy"] = hw[best]["windy"]
+    # Gate: win on windy hours by MARGIN against the best opponent, without losing more than MARGIN on
+    # all hours (the guard: a fit tuned for wind mustn't make calm days much worse).
+    f_, b_ = hw["fit"], hw[best]
+    glob["ready"] = bool(glob["n"] >= MIN_GLOBAL_H and scored.any() and None not in (f_["windy"], b_["windy"], f_["all"], b_["all"])
+                         and f_["windy"] < b_["windy"] - MARGIN and f_["all"] <= b_["all"] + MARGIN)
+    glob["err"] = _err_table(d, hid, openm, windy, is_open, grp)
     out["global"] = glob
     # The prior for stations is the global fit if it's ready, else the app's default.
     prior = g if glob["ready"] else DEFAULT
@@ -296,57 +399,123 @@ def calibrate_model(d: Data, exposure: bool | None = None, fit_on: str | None = 
         ms = allm & (d.station == sid)
         n = int(ms.sum())
         elev = float(d.elev[ms][0])
-        p = _station_params(d, ms, prior, elev)
+        p = _station_params(d, ms, prior, elev, fw)
         haswn = bool(d.has_wn[ms].all())
         if haswn:  # try WindNinja's 10 m as the surface wind; keep it only if it scores better out of sample
             pw = dict(p, wn=True)
-            w_s, b_s = fit_station(d, ms, True)
+            w_s, b_s = fit_station(d, ms, True, fw)
             w_g = float(smooth(np.array([elev]), prior["lo"], prior["hi"], prior["wmax"])[0])
             pw["w"], pw["scale"], pw["weight"] = (round(x, 3) for x in shrink(n, w_s, b_s, w_g, prior_scale(d, ms, prior)))
             pw["w_fit"], pw["scale_fit"] = w_s, round(b_s, 3)
         rawm, prm = raw[ms], global_pred(d, ms, prior)
         st = {"n": n, "elev": elev, "first": int(d.t[ms].min()), "last": int(d.t[ms].max()),
               "mae": {"raw": round(_mae(rawm, o[ms]), 2), "global": round(_mae(prm, o[ms]), 2),
-                      "10m": round(_mae(d.S[0, np.nonzero(ms)[0]], o[ms]), 2),
+                      "10m": round(_mae(s10[ms], o[ms]), 2),
                       "700": round(_mae(d.S[-1, np.nonzero(ms)[0]], o[ms]), 2)},
               "bias": {"raw": round(float(np.mean(rawm - o[ms])), 2), "global": round(float(np.mean(prm - o[ms])), 2)},
-              "obs_mean": round(float(np.mean(o[ms])), 1), "exposure": exposure.get(sid), "open": obs_mean.get(sid, 0) >= OPEN_KMH}
-        # out-of-sample: station params fitted on the other days
-        cvs, cvg, cvw = [], [], []
+              "obs_mean": round(float(np.mean(o[ms])), 1), "share_windy": round(share.get(sid, 0.0), 3),
+              "exposure": exposure_r.get(sid), "open": bool(is_open.get(sid, False))}
+        # out-of-sample: station params fitted on the other weeks; scored on windy hours and all hours
+        ps, pg, pwn = (np.full(len(o), np.nan) for _ in range(3))
         for test in d.folds():
             tr, te = ms & ~test, ms & test
             if tr.sum() < 6 or te.sum() < 6:
                 continue
-            pt = _station_params(d, tr, prior, elev)
-            cvs.append(np.abs(station_pred(d, te, pt) - o[te]))
-            cvg.append(np.abs(global_pred(d, te, prior) - o[te]))
+            ps[te] = station_pred(d, te, _station_params(d, tr, prior, elev, fw))
+            pg[te] = global_pred(d, te, prior)
             if haswn:
-                w_s, b_s = fit_station(d, tr, True)
+                w_s, b_s = fit_station(d, tr, True, fw)
                 w_g = float(smooth(np.array([elev]), prior["lo"], prior["hi"], prior["wmax"])[0])
                 w, b, _ = shrink(int(tr.sum()), w_s, b_s, w_g, prior_scale(d, ms, prior))
-                cvw.append(np.abs(station_pred(d, te, {"w": w, "scale": b, "wn": True}) - o[te]))
-        if cvs:
-            st["mae"]["cv_global"] = round(float(np.concatenate(cvg).mean()), 2)
-            st["mae"]["cv_station"] = round(float(np.concatenate(cvs).mean()), 2)
-            if cvw and float(np.concatenate(cvw).mean()) < st["mae"]["cv_station"] - MARGIN:
-                p = pw
-                st["mae"]["cv_station"] = round(float(np.concatenate(cvw).mean()), 2)
+                pwn[te] = station_pred(d, te, {"w": w, "scale": b, "wn": True})
+        cvm = ms & ~np.isnan(ps)
+        if cvm.any():
+            wm = cvm & windy
+            e = lambda p, m: round(float(np.abs(p[m] - o[m]).mean()), 2) if m.any() else None  # noqa: E731
+            st["mae"].update(cv_global=e(pg, cvm), cv_station=e(ps, cvm), cv_global_windy=e(pg, wm),
+                             cv_station_windy=e(ps, wm), cv_n_windy=int(wm.sum()))
+            if haswn and (~np.isnan(pwn) & cvm).any():
+                wn_all, wn_w = e(pwn, cvm), e(pwn, wm)
+                key = "cv_station_windy" if wm.any() else "cv_station"
+                cand = wn_w if wm.any() else wn_all
+                if cand is not None and cand < st["mae"][key] - MARGIN and wn_all <= st["mae"]["cv_station"] + MARGIN:
+                    p = pw
+                    st["mae"]["cv_station"], st["mae"]["cv_station_windy"] = wn_all, wn_w
         sp = station_pred(d, ms, p)
         st["mae"]["station"] = round(_mae(sp, o[ms]), 2)
         st["bias"]["station"] = round(float(np.mean(sp - o[ms])), 2)
         st.update(p)
-        st["ready"] = bool(n >= MIN_STATION_H and "cv_station" in st["mae"] and st["mae"]["cv_station"] < st["mae"]["cv_global"] - MARGIN)
+        mm = st["mae"]
+        # Same gate as the global fit: windy hours if the station has enough of them, else all hours.
+        if mm.get("cv_n_windy", 0) >= 24:
+            win = mm["cv_station_windy"] < mm["cv_global_windy"] - MARGIN and mm["cv_station"] <= mm["cv_global"] + MARGIN
+        else:
+            win = "cv_station" in mm and mm["cv_station"] < mm["cv_global"] - MARGIN
+        st["ready"] = bool(n >= MIN_STATION_H and "cv_station" in mm and win)
         stations[str(sid)] = st
     out["stations"] = stations
     return out
 
 
-def _load(days: float):
+def _err_table(d: Data, hid: np.ndarray, openm: np.ndarray, windy: np.ndarray, is_open: dict, grp: np.ndarray) -> dict:
+    """Typical error of the global fit where there is no station (0.31, the error range at pins): from
+    the hidden-station predictions at open stations, by elevation band and by distance from the held-out
+    station to the nearest open station outside its group. Each cell: median and 80th percentile of the
+    absolute error on windy hours, and how many stations it rests on."""
+    m = openm & windy & ~np.isnan(hid)
+    open_ids = [s for s, v in is_open.items() if v and s in d.coords]
+    gid = {s: zlib.crc32(str(s).encode()) % GROUPS for s in open_ids}
+    near = {}
+    for s in set(d.station[m]):
+        if s not in d.coords:
+            continue
+        ds = [_km(d.coords[s], d.coords[t]) for t in open_ids if gid[t] != gid.get(s, -1) and t != s]
+        near[s] = min(ds) if ds else float("inf")
+    cells: dict = {}
+    for s, dist in near.items():
+        ms = m & (d.station == s)
+        err = np.abs(hid[ms] - d.obs[ms])
+        eb, db = _band(float(d.elev[ms][0]), ELEV_BANDS), _band(dist, DIST_BANDS)
+        for key in (f"{eb}:{db}", f"{eb}:*", "*:*"):
+            c = cells.setdefault(key, {"err": [], "stations": 0})
+            c["err"].append(err)
+            c["stations"] += 1
+    out = {"elev_bands": list(ELEV_BANDS), "dist_bands_km": list(DIST_BANDS), "windy_kmh": WINDY, "cells": {}}
+    for key, c in cells.items():
+        e = np.concatenate(c["err"])
+        out["cells"][key] = {"p50": round(float(np.median(e)), 1), "p80": round(float(np.quantile(e, 0.8)), 1),
+                             "n": int(len(e)), "stations": c["stations"]}
+    return out
+
+
+def _load(days: float, clean: bool = True):
+    """Hourly pairs and station metadata. clean (0.31): QC-flagged hours dropped (qc.py), readings
+    under 0.5 m/s set to zero. Returns (rows, meta, flags)."""
     with closing(verify.connect()) as c:
         rows = verify.hourly_pairs(c, int(time.time() - days * 86400))
         meta = {sid: (name, elev, lat, lng, net) for sid, name, lat, lng, elev, net in
                 c.execute("SELECT id, name, lat, lng, elev, network FROM station")}
-    return rows, meta
+    fl = qc.flags(rows) if clean else {}
+    if clean:
+        bad = set()
+        for sid, ranges in fl.items():
+            ts = {r[2] for r in rows if r[1] == sid}
+            bad |= {(sid, t) for t in ts for a, b, _ in ranges if a <= t <= b}
+        rows = [r if r[9] is None or r[9] >= qc.ZERO_KMH else (*r[:9], 0.0, *r[10:])
+                for r in rows if (r[1], r[2]) not in bad]
+    return rows, meta, fl
+
+
+def model_ground(model: str, meta: dict) -> dict:
+    """The model's own ground height (m) at each station, from met/<model>/hgt.bin."""
+    from . import grid as G, met
+    pts = [{"id": sid, "lat": v[2], "lng": v[3]} for sid, v in meta.items() if v[2] is not None]
+    try:
+        z = np.frombuffer(met.hgt_path(model).read_bytes(), "<i2").reshape(G.WIND.ny, G.WIND.nx).astype(float)
+    except (FileNotFoundError, ValueError):
+        return {}
+    smp = verify.Sampler(pts)
+    return dict(zip(smp.ids, (float(v) for v in smp(z))))
 
 
 KGRID = np.round(np.arange(0.02, 0.601, 0.01), 2)
@@ -471,18 +640,23 @@ def station_tpi(meta: dict) -> dict:
 
 
 def calibrate(days: float = DAYS, exposure: bool | None = None, fit_on: str | None = None) -> dict:
-    rows, meta = _load(days)
+    rows, meta, fl = _load(days)
     elev = {k: v[1] for k, v in meta.items() if v[1] is not None}
+    coords = {k: (v[2], v[3]) for k, v in meta.items() if v[2] is not None}
     wn = verify.wn_tables()
     tpi = station_tpi(meta)
     out = {"generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "days": days, "n0": N0,
            "default": DEFAULT, "min_station_h": MIN_STATION_H, "min_global_h": MIN_GLOBAL_H,
            "formula": "scale * |V10 + w (V700 - V10)| * exp(exp_c * clip(tpi, +-exp_clip) / 100); global w = wmax * smoothstep((elev - lo) / (hi - lo)); station fits have no exposure term (their scale holds it)",
-           "open_kmh": OPEN_KMH, "margin": MARGIN, "cv": f"whole weeks dealt into {CV_FOLDS} folds",
-           "sources": {}, "models": {}}
+           "open_kmh": OPEN_KMH, "open_share": OPEN_SHARE, "open_min_h": OPEN_MIN_H, "windy_kmh": WINDY,
+           "kite_kmh": list(KITE), "weight": WEIGHT, "margin": MARGIN,
+           "cv": f"whole weeks dealt into {CV_FOLDS} folds; hidden stations: {GROUPS} groups",
+           "qc": qc.summary(fl), "_flags": fl, "sources": {}, "models": {}}
     by = {}
     for r in rows:
         by.setdefault(r[0], []).append(r)
+    open_ids = open_stations(rows)
+    out["open_stations"] = sum(open_ids.values())
     out["gap"] = {}
     with closing(verify.connect()) as conn:
         for mk, rs in sorted(by.items()):
@@ -492,14 +666,14 @@ def calibrate(days: float = DAYS, exposure: bool | None = None, fit_on: str | No
                 log.exception("gap fit %s", mk)
     for mk, rs in sorted(by.items()):
         out["sources"][mk] = {"own": sum(r[3] >= 0 for r in rs), "archive": sum(r[3] < 0 for r in rs)}
-        out["models"][mk] = calibrate_model(Data(rs, elev, wn, mk, tpi), exposure, fit_on)
+        out["models"][mk] = calibrate_model(Data(rs, elev, wn, mk, tpi, model_ground(mk, meta), coords), exposure, fit_on, open_ids)
     return out
 
 
 def export_pairs(days: float = PAIRS_DAYS) -> dict:
     """Compact hourly pairs for the browser: per station its observations, per model and station the
     forecast's u/v (0.1 m/s) at the observed hours. Times are hours since `t0`."""
-    rows, meta = _load(days)
+    rows, meta, _ = _load(days)
     t0 = int(time.time() - days * 86400) // 3600 * 3600
     obs, models = {}, {}
     for m, sid, t, lead, u10, v10, u7, v7, gust, ospd, ogust, odir in rows:
@@ -528,8 +702,11 @@ def publish(force: bool = False) -> dict | None:
         return None
     t0 = time.time()
     cal = calibrate()
+    flags = cal.pop("_flags", {})
     write_json(DATA / "verify" / "calib.json", cal)
     write_json(DATA / "verify" / "pairs.json", export_pairs())
+    write_json(DATA / "verify" / "qc.json", {"generated": cal["generated"], "zero_kmh": qc.ZERO_KMH, "run_h": qc.RUN_H,
+                                             "flags": flags})
     STATE.parent.mkdir(parents=True, exist_ok=True)
     STATE.write_text(__import__("json").dumps({"last": time.time()}))
     rep = {m: {"n": v["n"], "ready": v["global"].get("ready"), "stations_ready": sum(s["ready"] for s in v["stations"].values())}
@@ -567,7 +744,7 @@ def exposure_report() -> str:
             g, mm = v["global"], v["global"].get("mae", {})
             lines.append(f"fit on {fit_on:4} {mk:6} stations {g.get('stations_fit')}: plain blend {mm.get('cv_raw')}, fit {mm.get('cv_noexp')}, "
                          f"fit+exp {mm.get('cv_exp')} (c {g.get('exp_fit')}); at open stations {mm.get('cv_raw_open')} -> {mm.get('cv_cal_open')}")
-    rows, meta = _load(DAYS)
+    rows, meta, _ = _load(DAYS)
     tpi = station_tpi(meta)
     lines.append("\nStation position (tpi, m above the ground within 600 m) and exposure (obs / model 10 m, HRDPS):")
     hr = calibrate_model(Data([r for r in rows if r[0] == "hrdps"], {k: v[1] for k, v in meta.items() if v[1] is not None},
