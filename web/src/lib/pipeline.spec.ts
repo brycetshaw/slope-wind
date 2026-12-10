@@ -85,3 +85,28 @@ describe("the map's wind", () => {
     expect(u).toBeCloseTo(5 + (20 - 5) * 0.5);
   });
 });
+
+describe("0.32 station turn, power law and arrow", () => {
+  const sfit: FitUse = { ...fit, blend: [-1e6, -1e6 + 1, 0, 1], station: true };
+  const uv = [0, -5, 0, -5]; // 5 m/s from the north (toward the south)
+  const spot = (f: FitUse): Spot => ({ elev: 1500, wn: null, fit: f });
+  const sp = (r: { u: number; v: number }) => Math.hypot(r.u, r.v);
+  it("a turn rotates the direction and keeps the speed", () => {
+    const z = [Math.cos(0.5), Math.sin(0.5), 0, 0, 0, 0, 0, 0, 0, 0]; // c = e^{0.5 i}: 0.5 rad anticlockwise everywhere
+    const r = corrected(uv, spot({ ...sfit, turnZ: z }), choiceOf(3, false));
+    expect(sp(r)).toBeCloseTo(5, 6);
+    expect(Math.atan2(r.v, r.u)).toBeCloseTo(Math.atan2(-5, 0) + 0.5, 6);
+  });
+  it("a power law gives its scale at 25 km/h and grows more slowly above", () => {
+    const at = (ms: number) => sp(corrected([0, -ms, 0, -ms], spot({ ...sfit, blend: [-1e6, -1e6 + 1, 0, 1.2], b: 0.8 }), choiceOf(3, false))) * 3.6;
+    expect(at(25 / 3.6)).toBeCloseTo(30, 6);
+    expect(at(50 / 3.6)).toBeLessThan(60);
+  });
+  it("an arrow sets speed and direction together, and the gust follows its speed", () => {
+    const z = [0, 2, 0, 0, 0, 0, 0, 0, 0, 0]; // c = 2i: doubled and turned a quarter
+    const r = corrected(uv, spot({ ...sfit, arrowZ: z }), choiceOf(3, false));
+    expect(sp(r)).toBeCloseTo(10, 6);
+    expect(r.u).toBeCloseTo(10, 6);
+    expect(correctedGust(8 / 3.6 * 3.6, r)).toBeGreaterThanOrEqual(sp(r) * 3.6);
+  });
+});

@@ -174,6 +174,7 @@ function Loaded(p: LoadedProps) {
       id: sp.id, name: pairs.stations[sp.id]?.name ?? sp.id, net: pairs.stations[sp.id]?.network ?? "", elev: sp.elev, n: sp.t.length,
       obs: sp.obs.reduce((a, b) => a + b, 0) / sp.obs.length, open: isOpen(model, sp.id),
       w: st?.w ?? null, scale: st?.scale ?? null, weight: st?.weight ?? null, ready: !!st?.ready, wn: !!st?.wn,
+      speed: st?.speed ?? null, b: st?.b ?? null, turn: !!st?.turn,
       isTuned: !!tune.stations[sp.id]?.[model],
     };
     for (const v of VARIANTS) {
@@ -279,7 +280,7 @@ function Loaded(p: LoadedProps) {
           <table className="stations">
             <thead><tr>
               {th("name", "Station")}{th("elev", "Elev")}{th("n", "Hours")}{th("obs", "Obs mean")}
-              {VARIANTS.map((v) => th(v.key, v.label))}{th("w", "Own fit", "700 hPa share × scale; WN = on WindNinja's 10 m wind")}
+              {VARIANTS.map((v) => th(v.key, v.label))}{th("w", "Own fit", "700 hPa share × scale; WN = on WindNinja's 10 m wind; ^b = power law; arrow = speed by direction; turn = direction corrected")}
             </tr></thead>
             <tbody>
               {sorted.map((r) => {
@@ -289,7 +290,7 @@ function Loaded(p: LoadedProps) {
                     <td><b>{String(r.name)}</b><div className="muted small">{String(r.net)}{r.open ? "" : " · sheltered"}{r.isTuned ? " · tuned" : ""}</div></td>
                     <td>{Math.round(Number(r.elev))} m</td><td>{String(r.n)}</td><td>{r1(Number(r.obs))}</td>
                     {VARIANTS.map((v) => <td key={v.key} className={Number(r[v.key]) === best ? "best" : ""}>{r1(Number(r[v.key]))}</td>)}
-                    <td className="small">{r.w == null ? "–" : `${Math.round(Number(r.w) * 100)}% ×${Number(r.scale).toFixed(2)}${r.wn ? " WN" : ""}`}{r.ready ? <span className="tag">used</span> : null}</td>
+                    <td className="small">{r.w == null ? "–" : `${Math.round(Number(r.w) * 100)}% ×${Number(r.scale).toFixed(2)}${r.wn ? " WN" : ""}${r.speed === "pow" && r.b != null ? ` ^${Number(r.b).toFixed(2)}` : ""}${r.speed === "arrow" ? " arrow" : ""}`}{r.ready ? <span className="tag">used</span> : null}{r.turn ? <span className="tag" title="direction turned by this station's own fit">turn</span> : null}</td>
                   </tr>
                 );
               })}
@@ -401,7 +402,7 @@ function StationDetail({ sp, calib, model, tune, setTune, mix, wn, name, close }
   const t0 = wn?.sites[`st:${sp.id}`]?.table;
   const table = t0 && Object.keys(t0).length >= 16 ? t0 : null;
   const own = tune.stations[sp.id]?.[model];
-  const cur: StationFit = own ?? (st ? { w: st.w, scale: st.scale, wn: st.wn } : { w: 0, scale: 1 });
+  const cur: StationFit = own ?? (st ? { w: st.w, scale: st.scale, wn: st.wn, ...(st.speed === "pow" ? { b: st.b } : {}), ...(st.speed === "arrow" ? { arrow: true, z: st.z } : {}) } : { w: 0, scale: 1 });
   const set = (f: StationFit) => setTune({ ...tune, stations: { ...tune.stations, [sp.id]: { ...tune.stations[sp.id], [model]: f } } });
   const clear = () => {
     const s = { ...tune.stations, [sp.id]: { ...tune.stations[sp.id] } };
@@ -427,6 +428,13 @@ function StationDetail({ sp, calib, model, tune, setTune, mix, wn, name, close }
           Fitted here on {st.n} h: {Math.round(st.w_fit * 100)}% of the 700 hPa wind ×{st.scale_fit.toFixed(2)}{st.wn ? " on WindNinja's 10 m wind" : ""};
           used as {Math.round(st.w * 100)}% ×{st.scale.toFixed(2)} after pulling toward the global fit ({Math.round(st.weight * 100)}% own).
           Out of sample: global {r1(st.mae.cv_global)} vs station fit {r1(st.mae.cv_station)} km/h → {st.ready ? "station fit in use" : `not used (needs an out-of-sample gain of at least ${calib.margin ?? 0.3} km/h and ${calib.min_station_h} h of data)`}.
+        </p>
+      )}
+      {st && (st.speed === "pow" || st.speed === "arrow" || st.dir) && (
+        <p className="small">
+          {st.speed === "pow" && st.b != null && <>Speed: this station's power law, ×{st.scale.toFixed(2)} at 25 km/h growing as speed^{st.b.toFixed(2)} (hidden weeks, windy hours: {r1(st.mae.cv_station_windy)} → {r1(st.mae.cv_pow_windy)} km/h). </>}
+          {st.speed === "arrow" && <>Speed: this station's arrow fit, which stretches the wind by its direction (hidden weeks, windy hours: {r1(st.mae.cv_station_windy)} → {r1(st.mae.cv_arrow_windy)} km/h). </>}
+          {st.dir && <>Direction, hours of 15 km/h or more on hidden weeks: median error {r1(st.dir.model)}° as the model has it, {r1(st.dir.turned)}° turned ({st.dir.n} h) → {st.turn ? "turn in use" : "not turned (needs 3° better and 24 hours)"}.</>}
         </p>
       )}
       <LineChart lines={lines} unit="km/h" height={240} />

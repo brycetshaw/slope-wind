@@ -16,7 +16,7 @@
 // forced on and whatever it conflicts with off.
 
 import { blendWeight, compass, type Level } from "./data";
-import { fitW, type FitUse } from "./calib";
+import { arrowC, fitW, POW_S0, type FitUse } from "./calib";
 import { wnAdjust, wnLookup, type WnTable } from "./windninja";
 
 /** Elevations (m) where the fixed height blend goes from 10 m to 700 hPa. */
@@ -44,6 +44,9 @@ interface State {
   su: number; sv: number;
   fu: number; fv: number;
   w: number; k: number; gk: number;
+  /** 0.32 station extras (spot only, no GPU twin): power-law exponent (1 = plain scale), the arrow's
+   * coefficients when it sets the speed, and the turn's when it sets the direction. */
+  b?: number; az?: readonly number[] | null; tz?: readonly number[] | null;
 }
 
 /** The popover text for a correction: what it does, where its numbers come from, its limits. */
@@ -160,7 +163,10 @@ const CORRECTIONS: Correction[] = [
       const f = spot.fit!, w = fitW(f, spot.elev), k = f.blend[3];
       const what = f.source === "default" ? `${f.how}.`
         : `${f.station ? "" : `${Math.round(spot.elev)} m: `}${pc(w)} of the way to the 700 hPa wind (${freeTxt(st)}), then ×${k.toFixed(2)}. How: ${f.how}.`;
-      return { st: { ...st, w, k, gk: st.gk * k }, what };
+      const turn = f.turnZ ? ` Direction turned by this station's own fit: ${f.turnAbout}.` : "";
+      const speed = f.arrowZ ? " Speed from this station's arrow fit (it stretches the wind by direction)."
+        : f.b != null ? ` Speed grows as speed^${f.b.toFixed(2)} (×${k.toFixed(2)} at ${POW_S0} km/h), this station's own power law.` : "";
+      return { st: { ...st, w, k, gk: st.gk * k, b: f.b ?? 1, az: f.arrowZ ?? null, tz: f.turnZ ?? null }, what: what + speed + turn };
     },
   },
 ];
@@ -202,7 +208,24 @@ function start(uv: readonly number[], base: Base): State {
   const [u10, v10, u7, v7] = uv;
   return { su: u10, sv: v10, fu: u7, fv: v7, w: base === "700" ? 1 : 0, k: 1, gk: 1 };
 }
-const out = (st: State): [number, number] => [st.k * ((1 - st.w) * st.su + st.w * st.fu), st.k * ((1 - st.w) * st.sv + st.w * st.fv)];
+function out(st: State): [number, number] {
+  const u = (1 - st.w) * st.su + st.w * st.fu, v = (1 - st.w) * st.sv + st.w * st.fv;
+  let ou: number, ov: number;
+  if (st.az) {  // the arrow: c(θ)·V sets speed and direction together
+    const [cr, ci] = arrowC(st.az, u, v);
+    return [cr * u - ci * v, cr * v + ci * u];
+  }
+  const sp = Math.hypot(u, v);
+  if (st.b != null && st.b !== 1 && sp > 0) {
+    const s = st.k * POW_S0 * Math.pow((sp * 3.6) / POW_S0, st.b) / 3.6;
+    ou = (u / sp) * s; ov = (v / sp) * s;
+  } else { ou = st.k * u; ov = st.k * v; }
+  if (st.tz) {  // the turn: rotate by the angle of c(θ)
+    const [cr, ci] = arrowC(st.tz, u, v), a = Math.atan2(ci, cr), c = Math.cos(a), s = Math.sin(a);
+    return [c * ou - s * ov, s * ou + c * ov];
+  }
+  return [ou, ov];
+}
 
 function runChain(uv: readonly number[], spot: Spot, choice: Choice, force?: CorrId) {
   const { act, why } = resolve(choice, spot, force);
@@ -229,7 +252,13 @@ export interface Corrected {
 export function corrected(uv: readonly number[], spot: Spot, choice: Choice): Corrected {
   const { st } = runChain(uv, spot, choice);
   const [u, v] = out(st);
-  return { u, v, gk: st.gk };
+  // the gust follows the surface wind's scaling: with a power law or arrow that is the speed ratio here
+  let gk = st.gk;
+  if (st.az || (st.b != null && st.b !== 1)) {
+    const bu = (1 - st.w) * st.su + st.w * st.fu, bv = (1 - st.w) * st.sv + st.w * st.fv, s0 = Math.hypot(bu, bv);
+    if (s0 > 0) gk = (st.gk / st.k) * (Math.hypot(u, v) / s0);
+  }
+  return { u, v, gk };
 }
 
 /** As a 4-vector for slopeWind with weight 0. */

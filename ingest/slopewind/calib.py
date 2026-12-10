@@ -50,6 +50,15 @@ beats what it replaces out of sample by at least MARGIN km/h (a fit that only ti
 - Hidden stations: stations dealt into GROUPS, each predicted by a fit made without it; their windy-hour
   errors, by elevation and distance to the nearest open station, give the typical miss at pins (err).
 
+0.32 (station extras, experiments 8 and 9 of the 0.31 plan), each on the same hidden weeks:
+- Speed: the plain station scale must beat the global fit there (windy hours by MARGIN, all-hours guard).
+  A power law (a * S0 * (s / S0)^b) or an arrow fit (observed vector = c(theta) * V, c complex from the
+  1st and 2nd harmonics of the model direction, ridge-shrunk toward (scale, no turn)) replaces it only
+  if it beats the plain scale the same way. st["speed"] = scale | pow | arrow | None.
+- Direction: the arrow's angle turns the wind where it cuts the median direction error (hours >= DIR_KMH)
+  by TURN_MARGIN degrees with >= MIN_DIR_H hours, and the station isn't on WindNinja's wind (st["turn"],
+  st["z"], st["dir"]). Speed is untouched by the turn.
+
 Data: verify.hourly_pairs, one forecast per model, station and observed hour (our runs at
 0-24 h lead, else Open-Meteo's archive). Output DATA/verify/calib.json (read by the map and
 the /skill page) and DATA/verify/pairs.json (the hourly pairs, for the /skill page's tuning).
@@ -100,6 +109,14 @@ WEIGHT = os.environ.get("SW_CALIB_WEIGHT", "none")
 Z700 = 3000.0        # m: typical 700 hPa height, for the physics baseline
 GROUPS = 4           # stations dealt into this many groups for the hidden-station score
 ELEV_BANDS = (1000.0, 1500.0, 2000.0, 2500.0)
+# 0.32 station extras (experiments 8 and 9 of the 0.31 plan)
+S0 = 25.0                                    # km/h: the power law's scale is the factor at this speed
+BGRID = np.round(np.arange(0.6, 1.401, 0.1), 2)
+WGRID_POW = np.round(np.arange(0, 1.001, 0.04), 2)
+FIT_DIR_KMH = 10.0   # observed direction is fitted only where the wind is at least this
+DIR_KMH = 15.0       # and scored where it is at least this
+TURN_MARGIN = 3.0    # degrees: a station's turn must beat the model's direction by this (median, hidden weeks)
+MIN_DIR_H = 24
 DIST_BANDS = (15.0, 40.0)  # km to the nearest open station
 
 
@@ -139,6 +156,7 @@ class Data:
         f = lambda i: np.array([np.nan if v is None else v for v in c[i]], float)  # noqa: E731
         self.u10, self.v10, self.u7, self.v7 = f(4), f(5), f(6), f(7)
         self.obs = f(9)
+        self.odir = f(11)
         self.elev = np.array([elev.get(s, np.nan) for s in self.station], float)
         self.zg = np.array([(zg or {}).get(s, np.nan) for s in self.station], float)  # model ground height
         self.coords = coords or {}
@@ -159,6 +177,7 @@ class Data:
                 d = np.radians(frm[i] + turn)
                 uw[i], vw[i] = -sp * np.sin(d), -sp * np.cos(d)
                 self.has_wn[i] = True
+        self.uw, self.vw = uw, vw
         self.Swn = self._speeds(uw, vw)
 
     def folds(self):
@@ -247,6 +266,70 @@ def station_pred(d: Data, m: np.ndarray, p: dict) -> np.ndarray:
 def prior_scale(d: Data, m: np.ndarray, g: dict) -> float:
     """The global fit's scale at a station (rows m), its exposure factor included."""
     return float(g["scale"] * np.exp(g.get("exp_c", 0.0) * d.tpi[m][0]))
+
+
+def station_vec(d: Data, m: np.ndarray, w: float, wn: bool = False) -> np.ndarray:
+    """The blended wind vector (m/s, complex u + iv) for rows m at a constant 700 hPa share w."""
+    u10, v10 = (d.uw, d.vw) if wn else (d.u10, d.v10)
+    return (u10[m] + w * (d.u7[m] - u10[m])) + 1j * (v10[m] + w * (d.v7[m] - v10[m]))
+
+
+def _feats(th: np.ndarray) -> np.ndarray:
+    return np.stack([np.ones_like(th), np.cos(th), np.sin(th), np.cos(2 * th), np.sin(2 * th)], 1)
+
+
+def fit_arrow(d: Data, m: np.ndarray, w: float, wn: bool, scale: float) -> np.ndarray:
+    """Experiment 8 of the 0.31 plan: observed vector ~ c(theta) * V, c complex = constant + 1st and 2nd
+    harmonics of the model wind's direction theta, least squares on hours with at least FIT_DIR_KMH observed
+    (so each hour's ratio O/V counts by |V|^2). A ridge pulls it toward (scale, no turn): the constant gets the
+    n / (n + N0) mix, the harmonics (direction-dependent turn and stretch) stay near zero where few hours
+    came from that direction. Returns the 5 complex coefficients."""
+    o, od = d.obs[m], d.odir[m]
+    V = station_vec(d, m, w, wn)
+    fm = (o >= FIT_DIR_KMH) & ~np.isnan(od) & (np.abs(V) > 0.1)
+    prior = np.array([scale, 0, 0, 0, 0], complex)
+    if fm.sum() < 3:
+        return prior
+    O = (-o[fm] * np.sin(np.radians(od[fm])) - 1j * o[fm] * np.cos(np.radians(od[fm]))) / 3.6
+    X = _feats(np.angle(V[fm])) * V[fm][:, None]
+    lam = N0 * np.mean(np.abs(V[fm]) ** 2) * np.array([1, .5, .5, .5, .5])
+    return np.linalg.solve(X.conj().T @ X + np.diag(lam), X.conj().T @ O + lam * prior)
+
+
+def arrow_apply(z: np.ndarray, V: np.ndarray) -> np.ndarray:
+    """c(theta) * V for coefficients z (complex)."""
+    return (_feats(np.angle(V)) @ z) * V
+
+
+def pow_speed(s: np.ndarray, a: float, b: float) -> np.ndarray:
+    """Experiment 9: a speed-dependent scale, a * S0 * (s / S0)^b (km/h)."""
+    return a * S0 * (np.maximum(s, 0) / S0) ** b
+
+
+def fit_pow(d: Data, m: np.ndarray, g: dict, elev: float) -> dict:
+    """Station power law (w, a, b), shrunk toward the global fit (w_g, its scale, b = 1) with n / (n + N0)."""
+    o, idx, best = d.obs[m], np.nonzero(m)[0], None
+    for w in WGRID_POW:
+        s = d.S[int(round(w * (len(WGRID) - 1))), idx]
+        for b in BGRID:
+            x = pow_speed(s, 1.0, b)
+            a = mae_scale(x, o)
+            e = _mae(a * x, o)
+            if best is None or e < best[0]:
+                best = (e, float(w), float(a), float(b))
+    n = int(m.sum())
+    al = n / (n + N0)
+    w_g = float(smooth(np.array([elev]), g["lo"], g["hi"], g["wmax"])[0])
+    return {"w": al * best[1] + (1 - al) * w_g, "a": float(np.exp(al * np.log(best[2]) + (1 - al) * np.log(prior_scale(d, m, g)))),
+            "b": al * best[3] + (1 - al) * 1.0}
+
+
+def pow_pred(d: Data, m: np.ndarray, p: dict) -> np.ndarray:
+    return pow_speed(d.at(np.full(int(m.sum()), p["w"]), m), p["a"], p["b"])
+
+
+def _angdiff(a, b):
+    return np.abs((a - b + 180) % 360 - 180)
 
 
 def phys_w(d: Data, m: np.ndarray) -> np.ndarray:
@@ -427,25 +510,34 @@ def calibrate_model(d: Data, exposure: bool | None = None, fit_on: str | None = 
               "bias": {"raw": round(float(np.mean(rawm - o[ms])), 2), "global": round(float(np.mean(prm - o[ms])), 2)},
               "obs_mean": round(float(np.mean(o[ms])), 1), "share_windy": round(share.get(sid, 0.0), 3),
               "exposure": exposure_r.get(sid), "open": bool(is_open.get(sid, False))}
-        # out-of-sample: station params fitted on the other weeks; scored on windy hours and all hours
-        ps, pg, pwn = (np.full(len(o), np.nan) for _ in range(3))
+        # out-of-sample: station params fitted on the other weeks; scored on windy hours and all hours.
+        # 0.32: also the power law, the arrow's speed and the arrow's turn, fitted on the same weeks.
+        ps, pg, pwn, ppow, parr, d0, dt = (np.full(len(o), np.nan) for _ in range(7))
         for test in d.folds():
             tr, te = ms & ~test, ms & test
             if tr.sum() < 6 or te.sum() < 6:
                 continue
-            ps[te] = station_pred(d, te, _station_params(d, tr, prior, elev, fw))
+            pt = _station_params(d, tr, prior, elev, fw)
+            ps[te] = station_pred(d, te, pt)
             pg[te] = global_pred(d, te, prior)
             if haswn:
                 w_s, b_s = fit_station(d, tr, True, fw)
                 w_g = float(smooth(np.array([elev]), prior["lo"], prior["hi"], prior["wmax"])[0])
                 w, b, _ = shrink(int(tr.sum()), w_s, b_s, w_g, prior_scale(d, ms, prior))
                 pwn[te] = station_pred(d, te, {"w": w, "scale": b, "wn": True})
+            ppow[te] = pow_pred(d, te, fit_pow(d, tr, prior, elev))
+            V = station_vec(d, te, pt["w"])
+            cv = arrow_apply(fit_arrow(d, tr, pt["w"], False, pt["scale"]), V)
+            parr[te] = np.abs(cv) * 3.6
+            d0[te], dt[te] = verify._dir_from(V.real, V.imag), verify._dir_from(cv.real, cv.imag)
         cvm = ms & ~np.isnan(ps)
+        e = lambda p_, m_: round(float(np.abs(p_[m_] - o[m_]).mean()), 2) if m_.any() else None  # noqa: E731
+        speed = None
         if cvm.any():
             wm = cvm & windy
-            e = lambda p, m: round(float(np.abs(p[m] - o[m]).mean()), 2) if m.any() else None  # noqa: E731
             st["mae"].update(cv_global=e(pg, cvm), cv_station=e(ps, cvm), cv_global_windy=e(pg, wm),
-                             cv_station_windy=e(ps, wm), cv_n_windy=int(wm.sum()))
+                             cv_station_windy=e(ps, wm), cv_n_windy=int(wm.sum()),
+                             cv_pow=e(ppow, cvm), cv_pow_windy=e(ppow, wm), cv_arrow=e(parr, cvm), cv_arrow_windy=e(parr, wm))
             if haswn and (~np.isnan(pwn) & cvm).any():
                 wn_all, wn_w = e(pwn, cvm), e(pwn, wm)
                 key = "cv_station_windy" if wm.any() else "cv_station"
@@ -453,17 +545,53 @@ def calibrate_model(d: Data, exposure: bool | None = None, fit_on: str | None = 
                 if cand is not None and cand < st["mae"][key] - MARGIN and wn_all <= st["mae"]["cv_station"] + MARGIN:
                     p = pw
                     st["mae"]["cv_station"], st["mae"]["cv_station_windy"] = wn_all, wn_w
+            mm = st["mae"]
+            # Step-wise, simplest first. The plain station scale must beat the global fit at this station on
+            # its windy hours by MARGIN without losing more than MARGIN on all hours (with under 24 windy hours:
+            # on all hours by MARGIN). The power law or the arrow replaces it only if it beats the plain scale
+            # the same way, so picking the best of three on the same hidden weeks can't flatter a station.
+            enough = mm["cv_n_windy"] >= 24
+
+            def beats(kw, ka, rw, ra):
+                if mm.get(ka) is None or mm.get(ra) is None:
+                    return False
+                if enough:
+                    return mm[kw] < mm[rw] - MARGIN and mm[ka] <= mm[ra] + MARGIN
+                return mm[ka] < mm[ra] - MARGIN
+            if beats("cv_station_windy", "cv_station", "cv_global_windy", "cv_global"):
+                speed, rw, ra = "scale", "cv_station_windy", "cv_station"
+                ups = [(k, kw, ka) for k, kw, ka in (("pow", "cv_pow_windy", "cv_pow"), ("arrow", "cv_arrow_windy", "cv_arrow"))
+                       if not p.get("wn") and beats(kw, ka, rw, ra)]
+                if ups:
+                    speed = min(ups, key=lambda x: mm[x[1] if enough else x[2]])[0]
+            if n < MIN_STATION_H:
+                speed = None
+        # direction: the arrow's turn, against the model's own direction, on hours with DIR_KMH or more
+        dm = cvm & (o >= DIR_KMH) & ~np.isnan(d.odir) & ~np.isnan(dt)
+        nd = int(dm.sum())
+        turn = False
+        if nd:
+            m0, mt = float(np.median(_angdiff(d0[dm], d.odir[dm]))), float(np.median(_angdiff(dt[dm], d.odir[dm])))
+            st["dir"] = {"n": nd, "model": round(m0, 1), "turned": round(mt, 1)}
+            # not on WindNinja's surface wind, which already turns it by the terrain
+            turn = nd >= MIN_DIR_H and mt < m0 - TURN_MARGIN and not p.get("wn")
         sp = station_pred(d, ms, p)
         st["mae"]["station"] = round(_mae(sp, o[ms]), 2)
         st["bias"]["station"] = round(float(np.mean(sp - o[ms])), 2)
         st.update(p)
-        mm = st["mae"]
-        # Same gate as the global fit: windy hours if the station has enough of them, else all hours.
-        if mm.get("cv_n_windy", 0) >= 24:
-            win = mm["cv_station_windy"] < mm["cv_global_windy"] - MARGIN and mm["cv_station"] <= mm["cv_global"] + MARGIN
-        else:
-            win = "cv_station" in mm and mm["cv_station"] < mm["cv_global"] - MARGIN
-        st["ready"] = bool(n >= MIN_STATION_H and "cv_station" in mm and win)
+        st["speed"] = speed
+        if speed == "pow":
+            pp = fit_pow(d, ms, prior, elev)
+            st.update(w=round(pp["w"], 3), scale=round(pp["a"], 3), b=round(pp["b"], 3), wn=False)
+        if speed == "arrow" or turn:
+            p0 = _station_params(d, ms, prior, elev, fw)
+            z = fit_arrow(d, ms, p0["w"], False, p0["scale"])
+            st["z"] = [round(float(x), 4) for c in z for x in (c.real, c.imag)]
+            st["z_w"] = p0["w"]  # the share the arrow was fitted on
+            if speed == "arrow":
+                st.update(w=p0["w"], scale=round(float(abs(z[0])), 3), wn=False, arrow=True)
+        st["turn"] = bool(turn)
+        st["ready"] = speed is not None
         stations[str(sid)] = st
     out["stations"] = stations
     return out
