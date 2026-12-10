@@ -3,7 +3,7 @@
 // 0-24 h lead, else Open-Meteo's archive of short leads). Every score is recomputed here, so the
 // tuning sliders show their effect at once.
 
-import { fitWeight, type Fit, type StationFit } from "./calib";
+import { arrowC, fitWeight, POW_S0, type Fit, type StationFit } from "./calib";
 import { wnLookup, type WnTable } from "./windninja";
 
 export interface PairsSeries { h: number[]; lead: number[]; u10: (number | null)[]; v10: (number | null)[]; u7: (number | null)[]; v7: (number | null)[]; g: (number | null)[] }
@@ -81,7 +81,7 @@ export const VARIANTS: { key: Variant; label: string; color: string }[] = [
 export const OBS_COLOR = "#efefef";
 
 /** How a variant turns [u10, v10, u700, v700] into a speed: blend weight and scale, optionally WindNinja's 10 m. */
-export interface Mix { w: number; scale: number; wn?: WnTable | null }
+export interface Mix { w: number; scale: number; wn?: WnTable | null; b?: number; z?: readonly number[] | null }
 
 export function mixSpeed(uv: readonly number[], m: Mix): number {
   let [u10, v10] = uv;
@@ -91,12 +91,16 @@ export function mixSpeed(uv: readonly number[], m: Mix): number {
     const s = Math.hypot(u10, v10) * ratio, d = ((from + turn) * Math.PI) / 180;
     u10 = -s * Math.sin(d); v10 = -s * Math.cos(d);
   }
-  return m.scale * Math.hypot(u10 + m.w * (uv[2] - u10), v10 + m.w * (uv[3] - v10)) * 3.6;
+  const u = u10 + m.w * (uv[2] - u10), v = v10 + m.w * (uv[3] - v10), sp = Math.hypot(u, v);
+  if (m.z) { const [cr, ci] = arrowC(m.z, u, v); return Math.hypot(cr, ci) * sp * 3.6; }  // 0.32 arrow
+  if (m.b != null && m.b !== 1) return m.scale * POW_S0 * Math.pow((sp * 3.6) / POW_S0, m.b);  // 0.32 power law
+  return m.scale * sp * 3.6;
 }
 
 /** The mix of a global fit at an elevation, or a station's own fit. */
 export const globalMix = (f: Fit, elev: number): Mix => ({ w: fitWeight(f, elev), scale: f.scale });
-export const stationMix = (f: StationFit, wn: WnTable | null): Mix => ({ w: f.w, scale: f.scale, wn: f.wn ? wn : null });
+export const stationMix = (f: StationFit, wn: WnTable | null): Mix => ({ w: f.w, scale: f.scale, wn: f.wn ? wn : null,
+  b: (f as { speed?: string }).speed === "pow" ? f.b : undefined, z: f.arrow ? f.z ?? null : null });
 
 export interface Stats { n: number; mae: number; bias: number; rmse: number }
 

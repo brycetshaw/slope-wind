@@ -10,7 +10,20 @@ import { blendWeight } from "./data";
 import type { WnTable } from "./windninja";
 
 export interface Fit { lo: number; hi: number; wmax: number; scale: number }
-export interface StationFit { w: number; scale: number; wn?: boolean }
+export interface StationFit {
+  w: number;
+  scale: number;
+  wn?: boolean;
+  /** 0.32 power law: speed = scale · 25 · (s / 25)^b km/h (s = the blended speed). */
+  b?: number;
+  /** 0.32 arrow: the speed is |c(θ)| · |V| (c from z) instead of scale · |V|. */
+  arrow?: boolean;
+  /** 0.32 arrow coefficients, [re, im] × 5: c(θ) = z0 + z1 cos θ + z2 sin θ + z3 cos 2θ + z4 sin 2θ, θ = the
+   * model wind vector's math angle. Its angle is the station's turn. */
+  z?: number[];
+  /** Whether the turn passed its test (the direction is rotated by arg c(θ)). */
+  turn?: boolean;
+}
 
 export interface CalibStation extends StationFit {
   n: number;
@@ -30,6 +43,10 @@ export interface CalibStation extends StationFit {
   exposure?: number;
   mae: Record<string, number>;
   bias: Record<string, number>;
+  /** 0.32: which speed correction passed ("scale" = the plain station fit), null if none. */
+  speed?: "scale" | "pow" | "arrow" | null;
+  /** 0.32: median direction error on hidden weeks (hours ≥ 15 km/h), the model's vs turned. */
+  dir?: { n: number; model: number; turned: number };
 }
 
 /** Out-of-sample scores of one candidate (0.31): MAE on all hours and on windy hours (km/h), and the
@@ -179,6 +196,12 @@ export interface FitUse {
   how: string;
   /** Typical miss on windy hours here, where known (0.31). */
   err?: ErrRange | null;
+  /** 0.32 station extras: power-law exponent, arrow speed, and the turn's coefficients (when it passed). */
+  b?: number;
+  arrowZ?: number[] | null;
+  turnZ?: number[] | null;
+  /** In words, the turn's evidence. */
+  turnAbout?: string;
 }
 
 /** The typical miss of the fitted wind on windy hours at a spot (0.31). */
@@ -247,7 +270,7 @@ export function noFitReason(calib: CalibFile | null, model: string): string {
   return `a fit didn't beat the plain blend out of sample by ${calib?.margin ?? 0.3} km/h (${km(g.mae.cv_raw)} vs ${km(g.mae.cv_cal)} km/h)`;
 }
 
-export function fitUse(calib: CalibFile | null, tune: Tune | null, model: string, stationId: string | null, wnTable: WnTable | null): FitUse {
+function fitUseBase(calib: CalibFile | null, tune: Tune | null, model: string, stationId: string | null, wnTable: WnTable | null): FitUse {
   const sf = activeStationFit(calib, tune, model, stationId);
   const cm = calib?.models[model];
   const g = activeFit(calib, tune, model);
@@ -270,6 +293,36 @@ export function fitUse(calib: CalibFile | null, tune: Tune | null, model: string
     : g.source === "fitted" ? `fitted on ${gm?.stations_open ?? "the"} open weather stations (${(gm?.n ?? g.n).toLocaleString()} station-hours, observed mean ≥ ${calib?.open_kmh ?? 7} km/h, each station counted once); out of sample ${km(gm?.mae?.cv_raw)} → ${km(gm?.mae?.cv_cal)} km/h mean error against the plain blend (calibration of ${day(calib?.generated)})`
     : `calibration of ${day(calib?.generated)}; a model gets a fit once it has ${calib?.min_global_h ?? 240} station-hours and the fit beats the plain blend by ${calib?.margin ?? 0.3} km/h on weeks it wasn't fitted on`;
   return { blend: [g.fit.lo, g.fit.hi, g.fit.wmax, g.fit.scale], wn: null, source: g.source, station: false, n: g.n, about, how: globalHow };
+}
+
+/** km/h: the power law's scale is its factor at this speed (= calib.py S0). */
+export const POW_S0 = 25;
+
+/** 0.32 arrow: c(θ) as [re, im], θ = the math angle of (u, v). */
+export function arrowC(z: readonly number[], u: number, v: number): [number, number] {
+  const th = Math.atan2(v, u), f = [1, Math.cos(th), Math.sin(th), Math.cos(2 * th), Math.sin(2 * th)];
+  let re = 0, im = 0;
+  for (let k = 0; k < 5; k++) { re += z[2 * k] * f[k]; im += z[2 * k + 1] * f[k]; }
+  return [re, im];
+}
+
+export function fitUse(calib: CalibFile | null, tune: Tune | null, model: string, stationId: string | null, wnTable: WnTable | null): FitUse {
+  const fu = fitUseBase(calib, tune, model, stationId, wnTable);
+  const st = stationId ? calib?.models[model]?.stations[stationId] : undefined;
+  if (!st) return fu;
+  // the turn applies at the station whichever speed fit is used there (it was tested against the model's direction)
+  if (st.turn && st.z && !(fu.source === "tuned")) {
+    fu.turnZ = st.z;
+    fu.turnAbout = st.dir ? `this station's windy hours turn the wind by direction: on weeks the fit never saw, the median direction error fell from ${st.dir.model.toFixed(0)}° to ${st.dir.turned.toFixed(0)}° (${st.dir.n} hours of ${15} km/h or more)` : "fitted on this station's windy hours";
+  }
+  if (fu.station && fu.source === "fitted") {
+    const kw = st.speed === "pow" ? st.mae.cv_pow_windy : st.speed === "arrow" ? st.mae.cv_arrow_windy : undefined;
+    if (st.speed === "pow" && st.b != null) fu.b = st.b;
+    if (st.speed === "arrow" && st.z) fu.arrowZ = st.z;
+    if (kw != null && (fu.arrowZ || fu.b != null))
+      fu.about += `; its ${st.speed === "pow" ? "power law" : "arrow fit"} takes that to ${km(kw)} km/h on windy hours`;
+  }
+  return fu;
 }
 
 /** 700 hPa share of the fitted wind at an elevation. */

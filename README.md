@@ -251,6 +251,11 @@ stations = ≥ 2 % of hours at 20 km/h (`SW_CALIB_OPEN_SHARE`); the gate scores 
 better of plain 10 m and the fixed blend, with an all-hours guard; a physics baseline is scored beside
 it; hidden-station scores and the typical miss at pins (`global.err` in calib.json).
 
+**0.32 station extras** (course Lesson 15): per station, a power-law speed (`b`) or an arrow fit (`arrow`,
+`z` = 5 complex coefficients of the model direction) replaces the plain scale where it beats it by 0.3 km/h on
+hidden weeks' windy hours (`speed` in calib.json), and the arrow's turn rotates the direction where it cuts the
+median direction error by 3° (`turn`, `dir`). Point view and /skill only; pins and the map are unchanged.
+
 First pass at ground-truth corrections, built to improve by itself as data accumulates
 (`ingest/slopewind/calib.py`, docstring has the details):
 

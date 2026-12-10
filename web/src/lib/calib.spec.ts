@@ -83,3 +83,20 @@ describe("0.31 error range and station QC", () => {
     expect(suspectAt(qc, "8", 3000 * 1000)).toBeNull();
   });
 });
+
+describe("0.32 station extras", () => {
+  const z = [1, 0.2, 0, 0, 0, 0, 0, 0, 0, 0];
+  const withSt = (extra: object): CalibFile => {
+    const c = calib(true, true);
+    Object.assign(c.models.hrdps.stations.s1, extra);
+    return c;
+  };
+  it("a station's turn reaches the point view only when it passed", () => {
+    expect(fitUse(withSt({ turn: true, z, dir: { n: 40, model: 30, turned: 10 } }), null, "hrdps", "s1", null).turnZ).toEqual(z);
+    expect(fitUse(withSt({ turn: false, z }), null, "hrdps", "s1", null).turnZ).toBeUndefined();
+  });
+  it("the power law is used only when it was the chosen speed fit", () => {
+    expect(fitUse(withSt({ speed: "pow", b: 0.85 }), null, "hrdps", "s1", null).b).toBe(0.85);
+    expect(fitUse(withSt({ speed: "scale", b: 0.85 }), null, "hrdps", "s1", null).b).toBeUndefined();
+  });
+});

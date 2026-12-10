@@ -293,6 +293,23 @@ def selftest() -> int:
           S.haines_high(5.0, -20.0, 10.0) == 6 and S.haines_high(-5.0, -20.0, 95.0) == 2)
     d = S.derive({"t2": -15.0, "t7": -5.0, "z7": 3000.0, "hgt": 1000.0, "u10": 1.0, "v10": 0.0, "u7": 3.0, "v7": 0.0})
     check("derive: dry set gives Ri and lapse rate only", d["ri"] > 1 and d["lapse_g7"] < 0 and d["li"] is None)
+    # 0.32 station arrow: a station that always sees the wind 30° anticlockwise of the model's, at 0.8 of its
+    # speed, gets that turn back (a little less: it is pulled toward no turn by n / (n + 72)).
+    import types
+    from . import calib as C
+    rng = np.random.default_rng(1)
+    th = rng.uniform(-np.pi, np.pi, 2000)
+    V = 10 * np.exp(1j * th)
+    O = 0.8 * np.exp(1j * np.radians(30)) * V
+    ob = np.abs(O) * 3.6
+    od = (np.degrees(np.arctan2(-O.real, -O.imag)) + 360) % 360
+    fake = types.SimpleNamespace(obs=ob, odir=od, u10=V.real, v10=V.imag, u7=V.real, v7=V.imag)
+    z = C.fit_arrow(fake, np.ones(len(th), bool), 0.0, False, 0.8)
+    c = C.arrow_apply(z, V[:1])[0] / V[0]
+    turn = float(np.degrees(np.angle(c)))
+    check("station arrow recovers a 30° turn", 26 < turn < 30.5 and abs(abs(c) - 0.8) < 0.02, f"{turn:.1f}° ×{abs(c):.2f}")
+    check("power law: scale is the factor at 25 km/h", abs(C.pow_speed(np.array([25.0]), 1.2, 0.8)[0] - 30) < 1e-9
+                and C.pow_speed(np.array([50.0]), 1.2, 0.8)[0] < 60)
     print(f"terrain grid {G.TERRAIN.nx}x{G.TERRAIN.ny}, wind grid {G.WIND.nx}x{G.WIND.ny}")
     return 0 if ok else 1
 
