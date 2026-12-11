@@ -368,7 +368,8 @@ def run_once(models=None, max_hours: int | None = None) -> dict:
             report["calib"] = cal
             try:  # 0.35: decoupled hours, after each calibration (it reads the new calib.json)
                 from . import decouple
-                report["decouple"] = decouple.publish()
+                if decouple.ON:
+                    report["decouple"] = decouple.publish_child()
             except Exception:
                 log.exception("decoupling failed")
     except Exception:
