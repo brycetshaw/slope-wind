@@ -29,8 +29,10 @@ Neither changes the map unless it passes; the map has no profile below 700 hPa o
 
 from __future__ import annotations
 
+import gc
 import logging
 import math
+import os
 import time
 from contextlib import closing
 from datetime import datetime, timezone
@@ -52,6 +54,7 @@ ABOVE = 50.0          # m: a pressure level must clear the ground by this to cou
 G0, RD, K = 9.81, 287.04, 273.15
 LEVELS = verify.PROF_LEVELS
 OUT = DATA / "verify" / "decouple.json"
+ON = os.environ.get("SW_DECOUPLE", "1") != "0"   # run after each calibration (ingest loop)
 LOCAL_UTC = -7       # hours: night/day split in Mountain Standard Time
 
 
@@ -110,20 +113,34 @@ def _obs_temp(conn, since: int) -> dict:
     return {k: v[1] for k, v in best.items()}
 
 
-def _prof(conn, since: int) -> dict:
-    """{(model, station, t): (t2, t7, z7, {p: T})} from the archive."""
+def _prof(conn, since: int, model: str, d: "calib.Data") -> np.ndarray:
+    """The archive's t2, t7, z7 and level temperatures (LEVELS order) for each of d's rows, nan where missing.
+    One model at a time, as arrays: a dict per station-hour for every model took ~1.5 GB (0.35.0 was OOM-killed
+    in the ingest container's 2 GB)."""
+    idx = {(s, int(t)): i for i, (s, t) in enumerate(zip(d.station, d.t))}
+    P = np.full((len(d.t), 3 + len(LEVELS)), np.nan)
     cols = ", ".join(f"tp{p}" for p in LEVELS)
-    out = {}
-    for r in conn.execute(f"SELECT model, station, t, t2, t7, z7, {cols} FROM fc_arch WHERE t >= ? AND t7 IS NOT NULL"
-                          " AND z7 IS NOT NULL", (since,)):
-        out[(r[0], r[1], r[2])] = (r[3], r[4], r[5], {p: v for p, v in zip(LEVELS, r[6:]) if v is not None})
-    return out
+    for r in conn.execute(f"SELECT station, t, t2, t7, z7, {cols} FROM fc_arch WHERE model = ? AND t >= ?"
+                          " AND t7 IS NOT NULL AND z7 IS NOT NULL", (model, since)):
+        i = idx.get((r[0], r[1]))
+        if i is not None:
+            P[i] = [np.nan if v is None else v for v in r[2:]]
+    return P
+
+
+def _row(P: np.ndarray, i: int):
+    """(t2, t7, z7, {p: T}) for row i, or None without a 700 hPa temperature and height."""
+    r = P[i]
+    if np.isnan(r[1]) or np.isnan(r[2]):
+        return None
+    return (None if np.isnan(r[0]) else float(r[0]), float(r[1]), float(r[2]),
+            {p: float(v) for p, v in zip(LEVELS, r[3:]) if not np.isnan(v)})
 
 
 class Hours:
     """One model's hourly pairs with the decoupling labels."""
 
-    def __init__(self, d: "calib.Data", glob: dict, temps: dict, prof: dict, model: str):
+    def __init__(self, d: "calib.Data", glob: dict, temps: dict, P: np.ndarray):
         self.d = d
         n = len(d.t)
         o = d.obs
@@ -154,7 +171,7 @@ class Hours:
             if not allm[i]:
                 continue
             sid, t = d.station[i], int(d.t[i])
-            pr = prof.get((model, sid, t))
+            pr = _row(P, i)
             if pr is None:
                 continue
             t2, t7, z7, tp = pr
@@ -217,7 +234,7 @@ def summarise(h: Hours) -> dict:
     return out
 
 
-def sensitivity(h: Hours, d: "calib.Data", temps: dict, prof: dict, model: str) -> dict:
+def sensitivity(h: Hours, d: "calib.Data", temps: dict, P: np.ndarray) -> dict:
     """Share decoupled at other thresholds for 'isothermal' (°C per km)."""
     out = {}
     global ISO_C_PER_KM
@@ -228,7 +245,7 @@ def sensitivity(h: Hours, d: "calib.Data", temps: dict, prof: dict, model: str) 
             # only the observed profile matters for the label; recompute it quickly
             dec = np.zeros(len(d.t), bool)
             for i in np.nonzero(h.disagree & h.has_prof)[0]:
-                pr = prof.get((model, d.station[i], int(d.t[i])))
+                pr = _row(P, i)
                 tobs = temps.get((d.station[i], int(d.t[i])))
                 if pr is None:
                     continue
@@ -320,12 +337,13 @@ def run(days: float = calib.DAYS, tests: bool = True, sens: bool = False) -> dic
     coords = {k: (v[2], v[3]) for k, v in meta.items() if v[2] is not None}
     since = int(time.time() - days * 86400)
     with closing(verify.connect()) as c:
-        temps, prof = _obs_temp(c, since), _prof(c, since)
+        temps = _obs_temp(c, since)
     cal = read_json(DATA / "verify" / "calib.json", {})
     open_ids = calib.open_stations(rows)
     by = {}
     for r in rows:
         by.setdefault(r[0], []).append(r)
+    del rows
     out = {"generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "days": days,
            "rule": {"disagree_kmh": DIS_KMH, "disagree_ratio": DIS_RATIO, "disagree_deg": DIS_DEG, "dir_kmh": DIR_KMH,
                     "iso_c_per_km": ISO_C_PER_KM, "min_layer_m": MIN_LAYER,
@@ -334,13 +352,16 @@ def run(days: float = calib.DAYS, tests: bool = True, sens: bool = False) -> dic
                             "< 1 C/km or warms (station thermometer at the bottom, model pressure levels above)"},
            "models": {}, "stations": {}, "flags": {}}
     votes: dict = {}
-    for mk, rs in sorted(by.items()):
+    for mk in sorted(by):
+        rs = by.pop(mk)  # one model in memory at a time
         d = calib.Data(rs, elev, {}, mk, None, calib.model_ground(mk, meta), coords)
         glob = (cal.get("models", {}).get(mk) or {}).get("global") or {}
-        h = Hours(d, glob, temps, prof, mk)
+        with closing(verify.connect()) as c:
+            P = _prof(c, since, mk, d)
+        h = Hours(d, glob, temps, P)
         s = summarise(h)
         if sens:
-            s["sensitivity_iso"] = sensitivity(h, d, temps, prof, mk)
+            s["sensitivity_iso"] = sensitivity(h, d, temps, P)
         if tests:
             s["tests"] = experiments(h, open_ids, glob)
         out["models"][mk] = s
@@ -352,6 +373,8 @@ def run(days: float = calib.DAYS, tests: bool = True, sens: bool = False) -> dic
             v = votes.setdefault((str(d.station[i]), int(d.t[i])), [0, 0])
             v[0] += int(h.decoupled[i])
             v[1] += 1
+        del d, h, P, rs
+        gc.collect()
     # the station view's flag: an hour most models call decoupled
     flagged: dict = {}
     for (sid, t), (k, n) in votes.items():
@@ -360,6 +383,20 @@ def run(days: float = calib.DAYS, tests: bool = True, sens: bool = False) -> dic
     out["flags"] = {sid: ranges(ts) for sid, ts in sorted(flagged.items())}
     out["seconds"] = round(time.time() - t0, 1)
     return out
+
+
+def publish_child(timeout: int = 1800) -> dict:
+    """publish() in a child process (0.35.1): it peaks at ~1.4 GB, and the ingest loop's own heap after a
+    calibration is ~1 GB, so together they could reach the container's 2 GB. A child gives its memory back,
+    and if it is killed the loop goes on."""
+    import subprocess
+    import sys
+    r = subprocess.run([sys.executable, "-m", "slopewind", "decouple", "--days", str(calib.DAYS)],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=timeout)
+    if r.returncode != 0:
+        log.warning("decoupling child exited %s: %s", r.returncode, r.stderr[-500:].decode(errors="replace"))
+        return {"error": r.returncode}
+    return {"ok": True}
 
 
 def publish() -> dict:
