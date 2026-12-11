@@ -4,7 +4,7 @@ import type { Level } from "./data";
 import type { Compare } from "./layer";
 import { RELIEFS, type Relief } from "./relief";
 
-export type ChartView = "wind" | "weather" | "cloud";
+export type ChartView = "wind" | "weather" | "cloud" | "gram";
 
 export interface Settings {
   /** Model shown (A) and compared with (B). */
@@ -62,7 +62,7 @@ export function parseSettings(search: string): Settings {
     arrows: q.get("arr") === "1",
     stations: q.get("st") !== "0",
     prov: q.get("prov") !== "0",
-    chartView: oneOf("cv", ["wind", "weather", "cloud"], "wind"),
+    chartView: oneOf("cv", ["wind", "weather", "cloud", "gram"], "wind"),
     base: oneOf("base", ["light", "topo", "satellite"], "topo"),
     labels: q.get("lbl") !== "0",
     relief: oneOf("3d", RELIEFS, "auto"),

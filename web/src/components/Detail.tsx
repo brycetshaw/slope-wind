@@ -25,6 +25,7 @@ import { Seg } from "./Controls";
 import { Glyph } from "./Glyph";
 import { Info } from "./Info";
 import { useHeightVar } from "./TimeBar";
+import { Windgram } from "./Windgram";
 
 export interface DetailPoint {
   lng: number;
@@ -63,7 +64,7 @@ interface Props {
   onPin: (name: string) => Promise<boolean>;
 }
 
-const PANELS = { wind: WIND_PANELS, weather: WEATHER_PANELS, cloud: CLOUD_PANELS };
+const PANELS = { wind: WIND_PANELS, weather: WEATHER_PANELS, cloud: CLOUD_PANELS, gram: WIND_PANELS };
 const kmh = (x: number) => Math.round(x);
 const short = (label: string) => label.replace(/ \d.*$/, "");
 
@@ -321,7 +322,7 @@ export function Detail({ point, pin, station, suspect = null, snow, wnTables = n
         </form>
       )}
       <Seg name="chartView" className="seg small" value={s.chartView} onChange={(chartView) => set({ chartView })}
-        options={[["wind", "Wind"], ["weather", "Temp, precip & FZL"], ["cloud", "Cloud"]]} />
+        options={[["wind", "Wind"], ["weather", "Temp, precip & FZL"], ["cloud", "Cloud"], ["gram", "Windgram"]]} />
       {s.chartView === "wind" && focus && (
         <div className="chart-lines">
           <Seg name="lines" className="seg small" value={s.lines} onChange={(lines) => set({ lines })}
@@ -331,8 +332,12 @@ export function Detail({ point, pin, station, suspect = null, snow, wnTables = n
           )}
         </div>
       )}
+      {s.chartView === "gram" && (
+        <Windgram lat={point.lat} lng={point.lng} elev={t.elev} model={s.a} labels={labels} band={[s.smin, s.smax]}
+          now={Date.now()} current={now} onPick={setTime} />
+      )}
       <div id="chart" style={{ opacity: loading ? 0.5 : 1 }}>
-        {lines && (
+        {lines && s.chartView !== "gram" && (
           <Chart series={lines} panels={PANELS[s.chartView]} now={Date.now()} current={now} onPick={setTime}
             flat={flat} band={s.filter ? [s.smin, s.smax] : null} elev={t.elev} sun={sun} />
         )}

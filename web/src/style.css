@@ -392,3 +392,18 @@ details#ptWx ul b { color: var(--text); font-weight: 600; margin-right: 4px; }
   .prov-actions .text, .prov-dismissed .text { height: 32px; }
 }
 .more { margin: 6px 0 10px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+
+/* windgram (point view): height against time, from Open-Meteo */
+.windgram .chart-lines { display: grid; grid-template-columns: 3fr 2fr; gap: 0 8px; }
+.windgram .seg label { padding: 4px 3px; }
+svg.chart .gram-ground { fill: #4a3b2c; }
+svg.chart .gram-grid { stroke: #000; stroke-opacity: .35; }
+svg.chart .gram-day { stroke: #000; stroke-opacity: .45; }
+svg.chart .gram-fz { fill: none; stroke: #9fe0ff; stroke-width: 1.6; stroke-dasharray: 5 3; }
+.gram-key i { height: 10px !important; width: 14px; }
+.gram-key i.gram-fz-key { height: 0 !important; border-top: 2px dashed #9fe0ff; }
+.gram-readout { width: 100%; border-collapse: collapse; margin: 6px 0; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.gram-readout th { color: var(--text-2); font-weight: normal; text-align: left; padding: 0 4px 2px; }
+.gram-readout th:first-child { color: var(--text); font-weight: 600; }
+.gram-readout td { padding: 2px 4px; border-top: 1px solid #2c2c2c; white-space: nowrap; }
+.gram-readout td:first-child { color: var(--text-2); }

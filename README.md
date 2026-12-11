@@ -390,6 +390,18 @@ difference to drive gap flow. The point view shows a "Gap flow" line, a dashed e
 total-wind chart (toggle "Gap-flow estimate"), and flags for wind well above the model's, flow
 toward a basin head, and downslope-windstorm conditions (Froude 0.6–1.6, strong flow along the axis).
 
+## Windgram (0.34.0)
+
+The point view's fourth chart tab (URL `cv=gram`): one model's wind, temperature, humidity and cloud on
+pressure levels (1000–500 hPa, those above the spot's elevation) against time, like canadarasp.com's
+windgrams. Cells are coloured by speed against the kite filter's range (or by cloud), arrows show where
+the wind blows, dashed line = 0 °C; tap or hover for every level at that hour. The data comes from
+Open-Meteo's forecast API, fetched **by the browser** for the clicked point (`lib/windgram.ts`; CSP
+`connect-src` allows `api.open-meteo.com`), because the ingest keeps only 10 m and 700 hPa and a full
+profile for the whole domain would be tens of GB/day. Models: HRDPS, RDPS, GDPS, ECMWF (RRFS falls back
+to HRDPS). Raw model, no corrections. Open-Meteo fills levels under the model's ground with
+near-surface values, so only levels at or above the spot's DEM elevation are drawn. Credit: CC BY 4.0.
+
 ## Point view (0.15.0)
 
 The point view shows the wind big (104 px slope glyph, speed, gust, up/cross slope) and, under it, how
