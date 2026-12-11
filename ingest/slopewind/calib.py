@@ -606,7 +606,29 @@ def calibrate_model(d: Data, exposure: bool | None = None, fit_on: str | None = 
         stations[str(sid)] = st
     out["stations"] = stations
     out["pin_turn"] = pin_turn(d, allm, prior, stations)
+    try:
+        out["valley_turn"] = valley_turn(d, allm, prior)
+    except Exception:  # never let the experiment break the calibration
+        log.exception("valley turn")
     return out
+
+
+def valley_turn(d: Data, allm: np.ndarray, prior: dict) -> dict | None:
+    """0.36: does turning the model's direction toward the DEM's valley axis help where there's no station?
+    (axis.py; each station stands in for a pin: the global fit's 700 hPa share at its elevation, no fit of
+    its own, hours with at least DIR_KMH observed.)"""
+    from . import axis
+    axes = getattr(d, "axes", None) or {}
+    o, targets = d.obs, {}
+    for sid in sorted(set(d.station[allm])):
+        a = axes.get(str(sid))
+        ms = allm & (d.station == sid) & (o >= DIR_KMH) & ~np.isnan(d.odir)
+        if not a or ms.sum() < MIN_DIR_H:
+            continue
+        w_g = float(smooth(np.array([d.elev[ms][0]]), prior["lo"], prior["hi"], prior["wmax"])[0])
+        V = station_vec(d, ms, w_g)
+        targets[str(sid)] = (verify._dir_from(V.real, V.imag), d.odir[ms], a)
+    return axis.valley_turn(targets, TURN_MARGIN, PIN_MIN_N, GROUPS) if targets else None
 
 
 # 0.33: a pin borrows the turn of a nearby station. Rules tried: nearest station with a turn within
@@ -910,9 +932,18 @@ def calibrate(days: float = DAYS, exposure: bool | None = None, fit_on: str | No
                 out["gap"][mk] = fit_gap(rs, conn)
             except Exception:  # never let the gap fit break the wind calibration
                 log.exception("gap fit %s", mk)
+    try:  # 0.36: the DEM valley axis at every station (cached in state/axis.json)
+        from . import axis
+        st_axes = axis.axes({str(k): v for k, v in coords.items()})
+    except Exception:
+        log.exception("station axes")
+        st_axes = {}
     for mk, rs in sorted(by.items()):
         out["sources"][mk] = {"own": sum(r[3] >= 0 for r in rs), "archive": sum(r[3] < 0 for r in rs)}
-        out["models"][mk] = calibrate_model(Data(rs, elev, wn, mk, tpi, model_ground(mk, meta), coords), exposure, fit_on, open_ids)
+        d = Data(rs, elev, wn, mk, tpi, model_ground(mk, meta), coords)
+        d.axes = st_axes
+        out["models"][mk] = calibrate_model(d, exposure, fit_on, open_ids)
+        del d
     return out
 
 
@@ -950,6 +981,11 @@ def publish(force: bool = False) -> dict | None:
     cal = calibrate()
     flags = cal.pop("_flags", {})
     write_json(DATA / "verify" / "calib.json", cal)
+    try:  # 0.36: the valley axis at every pin, for the point view
+        from . import axis, stability
+        axis.publish(cal, stability.pins())
+    except Exception:
+        log.exception("pin axes")
     write_json(DATA / "verify" / "pairs.json", export_pairs())
     write_json(DATA / "verify" / "qc.json", {"generated": cal["generated"], "zero_kmh": qc.ZERO_KMH, "run_h": qc.RUN_H,
                                              "flags": flags})
@@ -971,6 +1007,9 @@ def report() -> str:
         lines.append(f"{mk:6} n={v['n']:6} open stations {g.get('stations_open')} (own {src.get('own')}, archive {src.get('archive')})  global lo={g.get('lo')} hi={g.get('hi')} "
                      f"wmax={g.get('wmax')} scale={g.get('scale')} exp_c={g.get('exp_c')}{' (on)' if g.get('exposure') else ' (off)'}  MAE raw {g.get('mae', {}).get('raw')} -> {g.get('mae', {}).get('cal')} "
                      f"(cv {g.get('mae', {}).get('cv_raw')} -> {g.get('mae', {}).get('cv_cal')})  ready={g.get('ready')}")
+        vt = v.get("valley_turn") or {}
+        lines.append(f"       valley turn ({vt.get('r_km')} km): hidden-station gain {vt.get('gain')} deg over {vt.get('covered')} of "
+                     f"{vt.get('targets')} (model median {vt.get('model_median')}), no ridge check: {vt.get('no_check')}  rule {vt.get('rule')}")
         for sid, s in sorted(v["stations"].items(), key=lambda kv: -kv[1]["elev"]):
             mm = s["mae"]
             lines.append(f"   {sid:20} {s['elev']:6.0f} m {'open' if s['open'] else 'shel'} {s['exposure']:4.2f} n={s['n']:4} w={s['w']:.2f} x{s['scale']:.2f}{' WN' if s['wn'] else '   '} "

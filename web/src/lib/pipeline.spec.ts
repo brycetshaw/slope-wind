@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { choiceOf, corrected, correctedGust, mapShaderChain, mapUniforms, mapWind, shownStep, toggle, trace, type Spot } from "./pipeline";
+import { choiceOf, corrected, correctedGust, mapShaderChain, mapUniforms, mapWind, shownStep, toggle, towardAxis, trace, type Spot } from "./pipeline";
 import type { FitUse } from "./calib";
 
 // WindNinja: ×1.5 for a wind from the west (270°), ×0.5 from everywhere else
@@ -116,5 +116,17 @@ describe("0.33 turn share", () => {
     const z = [Math.cos(0.6), Math.sin(0.6), 0, 0, 0, 0, 0, 0, 0, 0];
     const r = corrected([0, -5, 0, -5], { elev: 1500, wn: null, fit: { ...fit, turnZ: z, turnFrac: 0.5 } }, choiceOf(3, false));
     expect(Math.atan2(r.v, r.u)).toBeCloseTo(Math.atan2(-5, 0) + 0.3, 6);
+  });
+});
+
+describe("0.36 towardAxis", () => {
+  const from = (u: number, v: number) => ((Math.atan2(-u, -v) * 180) / Math.PI + 360) % 360;
+  const wind = (deg: number, sp = 10): [number, number] => [-sp * Math.sin((deg * Math.PI) / 180), -sp * Math.cos((deg * Math.PI) / 180)];
+  it("turns toward the nearer end of the axis and keeps the speed", () => {
+    const [u, v] = towardAxis(...wind(60), 90, 0.5);
+    expect(from(u, v)).toBeCloseTo(75);
+    expect(Math.hypot(u, v)).toBeCloseTo(10);
+    const [u2, v2] = towardAxis(...wind(350), 90, 0.5);
+    expect(from(u2, v2)).toBeCloseTo(310);
   });
 });

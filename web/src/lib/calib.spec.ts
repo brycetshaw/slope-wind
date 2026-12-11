@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeFit, activeStationFit, borrowedTurn, DEFAULT_FIT, emptyTune, fitUse, fitW, type CalibFile, errorRange, decoupledAt, suspectAt } from "./calib";
+import { activeFit, activeStationFit, borrowedTurn, DEFAULT_FIT, emptyTune, fitUse, fitW, type CalibFile, errorRange, decoupledAt, suspectAt, valleyTurn } from "./calib";
 import { corrected } from "./pipeline";
 import { fitStation, maeScale, stats, type StationPairs } from "./skill";
 
@@ -125,5 +125,21 @@ describe("0.33 borrowed turn at pins", () => {
     expect(borrowedTurn(c(true), "hrdps", sts, 50.2, -120, 2600)).toBeNull();
     expect(borrowedTurn(c(true), "hrdps", sts, 50.05, -120, 1500)).toBeNull();
     expect(borrowedTurn(c(false), "hrdps", sts, 50.05, -120, 2600)).toBeNull();
+  });
+});
+
+describe("0.36 valley turn at pins", () => {
+  const cal = (rule: object | null) => ({ models: { rdps: { valley_turn: { rule, targets: 170, covered: 120, gain: 3.5, r_km: 15 } } } }) as unknown as CalibFile;
+  const axes = { generated: "", r_km: 15, pins: { a: { axis: 90, amp: 4, hmean: 3 }, ridge: { axis: 0, amp: 4, hmean: -2 } } };
+  const rule = { k: 0.8, s0: 2, hmin: 0, gain: 3.5, n: 120, worse: 40 };
+  it("turns a pin in a valley, not one on a ridge or without a passing rule", () => {
+    expect(valleyTurn(cal(rule), "rdps", axes, "a")?.frac).toBeCloseTo(0.8);
+    expect(valleyTurn(cal(rule), "rdps", axes, "ridge")).toBeNull();
+    expect(valleyTurn(cal(null), "rdps", axes, "a")).toBeNull();
+    expect(valleyTurn(cal(rule), "rdps", axes, null)).toBeNull();
+  });
+  it("weakens the turn where the valley is shallow", () => {
+    const shallow = { ...axes, pins: { a: { axis: 90, amp: 1, hmean: 3 } } };
+    expect(valleyTurn(cal(rule), "rdps", shallow, "a")?.frac).toBeCloseTo(0.4);
   });
 });

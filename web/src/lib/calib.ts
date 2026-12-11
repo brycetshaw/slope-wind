@@ -78,7 +78,37 @@ export interface CalibModel {
   stations: Record<string, CalibStation>;
   /** 0.33: whether a place without a station may borrow a nearby station's turn, and under what rule. */
   pin_turn?: PinTurn;
+  valley_turn?: ValleyTurn | null;
 }
+
+/** 0.36: turn toward the DEM valley axis at pins. null rule: it didn't pass on hidden stations. */
+export interface ValleyRule { k: number; s0: number | null; hmin: number | null; gain: number; n: number; worse: number }
+export interface ValleyTurn { rule: ValleyRule | null; targets: number; covered: number; gain: number | null; r_km: number }
+export interface PinAxis { axis: number; amp: number; hmean: number }
+export interface AxisFile { generated: string; r_km: number; pins: Record<string, PinAxis> }
+
+export async function loadAxis(): Promise<AxisFile | null> {
+  const r = await fetch("/data/verify/axis.json", { cache: "no-cache" });
+  return r.ok ? r.json() : null;
+}
+
+/** The valley turn for a pin under a model's tested rule, or null (no rule, no axis, or on a ridge). */
+export function valleyTurn(calib: CalibFile | null, model: string, axes: AxisFile | null, pinId: string | null):
+  { axis: number; frac: number; about: string } | null {
+  const r = calib?.models[model]?.valley_turn?.rule, a = pinId ? axes?.pins[pinId] : undefined;
+  if (!r || !a) return null;
+  if (r.hmin != null && a.hmean < r.hmin) return null;
+  const frac = r.s0 == null ? r.k : r.k * Math.min(1, a.amp / r.s0);
+  if (frac <= 0) return null;
+  const ax = Math.round(a.axis), ends = `${compassOf(ax)}–${compassOf((ax + 180) % 360)}`;
+  return {
+    axis: a.axis, frac,
+    about: `${Math.round(frac * 100)}% of the way toward the valley axis (${ends}, from the terrain within ${axes!.r_km} km). Tested by treating each station as a pin, with the rule fitted on other stations: the median direction error fell by ${r.gain.toFixed(1)}° on average over ${r.n} stations (${r.worse} got worse)`,
+  };
+}
+
+const COMPASS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
+const compassOf = (deg: number) => COMPASS[Math.round(((deg % 360) + 360) % 360 / 22.5) % 16];
 
 export interface PinTurn {
   /** null: no rule passed (pins keep the model's direction). */
@@ -229,6 +259,8 @@ export interface FitUse {
   turnAbout?: string;
   /** Share of the turn's angle used (a borrowed turn at a pin may use half). Default 1. */
   turnFrac?: number;
+  /** 0.36: at a pin, turn toward the valley axis (deg, either end) by this share of the angle. */
+  axisTurn?: { axis: number; frac: number } | null;
 }
 
 /** The typical miss of the fitted wind on windy hours at a spot (0.31). */
