@@ -40,6 +40,15 @@ STATE = DATA / "state" / "archive.json"
 VARS = ("wind_speed_10m,wind_direction_10m,wind_speed_700hPa,wind_direction_700hPa,wind_gusts_10m,"
         # 0.24: stability between the ground and 700 hPa, and convective energy
         "temperature_2m,temperature_700hPa,geopotential_height_700hPa,cape")
+# 0.35: temperature at the pressure levels between the ground and 700 hPa, for decouple.py (is there an
+# isothermal or inverted layer?). A request of its own so each stays at <= 10 variables (Open-Meteo counts
+# a call with more as several). ECMWF IFS 0.25 has no 950, 900, 800 or 750 hPa on Open-Meteo. Levels below the
+# model's ground come back extrapolated; decouple.py drops them by height.
+# Fetched from the forecast API's past days (up to 92), the same stitched runs as the archive: it answered
+# while the archive host hung on 11 Dec 2026, and a top-up there is one request per batch either way.
+PROF = os.environ.get("SW_ARCHIVE_PROF", "1") != "0"
+PROF_URL = os.environ.get("SW_PROF_URL", "https://api.open-meteo.com/v1/forecast")
+PROF_LEVELS = {m: verify.PROF_LEVELS for m in OM_MODELS} | {"ecmwf": (1000, 925, 850)}
 
 
 def _uv(spd, frm):
@@ -91,8 +100,63 @@ def _fetch(http: Http, model: str, stations: list[dict], start: datetime, end: d
     return rows
 
 
-def update(days: float | None = None, http: Http | None = None, force: bool = False) -> dict | None:
-    """Fill fc_arch for the last `days` (default: a daily top-up of the last few days)."""
+def fetch_prof(http: Http, model: str, stations: list[dict], start: datetime, end: datetime) -> list[tuple]:
+    """(tp<level>..., model, t, station) rows to UPDATE fc_arch with, BATCH stations per request."""
+    levs = PROF_LEVELS[model]
+    rows = []
+    for i in range(0, len(stations), BATCH):
+        sub = stations[i:i + BATCH]
+        q = (f"latitude={','.join('%.4f' % s['lat'] for s in sub)}&longitude={','.join('%.4f' % s['lng'] for s in sub)}"
+             f"&elevation={','.join(['nan'] * len(sub))}&past_days={min(92, math.ceil((end - start).total_seconds() / 86400) + 1)}"
+             f"&forecast_days=0&hourly={','.join(f'temperature_{p}hPa' for p in levs)}&models={OM_MODELS[model]}"
+             f"&timeformat=unixtime&timezone=GMT")
+        d = json.loads(http.get(f"{PROF_URL}?{q}"))
+        now = time.time()
+        for s, loc in zip(sub, d if isinstance(d, list) else [d]):
+            h = loc.get("hourly") or {}
+            for j, t in enumerate(h.get("time") or []):
+                if t > now:
+                    break
+                v = {p: (h.get(f"temperature_{p}hPa") or [None] * (j + 1))[j] for p in levs}
+                if any(x is not None for x in v.values()):
+                    rows.append((*(v.get(p) for p in verify.PROF_LEVELS), model, int(t), str(s["id"])))
+    return rows
+
+
+def update_prof(c, http: Http, model: str, stations: list[dict], start: datetime, end: datetime) -> int:
+    rows = fetch_prof(http, model, stations, start, end)
+    with c:
+        c.executemany(f"UPDATE fc_arch SET {', '.join(f'tp{p} = ?' for p in verify.PROF_LEVELS)}"
+                      " WHERE model = ? AND t = ? AND station = ?", rows)
+    return len(rows)
+
+
+def proffill(days: float, models: list[str], open_only: bool = True) -> dict:
+    """Profile temperatures for the last `days` on rows fc_arch already has (no re-fetch of the rest).
+    open_only: just the open stations in calib.json (45 days of all ~400 stations x 4 models is ~6,400 of
+    Open-Meteo's 10,000 free calls a day; the daily top-up fills in the rest)."""
+    stations = read_json(DATA / "stations.json", {}).get("stations") or []
+    if open_only:
+        cal = read_json(DATA / "verify" / "calib.json", {})
+        op = {sid for m in (cal.get("models") or {}).values() for sid, st in (m.get("stations") or {}).items() if st.get("open")}
+        stations = [s for s in stations if str(s["id"]) in op]
+    http, rep = Http(), {}
+    end = datetime.now(timezone.utc)
+    start = end - timedelta(days=days)
+    with closing(verify.connect()) as c:
+        for model in models:
+            try:
+                rep[model] = update_prof(c, http, model, stations, start, end)
+            except (NotAvailable, OSError, ValueError, KeyError) as e:
+                rep[f"{model}_error"] = str(e)[:200]
+    rep["requests"] = http.requests
+    return rep
+
+
+def update(days: float | None = None, http: Http | None = None, force: bool = False,
+           prof: tuple | None = None) -> dict | None:
+    """Fill fc_arch for the last `days` (default: a daily top-up of the last few days). prof: models whose
+    profile temperatures to fetch too (None: every model)."""
     state = read_json(STATE, {})
     if days is None and not force and time.time() - state.get("last", 0) < EVERY_H * 3600:
         return None
@@ -115,6 +179,12 @@ def update(days: float | None = None, http: Http | None = None, force: bool = Fa
                 c.executemany("INSERT OR REPLACE INTO fc_arch(model, t, station, u10, v10, u7, v7, gust, t2, t7, z7, cape)"
                               " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
             rep[model] = len(rows)
+            if PROF and (prof is None or model in prof):
+                try:
+                    rep[f"{model}_prof"] = update_prof(c, http, model, stations, start, end)
+                except (NotAvailable, OSError, ValueError, KeyError) as e:
+                    log.warning("archive %s profile: %s", model, e)
+                    rep[f"{model}_prof_error"] = str(e)[:200]
     rep["requests"] = http.requests
     STATE.parent.mkdir(parents=True, exist_ok=True)
     STATE.write_text(json.dumps({"last": time.time()}))

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeFit, activeStationFit, borrowedTurn, DEFAULT_FIT, emptyTune, fitUse, fitW, type CalibFile, errorRange, suspectAt } from "./calib";
+import { activeFit, activeStationFit, borrowedTurn, DEFAULT_FIT, emptyTune, fitUse, fitW, type CalibFile, errorRange, decoupledAt, suspectAt } from "./calib";
 import { corrected } from "./pipeline";
 import { fitStation, maeScale, stats, type StationPairs } from "./skill";
 
@@ -81,6 +81,12 @@ describe("0.31 error range and station QC", () => {
     expect(suspectAt(qc, "7", 3000 * 1000)).toBe("dead");
     expect(suspectAt(qc, "7", 9000 * 1000)).toBeNull();
     expect(suspectAt(qc, "8", 3000 * 1000)).toBeNull();
+  });
+  it("marks a station's decoupled hours only", () => {
+    const dc = { generated: "", rule: { text: "" }, flags: { "7": [[7200, 14400]] as [number, number][] } };
+    expect(decoupledAt(dc, "7", 10800 * 1000)).toBe(true);
+    expect(decoupledAt(dc, "7", 30000 * 1000)).toBe(false);
+    expect(decoupledAt(null, "7", 10800 * 1000)).toBe(false);
   });
 });
 

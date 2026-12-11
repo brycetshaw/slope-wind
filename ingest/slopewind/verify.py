@@ -34,6 +34,7 @@ DB = DATA / "state" / "verify.sqlite"
 KEEP_DAYS = int(os.environ.get("SW_VERIFY_DAYS", 400))
 BLEND = (1600.0, 2600.0)  # must match web/src/lib/point.ts
 LEAD_BUCKETS = ((0, 12), (12, 24), (24, 48), (48, 9999))
+PROF_LEVELS = (1000, 950, 925, 900, 850, 800, 750)  # hPa, fc_arch.tp<level> (0.35, decouple.py)
 MIN_DIR_KMH = 10.0  # direction is only scored when the observed wind is at least this
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS station(id TEXT PRIMARY KEY, name TEXT, lat REAL, lng REAL, elev REAL,
@@ -62,7 +63,8 @@ def connect() -> sqlite3.Connection:
     if "hs" not in {r[1] for r in c.execute("PRAGMA table_info(obs)")}:  # 0.23: snow depth at the station, cm
         c.execute("ALTER TABLE obs ADD COLUMN hs REAL")
     have = {r[1] for r in c.execute("PRAGMA table_info(fc_arch)")}
-    for col in ("t2", "t7", "z7", "cape"):  # 0.24: stability and CAPE from the archive
+    # 0.24: stability and CAPE from the archive; 0.35: temperature at the pressure levels below 700 hPa
+    for col in ("t2", "t7", "z7", "cape") + tuple(f"tp{p}" for p in PROF_LEVELS):
         if col not in have:
             c.execute(f"ALTER TABLE fc_arch ADD COLUMN {col} REAL")
     if "sensor" not in {r[1] for r in c.execute("PRAGMA table_info(station)")}:  # 0.23: published anemometer height, m

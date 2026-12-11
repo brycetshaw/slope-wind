@@ -40,6 +40,8 @@ interface Props {
   station: Station | null;
   /** Station QC: why this station's reading at the selected time is suspect, if it is (0.31). */
   suspect?: string | null;
+  /** The station's wind was decoupled at the selected time: far off the model under a stable layer (0.35). */
+  decoupled?: boolean;
   /** Snow transport here (map model), when the snow view is on. */
   snow?: SnowHere | null;
   /** WindNinja terrain table for this pin or station, if there is one. */
@@ -69,7 +71,7 @@ const kmh = (x: number) => Math.round(x);
 const short = (label: string) => label.replace(/ \d.*$/, "");
 
 /** Observed wind at a station: what it measured comes first, as the models can be far off in a valley. */
-function Observed({ st, t, suspect }: { st: Station; t: number; suspect?: string | null }) {
+function Observed({ st, t, suspect, decoupled }: { st: Station; t: number; suspect?: string | null; decoupled?: boolean }) {
   const o = obsAt(st, t);
   if (!o || st.spd[o.i] == null) return null;
   return (
@@ -77,6 +79,7 @@ function Observed({ st, t, suspect }: { st: Station; t: number; suspect?: string
       <b>Observed {fmtObsWind(st.spd[o.i], st.dir[o.i], st.gust[o.i])}</b>
       {o.stale > 0 && <span> · latest report, {fmtStale(o.stale)} before this time</span>}
       {suspect && <span className="suspect" title="Left out of the fits and the scores (station QC)"> · sensor suspect ({suspect})</span>}
+      {decoupled && !suspect && <span className="decoupled" title="The station read far from its usual correction (10 km/h and twice or half, or 90° off) while a layer between the surface and 700 hPa was isothermal or warmer on top: the surface wind had come loose from the flow above"> · decoupled (stable layer)</span>}
     </div>
   );
 }
@@ -267,7 +270,7 @@ function WxLine({ wx, labels }: { wx: Record<string, PointWx | null> | null; lab
   );
 }
 
-export function Detail({ point, pin, station, suspect = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, labels, s, set, series, loading, setTime, onClose, onPin }: Props) {
+export function Detail({ point, pin, station, suspect = null, decoupled = false, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, labels, s, set, series, loading, setTime, onClose, onPin }: Props) {
   const header = useHeightVar("--hd-h", 6);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -308,7 +311,7 @@ export function Detail({ point, pin, station, suspect = null, snow, wnTables = n
         </div>
         <button id="ptClose" className="icon" title="Close" onClick={onClose}>✕</button>
       </header>
-      {station && <Observed st={station} t={now} suspect={suspect} />}
+      {station && <Observed st={station} t={now} suspect={suspect} decoupled={decoupled} />}
       {series && <Models series={series} t={now} s={s} set={set} spot={spot} wnTables={wnTables} fits={fits} gap={gap} terrain={t} flat={flat} bearing={bearing}
         runOf={runOf} open={open} setOpen={setOpen} />}
       {s.level === 3 && fits?.[s.a]?.err && <ErrLine err={fits[s.a].err!} label={short(labels[s.a] ?? s.a)} />}

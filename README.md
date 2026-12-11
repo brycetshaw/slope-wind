@@ -262,6 +262,16 @@ angle) is published only if it cuts the median direction error by 3° over ≥ 1
 turns pins accordingly. On 10 Dec no rule passed for any model (borrowing made direction worse), so pins
 keep the model's direction.
 
+**0.35 decoupled hours** (`decouple.py`, `verify/decouple.json`, `python -m slopewind decouple`): an hour is
+decoupled when the station is ≥ 10 km/h and 2× off its usual correction (or ≥ 90° off) AND a layer ≥ 200 m
+thick between the surface and 700 hPa cools by < 1 °C/km or warms. The profile is the station thermometer, then
+the model's 1000–750 hPa temperatures (`fc_arch.tp*`, from Open-Meteo's forecast API `past_days`; ECMWF has
+1000/925/850 only), then 700 hPa. Recomputed after each calibration; hours most models flag are marked
+"decoupled (stable layer)" in the station view. 45 days to 11 Dec, 160 open stations: layer on 27–48 % of
+hours, big miss on 8–10 %, both on 2–4 %. A coupled-only station fit and a station factor on model-layer
+hours both lost the 0.3 km/h gate for every model, so the map is unchanged. `proffill --days 45` back-fills
+the profiles for open stations (`--force`: all); the daily archive top-up keeps every station current.
+
 First pass at ground-truth corrections, built to improve by itself as data accumulates
 (`ingest/slopewind/calib.py`, docstring has the details):
 
