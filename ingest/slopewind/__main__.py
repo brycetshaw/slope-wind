@@ -307,6 +307,18 @@ def selftest() -> int:
     check("decouple: cold pool is a stable layer, mixed afternoon isn't", cold[0] is True and mixed[0] is False,
           f"{cold} {mixed}")
     check("decouple: layers thinner than 200 m are merged", DC.stable_layer([(1000.0, -5.0), (1100.0, -4.0), (1400.0, -7.0)])[0] is False)
+    # Valley axis (0.36): an east-west valley 600 m deep has its axis at 90 deg and sits below its horizon;
+    # on a north-south ridge crest the lowest horizon is across it (90 deg, where the land falls away) and it
+    # looks down on everything (hmean < 0: what the ridge check keys on); turns go to the nearer end.
+    from . import axis as AX
+    res, halo = 90.0, int(AX.R_M / 90.0) + 2
+    yy, xx = np.mgrid[-halo:halo + 1, -halo:halo + 1] * res
+    val = AX._horizon(1000.0 + 600.0 * (1 - np.exp(-(yy / 3000.0) ** 2)), halo, res)
+    rid = AX._horizon(2500.0 - 800.0 * (1 - np.exp(-(xx / 3000.0) ** 2)), halo, res)
+    check("valley axis: E-W valley 90 deg, below its horizon", abs(val["axis"] - 90) < 3 and val["hmean"] > 0, f"{val}")
+    check("valley axis: N-S ridge reads across (90 deg), above its horizon", abs(rid["axis"] - 90) < 3 and rid["hmean"] < 0, f"{rid}")
+    tw = AX.toward(np.array([60.0, 200.0, 350.0]), 90.0, 0.5)
+    check("valley axis: turns toward the nearer end", np.allclose(tw, [75.0, 235.0, 310.0]), f"{tw}")
     d = S.derive({"t2": -15.0, "t7": -5.0, "z7": 3000.0, "hgt": 1000.0, "u10": 1.0, "v10": 0.0, "u7": 3.0, "v7": 0.0})
     check("derive: dry set gives Ri and lapse rate only", d["ri"] > 1 and d["lapse_g7"] < 0 and d["li"] is None)
     # 0.32 station arrow: a station that always sees the wind 30° anticlockwise of the model's, at 0.8 of its

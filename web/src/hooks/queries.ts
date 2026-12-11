@@ -12,7 +12,7 @@ import { loadGap, type GapFile } from "../lib/gap";
 import { pointSeries, weatherAt } from "../lib/point";
 import { loadStations } from "../lib/stations";
 import type { Manifest, Pin, PointWx, Station, Terrain } from "../lib/types";
-import { loadCalib, loadDecouple, loadQc, loadTune, type FitUse, type Tune } from "../lib/calib";
+import { loadAxis, loadCalib, loadDecouple, loadQc, loadTune, type FitUse, type Tune } from "../lib/calib";
 
 const MIN = 60e3;
 
@@ -198,6 +198,11 @@ export function useQc() {
 /** Decoupled station hours (data/verify/decouple.json, 0.35), polled hourly; null if there is none yet. */
 export function useDecouple() {
   return useQuery({ queryKey: ["decouple"], queryFn: loadDecouple, refetchInterval: 60 * MIN, staleTime: 30 * MIN }).data ?? null;
+}
+
+/** DEM valley axes at the pins (data/verify/axis.json, 0.36); null if there are none yet. */
+export function useAxis() {
+  return useQuery({ queryKey: ["axis"], queryFn: loadAxis, refetchInterval: 60 * MIN, staleTime: 30 * MIN }).data ?? null;
 }
 
 export function useCalib() {

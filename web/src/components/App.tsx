@@ -5,8 +5,8 @@ import maplibregl from "maplibre-gl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMap } from "../hooks/useMap";
 import { usePins } from "../hooks/usePins";
-import { useCalib, useDecouple, useGap, useQc, useManifest, usePinData, usePointSeries, useSnow, useStations, useTune, useWeather, useWeatherAll, useWind, useWindNinja } from "../hooks/queries";
-import { borrowedTurn, confidenceOf, errorRange, fitUse, nearestOpenKm, decoupledAt, suspectAt } from "../lib/calib";
+import { useAxis, useCalib, useDecouple, useGap, useQc, useManifest, usePinData, usePointSeries, useSnow, useStations, useTune, useWeather, useWeatherAll, useWind, useWindNinja } from "../hooks/queries";
+import { borrowedTurn, confidenceOf, errorRange, fitUse, nearestOpenKm, decoupledAt, suspectAt, valleyTurn } from "../lib/calib";
 import { gapRelevant } from "../lib/gap";
 import { choiceOf, mapUniforms, mapWind } from "../lib/pipeline";
 import { wnTableFor, wnTablesFor } from "../lib/windninja";
@@ -134,6 +134,7 @@ export function App() {
   const calib = useCalib();
   const qc = useQc();
   const dcpl = useDecouple();
+  const axes = useAxis();
   const tune = useTune();
   const globalFit = useMemo(() => fitUse(calib, tune, s.a, null, null), [calib, tune, s.a]);
   const choice = useMemo(() => choiceOf(s.level, s.wn), [s.level, s.wn]);
@@ -244,6 +245,9 @@ export function App() {
       if (!sid && fu.source !== "tuned") {
         const bt = borrowedTurn(calib, m, sts, point.lat, point.lng, point.terrain.elev);
         if (bt) { fu.turnZ = bt.z; fu.turnFrac = bt.frac; fu.turnAbout = bt.about; }
+        // 0.36: else, at a pin, the turn toward the valley axis where the model's tested rule allows it
+        const vt = bt ? null : valleyTurn(calib, m, axes, point.pinId);
+        if (vt) { fu.axisTurn = { axis: vt.axis, frac: vt.frac }; fu.turnAbout = vt.about; }
       }
       // typical windy-hour miss: a station's own fit from its hidden weeks, else the hidden-station table
       const st = sid ? calib?.models[m]?.stations[sid] : undefined;
@@ -255,7 +259,7 @@ export function App() {
       }
       return [m, fu];
     }));
-  }, [point, manifest, calib, tune, wnAvail, stationData]);
+  }, [point, manifest, calib, tune, wnAvail, stationData, axes]);
   const suspect = station ? suspectAt(qc, String(station.id), Number.isFinite(s.t) ? s.t : Date.now()) : null;
   const decoupled = station ? decoupledAt(dcpl, String(station.id), Number.isFinite(s.t) ? s.t : Date.now()) : false;
   const pointFit = pointFits?.[s.a] ?? null;

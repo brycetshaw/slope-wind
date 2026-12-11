@@ -47,6 +47,8 @@ interface State {
   /** 0.32 station extras (spot only, no GPU twin): power-law exponent (1 = plain scale), the arrow's
    * coefficients when it sets the speed, and the turn's when it sets the direction. */
   b?: number; az?: readonly number[] | null; tz?: readonly number[] | null; tf?: number;
+  /** 0.36 valley turn at a pin: the axis (deg, either end) and the share of the angle turned toward it. */
+  ax?: number | null; af?: number;
 }
 
 /** The popover text for a correction: what it does, where its numbers come from, its limits. */
@@ -80,6 +82,17 @@ interface Correction {
 }
 
 const kmh = (u: number, v: number) => Math.hypot(u, v) * 3.6;
+/** 0.36: the wind (u, v) with its from-direction turned by frac of the angle to the nearer end of the axis
+ * (as axis.toward in the ingest); speed unchanged. */
+export function towardAxis(u: number, v: number, axis: number, frac: number): [number, number] {
+  const sp = Math.hypot(u, v);
+  if (!(sp > 0)) return [u, v];
+  const th = dirFrom(u, v), w = (x: number) => ((x + 180) % 360 + 360) % 360 - 180;
+  const d1 = w(axis - th), d2 = w(axis + 180 - th), d = Math.abs(d1) <= Math.abs(d2) ? d1 : d2;
+  const phi = ((th + frac * d) * Math.PI) / 180;
+  return [-sp * Math.sin(phi), -sp * Math.cos(phi)];
+}
+
 const dirFrom = (u: number, v: number) => ((Math.atan2(-u, -v) * 180) / Math.PI + 360) % 360;
 const pc = (x: number) => `${Math.round(x * 100)}%`;
 const freeTxt = (st: State) => `${Math.round(kmh(st.fu, st.fv))} from ${compass(dirFrom(st.fu, st.fv))}`;
@@ -163,10 +176,11 @@ const CORRECTIONS: Correction[] = [
       const f = spot.fit!, w = fitW(f, spot.elev), k = f.blend[3];
       const what = f.source === "default" ? `${f.how}.`
         : `${f.station ? "" : `${Math.round(spot.elev)} m: `}${pc(w)} of the way to the 700 hPa wind (${freeTxt(st)}), then ×${k.toFixed(2)}. How: ${f.how}.`;
-      const turn = !f.turnZ ? "" : f.station ? ` Direction turned by this station's own fit: ${f.turnAbout}.` : ` Direction turned by ${f.turnAbout}.`;
+      const turn = f.axisTurn ? ` Direction turned ${f.turnAbout}.`
+        : !f.turnZ ? "" : f.station ? ` Direction turned by this station's own fit: ${f.turnAbout}.` : ` Direction turned by ${f.turnAbout}.`;
       const speed = f.arrowZ ? " Speed from this station's arrow fit (it stretches the wind by direction)."
         : f.b != null ? ` Speed grows as speed^${f.b.toFixed(2)} (×${k.toFixed(2)} at ${POW_S0} km/h), this station's own power law.` : "";
-      return { st: { ...st, w, k, gk: st.gk * k, b: f.b ?? 1, az: f.arrowZ ?? null, tz: f.turnZ ?? null, tf: f.turnFrac ?? 1 }, what: what + speed + turn };
+      return { st: { ...st, w, k, gk: st.gk * k, b: f.b ?? 1, az: f.arrowZ ?? null, tz: f.turnZ ?? null, tf: f.turnFrac ?? 1, ax: f.axisTurn?.axis ?? null, af: f.axisTurn?.frac ?? 0 }, what: what + speed + turn };
     },
   },
 ];
@@ -224,6 +238,7 @@ function out(st: State): [number, number] {
     const [cr, ci] = arrowC(st.tz, u, v), a = Math.atan2(ci, cr) * (st.tf ?? 1), c = Math.cos(a), s = Math.sin(a);
     return [c * ou - s * ov, s * ou + c * ov];
   }
+  if (st.ax != null && st.af) return towardAxis(ou, ov, st.ax, st.af);
   return [ou, ov];
 }
 

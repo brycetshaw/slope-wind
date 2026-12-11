@@ -262,6 +262,14 @@ angle) is published only if it cuts the median direction error by 3° over ≥ 1
 turns pins accordingly. On 10 Dec no rule passed for any model (borrowing made direction worse), so pins
 keep the model's direction.
 
+**0.36 valley turn at pins** (`axis.py`, `valley_turn` in calib.json per model, `verify/axis.json`): the DEM
+valley axis at each station and pin (lowest-horizon direction out to 15 km on the 90 m DEM, mod 180; `amp`
+how clearly; `hmean` above 0 = below its surroundings). A pin's model direction turns toward the nearer end
+by k·min(1, amp/s0), only where hmean ≥ hmin (the ridge check). k, s0, hmin are chosen on 3 of 4 station
+groups and scored on the hidden one; published only with a ≥ 3° mean gain over ≥ 15 stations, re-tested every
+calibration. 11 Dec: RDPS 5.6°, GDPS 4.6° (hmin 2°), ECMWF 4.9° (no check) pass; HRDPS 1.9° doesn't; ridge-top
+stations gain ~0.4° unchecked. Pins only: stations keep their own turn, the map the model's direction.
+
 **0.35 decoupled hours** (`decouple.py`, `verify/decouple.json`, `python -m slopewind decouple`): an hour is
 decoupled when the station is ≥ 10 km/h and 2× off its usual correction (or ≥ 90° off) AND a layer ≥ 200 m
 thick between the surface and 700 hPa cools by < 1 °C/km or warms. The profile is the station thermometer, then
