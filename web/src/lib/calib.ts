@@ -154,6 +154,21 @@ export function suspectAt(qc: QcFile | null, station: string, t: number): string
   return null;
 }
 
+/** Decoupled hours (0.35): per station, [start, end] (unix s) of hours most models call decoupled: the station
+ * far off its usual correction while a layer between the surface and 700 hPa is isothermal or inverted. */
+export interface DecoupleFile { generated: string; rule: { text: string }; flags: Record<string, [number, number][]> }
+
+export async function loadDecouple(): Promise<DecoupleFile | null> {
+  const r = await fetch("/data/verify/decouple.json", { cache: "no-cache" });
+  return r.ok ? r.json() : null;
+}
+
+/** Whether a station's hour at time t (ms) was decoupled. */
+export function decoupledAt(dc: DecoupleFile | null, station: string, t: number): boolean {
+  const s = t / 1000;
+  return (dc?.flags[station] ?? []).some(([a, b]) => s >= a - 1800 && s <= b + 1800);
+}
+
 export async function loadCalib(): Promise<CalibFile | null> {
   const r = await fetch("/data/verify/calib.json", { cache: "no-cache" });
   if (r.status === 404) return null;

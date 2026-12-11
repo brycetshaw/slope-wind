@@ -63,6 +63,13 @@ beats what it replaces out of sample by at least MARGIN km/h (a fit that only ti
 station standing in for a pin, its neighbour's turn fitted on other weeks). A rule is published only if it
 wins; on 10 Dec 2026 none did (turns are local to their site).
 
+Observed direction (answered 10 Dec 2026): stations are taken to log an R.M. Young 05103 propeller vane the
+way Campbell's manual recommends: 5 s scans, a 60 min table, WindVector output option 0 = scalar mean speed,
+unit-vector mean direction (every sample counts the same whatever its speed, so no 0/360 wrap-around error),
+and the Yamartino standard deviation. The propeller starts at 1.0 m/s, and a slow hour's direction leans
+toward where the vane pointed most often, not where the air went, hence FIT_DIR_KMH / DIR_KMH. The hourly
+value is the mean of the hour *ending* at its time stamp; the models' wind is the instant at the hour.
+
 Data: verify.hourly_pairs, one forecast per model, station and observed hour (our runs at
 0-24 h lead, else Open-Meteo's archive). Output DATA/verify/calib.json (read by the map and
 the /skill page) and DATA/verify/pairs.json (the hourly pairs, for the /skill page's tuning).

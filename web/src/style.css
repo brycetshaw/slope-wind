@@ -206,6 +206,7 @@ svg.chart rect:focus { outline: none; }
 .pin-form input { flex: 1; min-width: 0; background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
 #ptObs { font-size: 13px; margin: 2px 0 6px; color: var(--text-2); } #ptObs b { color: var(--text); }
 #ptObs .suspect { color: var(--warn, #e0a030); }
+#ptObs .decoupled { color: #7fb2e5; }
 #ptErr { font-size: 12px; margin: 0 0 6px; color: var(--text-2); }
 #ptNow { display: flex; gap: 14px; align-items: center; margin: 4px 0 8px; }
 #ptNow svg.glyph { flex: none; filter: drop-shadow(0 1px 3px #0008); }
