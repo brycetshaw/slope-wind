@@ -771,6 +771,8 @@ def _load(days: float, clean: bool = True):
             bad |= {(sid, t) for t in ts for a, b, _ in ranges if a <= t <= b}
         rows = [r if r[9] is None or r[9] >= qc.ZERO_KMH else (*r[:9], 0.0, *r[10:])
                 for r in rows if (r[1], r[2]) not in bad]
+        rows = [r if r[10] is None or qc.sane_gust(r[10]) is not None else (*r[:10], None, *r[11:])
+                for r in rows]  # an impossible gust is missing; the plausible mean stays
     return rows, meta, fl
 
 

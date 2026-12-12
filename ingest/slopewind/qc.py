@@ -7,6 +7,15 @@ Rules, on hourly observations (the reading nearest each hour, as verify.hourly_p
   - stuck at zero: zero for RUN_H hours or more while the models show at least 10 km/h at 10 m and
     30 km/h at 700 hPa (median over the run, mean of the models): a frozen or broken anemometer
   - stuck value: the same non-zero reading for RUN_H hours or more
+  - impossible (0.37): mean over MAX_MEAN_KMH, below zero, a direction outside 0..360, or the mean
+    above the hour's own gust (mean > gust * 1.1 + 2 km/h; a gust is only believed inside 0..MAX_GUST_KMH).
+    The highest real hourly means in the archive are ~138 km/h (coastal storms), so those survive.
+    A bad gust on its own is not a flag (the mean is kept; `sane_gust` turns it into missing).
+  - unreliable sensor: a station with IMPOSSIBLE_SHARE or more of its hours impossible or carrying an
+    impossible gust (garbage of every kind: negative speeds, five-digit gusts, directions of -4468:
+    Kindakun Rocks, 4.1 %) is dropped whole, since its remaining readings can't be trusted either. A
+    station with only "no reading" codes (Akamina Pass: 575 hours of -99999 and 27 of 1000, MISSING_CODES)
+    loses just those hours: the logger works, the feed marks the gaps.
 Rime (slow readings below 0 °C while it's windy around) is left for when there's winter data to test:
 readings above 10 km/h aren't rimed (Andrew), so it can only ever touch slow hours.
 
@@ -24,6 +33,25 @@ ZERO_KMH = 1.8
 RUN_H = int(os.environ.get("SW_QC_RUN_H", "12"))
 GAP_H = 3               # a missing stretch of up to this many hours doesn't break a run
 MODEL_10, MODEL_700 = 10.0, 30.0
+MAX_MEAN_KMH = 200.0    # no real hourly mean in the archive is above ~140 (coastal storms)
+MAX_GUST_KMH = 300.0
+IMPOSSIBLE_SHARE = 0.03
+MISSING_CODES = {999.0, 1000.0, 9999.0, 99999.0}   # +-: a feed's "no reading" marker, not a broken sensor
+MIN_IMPOSSIBLE_H = 5    # and at least this many hours, so a short record can't be dropped by one blip
+
+
+def sane_gust(g):
+    """A gust in 0..MAX_GUST_KMH, else None (missing)."""
+    return g if g is not None and 0 <= g <= MAX_GUST_KMH else None
+
+
+def impossible(spd, gust, wdir=None) -> bool:
+    """The hour's mean can't be right: over MAX_MEAN_KMH, negative, direction out of range, or above its gust."""
+    if spd is None:
+        return False
+    g = sane_gust(gust)
+    return bool(spd > MAX_MEAN_KMH or spd < 0 or (wdir is not None and not 0 <= wdir <= 360)
+                or (g is not None and spd > g * 1.1 + 2))
 
 
 def _runs(ts: np.ndarray, same: np.ndarray):
@@ -45,9 +73,16 @@ def _runs(ts: np.ndarray, same: np.ndarray):
 def flags(rows: list[tuple]) -> dict:
     """rows: verify.hourly_pairs rows of every model. Returns {station: [[start, end, reason]]}."""
     obs, m10, m7 = {}, defaultdict(list), defaultdict(list)
+    bad, junk = defaultdict(set), defaultdict(set)   # impossible hours; hours with any impossible value
     for r in rows:
         sid, t = r[1], r[2]
-        obs[(sid, t)] = r[9]
+        spd, gust, wdir = r[9], r[10], r[11] if len(r) > 11 else None
+        if impossible(spd, gust, wdir):
+            bad[sid].add(t)
+        if spd is not None and abs(spd) not in MISSING_CODES and (spd > MAX_MEAN_KMH or spd < 0 or (wdir is not None and not 0 <= wdir <= 360)
+                                or (gust is not None and sane_gust(gust) is None)):
+            junk[sid].add(t)   # hard garbage only; the mean-vs-gust test alone doesn't count against a sensor
+        obs[(sid, t)] = spd
         if None not in r[4:8]:
             m10[(sid, t)].append(np.hypot(r[4], r[5]) * 3.6)
             m7[(sid, t)].append(np.hypot(r[6], r[7]) * 3.6)
@@ -56,6 +91,9 @@ def flags(rows: list[tuple]) -> dict:
         by[sid].append((t, o))
     out = {}
     for sid, ser in by.items():
+        if len(junk[sid]) >= MIN_IMPOSSIBLE_H and len(junk[sid]) / len(ser) >= IMPOSSIBLE_SHARE:
+            out[str(sid)] = [[min(t for t, _ in ser), max(t for t, _ in ser), "unreliable sensor"]]
+            continue
         ser.sort()
         ts = np.array([t for t, _ in ser], np.int64)
         o = np.array([v for _, v in ser], float)
@@ -76,6 +114,7 @@ def flags(rows: list[tuple]) -> dict:
                 i = max(i - 1, 0)
                 if ts[j] - ts[i] >= (RUN_H - 1) * 3600:
                     fl.append([int(ts[i]), int(ts[j]), "stuck value"])
+        fl += [[int(t), int(t), "impossible"] for t in sorted(bad[sid])]
         if fl:
             out[str(sid)] = sorted(fl)
     return out

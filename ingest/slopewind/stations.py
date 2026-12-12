@@ -260,6 +260,16 @@ def _km(a: dict, b: dict) -> float:
     return math.hypot(dx, dy)
 
 
+def sane(s: dict) -> dict:
+    """Impossible readings (any source) become missing: a mean over 200 km/h or below 0, a gust outside
+    0..300, a direction outside 0..360. Feeds send such values for sensor faults and "no reading" codes."""
+    lim = {"spd": (0, 200), "gust": (0, 300), "dir": (0, 360)}
+    for k, (lo, hi) in lim.items():
+        if s.get(k):
+            s[k] = [v if v is None or not isinstance(v, (int, float)) or lo <= v <= hi else None for v in s[k]]
+    return s
+
+
 def dedupe(first: list[dict], extra: list[dict]) -> list[dict]:
     """Drop stations in `extra` that sit on a station already in `first` (same site, another feed)."""
     return [s for s in extra if all(_km(s, f) > DUP_KM for f in first)]
@@ -299,6 +309,7 @@ def update(http: Http | None = None, force: bool = False) -> dict | None:
                        ("windsmobi", lambda: windsmobi_stations(http, DAYS))):
         try:
             got, failed = fetch()
+            got = [sane(s) for s in got]
             rep[src] = len(got)
             if failed:
                 rep[f"{src}_failed"] = failed
