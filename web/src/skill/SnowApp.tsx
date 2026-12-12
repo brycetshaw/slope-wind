@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { REGION_LABEL, REGION_ORDER, loadSnow, num, pct, stationRows, type SnowFile } from "../lib/snowscore";
+import { REGION_LABEL, REGION_ORDER, defaultKey, loadSnow, num, pct, stationRows, winterLabel, type SnowFile } from "../lib/snowscore";
 
 type Col = "name" | "elev" | "days" | "mae" | "bias" | "ratio";
 
@@ -19,7 +19,7 @@ export function SnowApp() {
       </header>
       {q.isLoading ? <section><p className="muted">Loading…</p></section>
         : q.isError ? <section><p>Couldn't load the snow scores ({String(q.error)}).</p></section>
-        : !q.data ? <section><h2>No scores yet</h2><p className="muted">The snow scoreboard is written once a day by the ingest (verify/snow.json) and hasn't been yet. Check back tomorrow.</p><Limits /></section>
+        : !q.data ? <section><h2>No scores yet</h2><p className="muted">The snow scoreboard is written once a day by the ingest (verify/snow.json) and hasn't been yet. Check back tomorrow.</p><Limits file={null} /></section>
         : <Board file={q.data} />}
     </div>
   );
@@ -27,32 +27,62 @@ export function SnowApp() {
 
 function Board({ file }: { file: SnowFile }) {
   const models = Object.keys(file.models);
+  const [key, setKey] = useState(() => defaultKey(file));
   const [model, setModel] = useState(models[0]);
   const [by, setBy] = useState<Col>("name");
   const [dir, setDir] = useState(1);
-  const rows = stationRows(file, model, by, dir);
+  const rows = stationRows(file, key, model, by, dir);
   const th = (c: Col, label: string, title?: string) => (
     <th title={title} onClick={() => { if (c === by) setDir(-dir); else { setBy(c); setDir(1); } }} style={{ cursor: "pointer" }}>{label}{c === by ? (dir > 0 ? " ▲" : " ▼") : ""}</th>
   );
-  const winters = [...new Set(models.flatMap((m) => Object.keys(file.models[m].season_ratio)))].sort();
   const r = file.rules;
+  const blocks = models.filter((m) => file.models[m].scores[key]);
+  const cf = file.cold_filter[models[0]];
+  const pend = file.backfill_pending;
   return (
     <>
+      {pend ? <section><p><b>Still filling in.</b> The forecasts for {pend.start} to {pend.end} are still being downloaded (a few days of the free quota); numbers below cover what is stored so far.</p></section> : null}
       <section>
         <h2>What this is</h2>
-        <p>Each morning at 08:00 Pacific, BC's snow pillows report how much water is sitting in the snowpack (SWE, in mm; roughly 1 mm of water is 1 cm of fresh snow at typical new-snow density, so read it as mm of water). When the pillow's reading goes up from one day to the next, that is snow that fell. For the same sites and days we take each model's forecast precipitation, keep the part that fell as snow (decided from the wet-bulb temperature), add up the 24 hours to the same time, and compare.</p>
-        <p className="muted small">Days counted: the model says the day was colder than {r.cold_c} °C on average (rain and melt days are mostly noise), the pillow has a reading on both days, the reading did not jump by {r.max_jump_mm} mm or more, and the model has at least {r.min_hours} hours. Data from {file.window.first} to {file.window.last}; updated {file.generated}.</p>
+        <p>Every day at 16:00 UTC (08:00 PST, 09:00 PDT) BC's snow pillows report how much water is sitting in the snowpack (SWE, in mm of water; roughly 1 mm of water is 1 cm of fresh snow at typical new-snow density). When the pillow's reading goes up from one day to the next, that is snow that fell. For the same sites and days we take each model's forecast precipitation, keep the part that fell as snow (decided from the wet-bulb temperature), add up the 24 hours to the same time, and compare.</p>
+        <p className="muted small">Days counted: the model says the day was colder than {r.cold_c} °C on average, the pillow has a reading on both days, the reading did not jump by {r.max_jump_mm} mm or more, and the model has at least {r.min_hours} complete hours. The cold-day filter drops {cf ? pct(cf.dropped_days) : "about a quarter"} of station-days and {cf?.dropped_event_days != null ? pct(cf.dropped_event_days) : "some"} of the days with {r.event_mm} mm or more (rain and melt days are mostly sensor noise), so this scores snow days, not all days. Models are compared on the {file.common_days.toLocaleString()} station-days all of them have. Data {file.window.first} to {file.window.last}; updated {file.generated}.</p>
+      </section>
+
+      <section>
+        <h2>How much of each winter is covered</h2>
+        <div className="scroll">
+          <table className="board">
+            <thead><tr><th>Winter</th>{models.map((m) => <th key={m}>{file.models[m].label}: days stored</th>)}<th>Months</th></tr></thead>
+            <tbody>
+              {file.winters.map((w) => (
+                <tr key={w.id}>
+                  <td>{winterLabel(file, w.id)}</td>
+                  {models.map((m) => <td key={m}>{w.days_present[m] ?? 0} of {w.expected_days}</td>)}
+                  <td>{w.months.join(", ")}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="muted small">A winter is October to April; "days stored" are days with at least half the pillows. A winter marked "to date" is still under way, so its totals are for part of the season.</p>
+        <div className="row">
+          <label>Show <select value={key} onChange={(e) => setKey(e.target.value)}>
+            {file.winters.map((w) => <option key={w.id} value={w.id}>{winterLabel(file, w.id)}</option>)}
+            {file.winters.length > 1 ? <option value="all">{winterLabel(file, "all")}</option> : null}
+          </select></label>
+          <span className="muted small">The tables below are for this selection.</span>
+        </div>
       </section>
 
       <section>
         <h2>Daily snowfall, by region and model</h2>
-        <p className="muted small">Error in mm of water per station-day. Bias is model minus pillow (negative: the model gives too little). Event = a day with at least {r.event_mm} mm on the pillow: <b>hit</b> is the share of events the model also called, <b>false alarm</b> the share of its calls that weren't events, <b>CSI</b> combines both (1 is perfect). Pillow gain is clipped at zero here, since a pillow cannot snow negative water.</p>
+        <p className="muted small">Mm of water per station-day. <b>Bias</b> is model minus the pillow's net change (negative: the model gives too little); <b>MAE</b> and the event scores use the pillow's gain clipped at zero, since a pillow cannot snow negative water (clipping alone would make every model look drier than it is, because sensor noise only ever counts upward). Event = a day with at least {r.event_mm} mm on the pillow: <b>hit</b> is the share of events the model also called, <b>false alarm</b> the share of its calls that weren't events, <b>CSI</b> combines both (1 is perfect).</p>
         <div className="scroll">
           <table className="board">
             <thead><tr><th>Region</th><th>Model</th><th>Pillows</th><th>Days</th><th>Bias</th><th>MAE</th><th>r</th><th>Hit</th><th>False alarm</th><th>CSI</th></tr></thead>
             <tbody>
-              {REGION_ORDER.flatMap((reg) => models.filter((m) => file.models[m].regions[reg]).map((m, i) => {
-                const x = file.models[m].regions[reg];
+              {REGION_ORDER.flatMap((reg) => blocks.filter((m) => file.models[m].scores[key].regions[reg]).map((m, i) => {
+                const x = file.models[m].scores[key].regions[reg];
                 return (
                   <tr key={reg + m} style={reg === "all" ? { fontWeight: 600 } : undefined}>
                     <td>{i === 0 ? REGION_LABEL[reg] ?? reg : ""}</td><td>{file.models[m].label}</td><td>{x.stations}</td><td>{x.days.toLocaleString()}</td>
@@ -63,21 +93,22 @@ function Board({ file }: { file: SnowFile }) {
             </tbody>
           </table>
         </div>
+        <p className="muted small">Regions follow the first characters of the pillow's ID (the River Forecast Centre's basins) and are approximate.</p>
       </section>
 
       <section>
         <h2>Storm totals and the whole season</h2>
-        <p className="muted small"><b>Three days</b>: consecutive three-day totals where the pillow gained at least 15 mm. <b>Season ratio</b>: for each pillow, everything the model gave over the scored days divided by the pillow's net change (up minus down, not clipped: clipping would turn sensor noise into snowfall); the median and the middle half of pillows, only pillows with {r.ratio_min_days}+ scored days and {r.ratio_min_mm}+ mm. 1.0 means the model got the total right; below 1, too little.</p>
+        <p className="muted small"><b>Three days</b>: consecutive three-day totals, taken wherever the pillow <i>or</i> the model reached {r.storm_mm} mm (choosing on the pillow alone would build in a dry bias); net pillow change. <b>Season ratio</b>: for each pillow, everything the model gave over the scored days divided by the pillow's net change (up minus down, not clipped); the median and the middle half of pillows, only pillows with {r.ratio_min_days}+ scored days and {r.ratio_min_mm}+ mm. 1.0 means the model got the total right; below 1, too little.</p>
         <div className="scroll">
           <table className="board">
-            <thead><tr><th>Model</th><th>3-day totals</th><th>Obs mean</th><th>MAE</th><th>Bias</th><th>Within 30%</th>{winters.map((w) => <th key={w}>Season ratio {w}</th>)}</tr></thead>
+            <thead><tr><th>Model</th><th>3-day totals</th><th>Pillow storms</th><th>Model storms</th><th>MAE</th><th>Bias</th><th>Pillow storms within 30%</th><th>Season ratio</th></tr></thead>
             <tbody>
-              {models.map((m) => {
-                const t = file.models[m].three_day;
+              {blocks.map((m) => {
+                const b = file.models[m].scores[key], t = b.three_day, s = b.season_ratio;
                 return (
                   <tr key={m}>
-                    <td>{file.models[m].label}</td><td>{t.n}</td><td>{t.n ? `${num(t.obs_mean_mm)} mm` : "–"}</td><td>{num(t.mae)}</td><td>{num(t.bias, true)}</td><td>{pct(t.within_30pct)}</td>
-                    {winters.map((w) => { const s = file.models[m].season_ratio[w]; return <td key={w}>{s?.median != null ? <>{s.median.toFixed(2)} <span className="muted">({s.q1?.toFixed(2)}–{s.q3?.toFixed(2)}, {s.n} pillows)</span></> : "–"}</td>; })}
+                    <td>{file.models[m].label}</td><td>{t.n}</td><td>{t.pillow_storms ?? "–"}</td><td>{t.model_storms ?? "–"}</td><td>{num(t.mae)}</td><td>{num(t.bias, true)}</td><td>{pct(t.within_30pct)}</td>
+                    <td>{s.median != null ? <>{s.median.toFixed(2)} <span className="muted">({s.q1?.toFixed(2)}–{s.q3?.toFixed(2)}, {s.n} pillows)</span></> : "–"}</td>
                   </tr>
                 );
               })}
@@ -90,7 +121,7 @@ function Board({ file }: { file: SnowFile }) {
         <h2>Each pillow</h2>
         <div className="row">
           <label>Model <select value={model} onChange={(e) => setModel(e.target.value)}>{models.map((m) => <option key={m} value={m}>{file.models[m].label}</option>)}</select></label>
-          <span className="muted small">Click a heading to sort. Ratio = model total / pillow net total over the scored days (blank under {r.ratio_min_mm} mm).</span>
+          <span className="muted small">{winterLabel(file, key)}. Click a heading to sort. Ratio = model total / pillow net total over the scored days (blank under {r.ratio_min_days} days or {r.ratio_min_mm} mm).</span>
         </div>
         <div className="scroll">
           <table className="stations">
@@ -108,17 +139,20 @@ function Board({ file }: { file: SnowFile }) {
         </div>
       </section>
 
-      <Limits />
+      <Limits file={file} />
     </>
   );
 }
 
-function Limits() {
+function Limits({ file }: { file: SnowFile | null }) {
+  const n = file?.winters.length ?? 0;
+  const done = file?.winters.filter((w) => !w.to_date).length ?? 0;
+  const span = n === 0 ? "No complete winter yet." : `${n} winter${n === 1 ? "" : "s"} stored${n > done ? `, ${n - done} still under way` : ""}; each is scored separately.`;
   return (
     <section>
       <h2>Limits</h2>
       <ul>
-        <li><b>One winter so far.</b> One season is one draw of the weather; a few big storms decide a lot of the totals.</li>
+        <li><b>Few winters.</b> {span} One season is one draw of the weather; a few big storms decide a lot of the totals.</li>
         <li><b>Pillows are noisy.</b> Wind, bridging, a few mm of drift in the sensor, and rain on snow all move the reading. Single days are only roughly right; that is why totals and the middle half of pillows are shown.</li>
         <li><b>Short-lead history, not a forecast.</b> The model side is Open-Meteo's archive of each model run's first hours, stitched together. Those are close to the model's own analysis, so they flatter the models against a real 1 to 3 day forecast.</li>
         <li><b>Sheltered clearings.</b> Pillows sit where wind does little, so this says nothing about wind loading, drifting or what is on a lee slope or a ridge. Not an avalanche forecast.</li>

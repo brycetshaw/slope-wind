@@ -247,23 +247,33 @@ applies to all history. `python -m slopewind stab --days 2` shows what has been 
 
 `python -m slopewind snowverify [--backfill START END]` scores each model's snowfall against BC's automated
 snow pillows and writes `verify/snow.json`; the page is `/skill/snow/` (linked from /skill). The loop starts it
-once a day in a background thread (it waits 20 s between Open-Meteo requests, ~15 min for 4 models, so it never
-holds up an ingest pass; a failure is retried after 3 h). State: `state/snow.sqlite` (pillow daily SWE, model
-daily sums). Pillows: SW.csv / SW_DailyArchive.csv (16:00 UTC row) and the station list from BC's WFS, stations
-without an elevation skipped. Forecasts: Open-Meteo historical-forecast archive (hrdps, rdps, gdps, ecmwf), hourly
-precipitation, temperature and humidity at the pillow's elevation, batches of 10 sites. This is short-lead
-stitched history, not a 1-3 day forecast; the page says so. Snow share per hour from the wet-bulb temperature;
-a day counts when the model's mean temperature is below -0.5 C, the pillow has both days and moved < 150 mm.
-Daily scores use the pillow gain clipped at 0; the season ratio uses the net change. The first run fetches from
-1 October; for the winter before, run once `snowverify --backfill 2025-11-01 2026-04-30`. `snowverify --selftest`
-runs offline checks. Pillows sit in sheltered clearings: nothing here speaks to wind loading, and it is not an
-avalanche forecast. Pillow data: Open Government Licence - British Columbia.
+once a day in a background thread (it waits 20 s between Open-Meteo requests, so it never holds up an ingest
+pass; a failure is retried after 3 h, a rate limit the next UTC day). State: `state/snow.sqlite`.
 
-Quota: a request weighs sites x max(1, days/14) x max(1, variables/10) of Open-Meteo's 10,000 free calls a day,
-shared with the live ingest; `SW_SNOW_CALLS_PER_DAY` (default 2500) caps the step per UTC day (spend kept in
-`state/snow.sqlite`), the estimate is logged, and ranges already stored are skipped. A `--backfill` is remembered
-and later daily steps continue it (about 7,000 weighted calls for 6 months of 124 pillows x 4 models: ~3 days).
-`SW_SNOW_FROM` (default 2022-07-01) is the earliest pillow day kept.
+- Pillows: SW.csv / SW_DailyArchive.csv, the 16:00 UTC row (08:00 PST, 09:00 PDT), and the station list from
+  BC's WFS; stations without an elevation (Open-Meteo answers 400 for the whole batch) and pillows with no reading
+  since 2022-07 (`SW_SNOW_FROM`) are skipped: 121 on 12 Dec 2026, of which 119 are in the current-season file.
+- Forecasts: Open-Meteo historical-forecast archive (hrdps, rdps, gdps, ecmwf), hourly precipitation, temperature
+  and humidity at the pillow's elevation, batches of 10 sites. This is short-lead stitched history, not a 1-3 day
+  forecast; the page says so. A day is the 24 h ending 16:00 UTC, which starts at 17:00 the day before, so each
+  request starts a day early; only windows with >= 23 complete hours (all three variables) are stored, and a stored
+  row is never replaced by a less complete one. Snow share per hour from the wet-bulb temperature.
+- Scored: the model's mean temperature below -0.5 C (drops ~24% of station-days and ~14% of >= 10 mm days; the page
+  says so), pillow reading on both days, net change < 150 mm, models compared on the station-days all have. Bias, storm
+  totals (pillow OR model >= 15 mm over 3 days) and the season ratio (>= 50 days and >= 100 mm) use the pillow's NET
+  change; MAE, r and the 10 mm event scores use the gain clipped at 0. Results are per winter (October-April) and
+  pooled, with coverage (days stored of days expected) and a pending-backfill flag in the JSON.
+- Regions follow the ID prefix (River Forecast Centre basins), approximate: 3x and 1D coast, 2F/2G Okanagan, other 2x
+  Columbia/Kootenay, other 1x Fraser/interior, 4x north.
+- Quota: a request weighs sites x max(1, days/14) x max(1, variables/10) of Open-Meteo's 10,000 free calls a day,
+  shared with the live ingest. `SW_SNOW_CALLS_PER_DAY` (default 2500) caps the step per UTC day; spend is reserved
+  atomically in `state/snow.sqlite` before each request and failed requests count. The run stops after two 429s in a
+  row. The estimate is logged. Ranges already stored are skipped, so a `--backfill` (remembered until every range is
+  stored) continues over later days: 6 months for 121 pillows x 4 models is about 7,000 weighted calls, ~3 days.
+  The first run fetches from 1 October; for last winter run once `snowverify --backfill 2025-11-01 2026-04-30`.
+- `snowverify --selftest` runs offline checks, including a day-by-day replay that must equal a one-go fetch.
+- Pillows sit in sheltered clearings: nothing here speaks to wind loading, and it is not an avalanche forecast.
+  Pillow data: Open Government Licence - British Columbia.
 
 Not done: ECCC's HRDPA precipitation analysis as a reference column (needs GRIB downloads sampled at each pillow:
 not cheap; follow-up). Alberta pillows: a short look found no documented machine-readable feed. rivers.alberta.ca

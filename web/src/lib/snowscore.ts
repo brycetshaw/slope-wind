@@ -6,20 +6,26 @@ export interface SnowMetrics {
   event_days?: number; forecast_days?: number; hit?: number | null; false_alarm?: number | null; csi?: number | null;
 }
 export interface RatioStats { n: number; median?: number; q1?: number; q3?: number }
-export interface SnowModel {
-  label: string;
-  regions: Record<string, SnowMetrics>;
-  three_day: { n: number; obs_mean_mm?: number; mae?: number; bias?: number; within_30pct?: number };
-  season_ratio: Record<string, RatioStats>;
-}
+export interface ThreeDay { n: number; pillow_storms?: number; model_storms?: number; mae?: number; bias?: number; within_30pct?: number | null }
+/** What the page shows for one set of station-days: all stored winters pooled ("all") or one winter. */
+export interface SnowBlock { regions: Record<string, SnowMetrics>; three_day: ThreeDay; season_ratio: RatioStats }
+export interface SnowModel { label: string; scores: Record<string, SnowBlock>; own: SnowMetrics }
+export interface SnowStat { days: number; bias: number | null; mae: number | null; model_mm: number; pillow_mm: number; ratio: number | null }
 export interface SnowStation {
   id: string; name: string; region: string; elev: number | null; lat: number; lng: number;
-  models: Record<string, { days: number; bias: number | null; mae: number | null; model_mm: number; pillow_mm: number; ratio: number | null }>;
+  scores: Record<string, Record<string, SnowStat>>;
 }
+/** One October-April winter: how much of it the stored forecasts cover. */
+export interface SnowWinter { id: string; expected_days: number; to_date: boolean; days_present: Record<string, number>; months: string[] }
 export interface SnowFile {
   generated: string;
   window: { first: string | null; last: string | null };
-  rules: { cold_c: number; event_mm: number; max_jump_mm: number; min_hours: number; ratio_min_days: number; ratio_min_mm: number };
+  winters: SnowWinter[];
+  backfill_pending: { start: string; end: string } | null;
+  rules: { cold_c: number; event_mm: number; storm_mm: number; max_jump_mm: number; min_hours: number; ratio_min_days: number; ratio_min_mm: number };
+  regions: Record<string, string>;
+  cold_filter: Record<string, { days: number; dropped_days: number; event_days: number; dropped_event_days: number | null }>;
+  common_days: number;
   forecast: string;
   pillows: string;
   models: Record<string, SnowModel>;
@@ -34,10 +40,10 @@ export async function loadSnow(): Promise<SnowFile | null> {
   return r.json();
 }
 
-export const REGION_ORDER = ["all", "columbia_kootenay", "fraser_interior", "south_coast_island", "north"];
+export const REGION_ORDER = ["all", "columbia_kootenay", "okanagan", "fraser_interior", "coast", "north"];
 export const REGION_LABEL: Record<string, string> = {
-  all: "All of BC", columbia_kootenay: "Columbia / Kootenay", fraser_interior: "Fraser and northern interior",
-  south_coast_island: "South Coast / Island", north: "North", other: "Other",
+  all: "All of BC", columbia_kootenay: "Columbia / Kootenay", okanagan: "Okanagan / Similkameen",
+  fraser_interior: "Fraser, Thompson and central interior", coast: "South Coast, Island and Lower Fraser", north: "Northern BC", other: "Other",
 };
 
 /** 0.62 -> "62%"; missing -> "–". */
@@ -46,9 +52,19 @@ export const pct = (v: number | null | undefined) => (v == null ? "–" : `${Mat
 export const num = (v: number | null | undefined, sign = false) =>
   v == null || !Number.isFinite(v) ? "–" : `${sign && v > 0 ? "+" : ""}${v.toFixed(1)}`;
 
-/** Stations that have a score for the model, ordered by a column (missing values last). */
-export function stationRows(file: SnowFile, model: string, by: "name" | "elev" | "days" | "mae" | "bias" | "ratio", dir = 1) {
-  const rows = file.stations.filter((s) => s.models[model]).map((s) => ({ s, m: s.models[model] }));
+/** The winter to open on: the latest finished one, else the latest. */
+export function defaultKey(file: SnowFile): string {
+  const done = file.winters.filter((w) => !w.to_date);
+  return (done.at(-1) ?? file.winters.at(-1))?.id ?? "all";
+}
+
+/** Wording for a winter: "2025-26" or "2026-27 (to date)". */
+export const winterLabel = (file: SnowFile, id: string) =>
+  id === "all" ? `All ${file.winters.length} winter${file.winters.length === 1 ? "" : "s"} pooled` : `${id}${file.winters.find((w) => w.id === id)?.to_date ? " (to date)" : ""}`;
+
+/** Stations that have a score for the model in the winter (or "all"), ordered by a column (missing values last). */
+export function stationRows(file: SnowFile, key: string, model: string, by: "name" | "elev" | "days" | "mae" | "bias" | "ratio", dir = 1) {
+  const rows = file.stations.filter((s) => s.scores[key]?.[model]).map((s) => ({ s, m: s.scores[key][model] }));
   const val = (x: (typeof rows)[number]): number | string | null =>
     by === "name" ? x.s.name : by === "elev" ? x.s.elev : by === "bias" ? x.m.bias : by === "mae" ? x.m.mae : by === "days" ? x.m.days : x.m.ratio;
   return rows.sort((a, b) => {
