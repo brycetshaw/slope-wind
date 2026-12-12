@@ -352,7 +352,7 @@ def selftest() -> int:
     check("qc: mean 500 km/h or above its gust flagged; bad gust is missing",
           qc.impossible(500.0, None) and qc.impossible(80.0, 20.0) and not qc.impossible(138.0, 160.0)
           and qc.sane_gust(371.0) is None)
-    import tempfile, pathlib
+    import pathlib
     from . import verify as V
     db0, V.DB = V.DB, pathlib.Path(tempfile.mkdtemp()) / "v.sqlite"
     try:   # the archive keeps raw values: publishing a sanitised copy must not weaken the evidence
