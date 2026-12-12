@@ -59,3 +59,19 @@ winter out. Variants: HRDPS-only vs all models, with and without terrain, land c
 
 ## Test
 `python -m unittest test_quota` (ledger cap and the two-429 stop).
+
+## Results so far (2026-12-12)
+Station history (`obs.py report`; stations with >= 1000 QC-passing hourly readings): 465 / 504 / 504 stations in winters 2023-24 / 24-25 / 25-26;
+502 in at least two winters, 451 in all three (ECCC 120, BC Wildfire 273, Avalanche Canada 109 with two winters). 8.1 M hourly rows, 570 stations
+with data. Two Avalanche Canada station-winters (90 in 2024-25, 128 in 2023-24) return empty bodies: gaps.
+Checks: BC Wildfire stamps are PST (shift 0 matches the live feed, MAE 0.08 km/h over 28.8 k hours; +-1 h is far worse); ECCC shift 0 best (MAE 1.9, r 0.97; the
+climate-hourly mean is not the same average as the live past-hour mean).
+
+45-day table reproduced (`score.py spike`, windy MAE km/h, plan -> here): fit 10.90 -> 10.90, mean of 4 fits 11.48 -> 11.48, 4 models 11.01 -> 11.01,
++terrain 10.52 -> 10.52, +land cover 10.14 -> 10.14, oracle 7.43 -> 7.43, raw-QC baseline 13.02 -> 13.02; all stations 11.66 -> 9.90 plan, 11.67 -> 9.92 here.
+
+First true-lead slice (HRDPS previous_day1, 250 stations, winter 2025-26, 10 m only; one winter, so the winter-held-out score does not exist yet):
+baseline fit 13.68, GBM no GIS 12.27, + terrain 11.66, + land cover 11.20 (-18 % vs fit; -15 % in the per-station mean, interval -17 to -13), + canopy 11.09.
+The baseline is weak here (no 700 hPa at true lead), so the no-GIS gain is inflated; the GIS step on top (12.27 -> 11.20) is the comparable number.
+
+Open-Meteo's own `X-RateLimit-Cost` for these calls was 40 % of the brief's formula (80 vs 200 for 50 sites x 56 days x 4 variables); the ledger keeps the conservative formula.
