@@ -2,7 +2,7 @@
 
   python score.py spike                reproduce the 45-day evidence table from spike_v.sqlite
   python score.py hist LEAD [--scheme weeks|winter|both] [--train open|all|both] [--stride N]   LEAD = short | prev1 | mixed
-  python score.py gate [--split-test] [--stride N]   B3's gate: whole winter held out both ways x hidden blocks, all stations, per station
+  python score.py gate                 B3's gate (gate.py): no options; winters, stride and rules are pinned
 
 Method (the spike's, nothing tuned on test folds; hyper-parameters are the spike's):
   * hidden = the station's ~100 km block (1.0 deg lat x 1.5 deg lng, 5 random groups, seed 0) AND the week (4 groups of whole
@@ -42,7 +42,8 @@ def sp(u, v):
 class Data:
     """d (pairs frame) -> arrays, features, folds. Port of the spike's base.py / exp2.py."""
 
-    def __init__(self, d: pd.DataFrame, M: list[str], drop: tuple = (), filt: bool = True, use_dem: bool = False):
+    def __init__(self, d: pd.DataFrame, M: list[str], drop: tuple = (), filt: bool = True, use_dem: bool = False, train_weights: bool = False):
+        self.train_w = train_weights   # True: a station's training weight = 1 / its TRAINING rows (history, gate); False: spike reproduction
         if use_dem and "dem" in d:   # as a pin would: elevation from the DEM, the listed height only where there is no DEM
             d = d.assign(elev=d.dem.where(d.dem.notna(), d.elev))
         if filt:   # the spike's base.py: impossible means and one named garbage station
@@ -91,7 +92,7 @@ class Data:
                                    "elev": si.elev, "tree500": si["tree500"] if "tree500" in si else np.nan, "open": si.open})
         self.W = ((d.t - d.t.min()) // (7 * 86400)).values % 4
         self.n = d.groupby("station").t.transform("size").values
-        self.wt = 1 / self.n
+        self.wt = 1 / self.n   # metric weights (pooled score)
         self.op = d.open.values
         self.alls = self.n >= MIN_ROWS_ALL   # as the spike: every station with enough hours, not just the open ones
         self.raw10 = F.hrdps_s10.values
@@ -113,10 +114,17 @@ class Data:
         self.lc = L
         self.chm = d[[c for c in d.columns if c.startswith("chm_")]]
 
+    def wtr(self, tr):
+        """Training weights: 1 / (the station's rows among the training rows) when train_weights, else the all-rows weight."""
+        if not self.train_w:
+            return self.wt[tr]
+        code = pd.factorize(self.st[tr])[0]
+        return 1.0 / np.bincount(code)[code]
+
     # -- the global fit, parameters chosen on the training rows only
     def fitg(self, m, tr):
         a = self.arr; u, v, u7, v7 = (a[m + x][tr] for x in ("_u10", "_v10", "_u7", "_v7"))
-        e, y, w = self.el[tr], self.o[tr], self.wt[tr]; best = None
+        e, y, w = self.el[tr], self.o[tr], self.wtr(tr); best = None
         for lo in range(1000, 2401, 400):
             for hi in range(lo + 800, 4001, 600):
                 for wm in (.2, .4, .6, .8, 1.):
@@ -170,6 +178,7 @@ def run_folds(D: Data, folds, train_sel, test_sel, have_lc, have_chm, stride: in
             continue
         fp = {m: D.fitg(m, tr) for m in D.M}   # the global fit always sees every training row
         a = {m: D.preg(m, fp[m], tr) for m in D.M}; b = {m: D.preg(m, fp[m], te) for m in D.M}
+        wtr = D.wtr(tr)
         sub = np.arange(len(tr)) % stride == 0   # the boosting sees every stride-th training hour (neighbouring hours are near-duplicates)
         put("global HRDPS fit (baseline)", te, b["hrdps"])
         put(f"mean of {len(D.M)} fitted models", te, np.mean([b[m] for m in D.M], 0))
@@ -180,7 +189,7 @@ def run_folds(D: Data, folds, train_sel, test_sel, have_lc, have_chm, stride: in
             if ex is not None:
                 A = np.c_[A, ex]
             kw = dict(nl=8, it=300, leaf=800 // stride) if terr else dict(leaf=300 // stride)   # leaf in original-hour units
-            put(n, te, np.maximum(b["hrdps"] + gbm(np.c_[A[tr], a["hrdps"]][sub], (D.o[tr] - a["hrdps"])[sub], D.wt[tr][sub] * stride,
+            put(n, te, np.maximum(b["hrdps"] + gbm(np.c_[A[tr], a["hrdps"]][sub], (D.o[tr] - a["hrdps"])[sub], wtr[sub] * stride,
                                                    np.c_[A[te], b["hrdps"]], **kw), 0))
         print(f"  fold {k + 1}/{len(folds)} train {len(tr)} test {len(te)}", flush=True)
     # oracle: each station's true fixed factor on the baseline (uses the test rows: an upper bound, not a method)
@@ -290,100 +299,8 @@ def folds_winter(D: Data):
     return [((D.G != g) & (w != x), (D.G == g) & (w == x)) for x in sorted(set(w)) for g in range(5)]
 
 
-FOREST = 0.6   # share of trees within 500 m
-
-
 def opt(name, default):
     return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
-
-
-def load_hist(lead, split_test=False):
-    d = pd.read_parquet(DATA_DIR / f"pairs_hist_{lead}.parquet")
-    if split_test:   # plumbing test only: one winter cut in two by date; says nothing about two winters
-        d = d.assign(winter=np.where(d.t < pd.Timestamp("2026-01-15", tz="UTC").timestamp(), "A (test split)", "B (test split)"))
-    M = [m for m in ("hrdps", "ecmwf") if f"{m}_u10" in d]
-    return Data(d, M, use_dem=True)
-
-
-def gate():
-    """B3's gate (plan 2026-12-11-accuracy.md): train on one winter, score the other, both ways, hidden ~100 km blocks, HRDPS day-ahead,
-    ALL stations, one vote per station. Passes when, for the HRDPS-only learned model (terrain + land cover) vs the same model without GIS:
-      (1) per-station windy MAE at least 5 % lower with the 95 % block interval entirely below zero,
-      (2) open stations not worse, (3) no tree-cover class clearly worse (class interval entirely above zero),
-      (4) it also beats the app's real fit (with 700 hPa) at short lead (needs the short-lead history).
-    A forest switch-off (no-GIS prediction where > 60 % trees within 500 m) is decided on the TRAINING winter(s) only, by the
-    hidden-block CV inside them, never on the test winter."""
-    stride = int(opt("--stride", 8)); split = "--split-test" in sys.argv
-    D = load_hist("prev1", split)
-    winters = sorted(set(D.d.winter))
-    print(f"gate on day-ahead HRDPS (prev1): {len(D.d)} rows, {D.d.station.nunique()} stations, winters {winters}" + ("   [SPLIT TEST: plumbing only]" if split else ""))
-    if len(winters) < 2:
-        print("needs two winters of day-ahead history; run om.py (first the three gate slices) then build_pairs.py hist prev1"); return
-    lc = D.lc.shape[1] > 0; chm = False
-    cnt = D.d.groupby("winter").station.nunique(); days = D.d.groupby("winter").t.agg(lambda t: (t.max() - t.min()) / 86400)
-    print("  coverage:", {w: f"{cnt[w]} stations, {days[w]:.0f} days" for w in winters})
-    incomplete = cnt.min() < 0.8 * cnt.max() or days.min() < 0.8 * days.max()
-    if incomplete:
-        print("  WARNING: the winters differ in stations or length (downloads unfinished): the result below is PRELIMINARY, not the gate")
-    G_, N_ = "GBM hrdps-only + terrain + land cover", "GBM hrdps-only, no GIS"
-    KEEP = (G_, N_)
-    forest = (D.d.tree500.values > FOREST)
-    wv = D.d.winter.values
-    # 1. verdict per winter, from hidden-block CV inside that winter alone
-    worse = {}
-    for w in winters:
-        P = run_folds(D, [(a & (wv == w), b & (wv == w)) for a, b in folds_weeks(D)], D.alls, D.alls, lc, chm, stride, KEEP)
-        E, _ = per_station(D, P, D.alls & (wv == w))
-        fs = D.sinfo.loc[E.index].tree500 > FOREST
-        c = block_ci(D, E.loc[fs, G_], E.loc[fs, N_])
-        worse[w] = c["rel"] > 0
-        print(f"  training-winter check {w}: forest stations ({fs.sum()}) GIS vs no GIS {fmt(c)}  -> switch off in forest: {worse[w]}")
-    # 2. held-out winter x hidden blocks (each winter is the test winter once = both ways when there are two)
-    P = run_folds(D, folds_winter(D), D.alls, D.alls, lc, chm, stride, KEEP)
-    print("\nheld-out winters (train on the others, blocks hidden), ALL stations")
-    report(D, P, D.alls, title="held-out winter x hidden blocks, ALL stations")
-    # 3. switch-off decided on the training winters only
-    P2 = {k: v.copy() for k, v in P.items()}
-    for x in winters:
-        if any(worse[w] for w in winters if w != x):
-            r = (wv == x) & forest
-            P2[G_][r] = P2[N_][r]
-    sw = any(worse.values())
-    pg = P2 if sw else P
-    E, common = per_station(D, pg, D.alls)
-    allc = block_ci(D, E[G_], E[N_]); S = D.sinfo.loc[E.index]
-    opn = block_ci(D, E.loc[S.open, G_], E.loc[S.open, N_])
-    cls = {}
-    for k, idx in S.groupby(pd.cut(S.tree500, [-1, .1, .3, .6, 2], labels=["< 10 %", "10-30 %", "30-60 %", "> 60 %"]), observed=True).groups.items():
-        if len(idx) >= 8:
-            cls[k] = block_ci(D, E.loc[idx, G_], E.loc[idx, N_])
-    print(f"\nGATE ({'with forest switch-off chosen on the training winter' if sw else 'no forest switch-off was indicated by the training winters'})")
-    c1 = allc["rel"] <= -5 and allc["hi"] < 0
-    c2 = opn["rel"] <= 0
-    c3 = not any(c["lo"] > 0 for c in cls.values())
-    print(f"  (1) all stations, GIS vs no-GIS: {fmt(allc)}   need <= -5 % and interval below 0: {'PASS' if c1 else 'FAIL'}")
-    print(f"  (2) open stations: {fmt(opn)}   need not worse: {'PASS' if c2 else 'FAIL'}")
-    for k, c in cls.items():
-        print(f"      trees {k}: {fmt(c)}")
-    print(f"  (3) no tree-cover class clearly worse: {'PASS' if c3 else 'FAIL'}")
-    try:
-        short_check(stride, split)
-    except FileNotFoundError:
-        print("  (4) beats the app's real fit at short lead: NOT RUN (no pairs_hist_short.parquet; needs the short-lead slices)")
-    print("  verdict so far:", ("PRELIMINARY " if incomplete else "") + ("PASS (1-3; (4) pending)" if c1 and c2 and c3 else "FAIL / not shown"))
-
-
-def short_check(stride, split):
-    D = load_hist("short", split)
-    winters = sorted(set(D.d.winter))
-    if len(winters) < 2:
-        print("  (4) beats the app's real fit at short lead: NOT RUN (short-lead history has one winter)"); return
-    lc = D.lc.shape[1] > 0
-    P = run_folds(D, folds_winter(D), D.alls, D.alls, lc, False, stride, ("GBM hrdps-only + terrain + land cover",))
-    E, _ = per_station(D, P, D.alls)
-    g = "GBM hrdps-only + terrain + land cover"; f = "global HRDPS fit (baseline)"
-    c = block_ci(D, E[g], E[f])
-    print(f"  (4) short lead, learned GIS vs the app's fit (with 700 hPa): {fmt(c)}   need interval below 0: {'PASS' if c['hi'] < 0 else 'FAIL'}")
 
 
 def main():
@@ -413,7 +330,8 @@ def main():
                 print("  plan: all stations 11.66 -> 9.90 (fit -> terrain + land cover)")
         # stations of the plan's variants are named "GBM 4 models ..." here too
     elif mode == "gate":
-        gate()
+        import gate
+        gate.main()
     else:
         import build_pairs as bp
         lead = sys.argv[2]; scheme = sys.argv[sys.argv.index("--scheme") + 1] if "--scheme" in sys.argv else "both"
@@ -421,7 +339,7 @@ def main():
         if "--winter" in sys.argv:
             d = d[d.winter == opt("--winter", "")]
         M = [m for m in ("hrdps", "ecmwf") if f"{m}_u10" in d]
-        D = Data(d, M, use_dem=True)
+        D = Data(d, M, use_dem=True, train_weights=True)
         lc = D.lc.shape[1] > 0; chm = D.chm.shape[1] > 0
         print(f"history lead={lead}: {len(D.d)} rows, {D.d.station.nunique()} stations, winters {sorted(set(D.d.winter))}, models {M}")
         stride = int(sys.argv[sys.argv.index("--stride") + 1]) if "--stride" in sys.argv else 8
