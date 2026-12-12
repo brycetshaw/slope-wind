@@ -30,6 +30,10 @@ def stations() -> pd.DataFrame:
     return pd.read_sql("select id station, lat, lng, elev from station", sqlite3.connect(HIST_DB))
 
 
+def _nanmax(a):
+    return np.nanmax(a) if np.isfinite(a).any() else np.nan
+
+
 def terrain(s: pd.DataFrame) -> pd.DataFrame:
     ds = rasterio.open(DEM)
     gt = ds.transform
@@ -41,16 +45,23 @@ def terrain(s: pd.DataFrame) -> pd.DataFrame:
         halo = int(20000 / res) + 2
         cx = int((math.radians(r.lng) * R - gt.c) / gt.a)
         cy = int((R * math.log(math.tan(math.pi / 4 + math.radians(r.lat) / 2)) - gt.f) / gt.e)
-        if not (halo <= cx < ds.width - halo and halo <= cy < ds.height - halo):
+        # near the DEM's edge (coast, border) use the part of the window that exists; the rest stays NaN and is reported
+        z = np.full((2 * halo + 1, 2 * halo + 1), np.nan)
+        x0, y0 = max(cx - halo, 0), max(cy - halo, 0)
+        x1, y1 = min(cx + halo + 1, ds.width), min(cy + halo + 1, ds.height)
+        if x1 <= x0 or y1 <= y0:
             continue
-        z = ds.read(1, window=Window(cx - halo, cy - halo, 2 * halo + 1, 2 * halo + 1)).astype(float)
-        z[z < -1000] = np.nan
+        part = ds.read(1, window=Window(x0, y0, x1 - x0, y1 - y0)).astype(float)
+        part[part < -1000] = np.nan
+        z[y0 - (cy - halo):y1 - (cy - halo), x0 - (cx - halo):x1 - (cx - halo)] = part
         z0 = z[halo, halo]
+        if not np.isfinite(z0) and np.isfinite(z[halo - 2:halo + 3, halo - 2:halo + 3]).any():
+            z0 = np.nanmean(z[halo - 2:halo + 3, halo - 2:halo + 3])   # a coastal station on a no-data pixel: take the neighbours
         if not np.isfinite(z0):
             continue
         yy, xx = np.mgrid[-halo:halo + 1, -halo:halo + 1]
         rr = np.hypot(xx, yy) * res
-        f = {"station": r.station, "dem": z0, "dem_err": r.elev - z0}
+        f = {"station": r.station, "dem": z0, "dem_err": r.elev - z0, "dem_missing20km": float(np.mean(np.isnan(z[rr <= 20000])))}
         for q in (300, 600, 1200, 2500, 5000, 10000, 20000):
             m = rr <= q
             zz = z[m]
@@ -62,7 +73,7 @@ def terrain(s: pd.DataFrame) -> pd.DataFrame:
             for az in AZ:
                 x = np.rint(halo + np.sin(np.radians(az)) * dd / res).astype(int)
                 y = np.rint(halo - np.cos(np.radians(az)) * dd / res).astype(int)
-                f[f"hz_{lab}_{int(az)}"] = np.nanmax(np.degrees(np.arctan((z[y, x] - z0 - 5) / dd)))
+                f[f"hz_{lab}_{int(az)}"] = _nanmax(np.degrees(np.arctan((z[y, x] - z0 - 5) / dd)))
         rec.append(f)
     return pd.DataFrame(rec)
 

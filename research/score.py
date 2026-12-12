@@ -1,17 +1,20 @@
 """Scoring: does a learned correction from terrain + land cover cut windy-hour error at places with no station?
 
-  python score.py spike                reproduce the 45-day evidence table (plan 2026-12-11-accuracy.md) from spike_v.sqlite
-  python score.py hist LEAD [--scheme weeks|winter|both]   the multi-winter history; LEAD = short | prev1 | mixed
+  python score.py spike                reproduce the 45-day evidence table from spike_v.sqlite
+  python score.py hist LEAD [--scheme weeks|winter|both] [--train open|all|both] [--stride N]   LEAD = short | prev1 | mixed
+  python score.py gate [--split-test] [--stride N]   B3's gate: whole winter held out both ways x hidden blocks, all stations, per station
 
-Method (kept from the spike, nothing tuned on test folds; hyper-parameters are the spike's):
+Method (the spike's, nothing tuned on test folds; hyper-parameters are the spike's):
   * hidden = the station's ~100 km block (1.0 deg lat x 1.5 deg lng, 5 random groups, seed 0) AND the week (4 groups of whole
-    weeks, week index mod 4) are both unseen: train on G != g and W != f, test on G == g and W == f.
-    scheme "winter" (needs >= 2 winters): train on the other winters and the other blocks, test on one whole held-out winter.
-  * windy = observed or HRDPS >= 20 km/h (HRDPS 10 m, or the 10 m/700 hPa blend). Stations weigh equally (weight 1/rows).
-  * baseline = the global HRDPS fit: wind = scale * smoothstep blend of 10 m and 700 hPa by elevation, parameters chosen on the
-    training folds only (the product's calib in miniature). Learned variants = gradient boosting on the residual of that fit.
-  * variants: HRDPS-only features vs all models, with / without terrain, with / without 10 m land cover (and canopy height).
-  * interval: bootstrap over stations (paired with the baseline, 1000 draws).
+    weeks) are both unseen. Scheme "winter": train on the other winters and other blocks, test on one held-out winter and block.
+  * windy = observed or HRDPS >= 20 km/h. Two scores are always printed and labelled:
+      per station (HEADLINE): each station's mean absolute error over its own windy hours, then the mean over stations (one vote each);
+      pooled: windy hours of all stations, each hour weighted 1/(the station's hours), i.e. the spike's table; long-record, windy
+              stations count for more of it. Plan evidence rows before 2026-12-12 were pooled.
+  * baseline = the global HRDPS fit chosen on training folds; learned variants = gradient boosting on its residual.
+  * intervals: bootstrap over ~100 km BLOCKS (stations in a block move together), 1000 draws, both vs the fit and GIS vs no-GIS,
+    plus the share of blocks and stations that get worse, and breakdowns by region, elevation band and tree cover.
+  * history uses the DEM elevation of the site (a pin has no listed elevation); the spike path keeps the listed one to reproduce.
 """
 from __future__ import annotations
 
@@ -39,7 +42,9 @@ def sp(u, v):
 class Data:
     """d (pairs frame) -> arrays, features, folds. Port of the spike's base.py / exp2.py."""
 
-    def __init__(self, d: pd.DataFrame, M: list[str], drop: tuple = (), filt: bool = True):
+    def __init__(self, d: pd.DataFrame, M: list[str], drop: tuple = (), filt: bool = True, use_dem: bool = False):
+        if use_dem and "dem" in d:   # as a pin would: elevation from the DEM, the listed height only where there is no DEM
+            d = d.assign(elev=d.dem.where(d.dem.notna(), d.elev))
         if filt:   # the spike's base.py: impossible means and one named garbage station
             d = d[(d.spd <= 200) & ~((d.ogust.notna()) & (d.spd > d.ogust * 1.1 + 2)) & ~d.station.isin(drop)]
         self.d = d = d.sort_values(["station", "t"]).reset_index(drop=True)
@@ -80,6 +85,10 @@ class Data:
         blk = np.floor(d.lat / 1.0).astype(int).astype(str) + "_" + np.floor(d.lng / 1.5).astype(int).astype(str)
         ub = sorted(blk.unique()); rng = np.random.RandomState(0); rng.shuffle(ub)
         self.G = blk.map({b: i % 5 for i, b in enumerate(ub)}).values
+        self.blk = blk.values
+        si = d.groupby("station").first()
+        self.sinfo = pd.DataFrame({"blk": si.apply(lambda r: f"{int(np.floor(r.lat))}_{int(np.floor(r.lng / 1.5))}", axis=1), "lat": si.lat, "lng": si.lng,
+                                   "elev": si.elev, "tree500": si["tree500"] if "tree500" in si else np.nan, "open": si.open})
         self.W = ((d.t - d.t.min()) // (7 * 86400)).values % 4
         self.n = d.groupby("station").t.transform("size").values
         self.wt = 1 / self.n
@@ -150,7 +159,7 @@ def variants(D: Data, have_lc: bool, have_chm: bool) -> dict:
     return v
 
 
-def run_folds(D: Data, folds, train_sel, test_sel, have_lc, have_chm, stride: int = 1) -> dict:
+def run_folds(D: Data, folds, train_sel, test_sel, have_lc, have_chm, stride: int = 1, keep: tuple | None = None) -> dict:
     """folds: iterable of (train_mask, test_mask) already combined with hidden blocks / weeks. Returns {name: prediction array}."""
     P: dict = {}
     V = variants(D, have_lc, have_chm)
@@ -165,6 +174,8 @@ def run_folds(D: Data, folds, train_sel, test_sel, have_lc, have_chm, stride: in
         put("global HRDPS fit (baseline)", te, b["hrdps"])
         put(f"mean of {len(D.M)} fitted models", te, np.mean([b[m] for m in D.M], 0))
         for n, (cols, ex, terr) in V.items():
+            if keep and n not in keep:
+                continue
             A = D.F[cols].values
             if ex is not None:
                 A = np.c_[A, ex]
@@ -181,35 +192,87 @@ def run_folds(D: Data, folds, train_sel, test_sel, have_lc, have_chm, stride: in
     return P
 
 
-def report(D: Data, P: dict, base_sel: np.ndarray, ref="global HRDPS fit (baseline)", title=""):
-    print(f"\n== {title}  (stations scored: {len(np.unique(D.st[base_sel]))}, windy MAE km/h, stations weigh equally)")
-    e0 = None; rows = []
-    mae = lambda p, m: np.sum(D.wt[m] * abs(p[m] - D.o[m])) / D.wt[m].sum()   # noqa: E731
-    common = base_sel.copy()
+def per_station(D: Data, P: dict, sel: np.ndarray):
+    """(E, common): E[station, variant] = mean |error| over the station's windy hours, on rows every variant predicts."""
+    common = sel.copy()
     for p in P.values():
         common &= ~np.isnan(p)
-    for n, p in P.items():
-        a = common
-        e = pd.Series(abs(p - D.o)[a & D.windy]).groupby(D.st[a & D.windy]).mean()
-        if n == ref:
-            e0 = e
-        rows.append((n, p, a, e))
+    m = common & D.windy
+    E = pd.DataFrame({n: pd.Series(abs(p - D.o)[m]).groupby(D.st[m]).mean() for n, p in P.items()})
+    return E, common
+
+
+def block_ci(D: Data, ea: pd.Series, eb: pd.Series, draws: int = 1000, seed: int = 1):
+    """Relative change (mean ea / mean eb - 1, %) per station with a bootstrap over ~100 km blocks, and shares worse."""
+    df = pd.concat([ea, eb], axis=1, keys=["a", "b"]).dropna().join(D.sinfo.blk)
+    g = df.groupby("blk").agg(sa=("a", "sum"), sb=("b", "sum"), n=("a", "size"))
+    rel = (df.a.mean() / df.b.mean() - 1) * 100
+    rng = np.random.RandomState(seed); idx = rng.randint(0, len(g), (draws, len(g)))
+    bs = (g.sa.values[idx].sum(1) / g.sb.values[idx].sum(1) - 1) * 100
+    return dict(rel=rel, lo=np.percentile(bs, 2.5), hi=np.percentile(bs, 97.5), n=len(df), blocks=len(g),
+                worse_blocks=float((g.sa > g.sb).mean()), worse_stations=float((df.a > df.b).mean()))
+
+
+def fmt(c):
+    return (f"{c['rel']:+5.1f} % [{c['lo']:+5.1f}, {c['hi']:+5.1f}]  worse: {c['worse_blocks']:.0%} of {c['blocks']} blocks, "
+            f"{c['worse_stations']:.0%} of {c['n']} stations")
+
+
+def region(r):
+    if r.lat >= 56: return "north (>= 56 N)"
+    if r.lng > -120 + (60 - r.lat) * 0.55: return "Alberta"
+    if r.lng < -122.5: return "BC coast"
+    return "BC interior"
+
+
+def breakdowns(D: Data, E: pd.DataFrame, gis: str, nog: str):
+    S = D.sinfo.loc[E.index].copy()
+    S["region"] = S.apply(region, axis=1)
+    S["elev band (m)"] = pd.cut(S.elev, [-1e9, 800, 1500, 2200, 1e9], labels=["< 800", "800-1500", "1500-2200", "> 2200"]).astype(str)
+    S["trees within 500 m"] = pd.cut(S.tree500, [-1, .1, .3, .6, 2], labels=["< 10 %", "10-30 %", "30-60 %", "> 60 %"]).astype(str)
+    S["open station"] = np.where(S.open, "open", "not open")
+    print(f"  breakdowns, {gis}  vs  {nog}  (per-station windy MAE, block interval)")
+    out = {}
+    for col in ("region", "elev band (m)", "trees within 500 m", "open station"):
+        for k, idx in S.groupby(col).groups.items():
+            if len(idx) < 8:
+                continue
+            c = block_ci(D, E.loc[idx, gis], E.loc[idx, nog]); out[(col, k)] = c
+            print(f"    {col:20s} {k:16s} {fmt(c)}   ({E.loc[idx, nog].mean():.2f} -> {E.loc[idx, gis].mean():.2f})")
+    return out
+
+
+def pairs_of(P: dict):
     out = []
-    for n, p, a, e in rows:
-        w = mae(p, a & D.windy); ci = ""
-        if e0 is not None and n != ref:
-            df = pd.concat([e, e0], axis=1).dropna(); r = np.random.RandomState(1)
-            diff, b0 = df.iloc[:, 0].values, df.iloc[:, 1].values
-            bs = []
-            for _ in range(1000):
-                j = r.randint(0, len(diff), len(diff)); bs.append((diff[j].mean() - b0[j].mean()) / b0[j].mean() * 100)
-            rel = (diff.mean() - b0.mean()) / b0.mean() * 100
-            ci = f"{rel:+5.1f} % [{np.percentile(bs, 2.5):+5.1f}, {np.percentile(bs, 97.5):+5.1f}]  stations better {np.mean(diff < b0):.0%}"
-        out.append((n, w, mae(p, a), ci))
-    w0 = next(w for n, w, _, _ in out if n == ref)
-    print(f"{'variant':46s} {'windy':>6s} {'vs fit':>7s} {'all':>6s}  change in the mean of per-station windy MAE (bootstrap by station, 95 % interval)")
-    for n, w, al, ci in out:
-        print(f"{n:46s} {w:6.2f} {'' if n == ref else format((w - w0) / w0 * 100, '+6.1f') + '%':>7s} {al:6.2f}  {ci}")
+    for n in P:
+        if " + terrain" in n:
+            nog = n.split(" + ")[0] + ", no GIS"
+            if nog in P:
+                out.append((n, nog))
+    return out
+
+
+def report(D: Data, P: dict, base_sel: np.ndarray, ref="global HRDPS fit (baseline)", title="", detail=True):
+    E, common = per_station(D, P, base_sel)
+    w = common & D.windy
+    mae = lambda p, m: np.sum(D.wt[m] * abs(p[m] - D.o[m])) / D.wt[m].sum()   # noqa: E731
+    print(f"\n== {title}\n   stations scored: {len(E)}; windy MAE km/h. PER STATION = mean over stations of each one's own windy-hour MAE (headline); "
+          f"POOLED = windy hours weighted 1/(station hours) (the spike's table)")
+    print(f"{'variant':46s} {'PER STATION':>11s} {'vs fit':>7s} {'POOLED':>7s} {'vs fit':>7s}   vs the fit: change per station [95 % interval over ~100 km blocks]; share worse")
+    e0, p0 = E[ref].mean(), mae(P[ref], w)
+    out = []
+    for n, p in P.items():
+        ps, pl = E[n].mean(), mae(p, w)
+        ci = "" if n == ref else fmt(block_ci(D, E[n], E[ref]))
+        print(f"{n:46s} {ps:11.2f} {'' if n == ref else format((ps / e0 - 1) * 100, '+6.1f') + '%':>7s} {pl:7.2f} {'' if n == ref else format((pl / p0 - 1) * 100, '+6.1f') + '%':>7s}   {ci}")
+        out.append((n, ps, pl))
+    if detail:
+        print("  GIS vs the same model without GIS (per station, block interval):")
+        for g, nog in pairs_of(P):
+            print(f"    {g:46s} {fmt(block_ci(D, E[g], E[nog]))}")
+        prs = pairs_of(P)
+        if prs:
+            breakdowns(D, E, *prs[-1] if "canopy" not in prs[-1][0] else prs[-2])
     return out
 
 
@@ -225,6 +288,97 @@ def folds_weeks(D: Data):
 def folds_winter(D: Data):
     w = D.d.winter.values
     return [((D.G != g) & (w != x), (D.G == g) & (w == x)) for x in sorted(set(w)) for g in range(5)]
+
+
+FOREST = 0.6   # share of trees within 500 m
+
+
+def opt(name, default):
+    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
+
+
+def load_hist(lead, split_test=False):
+    d = pd.read_parquet(DATA_DIR / f"pairs_hist_{lead}.parquet")
+    if split_test:   # plumbing test only: one winter cut in two by date; says nothing about two winters
+        d = d.assign(winter=np.where(d.t < pd.Timestamp("2026-01-15", tz="UTC").timestamp(), "A (test split)", "B (test split)"))
+    M = [m for m in ("hrdps", "ecmwf") if f"{m}_u10" in d]
+    return Data(d, M, use_dem=True)
+
+
+def gate():
+    """B3's gate (plan 2026-12-11-accuracy.md): train on one winter, score the other, both ways, hidden ~100 km blocks, HRDPS day-ahead,
+    ALL stations, one vote per station. Passes when, for the HRDPS-only learned model (terrain + land cover) vs the same model without GIS:
+      (1) per-station windy MAE at least 5 % lower with the 95 % block interval entirely below zero,
+      (2) open stations not worse, (3) no tree-cover class clearly worse (class interval entirely above zero),
+      (4) it also beats the app's real fit (with 700 hPa) at short lead (needs the short-lead history).
+    A forest switch-off (no-GIS prediction where > 60 % trees within 500 m) is decided on the TRAINING winter(s) only, by the
+    hidden-block CV inside them, never on the test winter."""
+    stride = int(opt("--stride", 8)); split = "--split-test" in sys.argv
+    D = load_hist("prev1", split)
+    winters = sorted(set(D.d.winter))
+    print(f"gate on day-ahead HRDPS (prev1): {len(D.d)} rows, {D.d.station.nunique()} stations, winters {winters}" + ("   [SPLIT TEST: plumbing only]" if split else ""))
+    if len(winters) < 2:
+        print("needs two winters of day-ahead history; run om.py (first the three gate slices) then build_pairs.py hist prev1"); return
+    lc = D.lc.shape[1] > 0; chm = False
+    G_, N_ = "GBM hrdps-only + terrain + land cover", "GBM hrdps-only, no GIS"
+    KEEP = (G_, N_)
+    forest = (D.d.tree500.values > FOREST)
+    wv = D.d.winter.values
+    # 1. verdict per winter, from hidden-block CV inside that winter alone
+    worse = {}
+    for w in winters:
+        P = run_folds(D, [(a & (wv == w), b & (wv == w)) for a, b in folds_weeks(D)], D.alls, D.alls, lc, chm, stride, KEEP)
+        E, _ = per_station(D, P, D.alls & (wv == w))
+        fs = D.sinfo.loc[E.index].tree500 > FOREST
+        c = block_ci(D, E.loc[fs, G_], E.loc[fs, N_])
+        worse[w] = c["rel"] > 0
+        print(f"  training-winter check {w}: forest stations ({fs.sum()}) GIS vs no GIS {fmt(c)}  -> switch off in forest: {worse[w]}")
+    # 2. held-out winter x hidden blocks (each winter is the test winter once = both ways when there are two)
+    P = run_folds(D, folds_winter(D), D.alls, D.alls, lc, chm, stride, KEEP)
+    print("\nheld-out winters (train on the others, blocks hidden), ALL stations")
+    report(D, P, D.alls, title="held-out winter x hidden blocks, ALL stations")
+    # 3. switch-off decided on the training winters only
+    P2 = {k: v.copy() for k, v in P.items()}
+    for x in winters:
+        if any(worse[w] for w in winters if w != x):
+            r = (wv == x) & forest
+            P2[G_][r] = P2[N_][r]
+    sw = any(worse.values())
+    pg = P2 if sw else P
+    E, common = per_station(D, pg, D.alls)
+    allc = block_ci(D, E[G_], E[N_]); S = D.sinfo.loc[E.index]
+    opn = block_ci(D, E.loc[S.open, G_], E.loc[S.open, N_])
+    cls = {}
+    for k, idx in S.groupby(pd.cut(S.tree500, [-1, .1, .3, .6, 2], labels=["< 10 %", "10-30 %", "30-60 %", "> 60 %"]), observed=True).groups.items():
+        if len(idx) >= 8:
+            cls[k] = block_ci(D, E.loc[idx, G_], E.loc[idx, N_])
+    print(f"\nGATE ({'with forest switch-off chosen on the training winter' if sw else 'no forest switch-off was indicated by the training winters'})")
+    c1 = allc["rel"] <= -5 and allc["hi"] < 0
+    c2 = opn["rel"] <= 0
+    c3 = not any(c["lo"] > 0 for c in cls.values())
+    print(f"  (1) all stations, GIS vs no-GIS: {fmt(allc)}   need <= -5 % and interval below 0: {'PASS' if c1 else 'FAIL'}")
+    print(f"  (2) open stations: {fmt(opn)}   need not worse: {'PASS' if c2 else 'FAIL'}")
+    for k, c in cls.items():
+        print(f"      trees {k}: {fmt(c)}")
+    print(f"  (3) no tree-cover class clearly worse: {'PASS' if c3 else 'FAIL'}")
+    try:
+        short_check(stride, split)
+    except FileNotFoundError:
+        print("  (4) beats the app's real fit at short lead: NOT RUN (no pairs_hist_short.parquet; needs the short-lead slices)")
+    print("  verdict so far:", "PASS (1-3; (4) pending)" if c1 and c2 and c3 else "FAIL / not shown")
+
+
+def short_check(stride, split):
+    D = load_hist("short", split)
+    winters = sorted(set(D.d.winter))
+    if len(winters) < 2:
+        print("  (4) beats the app's real fit at short lead: NOT RUN (short-lead history has one winter)"); return
+    lc = D.lc.shape[1] > 0
+    P = run_folds(D, folds_winter(D), D.alls, D.alls, lc, False, stride, ("GBM hrdps-only + terrain + land cover",))
+    E, _ = per_station(D, P, D.alls)
+    g = "GBM hrdps-only + terrain + land cover"; f = "global HRDPS fit (baseline)"
+    c = block_ci(D, E[g], E[f])
+    print(f"  (4) short lead, learned GIS vs the app's fit (with 700 hPa): {fmt(c)}   need interval below 0: {'PASS' if c['hi'] < 0 else 'FAIL'}")
 
 
 def main():
@@ -247,18 +401,20 @@ def main():
             out = report(D, P, trn, title=tn)
             if trn is D.op:
                 print("\n  reproduction check (plan Evidence vs here, windy MAE):")
-                for n, w, _, _ in out:
+                for n, ps, pl in out:
                     if n in SPIKE_REF:
-                        print(f"    {n:42s} plan {SPIKE_REF[n]:6.2f}  here {w:6.2f}  diff {w - SPIKE_REF[n]:+.2f}")
+                        print(f"    {n:42s} plan (pooled) {SPIKE_REF[n]:6.2f}  here pooled {pl:6.2f}  diff {pl - SPIKE_REF[n]:+.2f}   (per station {ps:.2f})")
             else:
                 print("  plan: all stations 11.66 -> 9.90 (fit -> terrain + land cover)")
         # stations of the plan's variants are named "GBM 4 models ..." here too
+    elif mode == "gate":
+        gate()
     else:
         import build_pairs as bp
         lead = sys.argv[2]; scheme = sys.argv[sys.argv.index("--scheme") + 1] if "--scheme" in sys.argv else "both"
         d = pd.read_parquet(DATA_DIR / f"pairs_hist_{lead}.parquet")
         M = [m for m in ("hrdps", "ecmwf") if f"{m}_u10" in d]
-        D = Data(d, M)
+        D = Data(d, M, use_dem=True)
         lc = D.lc.shape[1] > 0; chm = D.chm.shape[1] > 0
         print(f"history lead={lead}: {len(D.d)} rows, {D.d.station.nunique()} stations, winters {sorted(set(D.d.winter))}, models {M}")
         stride = int(sys.argv[sys.argv.index("--stride") + 1]) if "--stride" in sys.argv else 8
