@@ -338,6 +338,43 @@ def selftest() -> int:
     check("station arrow recovers a 30° turn", 26 < turn < 30.5 and abs(abs(c) - 0.8) < 0.02, f"{turn:.1f}° ×{abs(c):.2f}")
     check("power law: scale is the factor at 25 km/h", abs(C.pow_speed(np.array([25.0]), 1.2, 0.8)[0] - 30) < 1e-9
                 and C.pow_speed(np.array([50.0]), 1.2, 0.8)[0] < 60)
+    # QC: impossible readings are flagged (and a station full of them dropped), a 138 km/h storm hour is not.
+    from . import qc, stations as S
+    def qrow(sid, t, spd, gust):
+        return ("m", sid, t, 0, 0.0, 0.0, 0.0, 0.0, None, spd, gust, 180.0)
+    hrs = [3600 * k for k in range(40)]
+    rows = [qrow("ok", t, 138.0 if k == 5 else 20.0 + k % 7, 160.0 if k == 5 else 40.0) for k, t in enumerate(hrs)]
+    rows += [qrow("bad", t, 24660.0 if k % 5 == 0 else 20.0, 30.0) for k, t in enumerate(hrs)]
+    rows += [qrow("gst", t, 20.0 + k % 7, 22734.0 if k == 3 else 40.0) for k, t in enumerate(hrs)]
+    fl = qc.flags(rows)
+    check("qc: storm hour kept, garbage station dropped, bad gust alone not a flag",
+          "ok" not in fl and "gst" not in fl and [r[2] for r in fl.get("bad", [])] == ["unreliable sensor"], str(fl.keys()))
+    check("qc: mean 500 km/h or above its gust flagged; bad gust is missing",
+          qc.impossible(500.0, None) and qc.impossible(80.0, 20.0) and not qc.impossible(138.0, 160.0)
+          and qc.sane_gust(371.0) is None)
+    import pathlib
+    from . import verify as V
+    db0, V.DB = V.DB, pathlib.Path(tempfile.mkdtemp()) / "v.sqlite"
+    try:   # the archive keeps raw values: publishing a sanitised copy must not weaken the evidence
+        t0 = int(time.time()) // 3600 * 3600 - 3600 * 48
+        raw = {"id": "x1", "name": "x", "lat": 51.0, "lng": -115.0, "network": "n", "src": "eccc",
+               "times": [(t0 + 3600 * k) * 1000 for k in range(40)],
+               "spd": [24660.0 if k % 5 == 0 else 20.0 for k in range(40)], "gust": [30.0] * 40, "dir": [180.0] * 40}
+        for _ in range(2):   # two ingest passes: record raw, publish the sanitised copy
+            V.record_obs([raw])
+            pub = S.sane(raw)
+        with V.closing(V.connect()) as c, c:
+            c.executemany("INSERT INTO fc_arch(model, t, station, u10, v10, u7, v7, gust) VALUES ('m',?,'x1',1,1,1,1,1)",
+                          [(t0 + 3600 * k,) for k in range(40)])
+            fl = qc.flags(V.hourly_pairs(c, 0))
+            n_bad = c.execute("SELECT COUNT(*) FROM obs WHERE spd > 200").fetchone()[0]
+        check("qc: station still dropped after re-recording; published copy blanked, archive raw",
+              "x1" in fl and n_bad == 8 and None in pub["spd"] and raw["spd"][0] == 24660.0, str(fl))
+    finally:
+        V.DB = db0
+    check("stations: impossible values published as missing",
+          S.sane({"spd": [1000.0, 30.0], "gust": [22734.0, 40.0], "dir": [-5.0, 90.0]}) ==
+          {"spd": [None, 30.0], "gust": [None, 40.0], "dir": [None, 90.0]})
     print(f"terrain grid {G.TERRAIN.nx}x{G.TERRAIN.ny}, wind grid {G.WIND.nx}x{G.WIND.ny}")
     return 0 if ok else 1
 

@@ -246,7 +246,7 @@ applies to all history. `python -m slopewind stab --days 2` shows what has been 
 ## Calibration and the /skill page (0.17)
 
 **0.31 changes** (from Andrew's review; details in the `calib.py` docstring and course Lesson 14):
-station QC (`qc.py`, flagged hours in `verify/qc.json`, "sensor suspect" in the station view); open
+station QC (`qc.py`, flagged hours in `verify/qc.json`, "sensor suspect" in the station view; since 0.37 also impossible readings: a mean over 200 km/h, below 0 or above its own gust, a gust over 300 treated as missing, and a station with ≥ 3 % garbage hours dropped as an unreliable sensor; the station view shows them as missing); open
 stations = ≥ 2 % of hours at 20 km/h (`SW_CALIB_OPEN_SHARE`); the gate scores windy hours against the
 better of plain 10 m and the fixed blend, with an all-hours guard; a physics baseline is scored beside
 it; hidden-station scores and the typical miss at pins (`global.err` in calib.json).
