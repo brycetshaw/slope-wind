@@ -46,8 +46,12 @@ export interface Spot {
 
 const HOUR_MS = 3600e3;
 
-/** The newest reading of a station, as the latest-reading correction uses it. */
-export interface Reading { station: string; name: string; at: number; spd: number }
+/** The newest reading of a station, as the latest-reading correction uses it (km/h at 10 m, as in training). */
+export interface Reading {
+  station: string; name: string; at: number; spd: number;
+  /** The two readings before it (km/h at 10 m; null when missing or more than 3 h earlier). */
+  prev: (number | null)[];
+}
 
 /** A model's fit at a station, corrected with that station's latest reading (0.38; ingest nowcast.py). */
 export interface Nowcast {
@@ -57,39 +61,73 @@ export interface Nowcast {
   fitted: number;
 }
 
+/** The factor that takes a station's reading to 10 m by the neutral log profile (as ingest verify.py does for training). */
+export const to10 = (st: { sensor_m?: number }): number => {
+  const z = st.sensor_m, Z0 = 0.03;
+  return z && z >= 1 && z <= 50 && Math.abs(z - 10) > 0.5 ? Math.log(10 / Z0) / Math.log(z / Z0) : 1;
+};
+
 /** The station's newest reading, unless it is older than the tested limit, missing, or flagged by QC. */
 export function latestReading(st: Station, qc: QcFile | null, maxAgeH: number, now = Date.now()): Reading | null {
+  const f = to10(st);
   for (let i = st.times.length - 1; i >= 0 && i >= st.times.length - 6; i--) {
     const spd = st.spd[i], at = st.times[i];
     if (spd == null || at > now) continue;
     if (now - at > maxAgeH * HOUR_MS || suspectAt(qc, st.id, at)) return null;
-    return { station: st.id, name: st.name, at, spd };
+    const prev = [1, 2].map((k) => {
+      const v = i - k >= 0 ? st.spd[i - k] : null;
+      return v != null && at - st.times[i - k] <= 3 * HOUR_MS ? v * f : null;
+    });
+    return { station: st.id, name: st.name, at, spd: spd * f, prev };
   }
   return null;
 }
 
 /**
- * The share of the reading's error carried to a target time: the fitted a(h) at h hours ahead of the moment
- * you look. The newest reading is taken to be `age_h` old when you look (so h = hours since the reading − age_h),
- * a(h) holds the 1 h value before h = 1, follows the tested leads to 6 h, then fades to nothing by `taper_h`.
+ * An iced or dead sensor reads like a calm in a storm (QC's stuck-at-zero rule misses long rime-like runs):
+ * the reading is near zero while a model's plain fit is windy, or the station has read near zero for
+ * `run_h` hours while a fit was fairly windy. `fitted` = a model's plain fit at the reading's time and the two
+ * hours before (km/h, NaN where unknown). Same rule as ingest nowcast.iced(); the caller asks every model.
  */
-export function nowWeight(f: NowcastFit, hoursSinceReading: number): number {
-  const h = hoursSinceReading - f.age_h, a = f.a;
-  if (hoursSinceReading <= 0 || !f.ready || !a.length) return 0;
-  if (h <= 1) return a[0];
-  const last = a.length;
-  if (h <= last) { const i = Math.floor(h) - 1, w = h - Math.floor(h); return a[i] * (1 - w) + (a[Math.min(i + 1, last - 1)]) * w; }
-  return h >= f.taper_h ? 0 : a[last - 1] * (f.taper_h - h) / (f.taper_h - last);
+export function iceSuspect(r: Reading, fitted: readonly number[], f: NowcastFit): boolean {
+  const z = f.ice.zero_kmh;
+  if (!(r.spd < z)) return false;
+  if (fitted[0] >= f.ice.fit_now_kmh) return true;
+  const run = r.prev.length >= f.ice.run_h - 1 && r.prev.every((v) => v != null && v < z);
+  return run && Math.max(...fitted.filter((x) => !Number.isNaN(x)), -Infinity) >= f.ice.fit_run_kmh;
 }
 
-/** The adjustment at a spot's target time: km/h to add, with its parts; null if none applies. */
-function nowAdj(spot: Spot): { a: number; k: number; e: number; delta: number } | null {
+/** A per-lead table (index 0 = 1 h ahead) at h hours ahead, linear between leads, up to the last lead tested (end_h). */
+function leadAt(arr: readonly number[], h: number, end: number): number {
+  if (h <= 1) return arr[0];
+  const i = Math.floor(h) - 1, w = h - Math.floor(h);
+  return arr[i] * (1 - w) + arr[Math.min(i + 1, end - 1)] * w;
+}
+
+/**
+ * The share of the reading's error carried to a target time: the fitted a(h) at h hours ahead of the moment
+ * you look. The newest reading is taken to be `age_h` old when you look (so h = hours since the reading − age_h).
+ * a(h) holds its 1 h value before h = 1 and follows the tested leads up to `end_h`; if that is 6 h it then
+ * fades to nothing by `taper_h`, otherwise it stops there.
+ */
+export function nowWeight(f: NowcastFit, hoursSinceReading: number): number {
+  const h = hoursSinceReading - f.age_h;
+  if (hoursSinceReading <= 0 || !f.ready || !f.end_h) return 0;
+  if (h <= f.end_h) return leadAt(f.a, h, f.end_h);
+  return h >= f.taper_h || f.taper_h <= f.end_h ? 0 : f.a[f.end_h - 1] * (f.taper_h - h) / (f.taper_h - f.end_h);
+}
+
+/** The adjustment at a spot's target time, in km/h to add, with its parts; null if none applies. `s0` = the fitted
+ * speed there (km/h): where the model itself forecasts a rise from the reading's hour, a downward correction is damped. */
+function nowAdj(spot: Spot, s0?: number): { a: number; k: number; e: number; delta: number; damp: number } | null {
   const n = spot.now;
   if (!n || spot.at == null) return null;
   const k = (spot.at - n.reading.at) / HOUR_MS, a = nowWeight(n.fit, k);
   if (!(a > 0)) return null;
   const e = n.reading.spd - n.fitted;
-  return { a, k, e, delta: a * e };
+  const rising = s0 != null && s0 - n.fitted >= n.fit.rise_kmh;
+  const damp = e < 0 && rising ? leadAt(n.fit.rise_down, Math.max(k - n.fit.age_h, 1), n.fit.end_h) : 1;
+  return { a, k, e, damp, delta: a * damp * e };
 }
 
 const ageTxt = (ms: number) => { const m = Math.max(0, Math.round(ms / 60000)); return m < 90 ? `${m} min` : `${(m / 60).toFixed(1)} h`; };
@@ -259,8 +297,10 @@ const CORRECTIONS: Correction[] = [
     },
     has: (spot) => nowAdj(spot) != null,
     apply: (st, spot) => {
-      const n = spot.now!, j = nowAdj(spot)!;
-      const what = `${n.reading.name} read ${Math.round(n.reading.spd)} km/h at ${clock(n.reading.at)}; the fitted wind said ${Math.round(n.fitted)} then (${sgn(j.e)}). ${Math.round(j.a * 100)}% of it carried to ${(j.k - n.fit.age_h).toFixed(0)} h ahead: ${sgn(j.delta)} km/h.`;
+      const n = spot.now!, [fu, fv] = outFit(st), j = nowAdj(spot, Math.hypot(fu, fv) * 3.6)!;
+      const ahead = (j.k - n.fit.age_h).toFixed(0);
+      const what = `${n.reading.name} read ${Math.round(n.reading.spd)} km/h at ${clock(n.reading.at)}; the fitted wind said ${Math.round(n.fitted)} then (${sgn(j.e)}). ${Math.round(j.a * 100)}% of it carried to ${ahead} h ahead: ${sgn(j.delta)} km/h.`
+        + (j.damp < 1 ? ` The model itself has the wind rising ${n.fit.rise_kmh} km/h or more by then, so a downward correction is cut to ${Math.round(j.damp * 100)}%.` : "");
       return { st: { ...st, nc: (st.nc ?? 0) + j.delta }, what };
     },
   },
@@ -361,6 +401,10 @@ export function corrected(uv: readonly number[], spot: Spot, choice: Choice): Co
   const [u, v] = out(st);
   // the gust follows the surface wind's scaling: with a power law or arrow that is the speed ratio here
   let gk = st.gk;
+  if (st.nc) {  // the latest-reading correction moves the gust by the same ratio (the branch below sees it in u, v)
+    const [fu, fv] = outFit(st), s1 = Math.hypot(fu, fv);
+    if (!(st.az || (st.b != null && st.b !== 1)) && s1 > 0) gk *= Math.hypot(u, v) / s1;
+  }
   if (st.az || (st.b != null && st.b !== 1)) {
     const bu = (1 - st.w) * st.su + st.w * st.fu, bv = (1 - st.w) * st.sv + st.w * st.fv, s0 = Math.hypot(bu, bv);
     if (s0 > 0) gk = (st.gk / st.k) * (Math.hypot(u, v) / s0);

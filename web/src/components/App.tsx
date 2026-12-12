@@ -264,10 +264,12 @@ export function App() {
   const decoupled = station ? decoupledAt(dcpl, String(station.id), Number.isFinite(s.t) ? s.t : Date.now()) : false;
   const pointFit = pointFits?.[s.a] ?? null;
   // 0.38: the station's newest reading, for the latest-reading correction (none when stale or flagged by QC)
+  const [minute, setMinute] = useState(0);  // a reading ages while the tab stays open: look again every minute
+  useEffect(() => { const id = setInterval(() => setMinute((m) => m + 1), 60_000); return () => clearInterval(id); }, []);
   const reading = useMemo(() => {
     const maxAge = Object.values(calib?.models ?? {}).find((m) => m.nowcast?.ready)?.nowcast?.max_age_h;
     return station && maxAge ? latestReading(station, qc, maxAge) : null;
-  }, [station, qc, calib]);
+  }, [station, qc, calib, minute]);
   const seriesQ = usePointSeries(manifest, point, choice, station, wnAvail, pointFits, reading);
   const baseSeries = point ? seriesQ.data ?? null : null;
   const loading = seriesQ.isFetching;

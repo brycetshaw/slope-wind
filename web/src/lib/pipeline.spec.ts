@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { choiceOf, corrected, latestReading, nowWeight, correctedGust, mapShaderChain, mapUniforms, mapWind, shownStep, toggle, towardAxis, trace, type Spot } from "./pipeline";
+import { choiceOf, corrected, iceSuspect, latestReading, nowWeight, correctedGust, mapShaderChain, mapUniforms, mapWind, shownStep, toggle, towardAxis, trace, type Spot } from "./pipeline";
 import type { FitUse, NowcastFit } from "./calib";
 
 // WindNinja: ×1.5 for a wind from the west (270°), ×0.5 from everywhere else
@@ -132,9 +132,12 @@ describe("0.36 towardAxis", () => {
 });
 
 describe("latest reading at a station", () => {
-  const nf: NowcastFit = { ready: true, a: [1, 0.9, 0.8, 0.7, 0.6, 0.5], taper_h: 9, age_h: 1, max_age_h: 2 };
+  const nf: NowcastFit = { ready: true, a: [1, 0.9, 0.8, 0.7, 0.6, 0.5], rise_down: [0, 0, 0, 0, 0, 0], rise_kmh: 10, end_h: 6, taper_h: 9, age_h: 1, max_age_h: 2,
+    ice: { zero_kmh: 1.8, fit_now_kmh: 20, run_h: 3, fit_run_kmh: 15 } };
   const H = 3600e3, t0 = 1e12;
-  const spot = (at: number, spd: number): Spot => ({ elev: 2000, wn: null, fit, now: { fit: nf, reading: { station: "s", name: "Test", at: t0, spd }, fitted: 30 }, at });
+  const rd = (spd: number, prev: (number | null)[] = [spd, spd]) => ({ station: "s", name: "Test", at: t0, spd, prev });
+  const spot = (at: number, spd: number, fitted = 30, f: NowcastFit = nf, fp: FitUse = fit): Spot =>
+    ({ elev: 2000, wn: null, fit: fp, now: { fit: f, reading: rd(spd), fitted }, at });
 
   it("carries the reading's miss forward, less with lead, to nothing by the taper", () => {
     expect(nowWeight(nf, 2)).toBeCloseTo(1);       // 1 h ahead (the reading is taken to be 1 h old)
@@ -144,6 +147,12 @@ describe("latest reading at a station", () => {
     expect(nowWeight(nf, 10)).toBe(0);
     expect(nowWeight(nf, -1)).toBe(0);             // hours before the reading are left alone
     expect(nowWeight({ ...nf, ready: false }, 2)).toBe(0);
+  });
+
+  it("stops at the last lead that passed its test, with no fade after it", () => {
+    const f = { ...nf, a: [1, 0.9, 0.8, 0, 0, 0], end_h: 3, taper_h: 3 };
+    expect(nowWeight(f, 4)).toBeCloseTo(0.8);      // 3 h ahead
+    expect(nowWeight(f, 4.01)).toBe(0);
   });
 
   it("adds a step after the fit, keeps the plain fit visible, and moves only the speed", () => {
@@ -164,11 +173,46 @@ describe("latest reading at a station", () => {
     expect(trace(uv, { elev: 2000, wn: null, fit }, choiceOf(3, false), "HRDPS").some((x) => x.key === "now")).toBe(false);
   });
 
-  it("uses no reading that is too old or flagged by QC", () => {
+  it("scales the gust with the correction for every kind of fit, never below the wind", () => {
+    const plainFit = corrected(uv, { elev: 2000, wn: null, fit }, choiceOf(3, false)); // 36 km/h or so
+    const sp0 = spd(plainFit);
+    const down = corrected(uv, spot(t0 + 2 * H, 0, sp0), choiceOf(3, false));        // reading 0 against the fit: speed to ~0
+    expect(spd(down)).toBeLessThan(1);
+    expect(correctedGust(60, down)!).toBeLessThan(10);                                  // the gust follows, not 60
+    const up = corrected(uv, spot(t0 + 2 * H, sp0 + 24, sp0), choiceOf(3, false));    // speed up by 24
+    expect(correctedGust(60, up)!).toBeCloseTo(60 * 1.2 * spd(up) / sp0, 4)  // the fit's own ×1.2, then the ratio;
+    expect(correctedGust(1, up)!).toBeGreaterThanOrEqual(spd(up));
+    const sfit: FitUse = { ...fit, blend: [-1e6, -1e6 + 1, 0, 0.8], station: true, b: 1.2 }; // a power-law station fit
+    const pw = corrected(uv, { elev: 2000, wn: null, fit: sfit }, choiceOf(3, false)), pwDown = corrected(uv, spot(t0 + 2 * H, 0, spd(pw), nf, sfit), choiceOf(3, false));
+    expect(correctedGust(60, pwDown)!).toBeLessThan(10);
+  });
+
+  it("cuts a downward correction where the model itself ramps up, but not an upward one", () => {
+    const f = { ...nf, rise_down: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5] };
+    const plainSp = spd(corrected(uv, { elev: 2000, wn: null, fit }, choiceOf(3, false)));
+    const rising = spot(t0 + 2 * H, plainSp - 30, plainSp - 20, f);   // reading 10 below the fit at its hour; the fit then rises by 20
+    const down = trace(uv, rising, choiceOf(3, false), "HRDPS").find((x) => x.key === "now")!;
+    expect(down.speed).toBeCloseTo(plainSp - 5);                              // half of -10
+    const flat = spot(t0 + 2 * H, plainSp - 10, plainSp, f);                // no rise: full correction
+    expect(trace(uv, flat, choiceOf(3, false), "HRDPS").find((x) => x.key === "now")!.speed).toBeCloseTo(plainSp - 10);
+    const upward = spot(t0 + 2 * H, plainSp - 20 + 10, plainSp - 20, f);
+    expect(trace(uv, upward, choiceOf(3, false), "HRDPS").find((x) => x.key === "now")!.speed).toBeCloseTo(plainSp + 10);
+  });
+
+  it("uses no reading that is too old or flagged by QC, and moves it to 10 m like training", () => {
     const st = { id: "s", name: "Test", lat: 0, lng: 0, elev: 1, network: "x", times: [t0 - H, t0], spd: [10, 20], gust: [null, null], dir: [0, 0] };
     expect(latestReading(st, null, 2, t0 + 1.5 * H)?.spd).toBe(20);
     expect(latestReading(st, null, 2, t0 + 2.5 * H)).toBeNull();
     const qc = { generated: "", zero_kmh: 1.8, run_h: 6, flags: { s: [[t0 / 1000 - 600, t0 / 1000 + 600, "stuck"] as [number, number, string]] } };
     expect(latestReading(st, qc, 2, t0 + H)).toBeNull();
+    expect(latestReading({ ...st, sensor_m: 4 }, null, 2, t0 + H)!.spd).toBeCloseTo(20 * Math.log(10 / 0.03) / Math.log(4 / 0.03), 6);
+  });
+
+  it("treats a zero reading in a storm as a dead sensor, not a calm", () => {
+    expect(iceSuspect(rd(0), [40, 40, 40], nf)).toBe(true);                      // zero now, fit 40
+    expect(iceSuspect(rd(0, [0, 0]), [10, 16, 12], nf)).toBe(true);              // zero for 3 h while a fit said 16
+    expect(iceSuspect(rd(0, [0, 3]), [10, 16, 12], nf)).toBe(false);            // not a run
+    expect(iceSuspect(rd(0, [0, 0]), [8, 9, 12], nf)).toBe(false);               // a real calm
+    expect(iceSuspect(rd(25), [40, 40, 40], nf)).toBe(false);                    // a working sensor
   });
 });

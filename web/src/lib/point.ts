@@ -11,7 +11,7 @@ import type { WnTable } from "./windninja";
 import type { WindFrame } from "./frames";
 import { sampleField } from "./tiles";
 import type { FitUse } from "./calib";
-import { PRESETS, asUv, available, corrected, correctedGust, type Choice, type Nowcast, type Reading, type Spot } from "./pipeline";
+import { PRESETS, asUv, available, corrected, correctedGust, iceSuspect, type Choice, type Nowcast, type Reading, type Spot } from "./pipeline";
 import type {
   Bracket, ChartSeries, CloudSeries, VariantKey, WindVariant, GlyphInfo, Manifest, MetSeries, PointWx, SlopeWind, Station, Terrain,
 } from "./types";
@@ -143,12 +143,20 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
   const gusts = await gustsP;
   const base = (k: string): ChartSeries => ({ key: k, label: m.models[k]?.label ?? k, color: MODEL_COLORS[k] || OTHER_COLOR, times: [] });
   const series: ChartSeries[] = [];
+  // 0.38: an iced or dead sensor reads like a calm in a storm: if any model's plain fit says so, no model is corrected
+  const icedAny = !!reading && results.some((s, i) => {
+    const nf = fits?.[models[i]]?.nowcast;
+    if (s instanceof Error || !nf || !choice.on.has("fit") || !choice.on.has("now")) return false;
+    const rf = readingFits(s, { elev: t.elev, wn: wnTables?.[models[i]] ?? null, fit: fits?.[models[i]] ?? null }, choice, reading);
+    return !!rf && iceSuspect(reading, rf, nf);
+  });
   results.forEach((s, i) => {
     if (s instanceof Error) return;
     const spot: Spot = { elev: t.elev, wn: wnTables?.[models[i]] ?? null, fit: fits?.[models[i]] ?? null }; // each model has its own fit and WindNinja ratio
     const g = gusts[i], gAt = g ? new Map(g.times.map((tt, j) => [tt, g.gust[j]])) : null;
     // 0.38: at a station, the model's fit corrected by the station's latest reading (only where the model's test passed)
-    const now = nowcastFor(s, spot, choice, reading, fits?.[models[i]] ?? null);
+    const nf = fits?.[models[i]]?.nowcast, rf = reading && nf && choice.on.has("fit") && choice.on.has("now") ? readingFits(s, spot, choice, reading) : null;
+    const now: Nowcast | null = rf && !icedAny && nf && reading ? { fit: nf, reading, fitted: rf[0] } : null;
     const line = (c: Choice): WindVariant => {
       const v: WindVariant = { speed: [], from: [], up: [], cross: [], gust: [] };
       s.times.forEach((tt, j) => {
@@ -196,14 +204,13 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
   return { series, manifest: reloaded };
 }
 
-/** The latest-reading correction of one model at a station: its fitted wind at the reading's time against the reading. */
-function nowcastFor(s: { times: number[]; u10: number[]; v10: number[]; u700: number[]; v700: number[] }, spot: Spot, choice: Choice,
-  reading: Reading | null, fu: FitUse | null): Nowcast | null {
-  if (!reading || !fu?.nowcast || !choice.on.has("fit") || !choice.on.has("now")) return null;
-  const uv = uvAt({ times: s.times, uv: s.times.map((_, j) => [s.u10[j], s.v10[j], s.u700[j], s.v700[j]]) } as ChartSeries, reading.at);
-  if (!uv) return null;
-  const c = corrected(uv, spot, { ...choice, on: new Set([...choice.on].filter((x) => x !== "now")) });
-  return { fit: fu.nowcast, reading, fitted: Math.hypot(c.u, c.v) * 3.6 };
+/** A model's plain fitted speed (km/h) at the reading's time and the two hours before it (NaN where it has no data), or null. */
+function readingFits(s: { times: number[]; u10: number[]; v10: number[]; u700: number[]; v700: number[] }, spot: Spot, choice: Choice, reading: Reading): number[] | null {
+  const ser = { times: s.times, uv: s.times.map((_, j) => [s.u10[j], s.v10[j], s.u700[j], s.v700[j]]) } as ChartSeries;
+  const plain: Choice = { ...choice, on: new Set([...choice.on].filter((x) => x !== "now")) };
+  const at = (ms: number) => { const uv = uvAt(ser, ms); if (!uv) return NaN; const c = corrected(uv, spot, plain); return Math.hypot(c.u, c.v) * 3.6; };
+  const f = [0, 1, 2].map((k) => at(reading.at - k * HOUR));
+  return Number.isNaN(f[0]) ? null : f;
 }
 
 /** A model series' raw [u10, v10, u700, v700] at t (m/s), linear between steps up to 6 h apart, or null. */

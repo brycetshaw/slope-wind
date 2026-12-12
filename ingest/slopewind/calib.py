@@ -608,7 +608,7 @@ def calibrate_model(d: Data, exposure: bool | None = None, fit_on: str | None = 
         stations[str(sid)] = st
     out["stations"] = stations
     try:  # 0.38: next hours at a station from its latest reading (nowcast.py)
-        out["nowcast"] = nowcast.fit(d.station, d.t, o, oof, d.fold, d.coords)
+        out["nowcast"] = nowcast.fit(d.station, d.t, o, oof, d.fold, d.coords, windy)
     except Exception:  # never let the experiment break the calibration
         log.exception("nowcast")
     out["pin_turn"] = pin_turn(d, allm, prior, stations)

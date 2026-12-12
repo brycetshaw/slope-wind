@@ -82,6 +82,13 @@ export interface NowcastFit {
   age_h: number;
   /** Not used from a reading older than this (h). */
   max_age_h: number;
+  /** The last lead (h) the correction runs to; the share fades to nothing by taper_h if that is 6, else it stops. */
+  end_h: number;
+  /** Damping of a downward correction where the model itself forecasts a rise of rise_kmh or more, per lead like `a`. */
+  rise_down: number[];
+  rise_kmh: number;
+  /** Near-zero readings that are not readings: zero_kmh; while a fit says fit_now_kmh; or for run_h hours while it said fit_run_kmh. */
+  ice: { zero_kmh: number; fit_now_kmh: number; run_h: number; fit_run_kmh: number };
   gate?: Record<string, { windy: number; ci: [number, number]; all: number | null; stations: number; pass: boolean }>;
 }
 

@@ -7,59 +7,106 @@ the station's latest reading:
 
 The error of the fit at the last reading is carried forward, shrunk by a(h), which falls with lead. a(h) is
 fitted here, per model, on the fit's own out-of-sample predictions (calib.calibrate_model's cross-validated
-station predictions, whole weeks held out), on windy hours (observed or predicted >= WINDY), each station
-counting equally. Where it is not the user's Date.now(), time is counted from the reading: the newest reading
-is assumed to be A_H = 1 h old when you look (it is hour-ending, published ~30 min late, fetched every 30 min),
-so "h hours ahead" is h + A_H hours after the reading. The web app uses the same convention.
+station predictions, whole weeks held out), on the app's windy hours, each station counting equally. Time is
+counted from the reading: the newest reading is assumed to be A_H = 1 h old when you look (it is hour-ending,
+published ~30 min late, fetched every 30 min), so "h hours ahead" is h + A_H hours after the reading. The web
+app uses the same convention.
+
+Where a wrong correction would hurt most, it errs toward none:
+- Iced / dead sensors. A reading near zero (< qc.ZERO_KMH) while the plain fit is >= ICE_FIT_KMH, or near zero
+  for ICE_RUN_H hours while the fit was >= ICE_FIT_RUN_KMH, is not a reading (QC's stuck-at-zero rule misses
+  long rime-like runs). Such rows are left out of the fit and the gate, as readings and as targets; the web
+  applies the same rule to the newest reading, against every model's fit.
+- A rising forecast. Where the model itself forecasts a rise of RISE_KMH or more from the reading's hour to the
+  target hour, a downward correction is multiplied by a damping share fitted on training weeks only (rise_down;
+  0 when there is too little evidence that it helps).
+- a(h) is capped at CAP until enough of our own true-lead runs exist (the archive is short-lead; own runs
+  support about 0.90 / 0.80 / 0.75 at 1 / 3 / 6 h). Refit on own runs once 4 weeks of them exist.
 
 A lead gets a(h) > 0 only if it passes the gate (tested out of sample on the same weeks, one vote per
 station): the corrected forecast beats the plain station fit by at least MARGIN km/h on windy hours with the
-block-bootstrap 95 % interval below zero, and is no worse than MARGIN on all hours. All gate leads (1, 3, 6 h)
-must pass, else the model gets no correction. Output (calib.json, models[m]["nowcast"]):
-    {"ready", "a": [a(1) .. a(6)], "taper_h", "age_h", "max_age_h", "gate": {lead: {...}}, "stations", "pairs"}
-The research behind it (archive and own runs, the 4 models): research/nowcast/ and README "Next hours at a station".
+block-bootstrap 95 % interval below zero, and is no worse than MARGIN on all hours. The correction runs through
+the last lead L (end_h) for which leads 1..L all pass, and it must reach MIN_END_H to be used (ready). If it
+reaches 6 h it fades to nothing at TAPER_H; if it stops earlier it stops there.
+Output (calib.json, models[m]["nowcast"]): ready, a [a(1)..a(6)], rise_down [...], rise_kmh, end_h, taper_h,
+age_h, max_age_h, ice {...}, gate {lead: {...}}.
+Research: research/nowcast/ and README "Next hours at a station".
 """
 
 from __future__ import annotations
 
 import numpy as np
 
+from . import qc
+
 A_H = 1                 # assumed age (h) of the newest reading when the user looks
 MAX_AGE_H = 2           # no correction from a reading older than this when you look
 LEADS = (1, 2, 3, 4, 5, 6)
-GATE_LEADS = (1, 3, 6)
-TAPER_H = 9             # a(h) falls linearly from a(6) to 0 at this lead (only the tested range is used at full strength)
-WINDY = 20.0
+MIN_END_H = 3           # the gate must pass at every lead up to here, else the model gets no correction
+TAPER_H = 9             # after a full 6 h range, a(h) falls linearly from a(6) to 0 at this lead
+WINDY = 20.0            # km/h; only where the caller gives no windy mask
 MARGIN = 0.3
 MIN_WINDY = 10          # windy hours a station needs to count in a score
 GRID = np.round(np.arange(0, 1.001, 0.05), 2)
+CAP = (0.9, 0.85, 0.8, 0.8, 0.8, 0.8)   # until >= 4 weeks of own true-lead runs exist
+RISE_KMH = 10.0
+MIN_RISE_ROWS = 30
+ICE_FIT_KMH, ICE_RUN_H, ICE_FIT_RUN_KMH = 20.0, 3, 15.0
 BOOT = 300
 
 
-def _pairs(sid: np.ndarray, t: np.ndarray, o: np.ndarray, p: np.ndarray, k: int):
-    """Indices (target i, reading j) of hourly rows k hours apart at one station, both with obs and prediction."""
+def _back(sid, t, k):
+    """Index of the row of the same station k hours earlier, or -1."""
     key = sid.astype(np.int64) * 10**7 + (t // 3600 - int(t.min() // 3600))
     order = np.argsort(key)
     ks = key[order]
     q = key - k
     pos = np.minimum(np.searchsorted(ks, q), len(ks) - 1)
-    j = order[pos]
-    ok = (ks[pos] == q) & ~(np.isnan(o) | np.isnan(p)) & ~(np.isnan(o[j]) | np.isnan(p[j]))
+    return np.where(ks[pos] == q, order[pos], -1)
+
+
+def iced(sid, t, o, p):
+    """Rows whose reading looks like an iced or dead sensor: near zero while the plain fit says it is windy."""
+    near = o < qc.ZERO_KMH
+    j1, j2 = _back(sid, t, 1), _back(sid, t, 2)
+    at = lambda a, j: np.where(j >= 0, a[np.maximum(j, 0)], np.nan)  # noqa: E731
+    now = near & (p >= ICE_FIT_KMH)
+    run = near & (j1 >= 0) & (j2 >= 0) & (at(o, j1) < qc.ZERO_KMH) & (at(o, j2) < qc.ZERO_KMH)
+    top = np.fmax(np.fmax(p, at(p, j1)), at(p, j2))
+    return now | (run & (top >= ICE_FIT_RUN_KMH))
+
+
+def _pairs(sid, t, o, p, k):
+    """Indices (target i, reading j) of rows k hours apart at one station, both with obs and prediction."""
+    j = _back(sid, t, k)
+    ok = (j >= 0) & ~(np.isnan(o) | np.isnan(p))
+    ok &= ~(np.isnan(o[j]) | np.isnan(p[j]))
     i = np.flatnonzero(ok)
     return i, j[i]
 
 
-def _fit_a(ot, pt, orr, pr, sid) -> float:
-    """The a in [0, 1] with the lowest station-weighted MAE over windy hours (target obs or fit >= WINDY)."""
-    w = (ot >= WINDY) | (pt >= WINDY)
+def _apply(pt, e, a, d, down):
+    return np.maximum(pt + a * np.where(down, d, 1.0) * e, 0)
+
+
+def _wavg(err, sid):
+    _, inv, cnt = np.unique(sid, return_inverse=True, return_counts=True)
+    return float((err / cnt[inv]).sum())
+
+
+def _fit_ad(ot, pt, orr, pr, sid, w, cap):
+    """(a, d): a in [0, cap] with the lowest station-weighted MAE over the windy rows; then the damping share
+    d in [0, 1] of a downward correction where the forecast itself rises RISE_KMH or more (0 if too few rows)."""
     if w.sum() < 50:
-        return 0.0
-    _, inv, cnt = np.unique(sid[w], return_inverse=True, return_counts=True)
-    wt = 1.0 / cnt[inv]
-    e = (orr - pr)[w]
-    base, tgt = pt[w], ot[w]
-    cost = [float((wt * np.abs(np.maximum(base + a * e, 0) - tgt)).sum()) for a in GRID]
-    return float(GRID[int(np.argmin(cost))])
+        return 0.0, 0.0
+    e = orr - pr
+    ws, tg, bs, ee, ss = w, ot[w], pt[w], e[w], sid[w]
+    a = float(min(GRID[:int(np.searchsorted(GRID, cap, side="right"))], key=lambda x: _wavg(np.abs(np.maximum(bs + x * ee, 0) - tg), ss)))
+    sub = ((pt - pr) >= RISE_KMH) & (e < 0) & w
+    if sub.sum() < MIN_RISE_ROWS or a == 0:
+        return a, 0.0
+    d = float(min(GRID, key=lambda x: _wavg(np.abs(np.maximum(pt[sub] + a * x * e[sub], 0) - ot[sub]), sid[sub])))
+    return a, d
 
 
 def _station_mae(err, sid, mask):
@@ -71,81 +118,143 @@ def _station_mae(err, sid, mask):
     return out
 
 
-def _boot(delta: np.ndarray, blocks: np.ndarray, rng) -> tuple[float, float]:
+def _boot(delta, blocks, rng):
     ub = np.unique(blocks)
     idx = [np.flatnonzero(blocks == b) for b in ub]
     res = [delta[np.concatenate([idx[i] for i in rng.integers(0, len(ub), len(ub))])].mean() for _ in range(BOOT)]
     return float(np.percentile(res, 2.5)), float(np.percentile(res, 97.5))
 
 
-def fit(station, t, obs, pred, fold, coords: dict | None = None) -> dict:
-    """a(h) for h = 1..6 from out-of-sample station predictions `pred` (km/h, nan where none) of rows with
-    observed `obs`, at hours `t` (epoch s); `fold` = the cross-validation fold of each row; `coords` =
-    {station: (lat, lng)} for the ~100 km blocks of the bootstrap (else one block per station)."""
+def evaluate(L, sid, t, o, p, fold, windy, blk, rng, detail=False):
+    """The gate at lead L (hours ahead of the look; the reading is L + A_H hours before the target), out of sample:
+    each fold corrected with a and d fitted on the other folds. Rows `o` already exclude iced readings.
+    Returns the gate numbers, the full-data (a, d) and, with detail, persistence, the median station and the
+    rising-forecast subset (for the research report)."""
+    i, j = _pairs(sid, t, o, p, L + A_H)
+    if len(i) < 200:
+        return None
+    ot, pt, orr, pr, s_, f_ = o[i], p[i], o[j], p[j], sid[i], fold[i]
+    wi = windy[i]
+    cap = CAP[L - 1]
+    a_full, d_full = _fit_ad(ot, pt, orr, pr, s_, wi, cap)
+    e = orr - pr
+    down = ((pt - pr) >= RISE_KMH) & (e < 0)
+    cv = np.full(len(i), np.nan)
+    cv_nodamp = cv.copy()
+    for f in np.unique(f_):
+        te = f_ == f
+        tr = ~te
+        a, d = _fit_ad(ot[tr], pt[tr], orr[tr], pr[tr], s_[tr], wi[tr], cap)
+        cv[te] = _apply(pt[te], e[te], a, d, down[te])
+        cv_nodamp[te] = _apply(pt[te], e[te], a, 1.0, down[te])
+    ok = ~np.isnan(cv)
+    res = {"a": a_full, "d": d_full, "pairs": int(len(i))}
+    w_ = ok & wi
+    out = {}
+    for nm, m in (("windy", w_), ("all", ok)):
+        b = _station_mae(np.abs(pt - ot), s_, m)
+        c = _station_mae(np.abs(cv - ot), s_, m)
+        ss = sorted(set(b) & set(c))
+        out[nm] = (ss, np.array([b[s] for s in ss]), np.array([c[s] for s in ss]))
+    ss, b, c = out["windy"]
+    sa, ba, ca = out["all"]
+    if len(ss) < 5:
+        return None
+    dw = c - b
+    lo, hi = _boot(dw, np.array([blk[s] for s in ss]), rng)
+    da = (ca - ba).mean() if len(sa) else float("nan")
+    res.update(windy=float(dw.mean()), ci=(lo, hi), all=float(da), stations=len(ss), base=float(b.mean()), corr=float(c.mean()),
+               passed=bool(dw.mean() <= -MARGIN and hi < 0 and len(sa) and da <= MARGIN))
+    if detail:
+        sp = _station_mae(np.abs(orr - ot), s_, w_)
+        pers = [sp[s] for s in ss if s in sp]
+        res["pers"] = float(np.mean(pers))
+        res["median_station"] = float(np.median(dw)); res["worse"] = int((dw > 0).sum())
+        sub = w_ & down
+        res["rise"] = {"rows": int(sub.sum()), "base": float(np.abs(pt - ot)[sub].mean()) if sub.any() else None,
+                       "plain": float(np.abs(cv_nodamp - ot)[sub].mean()) if sub.any() else None,
+                       "damped": float(np.abs(cv - ot)[sub].mean()) if sub.any() else None,
+                       "dropped": float(np.abs(pt - ot)[sub].mean()) if sub.any() else None}
+    return res
+
+
+def prepare(station, t, obs, pred, windy=None):
+    """Station ids as ints, observations with the iced rows blanked, the windy mask."""
     station, t = np.asarray(station), np.asarray(t, np.int64)
-    out = {"ready": False, "a": [0.0] * len(LEADS), "taper_h": TAPER_H, "age_h": A_H, "max_age_h": MAX_AGE_H,
-           "margin": MARGIN, "gate": {}, "stations": 0, "pairs": 0}
+    ids, sid = np.unique(station, return_inverse=True)
+    o = np.asarray(obs, float).copy()
+    o[iced(sid, t, np.nan_to_num(o, nan=99.0), np.nan_to_num(np.asarray(pred, float), nan=0.0))] = np.nan
+    if windy is None:
+        windy = (o >= WINDY) | (np.asarray(pred) >= WINDY)
+    return ids, sid, t, o, np.asarray(windy, bool)
+
+
+def fit(station, t, obs, pred, fold, coords: dict | None = None, windy=None) -> dict:
+    """a(h) for h = 1..6 from out-of-sample station predictions `pred` (km/h, nan where none) of rows with
+    observed `obs`, at hours `t` (epoch s); `fold` = the cross-validation fold of each row; `windy` = the app's
+    windy-hour mask (default: observed or predicted >= WINDY); `coords` = {station: (lat, lng)} for the ~100 km
+    blocks of the bootstrap (else one block per station)."""
+    out = {"ready": False, "a": [0.0] * len(LEADS), "rise_down": [0.0] * len(LEADS), "rise_kmh": RISE_KMH, "end_h": 0, "taper_h": 0,
+           "age_h": A_H, "max_age_h": MAX_AGE_H, "margin": MARGIN, "cap": list(CAP), "gate": {}, "stations": 0, "pairs": 0,
+           "ice": {"zero_kmh": qc.ZERO_KMH, "fit_now_kmh": ICE_FIT_KMH, "run_h": ICE_RUN_H, "fit_run_kmh": ICE_FIT_RUN_KMH}}
+    t = np.asarray(t, np.int64)
+    pred = np.asarray(pred, float)
     if len(t) < 500 or np.isnan(pred).all():
         return out
-    ids, sid = np.unique(station, return_inverse=True)
+    ids, sid, t, o, windy = prepare(station, t, obs, pred, windy)
+    fold = np.asarray(fold)
     blk = np.array([f"{int(np.floor(coords[s][0]))}_{int(np.floor(coords[s][1] / 1.5))}" if coords and s in coords else str(s) for s in ids])
     rng = np.random.default_rng(0)
-    folds = np.unique(fold)
-    a_full, passed = [], {}
+    a, d, end = [], [], 0
+    run_ok = True
     for L in LEADS:
-        i, j = _pairs(sid, t, obs, pred, L + A_H)
-        if len(i) < 200:
-            a_full.append(0.0)
+        r = evaluate(L, sid, t, o, pred, fold, windy, blk, rng)
+        if r is None:
+            run_ok = False
+            a.append(0.0); d.append(0.0)
             continue
-        ot, pt, orr, pr, s_, f_ = obs[i], pred[i], obs[j], pred[j], sid[i], fold[i]
-        a_full.append(_fit_a(ot, pt, orr, pr, s_))
-        if L not in GATE_LEADS:
-            continue
-        cv = np.full(len(i), np.nan)
-        for f in folds:
-            te = f_ == f
-            tr = ~te
-            a = _fit_a(ot[tr], pt[tr], orr[tr], pr[tr], s_[tr])
-            cv[te] = np.maximum(pt[te] + a * (orr[te] - pr[te]), 0)
-        ok = ~np.isnan(cv)
-        windy = ok & ((ot >= WINDY) | (pt >= WINDY))
-        res = {}
-        for nm, m in (("windy", windy), ("all", ok)):
-            b = _station_mae(np.abs(pt - ot), s_, m)
-            c = _station_mae(np.abs(cv - ot), s_, m)
-            ss = sorted(set(b) & set(c))
-            res[nm] = (np.array([c[s] - b[s] for s in ss]), np.array([blk[s] for s in ss]))
-        dw, bw = res["windy"]
-        da, _ = res["all"]
-        if len(dw) < 5:
-            passed[L] = False
-            continue
-        lo, hi = _boot(dw, bw, rng)
-        passed[L] = bool(dw.mean() <= -MARGIN and hi < 0 and len(da) and da.mean() <= MARGIN)
-        out["gate"][str(L)] = {"windy": round(float(dw.mean()), 2), "ci": [round(lo, 2), round(hi, 2)],
-                               "all": round(float(da.mean()), 2) if len(da) else None, "stations": int(len(dw)), "pass": passed[L]}
-        out["stations"] = max(out["stations"], int(len(dw)))
-        out["pairs"] = max(out["pairs"], int(len(i)))
-    ready = all(passed.get(L) for L in GATE_LEADS)
-    out["ready"] = bool(ready)
-    out["a"] = [round(a, 2) for a in a_full] if ready else [0.0] * len(LEADS)
+        out["gate"][str(L)] = {"windy": round(r["windy"], 2), "ci": [round(r["ci"][0], 2), round(r["ci"][1], 2)], "all": round(r["all"], 2),
+                               "stations": r["stations"], "pass": r["passed"]}
+        out["stations"] = max(out["stations"], r["stations"])
+        out["pairs"] = max(out["pairs"], r["pairs"])
+        run_ok = run_ok and r["passed"]
+        if run_ok:
+            end = L
+        a.append(round(r["a"], 2) if run_ok else 0.0)
+        d.append(round(r["d"], 2) if run_ok else 0.0)
+    out["ready"] = end >= MIN_END_H
+    if out["ready"]:
+        out["a"], out["rise_down"], out["end_h"] = a, d, end
+        out["taper_h"] = TAPER_H if end == LEADS[-1] else end
     return out
 
 
 def selfcheck() -> list[tuple[str, bool]]:
-    """Offline checks for `slopewind selftest`: persistent errors are carried forward, noise is left alone."""
+    """Offline checks for `slopewind selftest`: persistent errors are carried forward, noise is left alone,
+    an iced sensor (zero in a storm) is not a reading."""
     rng = np.random.default_rng(1)
     n_st, n_h = 12, 24 * 28
     t = np.tile(np.arange(n_h) * 3600 + 1_700_000_000 // 3600 * 3600, n_st)
     station = np.repeat([f"s{i}" for i in range(n_st)], n_h)
     fold = (t // (7 * 86400)) % 4
-    wind = 25 + 10 * np.sin(np.arange(n_h) / 9.0)
-    wind = np.tile(wind, n_st)
+    wind = np.tile(25 + 10 * np.sin(np.arange(n_h) / 9.0), n_st)
     # a bias that drifts slowly (persistent: the reading says where the forecast is going wrong) ...
     drift = np.concatenate([np.cumsum(rng.normal(0, 0.6, n_h)) * 0.5 for _ in range(n_st)])
     persistent = fit(station, t, wind + drift, wind.copy(), fold)
     # ... against errors that are fresh every hour (nothing to carry forward)
     noise = fit(station, t, wind + rng.normal(0, 5, len(t)), wind.copy(), fold)
-    return [("persistent error is carried forward (gate passes, a(1) large, a falls with lead)",
-             persistent["ready"] and persistent["a"][0] >= 0.7 and persistent["a"][0] >= persistent["a"][-1]),
-            ("independent noise gets no correction", not noise["ready"] and not any(noise["a"]))]
+    # an iced sensor: reads zero for days while the forecast says 40
+    sid = np.repeat(np.arange(2), 50)
+    tt = np.tile(np.arange(50) * 3600, 2)
+    o = np.concatenate([np.zeros(50), np.full(50, 30.0)])
+    p = np.full(100, 40.0)
+    ic = iced(sid, tt, o, p)
+    calm = iced(sid, tt, np.zeros(100), np.full(100, 3.0))
+    # a stuck sensor that is still stuck at the last paired hour stays flagged past it
+    rows = [("m", "x", 3600 * h, -1, 5.0, 0.0, 10.0, 0.0, None, 12.3, None, None) for h in range(30)]
+    fl = qc.flags(rows)
+    return [("a stuck run that reaches the last paired hour stays open", fl.get("x", [[0, 0, ""]])[0][1] > 3600 * 29),
+            ("persistent error is carried forward (gate passes, a(1) capped, a falls with lead)",
+             persistent["ready"] and 0.7 <= persistent["a"][0] <= CAP[0] and persistent["a"][0] >= persistent["a"][-1]),
+            ("independent noise gets no correction", not noise["ready"] and not any(noise["a"])),
+            ("zero reading while the fit says 40 is an iced sensor, not a reading; a real calm is kept", ic[:50].all() and not ic[50:].any() and not calm.any())]

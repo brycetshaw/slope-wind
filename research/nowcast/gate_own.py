@@ -1,70 +1,78 @@
 """B5 step 1c: the same test at TRUE lead, on our own forecast runs (table fc, ~5 days: 5-10 Dec 2026).
-The correction uses the same run's forecast at the reading hour (as the app would), the run must be at
-least 3 h old at the reading hour (availability), and a(k) is the archive's, fitted on weeks that leave
-out the run's own week. Baseline = the out-of-sample station prediction from oof_baseline.py.
-usage: python gate_own.py <db> <oof dir> [A=1]"""
+The correction uses the same run's forecast at the reading hour (as the app would), the run must be at least 3 h
+old at the reading, iced readings are left out, and (a, d) are the shipped code's, fitted on the archive weeks that
+leave out the run's own week, with the caps off (to see what own runs support) and on. Baseline = the
+out-of-sample station prediction from oof_baseline.py. Windy = observed or baseline >= 20 km/h (own rows carry no blend).
+usage: python gate_own.py <oof dir> [age h = 1]"""
 import sys
+from pathlib import Path
 import numpy as np
-import gate as G
 
-NF, WINDY = G.NF, G.WINDY
-MINW_OWN = 5
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ingest"))
+from slopewind import nowcast as N  # noqa: E402
+
+oof = Path(sys.argv[1])
+if len(sys.argv) > 2:
+    N.A_H = int(sys.argv[2])
+WK0 = 1792972800 // (7 * 86400)
+fold_of = lambda t: ((np.asarray(t) // (7 * 86400)) - WK0) % 4  # noqa: E731
 
 
-def run(model, L, form="add"):
-    z = np.load(G.oof / f"{model}.npz", allow_pickle=True)
-    k = L + G.A
-    p = G.pairs(z, k)
+def run(model, L, cap):
+    z = np.load(oof / f"{model}.npz", allow_pickle=True)
+    k = L + N.A_H
+    ok0 = ~np.isnan(z["pred"])
+    st, t, o, p, fold = z["station"][ok0], z["t"][ok0], z["obs"][ok0], z["pred"][ok0], z["fold"][ok0]
+    windy_a = ((o >= 20) | (p >= 20))
+    ids, sid, t, o2, windy_a = N.prepare(st, t, o, p, windy_a)
+    i, j = N._pairs(sid, t, o2, p, k)
+    ot, pt, orr, pr, s_, f_, w_ = o2[i], p[i], o2[j], p[j], sid[i], fold[i], windy_a[i]
     sts = sorted(set(z["station"]) | set(z["o_station"]))
-    ids = {s: i for i, s in enumerate(sts)}
-    ost = np.array([ids[s] for s in z["o_station"]], np.int64)
-    rh = z["o_run"] // 3600 - 490000
-    key = ost * 10**9 + rh * 10**3 + z["o_lead"]
-    o = np.argsort(key); ks = key[o]
+    ix = {s: n for n, s in enumerate(sts)}
+    ost = np.array([ix[s] for s in z["o_station"]], np.int64)
+    key = ost * 10**9 + (z["o_run"] // 3600 - 490000) * 10**3 + z["o_lead"]
+    order = np.argsort(key); ks = key[order]
     q = key - k
-    j = np.minimum(np.searchsorted(ks, q), len(ks) - 1)
-    r = o[j]
-    ok = (ks[j] == q) & (z["o_lead"] - k >= 3) & ~np.isnan(z["o_pred"]) & ~np.isnan(z["o_pred"][r])
-    # observations at target and reading hour
-    okey = np.array([ids[s] for s in z["station"]], np.int64) * 10**7 + (z["t"] // 3600 - 490000)
+    pos = np.minimum(np.searchsorted(ks, q), len(ks) - 1); r = order[pos]
+    ok = (ks[pos] == q) & (z["o_lead"] - k >= 3) & ~np.isnan(z["o_pred"]) & ~np.isnan(z["o_pred"][r])
+    okey = np.array([ix[s] for s in st], np.int64) * 10**7 + (z["t"][ok0] // 3600 - 490000)
     oo = np.argsort(okey); oks = okey[oo]
-    def obs_at(t):
-        kk = ost * 10**7 + (t // 3600 - 490000)
+    def obs_at(tt):
+        kk = ost * 10**7 + (tt // 3600 - 490000)
         jj = np.minimum(np.searchsorted(oks, kk), len(oks) - 1)
-        return np.where(oks[jj] == kk, z["obs"][oo[jj]], np.nan)
+        return np.where(oks[jj] == kk, o2[oo[jj]], np.nan)   # iced hours are NaN here
     Ot, Or = obs_at(z["o_t"]), obs_at(z["o_t"] - k * 3600)
     ok &= ~np.isnan(Ot) & ~np.isnan(Or)
-    i = np.flatnonzero(ok)
-    if len(i) < 50:
+    n = np.flatnonzero(ok)
+    if len(n) < 50:
         return None
-    P = dict(Ot=Ot[i], Pt=z["o_pred"][i], Or=Or[i], Pr=z["o_pred"][r[i]], st=z["o_station"][i])
-    fold = G.fold_of_t(z["o_t"][i])
-    pred = np.full(len(i), np.nan)
-    for f in np.unique(fold):
-        a = G.fit_a(p, form, p["fold"] != f)
-        m = fold == f
-        pred[m] = G.cand({x: v[m] for x, v in P.items()}, a, form)
-    leadv = z["o_lead"][i]
-    res = {}
-    for nm, lo, hi in (("all leads", 0, 99), ("lead<=12h", 0, 12), ("lead 12-48h", 12, 99)):
-        sel = (leadv >= lo) & (leadv < hi)
-        w = sel & ((P["Ot"] >= WINDY) | (P["Pt"] >= WINDY))
-        sb = G.swmae(np.abs(P["Pt"] - P["Ot"]), P["st"], w); sc = G.swmae(np.abs(pred - P["Ot"]), P["st"], w)
-        sp = G.swmae(np.abs(P["Or"] - P["Ot"]), P["st"], w)
-        ss = sorted(set(sb) & set(sc) & set(sp))
-        if len(ss) < 5:
-            continue
-        b = np.array([sb[s] for s in ss]); c = np.array([sc[s] for s in ss]); q_ = np.array([sp[s] for s in ss])
-        res[nm] = dict(stations=len(ss), rows=int(w.sum()), base=b.mean(), pers=q_.mean(), corr=c.mean(), d=(c - b).mean(), ci=G.boot(ss, c - b),
-                       pool_base=float(np.abs(P["Pt"] - P["Ot"])[w].mean()), pool_corr=float(np.abs(pred - P["Ot"])[w].mean()))
-    return res
+    Pt, Pr, S = z["o_pred"][n], z["o_pred"][r[n]], z["o_station"][n]
+    Ot, Or, lead = Ot[n], Or[n], z["o_lead"][n]
+    fo = fold_of(z["o_t"][n])
+    N.CAP, old = (cap,) * 6, N.CAP
+    pred = np.full(len(n), np.nan)
+    for f in np.unique(fo):
+        a, d = N._fit_ad(ot[f_ != f], pt[f_ != f], orr[f_ != f], pr[f_ != f], s_[f_ != f], w_[f_ != f], cap)
+        m = fo == f
+        e = Or[m] - Pr[m]
+        pred[m] = N._apply(Pt[m], e, a, d, ((Pt[m] - Pr[m]) >= N.RISE_KMH) & (e < 0))
+    N.CAP = old
+    w = (Ot >= 20) | (Pt >= 20)
+    sidn = np.array([ix[s] for s in S])
+    blk = np.array([str(s) for s in sts])
+    b = N._station_mae(np.abs(Pt - Ot), sidn, w); c = N._station_mae(np.abs(pred - Ot), sidn, w)
+    ss = sorted(set(b) & set(c))
+    if len(ss) < 5:
+        return None
+    dd = np.array([c[s] - b[s] for s in ss])
+    lo, hi = N._boot(dd, blk[ss], np.random.default_rng(0))
+    return len(ss), int(w.sum()), np.mean([b[s] for s in ss]), np.mean([c[s] for s in ss]), dd.mean(), lo, hi
 
 
 if __name__ == "__main__":
-    G.MINW = MINW_OWN
-    for m in G.MODELS:
-        for L in G.LEADS:
-            res = run(m, L)
-            for nm, r in (res or {}).items():
-                print(f"{m:6s} L={L:2d} {nm:12s} stn={r['stations']:3d} rows={r['rows']:5d} windy base {r['base']:.2f} pers {r['pers']:.2f} corr {r['corr']:.2f} "
-                      f"d {r['d']:+.2f} [{r['ci'][0]:+.2f},{r['ci'][1]:+.2f}] pooled {r['pool_base']:.2f}->{r['pool_corr']:.2f}", flush=True)
+    for m in ("hrdps", "rdps", "gdps", "ecmwf"):
+        for L in (1, 2, 3, 4, 5, 6, 8):
+            for cap, nm in ((1.0, "no cap"), (None, "capped")):
+                r = run(m, L, N.CAP[min(L, 6) - 1] if cap is None else cap)
+                if r:
+                    print(f"{m:6s} L={L} {nm:7s} stn={r[0]:3d} rows={r[1]:5d} windy base {r[2]:.2f} corr {r[3]:.2f} d {r[4]:+.2f} [{r[5]:+.2f},{r[6]:+.2f}]", flush=True)

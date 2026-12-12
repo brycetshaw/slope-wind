@@ -72,6 +72,13 @@ def _runs(ts: np.ndarray, same: np.ndarray):
     return out
 
 
+def _end(ts: np.ndarray, j: int) -> int:
+    """End of a run that stops at row j. A run that reaches the last paired hour is still going, as far as anyone
+    can tell (the newest readings aren't paired yet), so it stays open for EXTEND_H more hours, like a dead
+    sensor. No pair lies beyond the last hour, so the fits and scores lose nothing; the web sees it (0.38)."""
+    return int(ts[j]) + (EXTEND_H * 3600 if j == len(ts) - 1 else 0)
+
+
 def flags(rows: list[tuple]) -> dict:
     """rows: verify.hourly_pairs rows of every model (any iterable, read once). Returns {station: [[start, end, reason]]}."""
     obs, mod = {}, {}   # mod[(station, hour)] = [sum of the models' 10 m km/h, sum at 700 hPa, count]
@@ -112,12 +119,12 @@ def flags(rows: list[tuple]) -> dict:
                 ms = [mod[(sid, t)] for t in ts[i:j + 1] if (sid, t) in mod]
                 a, b = [m[0] / m[2] for m in ms], [m[1] / m[2] for m in ms]
                 if a and np.median(a) >= MODEL_10 and np.median(b) >= MODEL_700:
-                    fl.append([int(ts[i]), int(ts[j]), "stuck at zero"])
+                    fl.append([int(ts[i]), _end(ts, j), "stuck at zero"])
             same = np.r_[False, (np.abs(np.diff(o)) < 1e-6) & (o[1:] >= ZERO_KMH)]
             for i, j in _runs(ts, same):  # run of repeats starts one row earlier (the first copy)
                 i = max(i - 1, 0)
                 if ts[j] - ts[i] >= (RUN_H - 1) * 3600:
-                    fl.append([int(ts[i]), int(ts[j]), "stuck value"])
+                    fl.append([int(ts[i]), _end(ts, j), "stuck value"])
         fl += [[int(t), int(t), "impossible"] for t in sorted(bad[sid])]
         if fl:
             out[str(sid)] = sorted(fl)

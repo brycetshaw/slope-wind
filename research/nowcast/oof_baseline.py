@@ -46,6 +46,8 @@ def predict(d, o):
         base = d.at(calib.smooth(np.nan_to_num(d.elev, nan=0.0), calib.DEFAULT["lo"], calib.DEFAULT["hi"], 1.0), ones)
     else:
         base = d.S[0].copy()
+    # the app's own windy-hour test also looks at the fixed blend and the plain 10 m wind (calib.calibrate_model)
+    raw = d.at(calib.smooth(np.nan_to_num(d.elev, nan=0.0), calib.DEFAULT['lo'], calib.DEFAULT['hi'], 1.0), ones)
     pred, kind = base.copy(), np.zeros(n, np.int8)   # kind: 0 global/default, 1 scale, 2 pow, 3 arrow
     for sid in np.unique(d.station):
         st = o["stations"].get(str(sid))
@@ -61,7 +63,7 @@ def predict(d, o):
             pred[m] = np.abs(calib.arrow_apply(z, V)) * 3.6; kind[m] = 3
         else:
             pred[m] = calib.station_pred(d, m, {"w": st["w"], "scale": st["scale"], "wn": False}); kind[m] = 1
-    return pred, kind
+    return pred, kind, raw, d.S[0].copy()
 
 
 with calib.closing(verify.connect()) as c:
@@ -81,7 +83,7 @@ for m in models:
     rs = [r for r in rows_all if r[0] == m]
     t = np.array([r[2] for r in rs])
     f = fold_of(t)
-    pred = np.full(len(rs), np.nan); kind = np.zeros(len(rs), np.int8)
+    pred = np.full(len(rs), np.nan); kind = np.zeros(len(rs), np.int8); raw = np.full(len(rs), np.nan); s10 = raw.copy()
     ow = own[m]
     orun = np.array([r[0] for r in ow]); olead = np.array([r[1] for r in ow]); ost = np.array([r[2] for r in ow], object)
     ot = orun + olead * 3600
@@ -95,17 +97,17 @@ for m in models:
         del dtr
         if len(te):
             dte = calib.Data([rs[i] for i in te], elev, {}, m, {}, {}, coords)
-            pred[te], kind[te] = predict(dte, o)
+            pred[te], kind[te], raw[te], s10[te] = predict(dte, o)
             del dte
         oi = np.flatnonzero(fold_of(ot) == k)
         if len(oi):
             do = calib.Data([orows[i] for i in oi], elev, {}, m, {}, {}, coords)
-            opred[oi], okind[oi] = predict(do, o)
+            opred[oi], okind[oi], _, _ = predict(do, o)
             del do
         print(m, "fold", k, "global ready", o["global"].get("ready"), "stations ready",
               sum(s["ready"] for s in o["stations"].values()), round(time.time() - t0), "s", flush=True)
     st = np.array([r[1] for r in rs], object)
     np.savez_compressed(out / f"{m}.npz", station=st, t=t, lead=np.array([r[3] for r in rs]),
-                        obs=np.array([np.nan if r[9] is None else r[9] for r in rs], float), pred=pred, kind=kind, fold=f,
+                        obs=np.array([np.nan if r[9] is None else r[9] for r in rs], float), pred=pred, kind=kind, fold=f, raw=raw, s10=s10,
                         o_station=ost, o_run=orun, o_lead=olead, o_t=ot, o_pred=opred, o_kind=okind)
     print(m, "done", round(time.time() - t0), "s", flush=True)

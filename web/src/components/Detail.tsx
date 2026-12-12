@@ -153,7 +153,7 @@ function Steps({ steps }: { steps: Step[] }) {
         return (
           <li key={st.key} className={st.off ? "off" : ""}>
             <div className="st-row">
-              <span className="st-label">{st.label}</span>
+              <span className="st-label">{st.label} <Info info={st.info} /></span>
               <span className="st-val">
                 {st.off ? <span className="st-from">would give </span> : before && <span className="st-from">{kmh(before.speed)} → </span>}
                 <b>{kmh(st.speed)}</b> {compass(st.from)}

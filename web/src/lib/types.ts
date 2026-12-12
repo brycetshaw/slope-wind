@@ -177,6 +177,8 @@ export interface Station {
   network: string;
   src?: string;
   url?: string;
+  /** Anemometer height (m), where the feed gives it (readings are moved to 10 m for training and the nowcast). */
+  sensor_m?: number;
   times: number[];
   spd: (number | null)[];
   gust: (number | null)[];
