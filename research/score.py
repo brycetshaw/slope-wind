@@ -320,6 +320,11 @@ def gate():
     if len(winters) < 2:
         print("needs two winters of day-ahead history; run om.py (first the three gate slices) then build_pairs.py hist prev1"); return
     lc = D.lc.shape[1] > 0; chm = False
+    cnt = D.d.groupby("winter").station.nunique(); days = D.d.groupby("winter").t.agg(lambda t: (t.max() - t.min()) / 86400)
+    print("  coverage:", {w: f"{cnt[w]} stations, {days[w]:.0f} days" for w in winters})
+    incomplete = cnt.min() < 0.8 * cnt.max() or days.min() < 0.8 * days.max()
+    if incomplete:
+        print("  WARNING: the winters differ in stations or length (downloads unfinished): the result below is PRELIMINARY, not the gate")
     G_, N_ = "GBM hrdps-only + terrain + land cover", "GBM hrdps-only, no GIS"
     KEEP = (G_, N_)
     forest = (D.d.tree500.values > FOREST)
@@ -365,7 +370,7 @@ def gate():
         short_check(stride, split)
     except FileNotFoundError:
         print("  (4) beats the app's real fit at short lead: NOT RUN (no pairs_hist_short.parquet; needs the short-lead slices)")
-    print("  verdict so far:", "PASS (1-3; (4) pending)" if c1 and c2 and c3 else "FAIL / not shown")
+    print("  verdict so far:", ("PRELIMINARY " if incomplete else "") + ("PASS (1-3; (4) pending)" if c1 and c2 and c3 else "FAIL / not shown"))
 
 
 def short_check(stride, split):
