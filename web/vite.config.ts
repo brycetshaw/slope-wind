@@ -31,8 +31,8 @@ export default defineConfig({
   },
   build: {
     target: "es2022", chunkSizeWarningLimit: 1500,
-    // two pages: the map, and /skill (model vs stations, tuning)
-    rollupOptions: { input: { main: fileURLToPath(new URL("index.html", import.meta.url)), skill: fileURLToPath(new URL("skill/index.html", import.meta.url)) } },
+    // pages: the map, /skill (model vs stations, tuning) and /skill/snow (snowfall vs snow pillows)
+    rollupOptions: { input: { main: fileURLToPath(new URL("index.html", import.meta.url)), skill: fileURLToPath(new URL("skill/index.html", import.meta.url)), snow: fileURLToPath(new URL("skill/snow/index.html", import.meta.url)) } },
   },
   plugins: [react(), swData],
   test: {

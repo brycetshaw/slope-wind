@@ -202,7 +202,7 @@ function Loaded(p: LoadedProps) {
           <h1>Model vs stations</h1>
           <p className="muted">How each model's wind compares with what the weather stations measured, and the corrections fitted from that. The map's <b>Fitted</b> wind level uses them.</p>
         </div>
-        <a href="/" className="back">← Map</a>
+        <span><a href="/skill/snow/" className="back">Snowfall vs pillows</a> · <a href="/" className="back">← Map</a></span>
       </header>
 
       <section className="filters" aria-label="Filters">
