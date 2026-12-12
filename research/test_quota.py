@@ -29,6 +29,14 @@ class LedgerTest(unittest.TestCase):
             Ledger(self.p).check(1)
         a.clear_429(); a.check(1)
 
+    def test_header_is_charged_and_formula_kept(self):
+        a = Ledger(self.p); a.log(200, 80.0, "x", header=80.0, formula=200.0)
+        self.assertEqual(a.used(), 80.0); self.assertEqual(a.used_formula(), 200.0)
+
+    def test_expected_matches_published_rule(self):
+        self.assertAlmostEqual(Ledger.expected(50, 56, 4), 80.0)   # header seen: 79.99996
+        self.assertEqual(Ledger.expected(2, 14, 2), 2.0)           # header seen: 2.0 (minimum 1 per location)
+
     def test_formula(self):
         self.assertEqual(Ledger.formula(50, 56, 8), 200)
         self.assertEqual(Ledger.formula(10, 3, 12), 12)

@@ -1,16 +1,19 @@
 """Open-Meteo forecast history at the stations, resumable and hard-capped.
 
-  python om.py plan                      total weight and days per slice (nothing is downloaded)
+  python om.py plan                      weight and days per slice (nothing is downloaded)
   python om.py run [--slice NAME] [--max-weight N]   download the next tasks until the day's cap (4000) is reached
   python om.py status                    done / left per slice, weight used today
   python om.py run --clear-429           after two 429s in a row the run stops for good until this is given
 
-Slices, in order of usefulness (SLICES below). A slice is (model, kind, winter): kind "short" = the
-historical-forecast API (first hours of every run, ~analysis; has 700 hPa), "prev1" = previous-runs API
-with _previous_day1 (what the forecast said one day ahead: the true lead; NO pressure-level variables there,
-checked 2026-12-12: wind/temperature/geopotential at 700 hPa are rejected with HTTP 400, ECMWF has no gusts).
-Quota: weight of a call = max(sites * max(1, days/14) * max(1, vars/10), X-RateLimit-Cost header); at most
-Ledger.DAILY_CAP per UTC day across everything this folder does (probes included); the ledger is in fc_hist.sqlite.
+Slices, in the order of SLICES below. A slice is (model, kind, winter, part): kind "short" = the historical-forecast API
+(first hours of every run, ~analysis; has 700 hPa), "prev1" = previous-runs API with _previous_day1 (what the forecast said
+one day ahead: the true lead; NO pressure-level variables there, checked 2026-12-12: 700 hPa wind/temperature/geopotential are
+rejected with HTTP 400, ECMWF has no gusts). Part A = the 250 stations of the winter with the MOST windy hours (none of
+the remaining ones is an "open" station, so A alone is biased towards windy sites); part B = the other ~254.
+Quota: a call is charged the X-RateLimit-Cost header Open-Meteo returns (their own fractional count: per location
+max(1, variables * days / 140)); the brief's formula sites * max(1, days/14) * max(1, vars/10) is stored beside it and is
+charged for calls without a header (errors, retries). At most Ledger.DAILY_CAP per UTC day across everything this folder
+does (probes and retries included); the ledger is in fc_hist.sqlite.
 """
 from __future__ import annotations
 
@@ -34,13 +37,14 @@ VARS = {"wind_speed_10m": "ws10", "wind_direction_10m": "wd10", "wind_gusts_10m"
 NOT_IN = {("prev1", "*"): {"wind_speed_700hPa", "wind_direction_700hPa", "temperature_700hPa", "geopotential_height_700hPa"},
           ("prev1", "ecmwf"): {"wind_gusts_10m"}}
 CHUNK_DAYS, BATCH = 56, 50
-TOP_N = 250   # part A = the TOP_N best-ranked stations of the winter (most windy hours), part B = the rest
-SLICES = [("hrdps", "prev1", "2025-26", "A"), ("hrdps", "short", "2025-26", "A"), ("hrdps", "prev1", "2024-25", "A"), ("hrdps", "short", "2024-25", "A"),
-          ("hrdps", "prev1", "2025-26", "B"), ("hrdps", "short", "2025-26", "B"), ("ecmwf", "prev1", "2025-26", "A"), ("ecmwf", "short", "2025-26", "A"),
-          ("hrdps", "prev1", "2023-24", "A"), ("hrdps", "short", "2023-24", "A"), ("hrdps", "prev1", "2024-25", "B"), ("hrdps", "short", "2024-25", "B"),
-          ("ecmwf", "prev1", "2024-25", "A"), ("ecmwf", "short", "2024-25", "A"), ("ecmwf", "prev1", "2025-26", "B"), ("ecmwf", "short", "2025-26", "B"),
-          ("hrdps", "prev1", "2023-24", "B"), ("hrdps", "short", "2023-24", "B"), ("ecmwf", "prev1", "2024-25", "B"), ("ecmwf", "short", "2024-25", "B"),
-          ("ecmwf", "prev1", "2023-24", "A"), ("ecmwf", "short", "2023-24", "A"), ("ecmwf", "prev1", "2023-24", "B"), ("ecmwf", "short", "2023-24", "B")]
+TOP_N = 250   # part A = the TOP_N stations of the winter with the most windy hours, part B = the rest
+# Order: the three slices that decide B3's gate (HRDPS day-ahead, winters 2025-26 and 2024-25, every station) first, then short lead.
+SLICES = [("hrdps", "prev1", "2025-26", "A"), ("hrdps", "prev1", "2025-26", "B"), ("hrdps", "prev1", "2024-25", "A"), ("hrdps", "prev1", "2024-25", "B"),
+          ("hrdps", "short", "2025-26", "A"), ("hrdps", "short", "2025-26", "B"), ("hrdps", "short", "2024-25", "A"), ("hrdps", "short", "2024-25", "B"),
+          ("ecmwf", "prev1", "2025-26", "A"), ("ecmwf", "short", "2025-26", "A"), ("ecmwf", "prev1", "2025-26", "B"), ("ecmwf", "short", "2025-26", "B"),
+          ("hrdps", "prev1", "2023-24", "A"), ("hrdps", "prev1", "2023-24", "B"), ("hrdps", "short", "2023-24", "A"), ("hrdps", "short", "2023-24", "B"),
+          ("ecmwf", "prev1", "2024-25", "A"), ("ecmwf", "prev1", "2024-25", "B"), ("ecmwf", "short", "2024-25", "A"), ("ecmwf", "short", "2024-25", "B"),
+          ("ecmwf", "prev1", "2023-24", "A"), ("ecmwf", "prev1", "2023-24", "B"), ("ecmwf", "short", "2023-24", "A"), ("ecmwf", "short", "2023-24", "B")]
 
 
 def name(s):
@@ -103,7 +107,7 @@ def tasks(c, sl):
 
 
 def weight(n_sites, days, nvars):
-    return Ledger.formula(n_sites, days, nvars)
+    return Ledger.expected(n_sites, days, nvars)   # what the header will say; the cap check uses it before the call
 
 
 def plan(c):
@@ -166,10 +170,13 @@ def run(c, only=None, max_weight=None, http=None):
             q = (f"latitude={','.join('%.4f' % s[1] for s in st)}&longitude={','.join('%.4f' % s[2] for s in st)}"
                  f"&elevation={','.join(['nan'] * len(st))}&start_date={a}&end_date={e}&hourly={hv}"
                  f"&models={MODELS[model]}&wind_speed_unit=ms&timeformat=unixtime&timezone=GMT")
+            fw = Ledger.formula(len(st), days, len(vars_))
+            http.on_retry = lambda st_, note, fw=fw, n=name(sl): L.log(st_, fw, f"{n} {note}", None, fw)   # unknown cost: charge the formula
             for attempt in (0, 1):
                 code, body, hd = http.get(f"{URLS[kind]}?{q}")
                 cost = float(hd.get("X-RateLimit-Cost", 0) or 0)
-                L.log(code, max(w, cost), f"{name(sl)} {a}..{e} {len(st)} sites cost-hdr {cost}")
+                hdr_lim = {k: hd.get(k) for k in ("X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset") if hd.get(k)}
+                L.log(code, cost if cost else fw, f"{name(sl)} {a}..{e} {len(st)} sites {hdr_lim}", cost or None, fw)
                 if code != 429:
                     break
                 try:
@@ -179,7 +186,7 @@ def run(c, only=None, max_weight=None, http=None):
                 import time; time.sleep(65)
             if code == 429:
                 print("429 again; stopping this run"); return
-            spent += max(w, cost)
+            spent += cost or fw
             if code != 200:
                 print("HTTP", code, body[:200], name(sl), a); continue
             gr = []
@@ -187,14 +194,14 @@ def run(c, only=None, max_weight=None, http=None):
             with c:
                 c.executemany("insert or replace into ground values(?,?,?,?)", gr)
                 c.executemany("insert or replace into fc values(?,?,?,?,?,?,?,?,?,?,?,?)", rows)
-                c.execute("insert into task values(?,?,?,?,?,?)", (*key, len(rows), max(w, cost), datetime.now(timezone.utc).isoformat(timespec="seconds")))
-            print(f"{name(sl)} {a}..{e} {len(st)} sites -> {len(rows)} rows, weight {max(w, cost):.0f}, today {L.used():.0f}", flush=True)
+                c.execute("insert into task values(?,?,?,?,?,?)", (*key, len(rows), cost or fw, datetime.now(timezone.utc).isoformat(timespec="seconds")))
+            print(f"{name(sl)} {a}..{e} {len(st)} sites -> {len(rows)} rows, weight {cost or fw:.0f} (formula {fw:.0f}), today {L.used():.0f}", flush=True)
     print("nothing left" if not only else f"slice {only} finished or capped")
 
 
 def status(c):
     L = Ledger()
-    print(f"weighted calls used today (UTC {datetime.now(timezone.utc):%Y-%m-%d}): {L.used():.0f} of {L.DAILY_CAP:.0f}")
+    print(f"weighted calls used today (UTC {datetime.now(timezone.utc):%Y-%m-%d}): {L.used():.0f} of {L.DAILY_CAP:.0f}  (the brief's formula would say {L.used_formula():.0f})")
     for sl in SLICES:
         n = c.execute("select count(*),coalesce(sum(nrows),0),coalesce(sum(weight),0) from task where slice=?", (name(sl),)).fetchone()
         tot = len(tasks(c, sl))

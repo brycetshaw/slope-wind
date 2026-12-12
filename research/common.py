@@ -17,7 +17,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-DATA_DIR = Path(os.environ.get("SW_RESEARCH_DATA", "/Users/bryceshaw/Projects/slope-wind-data"))
+# large files, never in Git: SW_RESEARCH_DATA, default a sibling folder of the repo checkout (../slope-wind-data)
+DATA_DIR = Path(os.environ.get("SW_RESEARCH_DATA", str(REPO.parent / "slope-wind-data")))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 UA = "wind-research/0.1 (offline analysis; non-commercial)"
 HIST_DB = DATA_DIR / "obs_hist.sqlite"       # station history (all sources)
@@ -49,6 +50,7 @@ class Http:
 
     def __init__(self, gap: float = 0.5, tries: int = 4, timeout: int = 90):
         self.gap, self.tries, self.timeout, self._last = gap, tries, timeout, 0.0
+        self.on_retry = None   # callable(status, note) for every failed attempt (5xx, timeouts): the ledger logs them
 
     def get(self, url: str) -> tuple[int, bytes, dict]:
         err = None
@@ -68,8 +70,12 @@ class Http:
                 if e.code == 429:
                     return 429, body, dict(e.headers)
                 err = e
+                if self.on_retry:
+                    self.on_retry(e.code, f"retry {k + 1}: HTTP {e.code}")
             except (urllib.error.URLError, TimeoutError, OSError) as e:
                 err = e
+                if self.on_retry:
+                    self.on_retry(0, f"retry {k + 1}: {type(e).__name__}")
             time.sleep(min(60, 3 * 2 ** k))
         raise RuntimeError(f"GET failed after {self.tries} tries: {url[:120]} ({err})")
 
@@ -79,11 +85,12 @@ class QuotaStop(Exception):
 
 
 class Ledger:
-    """Persisted Open-Meteo usage. Every call (also probes and 400s) is logged with its weight.
+    """Persisted Open-Meteo usage. Every call (also probes, errors and retries) is logged.
 
-    weight = max(formula, X-RateLimit-Cost header): formula = sites * max(1, days/14) * max(1, vars/10).
-    DAILY_CAP is per UTC day. Two 429s in a row stop the run (state kept in the db, so a restart
-    does not forget it until `--clear-429` is passed).
+    Charged weight = the X-RateLimit-Cost header (Open-Meteo's own count, see README "Quota"); the brief's formula
+    sites * max(1, days/14) * max(1, vars/10) is stored beside it (column `formula`) and is what is charged when a
+    call has no header (errors, retries after a timeout), so those are never under-counted.
+    DAILY_CAP is per UTC day. Two 429s in a row stop the run (state kept in the db until `--clear-429`).
     """
 
     DAILY_CAP = 4000.0
@@ -93,13 +100,32 @@ class Ledger:
         self.c.executescript("""create table if not exists ledger(id integer primary key, ts text, day text,
             status integer, weight real, note text);
             create table if not exists kv(k text primary key, v text);""")
+        cols = {r[1] for r in self.c.execute("pragma table_info(ledger)")}
+        if "header" not in cols:   # migrate the first version (weight was max(formula, header))
+            import re
+            with self.c:
+                self.c.execute("alter table ledger add column header real")
+                self.c.execute("alter table ledger add column formula real")
+                for i, w, note in self.c.execute("select id,weight,note from ledger").fetchall():
+                    m = re.search(r"cost-hdr ([0-9.]+)", note or "")
+                    h = float(m.group(1)) if m else w
+                    self.c.execute("update ledger set header=?, formula=?, weight=? where id=?", (h, w, h, i))
 
     @staticmethod
     def formula(sites: int, days: int, nvars: int) -> float:
+        """The brief's conservative estimate."""
         return sites * max(1.0, days / 14) * max(1.0, nvars / 10)
+
+    @staticmethod
+    def expected(sites: int, days: int, nvars: int) -> float:
+        """Open-Meteo's published rule, as the header reports it: per location max(1, vars * days / 140)."""
+        return sites * max(1.0, nvars * days / 140)
 
     def used(self, day: str | None = None) -> float:
         return self.c.execute("select coalesce(sum(weight),0) from ledger where day=?", (day or utc_day(),)).fetchone()[0]
+
+    def used_formula(self, day: str | None = None) -> float:
+        return self.c.execute("select coalesce(sum(formula),0) from ledger where day=?", (day or utc_day(),)).fetchone()[0]
 
     def check(self, planned: float):
         if self.c.execute("select v from kv where k='stop429'").fetchone():
@@ -107,10 +133,12 @@ class Ledger:
         if self.used() + planned > self.DAILY_CAP:
             raise QuotaStop(f"daily cap: used {self.used():.0f} + planned {planned:.0f} > {self.DAILY_CAP:.0f} (UTC day {utc_day()})")
 
-    def log(self, status: int, weight: float, note: str):
+    def log(self, status: int, weight: float, note: str, header: float | None = None, formula: float | None = None):
+        """weight = what is charged. For a call with a header: header; without: the formula (or the given weight)."""
         with self.c:
-            self.c.execute("insert into ledger(ts,day,status,weight,note) values(?,?,?,?,?)",
-                           (datetime.now(timezone.utc).isoformat(timespec="seconds"), utc_day(), status, weight, note[:200]))
+            self.c.execute("insert into ledger(ts,day,status,weight,note,header,formula) values(?,?,?,?,?,?,?)",
+                           (datetime.now(timezone.utc).isoformat(timespec="seconds"), utc_day(), status, weight, note[:200], header,
+                            weight if formula is None else formula))
             if status == 429:
                 last = self.c.execute("select status from ledger order by id desc limit 2").fetchall()
                 if len(last) == 2 and all(s[0] == 429 for s in last):
