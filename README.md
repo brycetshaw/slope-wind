@@ -253,25 +253,35 @@ pass; a failure is retried after 3 h, a rate limit the next UTC day). State: `st
 - Pillows: SW.csv / SW_DailyArchive.csv, the 16:00 UTC row (08:00 PST, 09:00 PDT), and the station list from
   BC's WFS; stations without an elevation (Open-Meteo answers 400 for the whole batch) and pillows with no reading
   since 2022-07 (`SW_SNOW_FROM`) are skipped: 121 on 12 Dec 2026, of which 119 are in the current-season file.
+  A pillow with readings last winter and none this season keeps its stored rows, is still scored, and is fetched for
+  the windows it reported in. An empty, header-only or implausibly small download (< 20 pillows) is a failed fetch
+  that changes nothing.
 - Forecasts: Open-Meteo historical-forecast archive (hrdps, rdps, gdps, ecmwf), hourly precipitation, temperature
   and humidity at the pillow's elevation, batches of 10 sites. This is short-lead stitched history, not a 1-3 day
   forecast; the page says so. A day is the 24 h ending 16:00 UTC, which starts at 17:00 the day before, so each
   request starts a day early; only windows with >= 23 complete hours (all three variables) are stored, and a stored
-  row is never replaced by a less complete one. Snow share per hour from the wet-bulb temperature.
-- Scored: the model's mean temperature below -0.5 C (drops ~24% of station-days and ~14% of >= 10 mm days; the page
-  says so), pillow reading on both days, net change < 150 mm, models compared on the station-days all have. Bias, storm
-  totals (pillow OR model >= 15 mm over 3 days) and the season ratio (>= 50 days and >= 100 mm) use the pillow's NET
-  change; MAE, r and the 10 mm event scores use the gain clipped at 0. Results are per winter (October-April) and
-  pooled, with coverage (days stored of days expected) and a pending-backfill flag in the JSON.
+  row is never replaced by a less complete one. Snow share per hour from the wet-bulb temperature. A day older than
+  3 days that an answer did not complete is given up on after 4 such answers on different UTC days (a transient
+  fault doesn't lose it); `--backfill` resets the attempts for its range. Given-up days count as missing.
+- Scored: October to April only; a day counts when EVERY compared model puts its mean temperature below -0.5 C
+  (the winter's dropped share is published and shown), the pillow has a reading on both days and moved < 150 mm.
+  Per winter, models with >= 80% of the days expected so far are compared on the station-days they all have; the
+  others are listed as excluded with their days; a winter is "partial" when a compared model has < 95% or a model was
+  excluded, "to date" while under way. Winters are never pooled. Bias, storm totals (pillow OR model >= 15 mm over
+  3 days) and the cold-day snowfall ratio (model total / pillow NET change, pillows with >= 50 days and >= 100 mm)
+  use the pillow's NET change; MAE, r and the 10 mm event scores use the gain clipped at 0. The ratio is also given
+  on each model's own cold days.
 - Regions follow the ID prefix (River Forecast Centre basins), approximate: 3x and 1D coast, 2F/2G Okanagan, other 2x
   Columbia/Kootenay, other 1x Fraser/interior, 4x north.
 - Quota: a request weighs sites x max(1, days/14) x max(1, variables/10) of Open-Meteo's 10,000 free calls a day,
   shared with the live ingest. `SW_SNOW_CALLS_PER_DAY` (default 2500) caps the step per UTC day; spend is reserved
   atomically in `state/snow.sqlite` before each request and failed requests count. The run stops after two 429s in a
-  row. The estimate is logged. Ranges already stored are skipped, so a `--backfill` (remembered until every range is
-  stored) continues over later days: 6 months for 121 pillows x 4 models is about 7,000 weighted calls, ~3 days.
+  row. The estimate is logged. Ranges already stored are skipped, so a `--backfill` (remembered until every
+  site, model and day of it is stored or given up on) continues over later days: 6 months for 121 pillows x 4 models is about 7,000 weighted calls, ~3 days.
   The first run fetches from 1 October; for last winter run once `snowverify --backfill 2025-11-01 2026-04-30`.
-- `snowverify --selftest` runs offline checks, including a day-by-day replay that must equal a one-go fetch.
+- `snowverify --selftest` (and `selftest`) run offline checks, including a whole offline life of the step (capped
+  backfill, header-only file, failures, null answers, a pillow dropping out, daily runs) that must end equal to a
+  one-go fetch.
 - Pillows sit in sheltered clearings: nothing here speaks to wind loading, and it is not an avalanche forecast.
   Pillow data: Open Government Licence - British Columbia.
 
