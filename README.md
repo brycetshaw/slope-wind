@@ -266,12 +266,19 @@ pass; a failure is retried after 3 h, a rate limit the next UTC day). State: `st
 - Scored: October to April only; a day counts when EVERY compared model puts its mean temperature below -0.5 C
   (the winter's dropped share is published and shown; measured on 2025-26 with HRDPS and ECMWF both required to be
   cold, it dropped about 27% of station-days and 17% of days with >= 10 mm), the pillow has a reading on both days and moved < 150 mm.
-  Per winter, models with >= 80% of the days expected so far are compared on the station-days they all have; the
-  others are listed as excluded with their days; a winter is "partial" when a compared model has < 95% or a model was
+  Per winter, models with >= 80% of the days expected so far, at >= 80% of ALL that winter's pillows (pillows with a
+  reading, not the model's own), are compared on the station-days they all have; a day is stored for a model when
+  at least 80% of those pillows have it. Expected so far runs to today minus 2 days (the provider's lag), never to the
+  last stored day; when the newest pillow day or a model's newest forecast day is more than 3 days old the page says
+  "no new data since <date>". The others are listed as excluded with their days and pillows; a winter is "partial" when a compared model has < 95% or a model was
   excluded, "to date" while under way. Winters are never pooled. Bias, storm totals (pillow OR model >= 15 mm over
   3 days) and the cold-day snowfall ratio (model total / pillow NET change, pillows with >= 50 days and >= 100 mm)
   use the pillow's NET change; MAE, r and the 10 mm event scores use the gain clipped at 0. The ratio is also given
   on each model's own cold days.
+- Too little to publish (null in the file, "too few" on the page, the count kept): a season ratio from fewer than 10
+  pillows; a region row with fewer than 5 pillows or 100 station-days (counts only); hit rate and CSI under 10 pillow
+  event days, false alarm under 10 forecast days; three-day totals under 10 storms (within-30% under 10 pillow storms);
+  a pillow's own bias and MAE under 10 days. The thresholds are in `rules` of the file.
 - Regions follow the ID prefix (River Forecast Centre basins), approximate: 3x and 1D coast, 2F/2G Okanagan, other 2x
   Columbia/Kootenay, other 1x Fraser/interior, 4x north.
 - Quota: a request weighs sites x max(1, days/14) x max(1, variables/10) of Open-Meteo's 10,000 free calls a day,
@@ -279,7 +286,11 @@ pass; a failure is retried after 3 h, a rate limit the next UTC day). State: `st
   atomically in `state/snow.sqlite` before each request and failed requests count. The run stops after two 429s in a
   row. The estimate is logged. Ranges already stored are skipped, so a `--backfill` (remembered until every
   site, model and day of it is stored or given up on) continues over later days: 6 months for 121 pillows x 4 models is about 7,000 weighted calls, ~3 days.
-  The first run fetches from 1 October; for last winter run once `snowverify --backfill 2025-11-01 2026-04-30`.
+  Order inside a day's cap: the season's last 14 days, the rest of the season, then a queued backfill (oldest month
+  first in each), so a backfill never starves the daily top-up. A request that fails (an HTTP error, not a 429) is
+  not an attempt on the days, so it never gives them up; it is counted per batch and month (`fails` table, created on open, no
+  migration) and the batch is left alone for 1 day (3 times), then 2, 4 and 7 days; a success resets it.
+  The first run fetches from 1 October; for last winter run once `snowverify --backfill 2025-10-01 2026-04-30`.
 - `snowverify --selftest` (and `selftest`) run offline checks, including a whole offline life of the step (capped
   backfill, header-only file, failures, null answers, a pillow dropping out, daily runs) that must end equal to a
   one-go fetch.
