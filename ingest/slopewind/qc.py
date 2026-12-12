@@ -37,6 +37,7 @@ MAX_MEAN_KMH = 200.0    # no real hourly mean in the archive is above ~140 (coas
 MAX_GUST_KMH = 300.0
 IMPOSSIBLE_SHARE = 0.03
 MISSING_CODES = {999.0, 1000.0, 9999.0, 99999.0}   # +-: a feed's "no reading" marker, not a broken sensor
+EXTEND_H = 6            # whole-station drops run this far past the last paired hour (two calibration passes)
 MIN_IMPOSSIBLE_H = 5    # and at least this many hours, so a short record can't be dropped by one blip
 
 
@@ -92,7 +93,7 @@ def flags(rows: list[tuple]) -> dict:
     out = {}
     for sid, ser in by.items():
         if len(junk[sid]) >= MIN_IMPOSSIBLE_H and len(junk[sid]) / len(ser) >= IMPOSSIBLE_SHARE:
-            out[str(sid)] = [[min(t for t, _ in ser), max(t for t, _ in ser), "unreliable sensor"]]
+            out[str(sid)] = [[min(t for t, _ in ser), max(t for t, _ in ser) + EXTEND_H * 3600, "unreliable sensor"]]
             continue
         ser.sort()
         ts = np.array([t for t, _ in ser], np.int64)
@@ -100,7 +101,7 @@ def flags(rows: list[tuple]) -> dict:
         zero = o < ZERO_KMH
         fl = []
         if zero.all():
-            fl.append([int(ts[0]), int(ts[-1]), "dead"])
+            fl.append([int(ts[0]), int(ts[-1]) + EXTEND_H * 3600, "dead"])
         else:
             for i, j in _runs(ts, zero):
                 if ts[j] - ts[i] < (RUN_H - 1) * 3600:

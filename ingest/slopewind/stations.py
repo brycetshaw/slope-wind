@@ -264,6 +264,7 @@ def sane(s: dict) -> dict:
     """Impossible readings (any source) become missing: a mean over 200 km/h or below 0, a gust outside
     0..300, a direction outside 0..360. Feeds send such values for sensor faults and "no reading" codes."""
     lim = {"spd": (0, 200), "gust": (0, 300), "dir": (0, 360)}
+    s = dict(s)   # a copy: the archive keeps the raw values (qc.py needs them as evidence)
     for k, (lo, hi) in lim.items():
         if s.get(k):
             s[k] = [v if v is None or not isinstance(v, (int, float)) or lo <= v <= hi else None for v in s[k]]
@@ -301,7 +302,7 @@ def update(http: Http | None = None, force: bool = False) -> dict | None:
     end = datetime.now(timezone.utc) + timedelta(hours=1)
     start = end - timedelta(days=DAYS)
     prev = read_json(OUT, {}).get("stations", [])
-    rep, out = {}, []
+    rep, out, fresh = {}, [], []   # fresh: this pass's raw readings, the only ones recorded in the archive
     # A source that fails this pass keeps its stations from the last good pass.
     for src, fetch in (("avcan", lambda: avcan_stations(http, start, end)),
                        ("eccc", lambda: (eccc_stations(http, start), 0)),
@@ -309,15 +310,17 @@ def update(http: Http | None = None, force: bool = False) -> dict | None:
                        ("windsmobi", lambda: windsmobi_stations(http, DAYS))):
         try:
             got, failed = fetch()
-            got = [sane(s) for s in got]
             rep[src] = len(got)
             if failed:
                 rep[f"{src}_failed"] = failed
         except (NotAvailable, OSError, ValueError, AttributeError) as e:
             log.warning("%s stations unavailable: %s", src, e)
-            got = [s for s in prev if s.get("src", "avcan") == src]
+            out += [sane(s) for s in prev if s.get("src", "avcan") == src]
             rep[f"{src}_error"] = str(e)[:200]
-        out += dedupe(out, got) if src in ("geomet", "windsmobi") else got
+            continue
+        got = dedupe(out, got) if src in ("geomet", "windsmobi") else got
+        fresh += got
+        out += [sane(s) for s in got]
     if not out:
         return {"error": rep}
     write_json(OUT, {"updated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -327,7 +330,7 @@ def update(http: Http | None = None, force: bool = False) -> dict | None:
                      "units": {"spd": "km/h", "gust": "km/h", "dir": "deg from", "temp": "C", "hs": "cm"},
                      "stations": out})
     try:  # keep observations past the 7-day window, for verification
-        rep["obs_rows"] = verify.record_obs(out)
+        rep["obs_rows"] = verify.record_obs(fresh)
     except Exception:
         log.exception("verify: storing observations failed")
     STATE.parent.mkdir(parents=True, exist_ok=True)

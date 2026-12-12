@@ -38,7 +38,7 @@ function StationRow({ st, t, onOpen }: { st: Station; t: number; onOpen: () => v
       {!o ? <span className="pin-wind">no report</span>
         : spd != null
           ? <span className="pin-wind"><b>{Math.round(spd)}</b> km/h{dir != null ? ` ${compass(dir)}` : ""}{gust != null ? `, gust ${Math.round(gust)}` : ""}</span>
-          : <span className="pin-wind muted">no wind sensor</span>}
+          : <span className="pin-wind muted">no valid wind reading</span>}
       <div className="pin-sub">
         {o && <span>{bits.join(" · ")}</span>}
         {o && o.stale > 0 && <span className="age">latest report, {fmtAgo(o.stale)}</span>}
