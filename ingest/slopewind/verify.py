@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 import numpy as np
 
 from . import grid as G
-from . import stability
+from . import qc, stability
 from .store import DATA, read_json, write_json
 
 log = logging.getLogger(__name__)
@@ -190,11 +190,12 @@ def wn_for(tabs: dict, sid, model: str) -> dict | None:
     return t["model_tables"].get(model) or t["table"]
 
 
-def pairs(conn: sqlite3.Connection, since: int):
+def pairs(conn: sqlite3.Connection, since: int, clean: bool = True):
     """Forecast/observation pairs: each forecast with the observation nearest its valid time
-    (within 30 min; some stations report every 15 min, and each forecast must count once)."""
+    (within 30 min; some stations report every 15 min, and each forecast must count once).
+    clean (0.37): hours qc.py flags are left out and an impossible gust is missing."""
     q = """SELECT f.model, f.lead, f.station, s.elev, f.u10, f.v10, f.u7, f.v7, f.gust, f.hgt,
-                  o.spd, o.gust, o.dir, g.est, f.run, abs(o.t - (f.run + f.lead*3600)) AS dt
+                  o.spd, o.gust, o.dir, g.est, f.run, abs(o.t - (f.run + f.lead*3600)) AS dt, o.t
            FROM fc f JOIN station s ON s.id = f.station
            JOIN obs o ON o.station = f.station AND o.t BETWEEN f.run + f.lead*3600 - 1800
                                                       AND f.run + f.lead*3600 + 1800
@@ -205,7 +206,16 @@ def pairs(conn: sqlite3.Connection, since: int):
         k = (r[0], r[14], r[1], r[2])
         if k not in best or r[15] < best[k][15]:
             best[k] = r
-    return [r[:14] for r in best.values()]
+    out = [r[:14] for r in best.values()]
+    if not clean or not out:
+        return out
+    fl = qc.flags(hourly_pairs(conn, since))
+    if fl:
+        st = np.array([r[2] for r in out])
+        hr = np.array([int(round(o_t / 3600) * 3600) for o_t in (r[16] for r in best.values())])
+        bad = qc.mask(st, hr, fl)
+        out = [r for r, b in zip(out, bad) if not b]
+    return [r if qc.sane_gust(r[11]) is r[11] else (*r[:11], None, *r[12:]) for r in out]
 
 
 HOURLY_COLS = ("model", "station", "t", "lead", "u10", "v10", "u7", "v7", "gust", "ospd", "ogust", "odir")
@@ -233,8 +243,11 @@ def hourly_pairs(conn: sqlite3.Connection, since: int, max_lead: int = 24) -> li
             if z and 1 <= z <= 50 and abs(z - 10) > 0.5}
     for sid, t, spd, gust, d in conn.execute("SELECT station, t, spd, gust, dir FROM obs WHERE t >= ? AND spd IS NOT NULL",
                                               (since - 1800,)):
-        if sid in to10:
-            spd, gust = spd * to10[sid], None if gust is None else gust * to10[sid]
+        if sid in to10:   # a feed's "no reading" code stays as sent, so qc.MISSING_CODES still sees it
+            if abs(spd) not in qc.MISSING_CODES:
+                spd = spd * to10[sid]
+            if gust is not None and abs(gust) not in qc.MISSING_CODES:
+                gust = gust * to10[sid]
         h = int(round(t / 3600) * 3600)
         prev = obs.get((sid, h))
         if prev is None or abs(t - h) < prev[0]:
