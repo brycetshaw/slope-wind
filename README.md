@@ -368,6 +368,56 @@ wind at the top of the hour), and Holfuy paragliding stations (Mount 7, Swansea)
 averaged to hours. Not added: ski-area summits (no open feed found), Alberta 511 highway weather
 (needs an API key), NAV CANADA (same airports as MSC).
 
+## Next hours at a station from its latest reading (0.38)
+
+At a station's point view, each model's station fit is nudged by the station's newest reading:
+`speed(t) = fit(t) + a(h) * (reading - fit at the reading's time)`, direction untouched. It is its own step
+("Latest reading", after "Fitted to this station"), with an "i" saying which reading and how old, and the plain
+fit stays one step above it. Not at pins or on the map (neighbours' errors were tested and don't help), not on
+a reading older than 2 h or flagged by QC, and only on the fitted wind level. a(h) is fitted per model by
+`ingest/slopewind/nowcast.py` (called from `calib.calibrate_model`, published as `models[m].nowcast` in
+calib.json), on the fit's own out-of-sample predictions, windy hours, one vote per station; it holds at
+a(1 h) ~ 1.0 and falls to ~ 0.8-0.9 at 6 h, then fades to nothing by 9 h. A model gets it only if the gate below
+passes at 1, 3 and 6 h in that calibration run (calib.json carries the numbers).
+
+**Test first** (`research/nowcast/`, 12 Dec 2026). Data: the 7-week archive (26 Oct - 10 Dec; 4 models, 1.0 M
+station-hours after QC) plus our own runs (5-10 Dec). Baseline = the app's real station prediction, out of
+sample: `oof_baseline.py` runs `calibrate_model` on three of four week-folds and predicts the fourth with what the app would
+show there (station scale / power law / arrow, else the global fit). Not replicated: WindNinja tables (server only;
+about 10 % of ready stations use one) and the terrain exposure term (off). Candidate = baseline + a(h) x the latest
+reading's error, a(h) fitted on the other folds (`gate.py`); persistence of the latest reading is shown beside it.
+Windy = observed or baseline >= 20 km/h; score = mean of station MAEs (one vote per station, >= 10 windy hours);
+95 % interval by bootstrap over ~100 km blocks (1 deg lat x 1.5 deg lng). Gate, fixed in advance: at 1, 3 and 6 h
+beat the baseline by >= 0.3 km/h on windy hours with the interval below zero and be no worse than 0.3 on all hours.
+
+*Delay assumption.* The database stores no fetch times, so the age of the newest reading when you look is assumed,
+not measured: feeds label hourly values at the hour's end, publish them ~30 min later, and the ingest polls every
+30 min, so a reading is on average 1 h old when you look (uniform 0.75 to 1.75 h). "h ahead" = h hours after the moment you look =
+h + 1 hours after the reading. Sensitivity (additive form, all four models, gate leads): at age 0 h the windy gain is -5.4 / -3.2 / -1.8 (HRDPS, 1 / 3 / 6 h) and at age 2 h -3.2 / -2.2 / -1.4; every model passes the gate at both (12 of 12 cells each). The 2 h limit is also the rule for using a reading.
+
+Archive, windy-hour MAE km/h (stations): baseline / persistence / corrected, change vs baseline [95 % interval]; every cell passes the gate.
+
+| lead | HRDPS | RDPS | GDPS | ECMWF |
+|---|---|---|---|---|
+| 1 h | 9.45 / 5.56 / 5.38, -4.07 [-4.92,-3.28] | 9.74 / 5.36 / 5.57, -4.17 [-5.04,-3.35] | 9.74 / 5.50 / 5.44, -4.30 [-5.14,-3.50] | 10.21 / 5.34 / 5.32, -4.89 [-5.73,-4.09] |
+| 3 h | 9.38 / 7.75 / 6.75, -2.63 [-3.36,-1.95] | 9.71 / 7.51 / 7.03, -2.68 [-3.50,-1.97] | 9.71 / 7.64 / 6.94, -2.77 [-3.54,-2.07] | 10.19 / 7.37 / 6.89, -3.30 [-4.14,-2.51] |
+| 6 h | 9.34 / 9.78 / 7.74, -1.60 [-2.25,-0.99] | 9.69 / 9.51 / 8.10, -1.58 [-2.27,-0.96] | 9.67 / 9.64 / 8.06, -1.62 [-2.28,-0.96] | 10.16 / 9.35 / 7.99, -2.17 [-2.94,-1.46] |
+
+All-hours change at 1 / 3 / 6 h: -1.2 / -0.7 / -0.4 (HRDPS), similar for the others (never worse). A multiplicative form
+(ratio of reading to fit) also passed but gains less (windy -3.2 / -1.8 / -0.9 for HRDPS), so the additive form is used.
+Plain persistence beats the baseline at 1-3 h and loses at 6 h; the correction beats persistence from 3 h on and ties it at 1 h.
+
+*True lead.* The archive is short-lead (the forecast at the reading and at the target are different analyses), so the same
+test was repeated on our own runs (5 days, `gate_own.py`): the correction uses the same run's forecast at the reading hour,
+the run is at least 3 h old at the reading, a(h) comes from the archive weeks. It holds but is weaker: HRDPS windy
+-3.0 [-3.8,-2.3] at 1 h, -1.6 [-2.3,-0.9] at 3 h, -0.95 [-1.6,-0.4] at 6 h (base 9.4-9.8). RDPS / GDPS / ECMWF run on 3-hourly steps, so only
+leads whose reading gap is a multiple of 3 h exist: RDPS -2.3 [-3.1,-1.5] at 2 h, -0.8 [-1.5,0.0] at 5 h; GDPS -2.4 at 2 h, -0.7 at 5 h; ECMWF -1.0 [-1.9,+0.1] at 5 h
+(few stations, 5 days: indicative). So expect about 1 km/h less than the archive table at 3-6 h; the published a(h) is fitted on
+the archive, which probably overstates it at the longer leads.
+
+Not tested / open: the age assumption (log the fetch time to measure it); WindNinja stations; spring-summer winds (the archive is Oct-Dec);
+gusts are scaled with the speed ratio, not corrected separately. Memory: nowcast.fit adds a few arrays of the model's row count (no change in the calibration's peak).
+
 ## Gusts (v2)
 
 10 m gust per model: HRDPS `GUST_AGL-10m`, GDPS `WindGust_AGL-10m`, RRFS `GUST:surface` from the

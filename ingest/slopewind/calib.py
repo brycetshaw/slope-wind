@@ -87,7 +87,7 @@ from datetime import datetime, timezone
 
 import numpy as np
 
-from . import qc, verify
+from . import nowcast, qc, verify
 from .store import DATA, read_json, write_json
 
 log = logging.getLogger(__name__)
@@ -501,6 +501,7 @@ def calibrate_model(d: Data, exposure: bool | None = None, fit_on: str | None = 
     # The prior for stations is the global fit if it's ready, else the app's default.
     prior = g if glob["ready"] else DEFAULT
     stations = {}
+    oof = np.full(len(o), np.nan)  # 0.38: the station prediction the app would show, out of sample (for the nowcast)
     for sid in sorted(set(d.station[allm])):
         ms = allm & (d.station == sid)
         n = int(ms.sum())
@@ -577,6 +578,7 @@ def calibrate_model(d: Data, exposure: bool | None = None, fit_on: str | None = 
                     speed = min(ups, key=lambda x: mm[x[1] if enough else x[2]])[0]
             if n < MIN_STATION_H:
                 speed = None
+        oof[ms] = {"scale": pwn if p.get("wn") else ps, "pow": ppow, "arrow": parr}.get(speed, pg)[ms]
         # direction: the arrow's turn, against the model's own direction, on hours with DIR_KMH or more
         dm = cvm & (o >= DIR_KMH) & ~np.isnan(d.odir) & ~np.isnan(dt)
         nd = int(dm.sum())
@@ -605,6 +607,10 @@ def calibrate_model(d: Data, exposure: bool | None = None, fit_on: str | None = 
         st["ready"] = speed is not None
         stations[str(sid)] = st
     out["stations"] = stations
+    try:  # 0.38: next hours at a station from its latest reading (nowcast.py)
+        out["nowcast"] = nowcast.fit(d.station, d.t, o, oof, d.fold, d.coords)
+    except Exception:  # never let the experiment break the calibration
+        log.exception("nowcast")
     out["pin_turn"] = pin_turn(d, allm, prior, stations)
     try:
         out["valley_turn"] = valley_turn(d, allm, prior)

@@ -214,7 +214,7 @@ function Models({ series, t, s, set, spot, wnTables, fits, gap, terrain, flat, b
             const isOpen = open === v.key;
             const ser = series.find((x) => x.key === v.key)!;
             const uv = isOpen ? uvAt(ser, t) : null;
-            const mspot: Spot = { ...spot, wn: spot.wn && (wnTables?.[v.key] ?? null), fit: fits?.[v.key] ?? null };
+            const mspot: Spot = { ...spot, wn: spot.wn && (wnTables?.[v.key] ?? null), fit: fits?.[v.key] ?? null, now: ser.now ?? null, at: t };
             const steps = uv ? trace(uv, mspot, choice, short(v.label), runOf(v.key)) : null;
             const g = showGap ? gapAt(gap, v.key, t) : null;
             const gt = g && gap && isOpen ? gapText(gap, g, v.key, short(v.label), v.speed) : null;

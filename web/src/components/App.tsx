@@ -8,7 +8,7 @@ import { usePins } from "../hooks/usePins";
 import { useAxis, useCalib, useDecouple, useGap, useQc, useManifest, usePinData, usePointSeries, useSnow, useStations, useTune, useWeather, useWeatherAll, useWind, useWindNinja } from "../hooks/queries";
 import { borrowedTurn, confidenceOf, errorRange, fitUse, nearestOpenKm, decoupledAt, suspectAt, valleyTurn } from "../lib/calib";
 import { gapRelevant } from "../lib/gap";
-import { choiceOf, mapUniforms, mapWind } from "../lib/pipeline";
+import { choiceOf, latestReading, mapUniforms, mapWind } from "../lib/pipeline";
 import { wnTableFor, wnTablesFor } from "../lib/windninja";
 import { useDismissed } from "../hooks/useDismissed";
 import { useSettings } from "../hooks/useSettings";
@@ -263,7 +263,12 @@ export function App() {
   const suspect = station ? suspectAt(qc, String(station.id), Number.isFinite(s.t) ? s.t : Date.now()) : null;
   const decoupled = station ? decoupledAt(dcpl, String(station.id), Number.isFinite(s.t) ? s.t : Date.now()) : false;
   const pointFit = pointFits?.[s.a] ?? null;
-  const seriesQ = usePointSeries(manifest, point, choice, station, wnAvail, pointFits);
+  // 0.38: the station's newest reading, for the latest-reading correction (none when stale or flagged by QC)
+  const reading = useMemo(() => {
+    const maxAge = Object.values(calib?.models ?? {}).find((m) => m.nowcast?.ready)?.nowcast?.max_age_h;
+    return station && maxAge ? latestReading(station, qc, maxAge) : null;
+  }, [station, qc, calib]);
+  const seriesQ = usePointSeries(manifest, point, choice, station, wnAvail, pointFits, reading);
   const baseSeries = point ? seriesQ.data ?? null : null;
   const loading = seriesQ.isFetching;
   // gap flow (valley channelling) at an opened pin or station in a valley or basin

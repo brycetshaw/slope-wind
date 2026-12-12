@@ -71,8 +71,23 @@ export interface ErrTable {
   cells: Record<string, { p50: number; p80: number; n: number; stations: number }>;
 }
 
+/** 0.38 (ingest nowcast.py): how much of a station reading's error to carry forward, per lead. */
+export interface NowcastFit {
+  ready: boolean;
+  /** Shares at 1, 2 .. 6 h ahead of the moment you look. */
+  a: number[];
+  /** The share falls to nothing at this many hours. */
+  taper_h: number;
+  /** The newest reading is taken to be this old (h) when you look. */
+  age_h: number;
+  /** Not used from a reading older than this (h). */
+  max_age_h: number;
+  gate?: Record<string, { windy: number; ci: [number, number]; all: number | null; stations: number; pass: boolean }>;
+}
+
 export interface CalibModel {
   n: number;
+  nowcast?: NowcastFit;
   global: Fit & { n?: number; stations_open?: number; ready: boolean; mae?: Record<string, number>; bias?: Record<string, number>;
     score?: Scores; err?: ErrTable };
   stations: Record<string, CalibStation>;
@@ -261,6 +276,8 @@ export interface FitUse {
   turnFrac?: number;
   /** 0.36: at a pin, turn toward the valley axis (deg, either end) by this share of the angle. */
   axisTurn?: { axis: number; frac: number } | null;
+  /** 0.38: at a station on a fitted model, the latest-reading correction's shares (ready only). */
+  nowcast?: NowcastFit | null;
 }
 
 /** The typical miss of the fitted wind on windy hours at a spot (0.31). */
@@ -388,6 +405,8 @@ export function arrowC(z: readonly number[], u: number, v: number): [number, num
 
 export function fitUse(calib: CalibFile | null, tune: Tune | null, model: string, stationId: string | null, wnTable: WnTable | null): FitUse {
   const fu = fitUseBase(calib, tune, model, stationId, wnTable);
+  const nc = calib?.models[model]?.nowcast;
+  if (stationId && nc?.ready && fu.source === "fitted") fu.nowcast = nc;
   const st = stationId ? calib?.models[model]?.stations[stationId] : undefined;
   if (!st) return fu;
   // the turn applies at the station whichever speed fit is used there (it was tested against the model's direction)

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { choiceOf, corrected, correctedGust, mapShaderChain, mapUniforms, mapWind, shownStep, toggle, towardAxis, trace, type Spot } from "./pipeline";
-import type { FitUse } from "./calib";
+import { choiceOf, corrected, latestReading, nowWeight, correctedGust, mapShaderChain, mapUniforms, mapWind, shownStep, toggle, towardAxis, trace, type Spot } from "./pipeline";
+import type { FitUse, NowcastFit } from "./calib";
 
 // WindNinja: ×1.5 for a wind from the west (270°), ×0.5 from everywhere else
 const wn = Object.fromEntries(Array.from({ length: 16 }, (_, i) => [String(i * 22.5), [i === 12 ? 1.5 : 0.5, 0] as [number, number]]));
@@ -128,5 +128,47 @@ describe("0.36 towardAxis", () => {
     expect(Math.hypot(u, v)).toBeCloseTo(10);
     const [u2, v2] = towardAxis(...wind(350), 90, 0.5);
     expect(from(u2, v2)).toBeCloseTo(310);
+  });
+});
+
+describe("latest reading at a station", () => {
+  const nf: NowcastFit = { ready: true, a: [1, 0.9, 0.8, 0.7, 0.6, 0.5], taper_h: 9, age_h: 1, max_age_h: 2 };
+  const H = 3600e3, t0 = 1e12;
+  const spot = (at: number, spd: number): Spot => ({ elev: 2000, wn: null, fit, now: { fit: nf, reading: { station: "s", name: "Test", at: t0, spd }, fitted: 30 }, at });
+
+  it("carries the reading's miss forward, less with lead, to nothing by the taper", () => {
+    expect(nowWeight(nf, 2)).toBeCloseTo(1);       // 1 h ahead (the reading is taken to be 1 h old)
+    expect(nowWeight(nf, 4)).toBeCloseTo(0.8);     // 3 h ahead
+    expect(nowWeight(nf, 7)).toBeCloseTo(0.5);     // 6 h ahead
+    expect(nowWeight(nf, 8)).toBeCloseTo(0.5 * 2 / 3); // fading
+    expect(nowWeight(nf, 10)).toBe(0);
+    expect(nowWeight(nf, -1)).toBe(0);             // hours before the reading are left alone
+    expect(nowWeight({ ...nf, ready: false }, 2)).toBe(0);
+  });
+
+  it("adds a step after the fit, keeps the plain fit visible, and moves only the speed", () => {
+    const plain = trace(uv, { elev: 2000, wn: null, fit }, choiceOf(3, false), "HRDPS");
+    const s = trace(uv, spot(t0 + 2 * H, 40), choiceOf(3, false), "HRDPS");
+    expect(s.map((x) => x.key)).toEqual([...plain.map((x) => x.key), "now"]);
+    const fitted = s.find((x) => x.key === "fit")!, now = s.find((x) => x.key === "now")!;
+    expect(fitted.speed).toBeCloseTo(plain.find((x) => x.key === "fit")!.speed);
+    expect(now.speed).toBeCloseTo(fitted.speed + 1 * (40 - 30)); // a(1 h) = 1, reading 10 km/h above the fit
+    expect(now.from).toBeCloseTo(fitted.from);
+    expect(now.info.what).toMatch(/Test reported 40 km\/h/);
+    expect(shownStep(s).key).toBe("now");
+  });
+
+  it("is off below the fitted level, never goes below calm, and is absent without a reading", () => {
+    expect(trace(uv, spot(t0 + 2 * H, 40), choiceOf(0, false), "HRDPS").find((x) => x.key === "now")!.off).toBeTruthy();
+    expect(spd(corrected(uv, spot(t0 + 2 * H, 0), choiceOf(3, false)))).toBeGreaterThanOrEqual(0);
+    expect(trace(uv, { elev: 2000, wn: null, fit }, choiceOf(3, false), "HRDPS").some((x) => x.key === "now")).toBe(false);
+  });
+
+  it("uses no reading that is too old or flagged by QC", () => {
+    const st = { id: "s", name: "Test", lat: 0, lng: 0, elev: 1, network: "x", times: [t0 - H, t0], spd: [10, 20], gust: [null, null], dir: [0, 0] };
+    expect(latestReading(st, null, 2, t0 + 1.5 * H)?.spd).toBe(20);
+    expect(latestReading(st, null, 2, t0 + 2.5 * H)).toBeNull();
+    const qc = { generated: "", zero_kmh: 1.8, run_h: 6, flags: { s: [[t0 / 1000 - 600, t0 / 1000 + 600, "stuck"] as [number, number, string]] } };
+    expect(latestReading(st, qc, 2, t0 + H)).toBeNull();
   });
 });

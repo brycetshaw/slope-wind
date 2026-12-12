@@ -11,7 +11,7 @@ import type { WnTable } from "./windninja";
 import type { WindFrame } from "./frames";
 import { sampleField } from "./tiles";
 import type { FitUse } from "./calib";
-import { PRESETS, asUv, available, corrected, correctedGust, type Choice, type Spot } from "./pipeline";
+import { PRESETS, asUv, available, corrected, correctedGust, type Choice, type Nowcast, type Reading, type Spot } from "./pipeline";
 import type {
   Bracket, ChartSeries, CloudSeries, VariantKey, WindVariant, GlyphInfo, Manifest, MetSeries, PointWx, SlopeWind, Station, Terrain,
 } from "./types";
@@ -127,7 +127,8 @@ export interface PointSeriesResult {
  * "every correction" presets (variants), from the same pipeline.
  */
 export async function pointSeries(manifest: Manifest, nx: number, ny: number, t: Terrain, choice: Choice,
-  station: Station | null, wnTables: Record<string, WnTable> | null = null, fits: Record<string, FitUse> | null = null): Promise<PointSeriesResult> {
+  station: Station | null, wnTables: Record<string, WnTable> | null = null, fits: Record<string, FitUse> | null = null,
+  reading: Reading | null = null): Promise<PointSeriesResult> {
   let m = manifest;
   let reloaded: Manifest | undefined;
   const models = Object.keys(m.models).filter((k) => m.models[k].keys.length);
@@ -146,10 +147,12 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
     if (s instanceof Error) return;
     const spot: Spot = { elev: t.elev, wn: wnTables?.[models[i]] ?? null, fit: fits?.[models[i]] ?? null }; // each model has its own fit and WindNinja ratio
     const g = gusts[i], gAt = g ? new Map(g.times.map((tt, j) => [tt, g.gust[j]])) : null;
+    // 0.38: at a station, the model's fit corrected by the station's latest reading (only where the model's test passed)
+    const now = nowcastFor(s, spot, choice, reading, fits?.[models[i]] ?? null);
     const line = (c: Choice): WindVariant => {
       const v: WindVariant = { speed: [], from: [], up: [], cross: [], gust: [] };
       s.times.forEach((tt, j) => {
-        const r = corrected([s.u10[j], s.v10[j], s.u700[j], s.v700[j]], spot, c), sw = slopeWind(asUv(r), 0, t);
+        const r = corrected([s.u10[j], s.v10[j], s.u700[j], s.v700[j]], now && c.on.has("now") ? { ...spot, now, at: tt } : spot, c), sw = slopeWind(asUv(r), 0, t);
         v.speed.push(sw.speed); v.from.push(sw.from); v.up.push(sw.up); v.cross.push(sw.cross);
         v.gust!.push(gAt ? correctedGust(gAt.get(tt), r) : null);
       });
@@ -164,7 +167,7 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
       const g0 = gAt.get(tt), m10 = Math.hypot(s.u10[j], s.v10[j]) * 3.6;
       return g0 == null || m10 < 5 ? null : g0 / m10;
     }) : undefined;
-    series.push({ ...base(models[i]), times: s.times, ...main, gf, variants, uv: s.times.map((_, j) => [s.u10[j], s.v10[j], s.u700[j], s.v700[j]]) });
+    series.push({ ...base(models[i]), times: s.times, ...main, gf, variants, uv: s.times.map((_, j) => [s.u10[j], s.v10[j], s.u700[j], s.v700[j]]), ...(now ? { now } : {}) });
   });
   const mets = await metsP;
   const from = thisHour();
@@ -191,6 +194,16 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
     if (obs.times.length) series.unshift(obs);
   }
   return { series, manifest: reloaded };
+}
+
+/** The latest-reading correction of one model at a station: its fitted wind at the reading's time against the reading. */
+function nowcastFor(s: { times: number[]; u10: number[]; v10: number[]; u700: number[]; v700: number[] }, spot: Spot, choice: Choice,
+  reading: Reading | null, fu: FitUse | null): Nowcast | null {
+  if (!reading || !fu?.nowcast || !choice.on.has("fit") || !choice.on.has("now")) return null;
+  const uv = uvAt({ times: s.times, uv: s.times.map((_, j) => [s.u10[j], s.v10[j], s.u700[j], s.v700[j]]) } as ChartSeries, reading.at);
+  if (!uv) return null;
+  const c = corrected(uv, spot, { ...choice, on: new Set([...choice.on].filter((x) => x !== "now")) });
+  return { fit: fu.nowcast, reading, fitted: Math.hypot(c.u, c.v) * 3.6 };
 }
 
 /** A model series' raw [u10, v10, u700, v700] at t (m/s), linear between steps up to 6 h apart, or null. */
