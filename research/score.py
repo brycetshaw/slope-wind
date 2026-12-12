@@ -418,6 +418,8 @@ def main():
         import build_pairs as bp
         lead = sys.argv[2]; scheme = sys.argv[sys.argv.index("--scheme") + 1] if "--scheme" in sys.argv else "both"
         d = pd.read_parquet(DATA_DIR / f"pairs_hist_{lead}.parquet")
+        if "--winter" in sys.argv:
+            d = d[d.winter == opt("--winter", "")]
         M = [m for m in ("hrdps", "ecmwf") if f"{m}_u10" in d]
         D = Data(d, M, use_dem=True)
         lc = D.lc.shape[1] > 0; chm = D.chm.shape[1] > 0

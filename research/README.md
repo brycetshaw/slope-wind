@@ -74,3 +74,27 @@ winter out; `python score.py gate` is B3's gate (held-out winter both ways x hid
 - Canopy height: High Resolution Canopy Height Maps (CHM) by WRI and Meta, source imagery (c) 2016 Maxar; AWS Open Data `dataforgood-fb-data`.
 - Forecasts: Open-Meteo.com (CC BY 4.0) with data from Environment and Climate Change Canada (HRDPS) and ECMWF (IFS).
 - Observations: Environment and Climate Change Canada (Open Government Licence - Canada), BC Wildfire Service datamart (Open Government Licence - British Columbia), Avalanche Canada weather station feed.
+
+## Results so far (2026-12-12)
+Station history (`obs.py report`; stations with >= 1000 QC-passing hourly readings): 465 / 504 / 504 stations in winters 2023-24 / 24-25 / 25-26; 502 in at least
+two winters, 451 in all three (ECCC 120, BC Wildfire 273, Avalanche Canada 109 with two winters); 8.1 M hourly rows from 570 stations. Two Avalanche Canada
+station-winters (90 in 2024-25, 128 in 2023-24) return empty bodies. BC Wildfire stamps are PST (shift 0 matches the live feed to 0.08 km/h over 28.8 k hours);
+ECCC shift 0 is best (MAE 1.9, r 0.97).
+
+The 45-day table reproduces (`score.py spike`). Rows are POOLED windy MAE km/h (the spike's measure), plan -> here: fit 10.90 -> 10.90, mean of 4 fits 11.48 -> 11.48,
+4 models 11.01 -> 11.01, +terrain 10.52 -> 10.52, +land cover 10.14 -> 10.14, oracle 7.43 -> 7.43, no-upper-limit QC 13.02 -> 13.02; all stations 11.66 -> 9.90 plan, 11.67 -> 9.92 here.
+The same run prints the per-station numbers (one vote per station).
+
+Day-ahead (HRDPS previous_day1, 10 m only), winter 2025-26, 498 stations, 404 scored, whole weeks x ~100 km blocks hidden, trained on all stations:
+| | per station | pooled |
+|---|---|---|
+| global fit | 12.95 | 14.84 |
+| learned, no GIS | 12.59 (-2.8 %) | 13.58 (-8.5 %) |
+| + terrain | 12.02 (-7.2 %) | 12.39 (-16.5 %) |
+| + terrain + land cover | 11.60 (-10.5 %, block interval -12.8 to -8.1) | 11.43 (-23.0 %) |
+GIS vs no GIS, per station: -7.9 % [-10.2, -5.7] (blocks worse 23 %, stations worse 32 %). Forest (> 60 % trees within 500 m): -2.4 % [-5.5, +0.7], 45 % of stations worse.
+Elevation 1500-2200 m: +4.7 % [-1.5, +12.7] (62 % of stations worse). The baseline is weak at true lead (no 700 hPa), so "vs the fit" overstates; GIS vs no GIS is the number to use.
+
+Gate (`score.py gate`): the plumbing runs and has been tested on one winter cut in two by date (`--split-test`: -6.9 % [-9.2, -4.5], not evidence). On the real data it
+prints PRELIMINARY because winter 2024-25 is only partly downloaded (250 stations, to mid-March): do not read it as the gate.
+Downloaded so far (day-ahead HRDPS): 2025-26 A and B complete, 2024-25 A 11 of 20 tasks, 2024-25 B none.
