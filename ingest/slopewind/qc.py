@@ -24,6 +24,7 @@ Output: {station: [[start, end, reason], ...]} (unix s, inclusive), published as
 
 from __future__ import annotations
 
+import math
 import os
 from collections import defaultdict
 
@@ -72,8 +73,8 @@ def _runs(ts: np.ndarray, same: np.ndarray):
 
 
 def flags(rows: list[tuple]) -> dict:
-    """rows: verify.hourly_pairs rows of every model. Returns {station: [[start, end, reason]]}."""
-    obs, m10, m7 = {}, defaultdict(list), defaultdict(list)
+    """rows: verify.hourly_pairs rows of every model (any iterable, read once). Returns {station: [[start, end, reason]]}."""
+    obs, mod = {}, {}   # mod[(station, hour)] = [sum of the models' 10 m km/h, sum at 700 hPa, count]
     bad, junk = defaultdict(set), defaultdict(set)   # impossible hours; hours with any impossible value
     for r in rows:
         sid, t = r[1], r[2]
@@ -85,8 +86,10 @@ def flags(rows: list[tuple]) -> dict:
             junk[sid].add(t)   # hard garbage only; the mean-vs-gust test alone doesn't count against a sensor
         obs[(sid, t)] = spd
         if None not in r[4:8]:
-            m10[(sid, t)].append(np.hypot(r[4], r[5]) * 3.6)
-            m7[(sid, t)].append(np.hypot(r[6], r[7]) * 3.6)
+            a = mod.setdefault((sid, t), [0.0, 0.0, 0])
+            a[0] += math.hypot(r[4], r[5]) * 3.6
+            a[1] += math.hypot(r[6], r[7]) * 3.6
+            a[2] += 1
     by = defaultdict(list)
     for (sid, t), o in obs.items():
         by[sid].append((t, o))
@@ -106,8 +109,8 @@ def flags(rows: list[tuple]) -> dict:
             for i, j in _runs(ts, zero):
                 if ts[j] - ts[i] < (RUN_H - 1) * 3600:
                     continue
-                a = [np.mean(m10[(sid, t)]) for t in ts[i:j + 1] if m10.get((sid, t))]
-                b = [np.mean(m7[(sid, t)]) for t in ts[i:j + 1] if m7.get((sid, t))]
+                ms = [mod[(sid, t)] for t in ts[i:j + 1] if (sid, t) in mod]
+                a, b = [m[0] / m[2] for m in ms], [m[1] / m[2] for m in ms]
                 if a and np.median(a) >= MODEL_10 and np.median(b) >= MODEL_700:
                     fl.append([int(ts[i]), int(ts[j]), "stuck at zero"])
             same = np.r_[False, (np.abs(np.diff(o)) < 1e-6) & (o[1:] >= ZERO_KMH)]

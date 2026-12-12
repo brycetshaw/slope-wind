@@ -354,24 +354,33 @@ def selftest() -> int:
           and qc.sane_gust(371.0) is None)
     import pathlib
     from . import verify as V
-    db0, V.DB = V.DB, pathlib.Path(tempfile.mkdtemp()) / "v.sqlite"
-    try:   # the archive keeps raw values: publishing a sanitised copy must not weaken the evidence
+    db0, out0, st0 = V.DB, S.OUT, S.STATE
+    fetch0 = {n: getattr(S, n) for n in ("avcan_stations", "eccc_stations", "partner_stations", "windsmobi_stations")}
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    V.DB, S.OUT, S.STATE = tmp / "v.sqlite", tmp / "stations.json", tmp / "state.json"
+    try:   # the archive keeps raw values: update() must publish a sanitised copy and archive the raw one
         t0 = int(time.time()) // 3600 * 3600 - 3600 * 48
-        raw = {"id": "x1", "name": "x", "lat": 51.0, "lng": -115.0, "network": "n", "src": "eccc",
+        raw = {"id": "x1", "name": "x", "lat": 51.0, "lng": -115.0, "network": "n", "src": "avcan",
                "times": [(t0 + 3600 * k) * 1000 for k in range(40)],
                "spd": [24660.0 if k % 5 == 0 else 20.0 for k in range(40)], "gust": [30.0] * 40, "dir": [180.0] * 40}
-        for _ in range(2):   # two ingest passes: record raw, publish the sanitised copy
-            V.record_obs([raw])
-            pub = S.sane(raw)
+        # stub the four feeds (each returns a fresh copy: update() must not rely on mutating it)
+        S.avcan_stations = lambda http, start, end: ([json.loads(json.dumps(raw))], 0)
+        S.eccc_stations = S.partner_stations = lambda http, start: []
+        S.windsmobi_stations = lambda http, days: ([], 0)
+        for _ in range(2):   # two ingest passes
+            rep = S.update(http=types.SimpleNamespace(requests=0), force=True)
+        pub = json.loads(S.OUT.read_text())["stations"][0]
         with V.closing(V.connect()) as c, c:
             c.executemany("INSERT INTO fc_arch(model, t, station, u10, v10, u7, v7, gust) VALUES ('m',?,'x1',1,1,1,1,1)",
                           [(t0 + 3600 * k,) for k in range(40)])
             fl = qc.flags(V.hourly_pairs(c, 0))
             n_bad = c.execute("SELECT COUNT(*) FROM obs WHERE spd > 200").fetchone()[0]
-        check("qc: station still dropped after re-recording; published copy blanked, archive raw",
-              "x1" in fl and n_bad == 8 and None in pub["spd"] and raw["spd"][0] == 24660.0, str(fl))
+        check("qc: through update(), station still dropped after re-recording; published copy blanked, archive raw",
+              "x1" in fl and n_bad == 8 and None in pub["spd"] and 24660.0 not in pub["spd"] and rep.get("obs_rows"), str(fl))
     finally:
-        V.DB = db0
+        V.DB, S.OUT, S.STATE = db0, out0, st0
+        for n, fn in fetch0.items():
+            setattr(S, n, fn)
     check("stations: impossible values published as missing",
           S.sane({"spd": [1000.0, 30.0], "gust": [22734.0, 40.0], "dir": [-5.0, 90.0]}) ==
           {"spd": [None, 30.0], "gust": [None, 40.0], "dir": [None, 90.0]})

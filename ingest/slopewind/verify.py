@@ -190,32 +190,45 @@ def wn_for(tabs: dict, sid, model: str) -> dict | None:
     return t["model_tables"].get(model) or t["table"]
 
 
-def pairs(conn: sqlite3.Connection, since: int, clean: bool = True):
-    """Forecast/observation pairs: each forecast with the observation nearest its valid time
-    (within 30 min; some stations report every 15 min, and each forecast must count once).
-    clean (0.37): hours qc.py flags are left out and an impossible gust is missing."""
-    q = """SELECT f.model, f.lead, f.station, s.elev, f.u10, f.v10, f.u7, f.v7, f.gust, f.hgt,
-                  o.spd, o.gust, o.dir, g.est, f.run, abs(o.t - (f.run + f.lead*3600)) AS dt, o.t
-           FROM fc f JOIN station s ON s.id = f.station
-           JOIN obs o ON o.station = f.station AND o.t BETWEEN f.run + f.lead*3600 - 1800
-                                                      AND f.run + f.lead*3600 + 1800
-           LEFT JOIN gap g ON g.model = f.model AND g.station = f.station AND g.t = f.run + f.lead*3600
-           WHERE f.run >= ? AND o.spd IS NOT NULL"""
-    best = {}
-    for r in conn.execute(q, (since,)):
-        k = (r[0], r[14], r[1], r[2])
-        if k not in best or r[15] < best[k][15]:
-            best[k] = r
-    out = [r[:14] for r in best.values()]
-    if not clean or not out:
-        return out
-    fl = qc.flags(hourly_pairs(conn, since))
-    if fl:
-        st = np.array([r[2] for r in out])
-        hr = np.array([int(round(o_t / 3600) * 3600) for o_t in (r[16] for r in best.values())])
-        bad = qc.mask(st, hr, fl)
-        out = [r for r, b in zip(out, bad) if not b]
-    return [r if qc.sane_gust(r[11]) is r[11] else (*r[:11], None, *r[12:]) for r in out]
+PAIR_COLS = ("lead", "elev", "u10", "v10", "u7", "v7", "fg", "hgt", "ospd", "ogust", "odir", "gest", "ot")
+
+
+def pairs(conn: sqlite3.Connection, since: int, model: str, clean: bool = True, fl: dict | None = None) -> dict:
+    """Forecast/observation pairs of one model as numpy columns (PAIR_COLS, plus "station"): each
+    forecast with the observation nearest its valid time (within 30 min; some stations report every
+    15 min, and each forecast must count once). A model at a time and columns instead of tuples keep
+    memory flat however long the archive (0.37.1).
+    clean (0.37): hours qc.py flags are left out and an impossible gust is missing; `fl` is
+    qc.flags() when the caller already has it."""
+    q = """SELECT lead, station, elev, u10, v10, u7, v7, gust, hgt, ospd, ogust, odir, est, ot FROM (
+             SELECT f.lead, f.station, s.elev, f.u10, f.v10, f.u7, f.v7, f.gust, f.hgt, o.spd AS ospd,
+                    o.gust AS ogust, o.dir AS odir, g.est, o.t AS ot,
+                    ROW_NUMBER() OVER (PARTITION BY f.run, f.lead, f.station
+                                       ORDER BY abs(o.t - (f.run + f.lead*3600)), o.t) AS rn
+             FROM fc f JOIN station s ON s.id = f.station
+             JOIN obs o ON o.station = f.station AND o.t BETWEEN f.run + f.lead*3600 - 1800
+                                                        AND f.run + f.lead*3600 + 1800
+             LEFT JOIN gap g ON g.model = f.model AND g.station = f.station AND g.t = f.run + f.lead*3600
+             WHERE f.model = ? AND f.run >= ? AND o.spd IS NOT NULL) WHERE rn = 1"""
+    st, num, seen = [], [], {}
+    cur = conn.execute(q, (model, since))
+    while chunk := cur.fetchmany(50000):
+        st.append(np.array([seen.setdefault(r[1], r[1]) for r in chunk]))
+        num.append(np.array([(r[0], *r[2:]) for r in chunk], float))   # None becomes nan
+    if not st:
+        return {}
+    cols = dict(zip(PAIR_COLS, np.concatenate(num).T.copy()))
+    cols["station"] = np.concatenate(st)
+    del st, num
+    if clean:
+        if fl is None:
+            fl = qc.flags(iter_hourly_pairs(conn, since))
+        if fl:
+            keep = ~qc.mask(cols["station"], np.rint(cols["ot"] / 3600).astype(np.int64) * 3600, fl)
+            cols = {k: v[keep] for k, v in cols.items()}
+        g = cols["ogust"]
+        cols["ogust"] = np.where((g >= 0) & (g <= qc.MAX_GUST_KMH), g, np.nan)   # qc.sane_gust, on columns
+    return cols if len(cols["lead"]) else {}
 
 
 HOURLY_COLS = ("model", "station", "t", "lead", "u10", "v10", "u7", "v7", "gust", "ospd", "ogust", "odir")
@@ -224,17 +237,8 @@ HOURLY_COLS = ("model", "station", "t", "lead", "u10", "v10", "u7", "v7", "gust"
 Z0_OPEN = 0.03  # m, roughness for the log-profile height correction (open, snow-covered or short-grass)
 
 
-def hourly_pairs(conn: sqlite3.Connection, since: int, max_lead: int = 24) -> list[tuple]:
-    """One forecast per model, station and observed hour: from our own runs the shortest lead in
-    0..max_lead, else Open-Meteo's archive (lead -1). Rows in HOURLY_COLS order (u/v m/s, obs km/h)."""
-    live = conn.execute("""
-        SELECT f.model, f.station, f.run + f.lead*3600 AS v, MIN(f.lead), f.u10, f.v10, f.u7, f.v7, f.gust
-        FROM fc f WHERE f.run + f.lead*3600 >= ? AND f.lead <= ? AND f.u10 IS NOT NULL AND f.u7 IS NOT NULL
-        GROUP BY f.model, f.station, v""", (since, max_lead)).fetchall()
-    arch = conn.execute("SELECT model, station, t, -1, u10, v10, u7, v7, gust FROM fc_arch WHERE t >= ?",
-                        (since,)).fetchall()
-    fc = {(r[0], r[1], r[2]): r for r in arch}
-    fc.update({(r[0], r[1], r[2]): r for r in live})  # our own forecasts win
+def _hourly_obs(conn: sqlite3.Connection, since: int) -> dict:
+    """{(station, hour): (offset s, speed, gust, dir)}: the reading nearest each hour."""
     obs = {}
     # Where a network publishes its anemometer height and it isn't 10 m, the observation is moved to
     # 10 m by the neutral log profile (0.23), so it compares with the models' 10 m wind like the rest.
@@ -252,13 +256,37 @@ def hourly_pairs(conn: sqlite3.Connection, since: int, max_lead: int = 24) -> li
         prev = obs.get((sid, h))
         if prev is None or abs(t - h) < prev[0]:
             obs[(sid, h)] = (abs(t - h), spd, gust, d)
-    out = []
-    for (m, sid, t), r in fc.items():
-        o = obs.get((sid, t))
-        if o and o[0] <= 1800:
-            out.append((m, sid, t, r[3], r[4], r[5], r[6], r[7], r[8], o[1], o[2], o[3]))
-    out.sort(key=lambda r: (r[0], r[1], r[2]))
-    return out
+    return obs
+
+
+def iter_hourly_pairs(conn: sqlite3.Connection, since: int, max_lead: int = 24):
+    """hourly_pairs rows (unsorted), streamed from the database one model at a time: only the rows
+    that have an observed hour are ever held."""
+    obs = _hourly_obs(conn, since)
+    models = sorted({r[0] for r in conn.execute("SELECT DISTINCT model FROM fc")}
+                    | {r[0] for r in conn.execute("SELECT DISTINCT model FROM fc_arch")})
+    for m in models:
+        live = {}   # our own forecasts win over the archive's
+        for r in conn.execute("""
+                SELECT f.station, f.run + f.lead*3600 AS v, MIN(f.lead), f.u10, f.v10, f.u7, f.v7, f.gust
+                FROM fc f WHERE f.model = ? AND f.run + f.lead*3600 >= ? AND f.lead <= ? AND f.u10 IS NOT NULL
+                      AND f.u7 IS NOT NULL
+                GROUP BY f.station, v""", (m, since, max_lead)):
+            o = obs.get((r[0], r[1]))
+            if o and o[0] <= 1800:
+                live[(r[0], r[1])] = (m, r[0], r[1], r[2], *r[3:8], o[1], o[2], o[3])
+        yield from live.values()
+        for r in conn.execute("SELECT station, t, u10, v10, u7, v7, gust FROM fc_arch WHERE model = ? AND t >= ?",
+                              (m, since)):
+            o = obs.get((r[0], r[1]))
+            if o and o[0] <= 1800 and (r[0], r[1]) not in live:
+                yield (m, r[0], r[1], -1, *r[2:7], o[1], o[2], o[3])
+
+
+def hourly_pairs(conn: sqlite3.Connection, since: int, max_lead: int = 24) -> list[tuple]:
+    """One forecast per model, station and observed hour: from our own runs the shortest lead in
+    0..max_lead, else Open-Meteo's archive (lead -1). Rows in HOURLY_COLS order (u/v m/s, obs km/h)."""
+    return sorted(iter_hourly_pairs(conn, since, max_lead), key=lambda r: (r[0], r[1], r[2]))
 
 
 def _stats(fc: np.ndarray, ob: np.ndarray) -> dict:
@@ -268,37 +296,24 @@ def _stats(fc: np.ndarray, ob: np.ndarray) -> dict:
             "corr": round(float(np.corrcoef(fc, ob)[0, 1]), 2) if len(e) > 2 and fc.std() > 0 and ob.std() > 0 else None}
 
 
-def scores(days: float = 30, conn: sqlite3.Connection | None = None) -> dict:
-    """Speed errors (km/h) for 10 m, 700 hPa and blended wind, gust, and direction, per model x
-    lead bucket (all stations) and per model x station (all leads)."""
-    own = conn is None
-    conn = conn or connect()
-    try:
-        rows = pairs(conn, int(time.time() - days * 86400))
-    finally:
-        if own:
-            conn.close()
-    out = {"generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "days": days,
-           "units": "km/h; bias = forecast - observed; dir_mae in degrees for obs >= 10 km/h",
-           "lead_buckets": [list(b) for b in LEAD_BUCKETS], "models": {}}
-    if not rows:
-        return out
-    cols = list(zip(*rows))
-    model, lead, station = np.array(cols[0]), np.array(cols[1]), np.array(cols[2])
-    f = lambda i: np.array([np.nan if v is None else v for v in cols[i]], float)  # noqa: E731
-    elev, u10, v10, u7, v7, fg, hgt, ospd, ogust, odir, gest = (f(i) for i in range(3, 14))
+def _model_scores(model: str, c: dict, tabs: dict) -> dict:
+    """All, by-lead and by-station statistics of one model's pairs (columns from pairs())."""
+    lead, station, n = c["lead"], c["station"], len(c["lead"])
+    elev, u10, v10, u7, v7, fg, hgt, ospd, ogust, odir, gest = (c[k] for k in (
+        "elev", "u10", "v10", "u7", "v7", "fg", "hgt", "ospd", "ogust", "odir", "gest"))
     w = np.array([blend_weight(None if np.isnan(e) else e) for e in elev])
     s10, s7 = np.hypot(u10, v10) * 3.6, np.hypot(u7, v7) * 3.6
     ub, vb = u10 + (u7 - u10) * w, v10 + (v7 - v10) * w
     sb = np.hypot(ub, vb) * 3.6
     fdir = _dir_from(ub, vb)
     # WindNinja-adjusted 10 m wind, where the station has a table
-    tabs, swn = wn_tables(), np.full(len(rows), np.nan)
+    swn = np.full(n, np.nan)
     f10 = _dir_from(u10, v10)
-    for i, sid in enumerate(station):
-        t = wn_for(tabs, sid, model[i])
+    for sid in np.unique(station):
+        t = wn_for(tabs, sid, model)
         if t:
-            swn[i] = s10[i] * wn_lookup(t, f10[i])[0]
+            for i in np.flatnonzero(station == sid):
+                swn[i] = s10[i] * wn_lookup(t, f10[i])[0]
 
     def block(m):
         d = {}
@@ -320,19 +335,44 @@ def scores(days: float = 30, conn: sqlite3.Connection | None = None) -> dict:
             d["dir_n"] = int(dm.sum())
         return d
 
-    for mk in sorted(set(model)):
-        mm = model == mk
-        by_lead = {f"{a}-{b}": block(mm & (lead >= a) & (lead < b))
-                   for a, b in LEAD_BUCKETS if (mm & (lead >= a) & (lead < b)).any()}
-        by_station = {}
-        for sid in sorted(set(station[mm])):
-            ms = mm & (station == sid)
-            d = block(ms)
-            h = hgt[ms]
-            if not np.isnan(h).all() and not np.isnan(elev[ms][0]):
-                d["elev_minus_model_ground"] = round(float(elev[ms][0] - np.nanmean(h)))
-            by_station[sid] = d
-        out["models"][mk] = {"all": block(mm), "by_lead": by_lead, "by_station": by_station}
+    mm = np.ones(n, bool)
+    by_lead = {f"{a}-{b}": block((lead >= a) & (lead < b))
+               for a, b in LEAD_BUCKETS if ((lead >= a) & (lead < b)).any()}
+    by_station = {}
+    for sid in sorted(set(station)):
+        ms = station == sid
+        d = block(ms)
+        h = hgt[ms]
+        if not np.isnan(h).all() and not np.isnan(elev[ms][0]):
+            d["elev_minus_model_ground"] = round(float(elev[ms][0] - np.nanmean(h)))
+        by_station[sid] = d
+    return {"all": block(mm), "by_lead": by_lead, "by_station": by_station}
+
+
+def scores(days: float = 30, conn: sqlite3.Connection | None = None) -> dict:
+    """Speed errors (km/h) for 10 m, 700 hPa and blended wind, gust, and direction, per model x
+    lead bucket (all stations) and per model x station (all leads). Model by model, and the QC flags
+    streamed (0.37.1), so memory stays at one model's pairs however long the archive."""
+    own = conn is None
+    conn = conn or connect()
+    out = {"generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "days": days,
+           "units": "km/h; bias = forecast - observed; dir_mae in degrees for obs >= 10 km/h",
+           "lead_buckets": [list(b) for b in LEAD_BUCKETS], "models": {}}
+    try:
+        since = int(time.time() - days * 86400)
+        models = sorted(r[0] for r in conn.execute("SELECT DISTINCT model FROM fc WHERE run >= ?", (since,)))
+        if not models:
+            return out
+        fl = qc.flags(iter_hourly_pairs(conn, since))
+        tabs = wn_tables()
+        for mk in models:
+            cols = pairs(conn, since, mk, fl=fl)
+            if cols:
+                out["models"][mk] = _model_scores(mk, cols, tabs)
+            del cols
+    finally:
+        if own:
+            conn.close()
     return out
 
 
