@@ -24,7 +24,7 @@ import sqlite3
 import sys
 from datetime import date, datetime, timedelta, timezone
 
-from common import FC_DB, WINTERS, Http, Ledger, QuotaStop
+from common import FC_DB, WINTERS, Http, Ledger, Pacer, QuotaStop
 from pick import good_stations
 
 URLS = {"short": "https://historical-forecast-api.open-meteo.com/v1/forecast",
@@ -145,9 +145,10 @@ def parse(res, kind, model, st, vars_, ground=None):
     return rows
 
 
-def run(c, only=None, max_weight=None, http=None):
-    L = Ledger()
+def run(c, only=None, max_weight=None, http=None, pacer=None, ledger=None):
+    L = ledger or Ledger()
     http = http or Http(1.0)
+    pacer = pacer or Pacer(L)
     spent = 0.0
     for sl in SLICES:
         if only and name(sl) != only:
@@ -173,7 +174,9 @@ def run(c, only=None, max_weight=None, http=None):
             fw = Ledger.formula(len(st), days, len(vars_))
             http.on_retry = lambda st_, note, fw=fw, n=name(sl): L.log(st_, fw, f"{n} {note}", None, fw)   # unknown cost: charge the formula
             for attempt in (0, 1):
+                pacer.wait(w)   # per-minute allowance (shared) and hourly budget
                 code, body, hd = http.get(f"{URLS[kind]}?{q}")
+                pacer.update(hd)
                 cost = float(hd.get("X-RateLimit-Cost", 0) or 0)
                 hdr_lim = {k: hd.get(k) for k in ("X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset") if hd.get(k)}
                 L.log(code, cost if cost else fw, f"{name(sl)} {a}..{e} {len(st)} sites {hdr_lim}", cost or None, fw)
@@ -183,7 +186,7 @@ def run(c, only=None, max_weight=None, http=None):
                     L.check(0)
                 except QuotaStop as x:
                     print("STOP:", x); return
-                import time; time.sleep(65)
+                pacer.remaining = 0.0; pacer.seen = True   # a 429: wait for the window to reset before the one retry
             if code == 429:
                 print("429 again; stopping this run"); return
             spent += cost or fw

@@ -95,7 +95,8 @@ class Ledger:
 
     DAILY_CAP = 4000.0
 
-    def __init__(self, path: Path = FC_DB):
+    def __init__(self, path: Path = FC_DB, now=time.time):
+        self.now = now   # injectable clock (tests)
         self.c = sqlite3.connect(path, timeout=60)
         self.c.executescript("""create table if not exists ledger(id integer primary key, ts text, day text,
             status integer, weight real, note text);
@@ -121,11 +122,22 @@ class Ledger:
         """Open-Meteo's published rule, as the header reports it: per location max(1, vars * days / 140)."""
         return sites * max(1.0, nvars * days / 140)
 
+    def _day(self) -> str:
+        return datetime.fromtimestamp(self.now(), timezone.utc).strftime("%Y-%m-%d")
+
     def used(self, day: str | None = None) -> float:
-        return self.c.execute("select coalesce(sum(weight),0) from ledger where day=?", (day or utc_day(),)).fetchone()[0]
+        return self.c.execute("select coalesce(sum(weight),0) from ledger where day=?", (day or self._day(),)).fetchone()[0]
+
+    def last_hour(self, now: float) -> list:
+        """[(unix time, charged weight)] of the calls in the hour before `now` (persisted, so restarts count)."""
+        lo = datetime.fromtimestamp(now - 3600, timezone.utc).isoformat(timespec="seconds")
+        out = []
+        for ts, w in self.c.execute("select ts,weight from ledger where ts>=?", (lo,)):
+            out.append((datetime.fromisoformat(ts).timestamp(), w))
+        return out
 
     def used_formula(self, day: str | None = None) -> float:
-        return self.c.execute("select coalesce(sum(formula),0) from ledger where day=?", (day or utc_day(),)).fetchone()[0]
+        return self.c.execute("select coalesce(sum(formula),0) from ledger where day=?", (day or self._day(),)).fetchone()[0]
 
     def check(self, planned: float):
         if self.c.execute("select v from kv where k='stop429'").fetchone():
@@ -137,7 +149,7 @@ class Ledger:
         """weight = what is charged. For a call with a header: header; without: the formula (or the given weight)."""
         with self.c:
             self.c.execute("insert into ledger(ts,day,status,weight,note,header,formula) values(?,?,?,?,?,?,?)",
-                           (datetime.now(timezone.utc).isoformat(timespec="seconds"), utc_day(), status, weight, note[:200], header,
+                           (datetime.fromtimestamp(self.now(), timezone.utc).isoformat(timespec="seconds"), self._day(), status, weight, note[:200], header,
                             weight if formula is None else formula))
             if status == 429:
                 last = self.c.execute("select status from ledger order by id desc limit 2").fetchall()
@@ -147,3 +159,47 @@ class Ledger:
     def clear_429(self):
         with self.c:
             self.c.execute("delete from kv where k='stop429'")
+
+
+class Pacer:
+    """Keeps a run polite on the per-minute allowance shared with other users of the same address, and under an hourly budget.
+
+    * after every reply, remember X-RateLimit-Remaining / -Reset; before the next call, if Remaining < MIN_REMAINING or the header
+      was missing, wait until X-RateLimit-Reset (+ a second; a full minute when Reset is missing or already past);
+    * never let the charged cost of the last hour (from the persisted ledger, so a restart counts too) plus the planned call
+      pass HOURLY_CAP: wait until enough of it has left the hour.
+    `sleep` and `now` are injectable for tests."""
+
+    MIN_REMAINING = 250
+    HOURLY_CAP = 2000.0
+
+    def __init__(self, ledger: "Ledger", sleep=time.sleep, now=time.time):
+        self.L, self.sleep, self.now = ledger, sleep, now
+        self.remaining, self.reset, self.seen = None, None, False
+
+    def update(self, headers: dict):
+        self.seen = True
+        try:
+            self.remaining = float(headers.get("X-RateLimit-Remaining"))
+        except (TypeError, ValueError):
+            self.remaining = None
+        try:
+            self.reset = float(headers.get("X-RateLimit-Reset"))
+        except (TypeError, ValueError):
+            self.reset = None
+
+    def wait(self, planned: float):
+        if self.seen and (self.remaining is None or self.remaining < self.MIN_REMAINING):
+            t = self.now()
+            d = (self.reset - t + 1.0) if self.reset and self.reset > t else 61.0
+            self.sleep(min(max(d, 1.0), 125.0))
+            self.remaining = None if self.remaining is None else self.MIN_REMAINING   # the window has rolled over
+            self.seen = False
+        # hourly budget
+        for _ in range(100):
+            rows = self.L.last_hour(self.now())
+            used = sum(w for _, w in rows)
+            if used + planned <= self.HOURLY_CAP or not rows:
+                return
+            oldest = min(t for t, _ in rows)
+            self.sleep(max(1.0, oldest + 3600 - self.now() + 1.0))
