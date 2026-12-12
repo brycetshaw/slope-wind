@@ -17,6 +17,7 @@
   decouple   decoupled hours (big model/station disagreement under an isothermal or inverted layer
              below 700 hPa), shares per model, and the coupled-only and inversion-factor tests (--days,
              --sens for other "isothermal" thresholds); writes verify/decouple.json
+  snowverify snow scoreboard against BC snow pillows -> verify/snow.json (--backfill START END; --selftest)
   proffill   Open-Meteo archive temperatures at the pressure levels below 700 hPa, --days N (default 30),
              open stations only (--force: every station)
   stab       what stability.py has collected at the stations and pins, per model (--days, default 30)
@@ -398,6 +399,11 @@ def loop() -> int:
     while True:
         t0 = time.time()
         try:
+            from . import snowverify
+            snowverify.maybe_start()   # once a day, in its own thread; never raises
+        except Exception:
+            logging.exception("snowverify hook failed")
+        try:
             ingest.run_once()
         except Exception:
             logging.exception("ingest pass failed")
@@ -407,12 +413,14 @@ def loop() -> int:
 def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     p = argparse.ArgumentParser(prog="slopewind")
-    p.add_argument("cmd", choices=["selftest", "probe", "terrain", "check", "once", "verify", "calib", "exposure", "backfill", "gapfill", "heights", "interp", "mixing", "pbl", "pblfill", "stab", "decouple", "proffill", "loop"])
+    p.add_argument("cmd", choices=["selftest", "probe", "terrain", "check", "once", "verify", "calib", "exposure", "backfill", "gapfill", "heights", "interp", "mixing", "pbl", "pblfill", "stab", "decouple", "proffill", "snowverify", "loop"])
     p.add_argument("--days", type=float, default=30)
     p.add_argument("--force", action="store_true")
     p.add_argument("--models")
     p.add_argument("--max-hours", type=int)
     p.add_argument("--sens", action="store_true")
+    p.add_argument("--backfill", nargs=2, metavar=("START", "END"), help="snowverify: fetch forecasts for these dates (YYYY-MM-DD)")
+    p.add_argument("--selftest", action="store_true", help="snowverify: offline checks")
     a = p.parse_args(argv)
     if a.cmd == "selftest":
         return selftest()
@@ -445,6 +453,16 @@ def main(argv=None) -> int:
         out = decouple.run(a.days, sens=a.sens)
         write_json(decouple.OUT, out)
         print(json.dumps({k: v for k, v in out.items() if k not in ("flags", "stations")}, indent=1))
+        return 0
+    if a.cmd == "snowverify":
+        from datetime import date as _date
+        from . import snowverify
+        if a.selftest:
+            res = snowverify.selfcheck()
+            for n, ok in res:
+                print(f"{'PASS' if ok else 'FAIL'}  {n}")
+            return 0 if all(ok for _, ok in res) else 1
+        print(json.dumps(snowverify.update(tuple(_date.fromisoformat(x) for x in a.backfill) if a.backfill else None), indent=1))
         return 0
     if a.cmd == "proffill":
         from . import archive

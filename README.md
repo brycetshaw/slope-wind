@@ -243,6 +243,26 @@ high-elevation Haines index the same way for every model; they aren't stored, so
 applies to all history. `python -m slopewind stab --days 2` shows what has been collected.
 `SW_STAB=0` turns it all off.
 
+## Snow scoreboard (/skill/snow)
+
+`python -m slopewind snowverify [--backfill START END]` scores each model's snowfall against BC's automated
+snow pillows and writes `verify/snow.json`; the page is `/skill/snow/` (linked from /skill). The loop starts it
+once a day in a background thread (it waits 20 s between Open-Meteo requests, ~15 min for 4 models, so it never
+holds up an ingest pass; a failure is retried after 3 h). State: `state/snow.sqlite` (pillow daily SWE, model
+daily sums). Pillows: SW.csv / SW_DailyArchive.csv (16:00 UTC row) and the station list from BC's WFS, stations
+without an elevation skipped. Forecasts: Open-Meteo historical-forecast archive (hrdps, rdps, gdps, ecmwf), hourly
+precipitation, temperature and humidity at the pillow's elevation, batches of 10 sites. This is short-lead
+stitched history, not a 1-3 day forecast; the page says so. Snow share per hour from the wet-bulb temperature;
+a day counts when the model's mean temperature is below -0.5 C, the pillow has both days and moved < 150 mm.
+Daily scores use the pillow gain clipped at 0; the season ratio uses the net change. The first run fetches from
+1 October; for the winter before, run once `snowverify --backfill 2025-11-01 2026-04-30`. `snowverify --selftest`
+runs offline checks. Pillows sit in sheltered clearings: nothing here speaks to wind loading, and it is not an
+avalanche forecast. Pillow data: Open Government Licence - British Columbia.
+
+Not done: ECCC's HRDPA precipitation analysis as a reference column (needs GRIB downloads and sampling per
+pillow, not cheap; follow-up). Alberta's pillows have no machine-readable feed that was found in a quick look
+(the Alberta river-basin snow pillow pages are HTML tables), so BC only.
+
 ## Calibration and the /skill page (0.17)
 
 **0.31 changes** (from Andrew's review; details in the `calib.py` docstring and course Lesson 14):
