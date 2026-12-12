@@ -68,3 +68,9 @@ winter out; `python score.py gate` is B3's gate (held-out winter both ways x hid
 ## Test
 `python -m unittest test_quota` (ledger cap and the two-429 stop).
 
+
+## Credits (CC BY 4.0, needed if anything derived is shown or shipped)
+- Land cover: ESA WorldCover 2021 v200 (c) ESA WorldCover project / Contains modified Copernicus Sentinel data (2021) processed by the ESA WorldCover consortium.
+- Canopy height: High Resolution Canopy Height Maps (CHM) by WRI and Meta, source imagery (c) 2016 Maxar; AWS Open Data `dataforgood-fb-data`.
+- Forecasts: Open-Meteo.com (CC BY 4.0) with data from Environment and Climate Change Canada (HRDPS) and ECMWF (IFS).
+- Observations: Environment and Climate Change Canada (Open Government Licence - Canada), BC Wildfire Service datamart (Open Government Licence - British Columbia), Avalanche Canada weather station feed.
