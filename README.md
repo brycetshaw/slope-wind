@@ -264,7 +264,8 @@ pass; a failure is retried after 3 h, a rate limit the next UTC day). State: `st
   3 days that an answer did not complete is given up on after 4 such answers on different UTC days (a transient
   fault doesn't lose it); `--backfill` resets the attempts for its range. Given-up days count as missing.
 - Scored: October to April only; a day counts when EVERY compared model puts its mean temperature below -0.5 C
-  (the winter's dropped share is published and shown), the pillow has a reading on both days and moved < 150 mm.
+  (the winter's dropped share is published and shown; measured on 2025-26 with HRDPS and ECMWF both required to be
+  cold, it dropped about 27% of station-days and 17% of days with >= 10 mm), the pillow has a reading on both days and moved < 150 mm.
   Per winter, models with >= 80% of the days expected so far are compared on the station-days they all have; the
   others are listed as excluded with their days; a winter is "partial" when a compared model has < 95% or a model was
   excluded, "to date" while under way. Winters are never pooled. Bias, storm totals (pillow OR model >= 15 mm over
