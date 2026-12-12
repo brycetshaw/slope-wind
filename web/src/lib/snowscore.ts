@@ -29,7 +29,7 @@ export interface SnowFile {
 /** null when the scoreboard hasn't been written yet. */
 export async function loadSnow(): Promise<SnowFile | null> {
   const r = await fetch("/data/verify/snow.json", { cache: "no-cache" });
-  if (r.status === 404) return null;
+  if (r.status === 404 || (r.headers.get("content-type") ?? "").includes("text/html")) return null;  // a dev server answers a missing file with the page
   if (!r.ok) throw new Error(`snow ${r.status}`);
   return r.json();
 }

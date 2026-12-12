@@ -27,6 +27,7 @@ import io
 import json
 import logging
 import math
+import os
 import sqlite3
 import threading
 import time
@@ -62,6 +63,11 @@ BIG_MM = 10.0
 MAX_JUMP = 150.0
 MIN_HOURS = 23
 RATIO_MIN_DAYS, RATIO_MIN_MM = 60, 100.0
+CHUNK_DAYS = 31      # one request covers at most a month, so a stopped backfill leaves whole months
+RECENT_DAYS = 3      # always refetched
+VARS = ("precipitation", "temperature_2m", "relative_humidity_2m")
+CAP = float(os.environ.get("SW_SNOW_CALLS_PER_DAY", "2500"))   # weighted Open-Meteo calls per UTC day, of the 10,000 shared with the ingest
+PILLOW_FROM = os.environ.get("SW_SNOW_FROM", "2022-07-01")
 LOCK = threading.Lock()
 
 
@@ -75,14 +81,16 @@ def connect(path=None) -> sqlite3.Connection:
     CREATE TABLE IF NOT EXISTS stn(id TEXT PRIMARY KEY, name TEXT, lat REAL, lng REAL, elev REAL);
     CREATE TABLE IF NOT EXISTS pillow(stn TEXT, day TEXT, swe REAL, PRIMARY KEY(stn, day));
     CREATE TABLE IF NOT EXISTS fc(model TEXT, stn TEXT, day TEXT, pr REAL, snw REAL, t REAL, n INTEGER,
-                                  PRIMARY KEY(model, stn, day));""")
+                                  PRIMARY KEY(model, stn, day));
+    CREATE TABLE IF NOT EXISTS budget(day TEXT PRIMARY KEY, used REAL);
+    CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);""")
     return c
 
 
 # ---- pillows -----------------------------------------------------------------------------------
 
-def parse_pillow_csv(text: str, names: dict | None = None) -> list[tuple]:
-    """(stn, 'YYYY-MM-DD', swe) for every 16:00 row. Header columns are '<ID> <name>'; names, if given, gets id -> name.
+def parse_pillow_csv(text: str, names: dict | None = None, since: str = "") -> list[tuple]:
+    """(stn, 'YYYY-MM-DD', swe) for every 16:00 row. Header columns are '<ID> <name>'; names, if given, gets id -> name; since: first day to keep (the model archive starts in 2022).
     The 00:00 row of each day is nearly empty, so only 16:00 is used."""
     rd = csv.reader(io.StringIO(text))
     head = next(rd, None)
@@ -98,6 +106,8 @@ def parse_pillow_csv(text: str, names: dict | None = None) -> list[tuple]:
         if not row or not row[0].endswith(" 16:00"):
             continue
         day = row[0][:10]
+        if day < since:
+            continue
         for sid, v in zip(ids, row[1:]):
             if v == "" or not sid:
                 continue
@@ -125,7 +135,7 @@ def update_pillows(c, http: Http, archive: bool) -> dict:
     names: dict = {}
     rows = []
     for f in (("SW_DailyArchive.csv",) if archive else ()) + ("SW.csv",):
-        rows += parse_pillow_csv(http.get(ASWS + f).decode("utf-8", "replace"), names)
+        rows += parse_pillow_csv(http.get(ASWS + f).decode("utf-8", "replace"), names, PILLOW_FROM)
     meta = {s[0]: s for s in fetch_stations(http)}
     with c:
         c.executemany("INSERT OR REPLACE INTO pillow VALUES (?,?,?)", [r for r in rows if r[0] in meta])
@@ -168,7 +178,7 @@ def fetch_batch(http: Http, model: str, sites: list[tuple], start: date, end: da
     """fc rows (model, stn, day, pr, snw, t, n) for up to BATCH sites."""
     q = (f"latitude={','.join('%.4f' % s[1] for s in sites)}&longitude={','.join('%.4f' % s[2] for s in sites)}"
          f"&elevation={','.join('%d' % round(s[3]) for s in sites)}&start_date={start}&end_date={end}"
-         f"&hourly=precipitation,temperature_2m,relative_humidity_2m&models={MODELS[model]}&timeformat=unixtime&timezone=GMT")
+         f"&hourly={','.join(VARS)}&models={MODELS[model]}&timeformat=unixtime&timezone=GMT")
     d = json.loads(http.get(f"{URL}?{q}"))
     rows = []
     for s, loc in zip(sites, d if isinstance(d, list) else [d]):
@@ -183,25 +193,77 @@ def fetch_batch(http: Http, model: str, sites: list[tuple], start: date, end: da
     return rows
 
 
-def update_forecasts(c, http: Http, start: date, end: date, pause: float = PAUSE_S) -> dict:
+def weight(sites: int, days: int) -> float:
+    """Open-Meteo's weighted calls for one request: sites x max(1, days / 14) x max(1, variables / 10). Their
+    documented weight is fractional below those floors; counting the floors keeps this on the safe side."""
+    return sites * max(1.0, days / 14) * max(1.0, len(VARS) / 10)
+
+
+def budget_used(c, day: str) -> float:
+    r = c.execute("SELECT used FROM budget WHERE day = ?", (day,)).fetchone()
+    return r[0] if r else 0.0
+
+
+def missing_range(c, model: str, ids: list[str], d0: date, d1: date, today: date) -> tuple[date, date] | None:
+    """First and last day in [d0, d1] for which some site has no stored row for the model; the last
+    RECENT_DAYS are always refetched (their windows may have been incomplete)."""
+    have = {(r[0], r[1]) for r in c.execute(
+        f"SELECT stn, day FROM fc WHERE model = ? AND day BETWEEN ? AND ? AND stn IN ({','.join('?' * len(ids))})",
+        (model, str(d0), str(d1), *ids))}
+    miss = [d0 + timedelta(i) for i in range((d1 - d0).days + 1)
+            if d0 + timedelta(i) >= today - timedelta(days=RECENT_DAYS) or any((s, str(d0 + timedelta(i))) not in have for s in ids)]
+    return (miss[0], miss[-1]) if miss else None
+
+
+def update_forecasts(c, http: Http, windows: list[tuple[date, date]], pause: float = PAUSE_S, cap: float | None = None,
+                     today: date | None = None) -> dict:
+    """Fill fc for the date windows, skipping site/model/day ranges already stored, oldest month first across
+    all models (so a stopped run leaves contiguous coverage). Stops when today's weighted-call budget (cap, shared
+    with the live ingest) would be exceeded; the next daily step continues."""
+    cap = CAP if cap is None else cap
+    today = today or datetime.now(timezone.utc).date()
     sites = [tuple(r) for r in c.execute("SELECT id, lat, lng, elev FROM stn ORDER BY id")]
-    rep, first = {}, True
-    for model in MODELS:
-        n = 0
-        for i in range(0, len(sites), BATCH):
-            if not first:
-                time.sleep(pause)
-            first = False
-            try:
-                rows = fetch_batch(http, model, sites[i:i + BATCH], start, end)
-            except (NotAvailable, OSError, ValueError, KeyError) as e:
-                log.warning("snowverify %s batch %d: %s", model, i // BATCH, e)
-                rep[f"{model}_errors"] = rep.get(f"{model}_errors", 0) + 1
-                continue
-            with c:
-                c.executemany("INSERT OR REPLACE INTO fc VALUES (?,?,?,?,?,?,?)", rows)
-            n += len(rows)
-        rep[model] = n
+    used = budget_used(c, str(today))
+    rep: dict = {"weighted": 0.0, "requests": 0, "capped": False}
+    todo = []                                    # (model, batch, first, last) still to fetch, with its weight
+    for w0, w1 in windows:
+        d = w0
+        while d <= min(w1, today):
+            e = min(d + timedelta(days=CHUNK_DAYS - 1), w1, today)
+            for model in MODELS:
+                for i in range(0, len(sites), BATCH):
+                    sub = sites[i:i + BATCH]
+                    r = missing_range(c, model, [x[0] for x in sub], d, e, today)
+                    if r:
+                        todo.append((model, sub, r[0], r[1]))
+            d = e + timedelta(days=1)
+    est = sum(weight(len(sub), (b - a).days + 1) for _, sub, a, b in todo)
+    log.info("snowverify: %d requests, ~%.0f weighted calls to fetch; %.0f of %.0f used today", len(todo), est, used, cap)
+    rep["estimate"] = round(est)
+    first = True
+    for model, sub, a, b in todo:
+        wt = weight(len(sub), (b - a).days + 1)
+        if used + wt > cap:
+            rep["capped"] = True
+            break
+        if not first:
+            time.sleep(pause)
+        first = False
+        try:
+            rows = fetch_batch(http, model, sub, a, b)
+        except (NotAvailable, OSError, ValueError, KeyError) as e:
+            log.warning("snowverify %s %s..%s: %s", model, a, b, e)
+            rep[f"{model}_errors"] = rep.get(f"{model}_errors", 0) + 1
+            continue
+        used += wt
+        rep["weighted"] += wt
+        rep["requests"] += 1
+        rep[model] = rep.get(model, 0) + len(rows)
+        with c:
+            c.executemany("INSERT OR REPLACE INTO fc VALUES (?,?,?,?,?,?,?)", rows)
+            c.execute("INSERT OR REPLACE INTO budget VALUES (?, ?)", (str(today), used))
+    rep["remaining_requests"] = len(todo) - rep["requests"] - sum(v for k, v in rep.items() if k.endswith("_errors"))
+    rep["weighted"] = round(rep["weighted"], 1)
     return rep
 
 
@@ -321,20 +383,25 @@ def publish(c) -> dict:
 
 # ---- driving -----------------------------------------------------------------------------------
 
-def update(backfill: tuple[date, date] | None = None, http: Http | None = None, pause: float = PAUSE_S) -> dict:
-    """Fetch pillows, top up (or backfill) forecasts, write verify/snow.json."""
+def update(backfill: tuple[date, date] | None = None, http: Http | None = None, pause: float = PAUSE_S,
+           cap: float | None = None) -> dict:
+    """Fetch pillows, fill forecasts for this season (and any backfill still pending), write verify/snow.json.
+    A backfill is remembered, so later daily steps continue it within each day's budget."""
     http = http or Http()
     today = datetime.now(timezone.utc).date()
     with closing(connect()) as c:
         rep = update_pillows(c, http, archive=backfill is not None or not c.execute("SELECT 1 FROM pillow LIMIT 1").fetchone())
         if backfill:
-            start, end = backfill
-        else:
-            last = c.execute("SELECT max(day) FROM fc").fetchone()[0]
-            season = date(today.year if today.month >= 10 else today.year - 1, 10, 1)
-            start = max(date.fromisoformat(last) - timedelta(days=3), season) if last else season
-            end = today
-        rep["forecast"] = update_forecasts(c, http, start, min(end, today), pause)
+            with c:
+                c.execute("INSERT OR REPLACE INTO kv VALUES ('backfill', ?)", (f"{backfill[0]},{backfill[1]}",))
+        pend = c.execute("SELECT v FROM kv WHERE k = 'backfill'").fetchone()
+        windows = [(date(today.year if today.month >= 10 else today.year - 1, 10, 1), today)]
+        if pend:
+            windows.append(tuple(date.fromisoformat(x) for x in pend[0].split(",")))
+        rep["forecast"] = update_forecasts(c, http, windows, pause, cap, today)
+        if pend and not rep["forecast"]["capped"] and not rep["forecast"].get("remaining_requests"):
+            with c:
+                c.execute("DELETE FROM kv WHERE k = 'backfill'")
         res = publish(c)
     rep["window"] = res["window"]
     rep["requests"] = http.requests
@@ -353,7 +420,8 @@ def run_background() -> None:
         STATE.parent.mkdir(parents=True, exist_ok=True)
         STATE.write_text(json.dumps({"next_after": time.time() + RETRY_H * 3600}))
         rep = update()
-        ok = not any(k.endswith("_errors") for k in rep.get("forecast", {}))
+        f = rep.get("forecast", {})
+        ok = not f.get("capped") and not any(k.endswith("_errors") for k in f)
         STATE.write_text(json.dumps({"next_after": time.time() + (EVERY_H if ok else RETRY_H) * 3600, "report": rep}))
         log.info("snowverify: %s", rep)
     except BaseException:
@@ -376,7 +444,7 @@ def selfcheck() -> list[tuple[str, bool]]:
     """Offline checks of the parsing, the day window and the scoring."""
     out = []
     rows = parse_pillow_csv("DATE(UTC),1A01P Lake One,2B02P Two\n2026-01-01 00:00,,\n2026-01-01 16:00,5,x\n2026-01-02 16:00,,9\n")
-    out.append(("pillow csv: 16:00 rows, blanks and junk skipped", rows == [("1A01P", "2026-01-01", 5.0)]))
+    out.append(("pillow csv: 16:00 rows, blanks and junk skipped", rows == [("1A01P", "2026-01-01", 5.0), ("2B02P", "2026-01-02", 9.0)]))
     t = np.arange(datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp(), datetime(2026, 1, 3, tzinfo=timezone.utc).timestamp(), 3600)
     pr = np.where(np.arange(len(t)) == 16, 4.0, 0.0)          # 16:00 on 1 Jan belongs to 1 Jan; 17:00 to 2 Jan
     pr[17] = 1.0
@@ -393,4 +461,12 @@ def selfcheck() -> list[tuple[str, bool]]:
         P = pairs(c, "hrdps")
         out.append(("a 288 mm jump is a sensor reset, not scored; net 12 mm is", list(P["day"]) == ["2026-01-02"]
                     and list(P["net"]) == [12.0]))
+    with closing(sqlite3.connect(":memory:")) as c:
+        c.execute("CREATE TABLE fc(model,stn,day,pr,snw,t,n)")
+        c.executemany("INSERT INTO fc VALUES ('hrdps',?,?,0,0,-5,24)", [(x, f"2026-01-0{d}") for x in ("a", "b") for d in (1, 2, 3)] + [("a", "2026-01-04")])
+        t = date(2026, 6, 1)
+        out.append(("stored ranges are skipped", missing_range(c, "hrdps", ["a", "b"], date(2026, 1, 1), date(2026, 1, 3), t) is None))
+        out.append(("only the missing span is fetched", missing_range(c, "hrdps", ["a", "b"], date(2026, 1, 1), date(2026, 1, 5), t)
+                    == (date(2026, 1, 4), date(2026, 1, 5))))
+        out.append(("a request is weighed by sites x days/14", weight(10, 31) > weight(10, 7) == 10))
     return out

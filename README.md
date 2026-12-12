@@ -259,9 +259,17 @@ Daily scores use the pillow gain clipped at 0; the season ratio uses the net cha
 runs offline checks. Pillows sit in sheltered clearings: nothing here speaks to wind loading, and it is not an
 avalanche forecast. Pillow data: Open Government Licence - British Columbia.
 
-Not done: ECCC's HRDPA precipitation analysis as a reference column (needs GRIB downloads and sampling per
-pillow, not cheap; follow-up). Alberta's pillows have no machine-readable feed that was found in a quick look
-(the Alberta river-basin snow pillow pages are HTML tables), so BC only.
+Quota: a request weighs sites x max(1, days/14) x max(1, variables/10) of Open-Meteo's 10,000 free calls a day,
+shared with the live ingest; `SW_SNOW_CALLS_PER_DAY` (default 2500) caps the step per UTC day (spend kept in
+`state/snow.sqlite`), the estimate is logged, and ranges already stored are skipped. A `--backfill` is remembered
+and later daily steps continue it (about 7,000 weighted calls for 6 months of 124 pillows x 4 models: ~3 days).
+`SW_SNOW_FROM` (default 2022-07-01) is the earliest pillow day kept.
+
+Not done: ECCC's HRDPA precipitation analysis as a reference column (needs GRIB downloads sampled at each pillow:
+not cheap; follow-up). Alberta pillows: a short look found no documented machine-readable feed. rivers.alberta.ca
+loads its station data over SignalR (`/signalr/hubs`) into the page, not from a CSV or JSON URL, and
+open.alberta.ca's search for "snow pillow" returns only a factsheet and a measurement-protocol PDF. Not
+reverse-engineered, and Alberta Environment's other data pages were not checked; BC only for now.
 
 ## Calibration and the /skill page (0.17)
 
