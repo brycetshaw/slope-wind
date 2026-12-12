@@ -30,9 +30,9 @@ function Board({ file }: { file: SnowFile }) {
   return <Scores file={file} />;
 }
 
-function Stall({ file }: { file: SnowFile }) {
+function Stall({ file, scores = true }: { file: SnowFile; scores?: boolean }) {
   const t = stallText(file);
-  return t ? <section><p><b>{t}.</b> The feed is not keeping up; numbers below are as of the last data.</p></section> : null;
+  return t ? <section><p><b>{t}.</b> The feed is not keeping up{scores ? "; numbers below are as of the last data" : ""}.</p></section> : null;
 }
 
 /** The file exists but no forecast is stored yet (a first run, or every fetch failing): say so instead of empty tables. */
@@ -40,7 +40,7 @@ function Empty({ file }: { file: SnowFile }) {
   const pend = file.backfill_pending;
   return (
     <>
-      <Stall file={file} />
+      <Stall file={file} scores={false} />
       <section>
         <h2>No forecasts stored yet</h2>
         <p className="muted">The snow scoreboard has no model forecasts to compare with the pillows yet, so there is nothing to score. They are downloaded in the background, a few days of the free quota at a time{pend ? ` (the forecasts for ${pend.start} to ${pend.end} are queued)` : ""}. Check back in a day or two.</p>
@@ -160,7 +160,7 @@ function Scores({ file }: { file: SnowFile }) {
         <h2>Each pillow</h2>
         <div className="row">
           <label>Model <select value={pm} onChange={(e) => setModel(e.target.value)}>{blocks.map((m) => <option key={m} value={m}>{file.models[m].label}</option>)}</select></label>
-          <span className="muted small">{winterLabel(file, key)}. Click a heading to sort. Ratio = model total / pillow net total over the scored days (blank under {r.ratio_min_days} days or {r.ratio_min_mm} mm).</span>
+          <span className="muted small">{winterLabel(file, key)}. Click a heading to sort. Ratio = model total / pillow net total over the scored days (blank under {r.ratio_min_days} days or {r.ratio_min_mm} mm). Bias and MAE need {r.station_min_days ?? 10}+ scored days and show a dash under that.</span>
         </div>
         <div className="scroll">
           <table className="stations">

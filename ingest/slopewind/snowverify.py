@@ -123,7 +123,7 @@ def connect(path=None) -> sqlite3.Connection:
     CREATE TABLE IF NOT EXISTS budget(day TEXT PRIMARY KEY, used REAL);
     CREATE TABLE IF NOT EXISTS attempts(model TEXT, stn TEXT, day TEXT, n INTEGER, last TEXT, PRIMARY KEY(model, stn, day));
     CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
-    CREATE TABLE IF NOT EXISTS fails(model TEXT, stn TEXT, n INTEGER, last TEXT, PRIMARY KEY(model, stn));""")
+    CREATE TABLE IF NOT EXISTS fails(model TEXT, batch TEXT, month TEXT, n INTEGER, last TEXT, PRIMARY KEY(model, batch, month));""")
     return c
 
 
@@ -330,19 +330,27 @@ def fail_delay(n: int) -> int:
     return 1 if n <= FAIL_FREE else min(2 ** (n - FAIL_FREE), FAIL_MAX_DELAY)
 
 
-def backed_off(c, model: str, stn: str, today: date) -> bool:
-    """Has this batch (named by its first pillow) failed recently enough that it should not be asked for again yet?"""
-    r = c.execute("SELECT n, last FROM fails WHERE model = ? AND stn = ?", (model, stn)).fetchone()
+def batch_key(sub: list[tuple]) -> str:
+    """Names a batch by its pillows (first, last, count): when the list of pillows shifts, so does the batch, and its
+    old failure count no longer applies."""
+    return f"{sub[0][0]}..{sub[-1][0]}/{len(sub)}"
+
+
+def backed_off(c, model: str, batch: str, month: str, today: date) -> bool:
+    """Has this batch failed for this month recently enough that it should not be asked again yet? Per month: one
+    always-failing month must not hold back the batch's other months, and their successes must not reset its count."""
+    r = c.execute("SELECT n, last FROM fails WHERE model = ? AND batch = ? AND month = ?", (model, batch, month)).fetchone()
     return bool(r) and today < date.fromisoformat(r[1]) + timedelta(days=fail_delay(r[0]))
 
 
-def note_failure(c, model: str, stn: str, today: date) -> None:
-    """One more failing day for the batch (several failures on one day count once). Days are never given up on for
-    this: it only spaces the retries, so a short outage costs a day or two and a batch that always errors costs
-    one request per FAIL_MAX_DELAY days."""
+def note_failure(c, model: str, batch: str, month: str, today: date) -> None:
+    """One more failing day for the batch and month (several failures on one day count once). Days are never given up
+    on for this: it only spaces the retries, so a short outage costs a day or two and a request that always errors
+    costs one request per FAIL_MAX_DELAY days. Counts untouched for 60 days are dropped."""
     with c:
-        c.execute("INSERT INTO fails VALUES (?,?,1,?) ON CONFLICT(model, stn) DO UPDATE SET"
-                  " n = CASE WHEN last = excluded.last THEN n ELSE n + 1 END, last = excluded.last", (model, stn, str(today)))
+        c.execute("DELETE FROM fails WHERE last < ?", (str(today - timedelta(days=60)),))
+        c.execute("INSERT INTO fails VALUES (?,?,?,1,?) ON CONFLICT(model, batch, month) DO UPDATE SET"
+                  " n = CASE WHEN last = excluded.last THEN n ELSE n + 1 END, last = excluded.last", (model, batch, month, str(today)))
 
 
 def plan_segments(windows: list[tuple[date, date]], today: date) -> list[tuple[int, date, date]]:
@@ -399,7 +407,7 @@ def update_forecasts(c, http: Http, windows: list[tuple[date, date]], pause: flo
     first = True
     for wi, model, sub, a, b in todo:
         wt = weight(len(sub), (b - a).days + 1)
-        if backed_off(c, model, sub[0][0], today):
+        if backed_off(c, model, batch_key(sub), str(a)[:7], today):
             rep["backed_off"] = rep.get("backed_off", 0) + 1
             continue
         if not reserve(c, str(today), wt, cap):
@@ -421,11 +429,11 @@ def update_forecasts(c, http: Http, windows: list[tuple[date, date]], pause: flo
                     break
             else:
                 streak = 0
-                note_failure(c, model, sub[0][0], today)
+                note_failure(c, model, batch_key(sub), str(a)[:7], today)
             continue
         streak = 0
         with c:
-            c.execute("DELETE FROM fails WHERE model = ? AND stn = ?", (model, sub[0][0]))
+            c.execute("DELETE FROM fails WHERE model = ? AND batch = ? AND month = ?", (model, batch_key(sub), str(a)[:7]))
         left[wi] -= 1
         rep["requests"] += 1
         rep[model] = rep.get(model, 0) + len(rows)
@@ -556,8 +564,8 @@ def utc_today() -> date:
 
 def coverage(c, today: date | None = None) -> list[dict]:
     """Per winter (October to April): the days expected so far run to today - LAG_DAYS (never to the last stored
-    day, so a stalled feed shows as incomplete). A day is stored for a model when it has forecasts at at least half
-    of ALL that winter's pillows (those with a reading), not half of its own. Also the pillows each model covers.
+    day, so a stalled feed shows as incomplete). A day is stored for a model when it has forecasts at at least PILLOW_SHARE
+    of ALL that winter's pillows (those with a reading), not of its own. Also the pillows each model covers.
     Days given up on after MAX_ATTEMPTS are counted as missing, never as stored."""
     exp_to = (today or utc_today()) - timedelta(days=LAG_DAYS)
     wexpr = "CASE WHEN CAST(substr(day, 6, 2) AS INTEGER) >= 7 THEN CAST(substr(day, 1, 4) AS INTEGER) ELSE CAST(substr(day, 1, 4) AS INTEGER) - 1 END"
@@ -568,7 +576,7 @@ def coverage(c, today: date | None = None) -> list[dict]:
         f"SELECT model, {wexpr}, count(DISTINCT stn) FROM fc WHERE n >= ? AND {season} AND {upto} GROUP BY 1, 2", (MIN_HOURS,))}
     out: dict = {w: {} for _, w in nst}
     for m, w, day, k in c.execute(f"SELECT model, {wexpr}, day, count(*) FROM fc WHERE n >= ? AND {season} AND {upto} GROUP BY 1, 2, 3", (MIN_HOURS,)):
-        if k * 2 >= max(npill.get(w, 0), 1):
+        if k >= PILLOW_SHARE * max(npill.get(w, 0), 1):
             out[w].setdefault(m, set()).add(day)
     gave = {w: n for w, n in c.execute(f"SELECT {wexpr}, count(*) FROM attempts a WHERE n >= ? AND {season} AND NOT EXISTS"
                                        f" (SELECT 1 FROM fc f WHERE f.model = a.model AND f.stn = a.stn AND f.day = a.day AND f.n >= ?) GROUP BY 1",
@@ -767,6 +775,8 @@ class _World:
         self.drop: set = set()                  # pillows missing from SW.csv
         self.header_only = self.null = False
         self.fail = ""
+        self.fail_if = None                     # optional: fail the requests whose query this accepts
+        self.ends: list = []
         self._swe: dict = {}
 
     def at(self, day: date) -> None:
@@ -805,6 +815,9 @@ class _World:
         if self.fail:
             raise NotAvailable(f"HTTP Error {self.fail}")
         q = {k_: v[0] for k_, v in parse_qs(urlparse(url).query).items()}
+        self.ends.append(q["end_date"])
+        if self.fail_if and self.fail_if(q):
+            raise NotAvailable("HTTP Error 500")
         t0 = int(datetime.fromisoformat(q["start_date"]).replace(tzinfo=timezone.utc).timestamp())
         t1 = int(datetime.fromisoformat(q["end_date"]).replace(tzinfo=timezone.utc).timestamp()) + 86400
         ts = list(range(t0, t1, 3600))
@@ -1006,9 +1019,14 @@ def _checks_eligibility(ck, td) -> None:
     for m, n in (("hrdps", 10), ("rdps", 9), ("gdps", 6), ("ecmwf", 3)):
         c.executemany("INSERT INTO fc VALUES (?,?,?,?,?,?,?)", [(m, f"1A{i:02d}P", str(d), 0.0, 1.0, -5.0, 24) for i in range(n) for d in days])
     w = score(c, date(2025, 11, 2))["winters"][0]
-    ck("a model with every day stored at 6 or 3 of 10 pillows is not compared (days alone no longer decide); 9 of 10 is",
+    ck("a model at 6 or 3 of 10 pillows is not compared and stores no day; 9 of 10 is",
        w["eligible"] == ["hrdps", "rdps"] and {x["model"]: x["pillows"] for x in w["excluded"]} == {"gdps": 6, "ecmwf": 3}
-       and w["pillows"] == 10 and w["days_present"]["gdps"] == 30 and w["days_present"].get("ecmwf", 0) == 0)   # 3 pillows are under half of 10: no day stored
+       and w["pillows"] == 10 and w["days_present"].get("gdps", 0) == 0 and w["days_present"].get("ecmwf", 0) == 0)
+    # uneven: 10 pillows for the first 10 days, then 6 (60%): no day after the tenth counts as covered
+    c.executemany("INSERT OR REPLACE INTO fc VALUES (?,?,?,?,?,?,?)", [("gdps", f"1A{i:02d}P", str(d), 0.0, 1.0, -5.0, 24) for i in range(10) for d in days[:10]])
+    w = score(c, date(2025, 11, 2))["winters"][0]
+    ck("the 80% rules are one: a model with all pillows for 10 days and 6 of 10 after that has 10 of 30 days, so it is left out",
+       w["days_present"]["gdps"] == 10 and w["pillows_present"]["gdps"] == 10 and "gdps" not in w["eligible"])
     c.close()
 
 
@@ -1076,6 +1094,30 @@ def _checks_order_and_failures(ck, td) -> None:
         with closing(connect()) as c:
             b = _tables(c)
     ck("a two-day outage costs nothing: the next run fetches everything, equal to a clean run, no day given up", len(a[0]) > 1000 and a == b and att == 0)
+    # 2: failures are kept per batch and month; other months' successes don't reset them; a shifted batch starts afresh
+    with _scratch(td, "months"):
+        with closing(connect()) as c:
+            t = date(2025, 12, 1)
+            for _ in range(2):
+                note_failure(c, "hrdps", "A..B/10", "2025-10", date(2025, 11, 30) if _ == 0 else t)
+            ck("failures are per model, batch and month: October backed off, November and another batch are not",
+               backed_off(c, "hrdps", "A..B/10", "2025-10", t) and not backed_off(c, "hrdps", "A..B/10", "2025-11", t)
+               and not backed_off(c, "hrdps", "A..C/10", "2025-10", t) and not backed_off(c, "rdps", "A..B/10", "2025-10", t))
+            note_failure(c, "hrdps", "OLD..Z/10", "2025-10", date(2024, 1, 1))
+            note_failure(c, "hrdps", "X..Y/10", "2025-10", t)                  # a later failure drops the stale row
+            ck("stale counts are pruned", c.execute("SELECT count(*) FROM fails WHERE last < '2025-01-01'").fetchone()[0] == 0)
+    with _scratch(td, "month-e2e"):
+        w = _World()
+        w.fail_if = lambda q: q["end_date"] < "2025-11-01"                 # October always errors, November and December answer
+        per = []
+        for day in range(1, 7):
+            n0 = len(w.ends)
+            _step(w, date(2025, 12, day), cap=10000)
+            per.append(sum(1 for e in w.ends[n0:] if e == "2025-10-31"))
+        with closing(connect()) as c:
+            nov = c.execute("SELECT count(*) FROM fc WHERE day BETWEEN '2025-11-01' AND '2025-11-17'").fetchone()[0]
+        ck("an always-failing October is backed off although the same batches succeed for November: tried on days 1-4 and 6, not 5",
+           [x > 0 for x in per] == [True, True, True, True, False, True] and nov > 1000)
     # an existing snow.sqlite (schema as on main, pending backfill, no fails table) opens and carries on
     with _scratch(td, "old"):
         old = sq.connect(DB)

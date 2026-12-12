@@ -18,6 +18,9 @@ describe("snowscore", () => {
   });
   it("opens on the newest winter that has scores, and labels partial, to-date and empty winters", () => {
     expect(defaultKey(file)).toBe("2025-26");
+    const big = { winters: [win("2025-26", { scored_days: 40000 }), win("2026-27", { scored_days: 300 })] } as unknown as SnowFile;
+    expect(defaultKey(big)).toBe("2025-26");                                                       // the new winter is just beginning
+    expect(defaultKey({ winters: [win("2025-26", { scored_days: 40000 }), win("2026-27", { scored_days: 2000 })] } as unknown as SnowFile)).toBe("2026-27");
     expect(winterLabel(file, "2025-26")).toBe("2025-26 (partial)");
     expect(winterLabel(file, "2026-27")).toBe("2026-27 (to date, no scores)");
   });

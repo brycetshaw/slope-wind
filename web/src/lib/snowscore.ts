@@ -41,7 +41,7 @@ export interface SnowFile {
   winters: SnowWinter[];
   backfill_pending: { start: string; end: string } | null;
   rules: { cold_c: number; event_mm: number; storm_mm: number; max_jump_mm: number; min_hours: number; ratio_min_days: number; ratio_min_mm: number; eligible_share: number; partial_share: number; max_attempts: number;
-    ratio_min_pillows?: number; region_min_pillows?: number; region_min_days?: number; min_events?: number; min_storms?: number; pillow_share?: number; lag_days?: number };
+    ratio_min_pillows?: number; region_min_pillows?: number; region_min_days?: number; min_events?: number; min_storms?: number; station_min_days?: number; pillow_share?: number; lag_days?: number };
   regions: Record<string, string>;
   forecast: string;
   pillows: string;
@@ -72,9 +72,14 @@ export const num = (v: number | null | undefined, sign = false) =>
 /** Does the winter have scores to show? */
 export const hasScores = (w: SnowWinter) => w.reason == null && w.scored_days > 0;
 
-/** The winter to open on: the newest that has scores, else the newest. */
+/** A winter with fewer scored station-days than this is just beginning: the page opens on the one before it. */
+export const MIN_OPEN_DAYS = 1000;
+
+/** The winter to open on: the newest with at least MIN_OPEN_DAYS scored station-days, else the newest that has any
+ *  scores, else the newest. */
 export function defaultKey(file: SnowFile): string {
-  return (file.winters.filter(hasScores).at(-1) ?? file.winters.at(-1))?.id ?? "";
+  const scored = file.winters.filter(hasScores);
+  return (scored.filter((w) => w.scored_days >= MIN_OPEN_DAYS).at(-1) ?? scored.at(-1) ?? file.winters.at(-1))?.id ?? "";
 }
 
 /** Wording for a winter: "2025-26", "2026-27 (to date)", "2025-26 (partial)". */

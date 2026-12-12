@@ -268,7 +268,7 @@ pass; a failure is retried after 3 h, a rate limit the next UTC day). State: `st
   cold, it dropped about 27% of station-days and 17% of days with >= 10 mm), the pillow has a reading on both days and moved < 150 mm.
   Per winter, models with >= 80% of the days expected so far, at >= 80% of ALL that winter's pillows (pillows with a
   reading, not the model's own), are compared on the station-days they all have; a day is stored for a model when
-  at least half of those pillows have it. Expected so far runs to today minus 2 days (the provider's lag), never to the
+  at least 80% of those pillows have it. Expected so far runs to today minus 2 days (the provider's lag), never to the
   last stored day; when the newest pillow day or a model's newest forecast day is more than 3 days old the page says
   "no new data since <date>". The others are listed as excluded with their days and pillows; a winter is "partial" when a compared model has < 95% or a model was
   excluded, "to date" while under way. Winters are never pooled. Bias, storm totals (pillow OR model >= 15 mm over
@@ -288,9 +288,9 @@ pass; a failure is retried after 3 h, a rate limit the next UTC day). State: `st
   site, model and day of it is stored or given up on) continues over later days: 6 months for 121 pillows x 4 models is about 7,000 weighted calls, ~3 days.
   Order inside a day's cap: the season's last 14 days, the rest of the season, then a queued backfill (oldest month
   first in each), so a backfill never starves the daily top-up. A request that fails (an HTTP error, not a 429) is
-  not an attempt on the days, so it never gives them up; it is counted per batch (`fails` table, created on open, no
+  not an attempt on the days, so it never gives them up; it is counted per batch and month (`fails` table, created on open, no
   migration) and the batch is left alone for 1 day (3 times), then 2, 4 and 7 days; a success resets it.
-  The first run fetches from 1 October; for last winter run once `snowverify --backfill 2025-11-01 2026-04-30`.
+  The first run fetches from 1 October; for last winter run once `snowverify --backfill 2025-10-01 2026-04-30`.
 - `snowverify --selftest` (and `selftest`) run offline checks, including a whole offline life of the step (capped
   backfill, header-only file, failures, null answers, a pillow dropping out, daily runs) that must end equal to a
   one-go fetch.
