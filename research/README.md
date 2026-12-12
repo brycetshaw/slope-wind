@@ -1,16 +1,17 @@
 # research/: training set and scoring for the learned site correction (block B2)
 
 Offline, on a Mac. Nothing here changes `ingest/` or `web/`. Large files live in
-`/Users/bryceshaw/Projects/slope-wind-data/` (override with `SW_RESEARCH_DATA`), never in Git.
+`SW_RESEARCH_DATA` (default: a sibling folder `../slope-wind-data` of the repo checkout), never in Git.
 
 Question: the 45-day spike found that a learned correction using terrain + 10 m land cover cuts windy-hour error ~7 % at places
 with no station. Does that hold over 2-3 winters and at true forecast lead?
 
 ## Setup
 ```
-python3 -m venv /Users/bryceshaw/Projects/slope-wind-data/.venv
-/Users/bryceshaw/Projects/slope-wind-data/.venv/bin/pip install -r research/requirements.txt
-cd research ; PY=/Users/bryceshaw/Projects/slope-wind-data/.venv/bin/python
+export SW_RESEARCH_DATA=/path/to/slope-wind-data      # optional
+python3 -m venv $SW_RESEARCH_DATA/.venv
+$SW_RESEARCH_DATA/.venv/bin/pip install -r research/requirements.txt
+cd research ; PY=$SW_RESEARCH_DATA/.venv/bin/python
 ```
 
 ## Pipeline
@@ -41,37 +42,29 @@ station number); `station.spike_id` says so. Raw readings are stored; QC is appl
 (`build_pairs.py`) with `ingest/slopewind/qc.py` itself (loaded by path) plus the spike's `base.py` filters.
 
 ## Quota (Open-Meteo)
-Weight of a call = max(sites x max(1, days/14) x max(1, variables/10), the `X-RateLimit-Cost` header). `common.Ledger` writes every call,
-probes and errors included, to `fc_hist.sqlite` and refuses a call that would push the UTC day past **4,000**. Two 429s in a row stop all runs
-until `python om.py run --clear-429`. `python om.py plan` prints the total weight and days per slice; `python om.py status` what is done.
-No scheduler is installed; resume by running `python om.py run` again on a later UTC day (it stops at the cap by itself).
+A call is charged the `X-RateLimit-Cost` header Open-Meteo returns. Checked 2026-12-12: the header is their own count. Their
+pricing/terms page says calls are fractional ("2 weeks with 15 variables = 1.5 calls, 4 weeks = 3.0"), and the header follows
+`per location max(1, variables x days / 140)`: 50 sites x 56 days x 4 variables gave `X-RateLimit-Cost: 79.99996` (the brief's formula says 200);
+2 sites x 14 days x 2 variables gave `2.0`. Other headers on the same replies: `X-RateLimit-Limit: 600.0`, `X-RateLimit-Remaining: 588.0`,
+`X-RateLimit-Window: 60` (per-minute window), `X-RateLimit-Reset: <unix time>`. The terms allow "less than 10,000 API calls per day, 5,000 per hour and 600
+per minute" for free non-commercial use. The ledger (`fc_hist.sqlite`, table `ledger`) stores header, brief's formula and charged weight for every call,
+probes, errors and retries included; calls without a header (errors, timeouts) are charged the formula. Cap: **4,000 charged per UTC day**; two 429s in a row
+stop all runs until `python om.py run --clear-429`. `python om.py plan` prints weight and days per slice; `om.py status` what is done (and today's spend in both measures).
+No scheduler is installed; resume by running `python om.py run` on a later UTC day (it stops at the cap by itself).
 
 The previous-runs API has **no pressure-level variables** (700 hPa wind/temperature/geopotential are rejected with HTTP 400, checked
 2026-12-12) and ECMWF has no gusts there. So the true-lead data are 10 m wind, direction, gusts (HRDPS) and 2 m temperature. `build_pairs.py`
 offers `prev1` (strict true lead; the 700 hPa blend collapses to the 10 m wind) and `mixed` (true-lead 10 m + short-lead 700 hPa, which is not
 true lead). Only HRDPS and ECMWF are downloaded, so "4 models" in the spike becomes "2 models" in the history.
 
+**Stations downloaded.** Each slice has a part A (the 250 stations of the winter with the most windy hours) and a part B (the rest, ~254). None of the B stations is an "open" station, so A alone is biased towards windy sites; the gate needs both. Order of work (`om.py` SLICES): HRDPS day-ahead 2025-26 A, B, 2024-25 A, B (the slices that decide B3's gate), then the short-lead slices, then ECMWF, then 2023-24.
+
 ## Scoring (`score.py`)
-Same method as the spike (`docs/experiments/accuracy-2026-12-11`), nothing tuned on test folds: hidden = ~100 km block and whole week
+Same method as the spike (scripts `build.py`, `exp2.py`, `exp5.py` in `docs/experiments/accuracy-2026-12-11` of the main slope-wind checkout, not in this branch), nothing tuned on test folds: hidden = ~100 km block and whole week
 both unseen, windy = observed or HRDPS >= 20 km/h, stations weigh equally, baseline = the global HRDPS fit chosen on training folds, learned
-variants = gradient boosting on its residual (the spike's hyper-parameters), bootstrap by station. With two or more winters it also holds a whole
-winter out. Variants: HRDPS-only vs all models, with and without terrain, land cover, canopy height.
+variants = gradient boosting on its residual (the spike's hyper-parameters). The headline is per station (mean of each station's own windy-hour MAE); the pooled number (the spike's table, windy hours weighted 1/station hours) is printed beside it and labelled. Intervals bootstrap ~100 km blocks, for each variant vs the fit and for GIS vs no-GIS, with the share of blocks and stations that get worse and breakdowns by region, elevation and tree cover. With two or more winters it also holds a whole
+winter out; `python score.py gate` is B3's gate (held-out winter both ways x hidden blocks, all stations, per station; forest switch-off chosen on the training winter only; `--split-test` cuts the one winter in two by date to test the plumbing, it is not evidence). Variants: HRDPS-only vs all models, with and without terrain, land cover, canopy height.
 
 ## Test
 `python -m unittest test_quota` (ledger cap and the two-429 stop).
 
-## Results so far (2026-12-12)
-Station history (`obs.py report`; stations with >= 1000 QC-passing hourly readings): 465 / 504 / 504 stations in winters 2023-24 / 24-25 / 25-26;
-502 in at least two winters, 451 in all three (ECCC 120, BC Wildfire 273, Avalanche Canada 109 with two winters). 8.1 M hourly rows, 570 stations
-with data. Two Avalanche Canada station-winters (90 in 2024-25, 128 in 2023-24) return empty bodies: gaps.
-Checks: BC Wildfire stamps are PST (shift 0 matches the live feed, MAE 0.08 km/h over 28.8 k hours; +-1 h is far worse); ECCC shift 0 best (MAE 1.9, r 0.97; the
-climate-hourly mean is not the same average as the live past-hour mean).
-
-45-day table reproduced (`score.py spike`, windy MAE km/h, plan -> here): fit 10.90 -> 10.90, mean of 4 fits 11.48 -> 11.48, 4 models 11.01 -> 11.01,
-+terrain 10.52 -> 10.52, +land cover 10.14 -> 10.14, oracle 7.43 -> 7.43, raw-QC baseline 13.02 -> 13.02; all stations 11.66 -> 9.90 plan, 11.67 -> 9.92 here.
-
-First true-lead slice (HRDPS previous_day1, 250 stations, winter 2025-26, 10 m only; one winter, so the winter-held-out score does not exist yet):
-baseline fit 13.68, GBM no GIS 12.27, + terrain 11.66, + land cover 11.20 (-18 % vs fit; -15 % in the per-station mean, interval -17 to -13), + canopy 11.09.
-The baseline is weak here (no 700 hPa at true lead), so the no-GIS gain is inflated; the GIS step on top (12.27 -> 11.20) is the comparable number.
-
-Open-Meteo's own `X-RateLimit-Cost` for these calls was 40 % of the brief's formula (80 vs 200 for 50 sites x 56 days x 4 variables); the ledger keeps the conservative formula.
