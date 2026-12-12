@@ -31,11 +31,14 @@ function StationRow({ st, t, onOpen }: { st: Station; t: number; onOpen: () => v
     const d24 = hsChange(st, i, 24);
     if (d24 != null && Math.abs(d24) >= 1) bits.push(`${d24 > 0 ? "+" : ""}${Math.round(d24)} cm in 24 h`);
   }
+  // No wind value of any kind in the whole window: the station has no anemometer (temperature or snow only).
+  const noSensor = st.spd.length > 0 && [st.spd, st.gust, st.dir].every((a) => !a || a.every((v) => v == null));
   const spd = o ? st.spd[i] : null, dir = o ? st.dir[i] : null, gust = o ? st.gust[i] : null;
   return (
     <li tabIndex={0} onClick={onOpen} onKeyDown={(e) => { if (e.key === "Enter") onOpen(); }}>
       <span className="pin-name">{st.name}</span>
-      {!o ? <span className="pin-wind">no report</span>
+      {noSensor ? <span className="pin-wind muted">no wind sensor</span>
+        : !o ? <span className="pin-wind">no report</span>
         : spd != null
           ? <span className="pin-wind"><b>{Math.round(spd)}</b> km/h{dir != null ? ` ${compass(dir)}` : ""}{gust != null ? `, gust ${Math.round(gust)}` : ""}</span>
           : <span className="pin-wind muted">no valid wind reading</span>}
