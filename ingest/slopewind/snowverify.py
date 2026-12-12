@@ -18,7 +18,10 @@ Scored days (October to April only): every model compared puts the day's mean te
 forecast covers >= 23 hours. MAE and the event scores use the pillow's gain clipped at 0 (a pillow cannot
 snow negative water); bias, storm totals and the season ratio use the NET change, because clipping turns
 sensor noise into snowfall and makes every model look too dry. Per winter, the models with at least 80% of the days
-expected so far are compared, on the station-days all of them have; the others are listed as excluded.
+expected so far (to today minus a 2-day lag) at at least 80% of ALL that winter's pillows are compared, on the
+station-days all of them have; the others are listed as excluded. Numbers that rest on too little are published as
+null with their count: a season ratio from fewer than 10 pillows, a region row under 5 pillows or 100 station-days, hit
+rate / CSI under 10 event days, false alarm under 10 forecast days, three-day totals under 10 storms.
 
 The pillows sit in sheltered clearings: this says nothing about wind loading, and it is not an avalanche
 forecast. Needs numpy and the standard library only. Memory: one batch of 10 sites at a time.
@@ -90,6 +93,19 @@ MAX_ATTEMPTS = 4      # answers without a complete window, on different UTC days
 ELIGIBLE = 0.8        # a model is compared in a winter when it has this share of the days expected so far
 PARTIAL = 0.95        # a winter is labelled partial when a compared model has less than this share
 MIN_PILLOWS = 20      # fewer than this in a download or the station list is a failed fetch
+# What is too little to publish. Below these a number is left out (null) and the page says so.
+RATIO_MIN_PILLOWS = 10   # season ratio: median and quartiles of fewer pillows than this are not published
+REGION_MIN_PILLOWS = 5   # a region row with fewer pillows, or fewer than REGION_MIN_DAYS station-days, shows counts only
+REGION_MIN_DAYS = 100
+MIN_EVENTS = 10          # hit rate / CSI need this many pillow event days, false alarm this many model-forecast days
+MIN_STORMS = 10          # three-day totals (and the within-30% share) need this many storms
+STATION_MIN_DAYS = 10    # a pillow's own bias and MAE need this many scored days
+PILLOW_SHARE = 0.8       # a model is compared in a winter only with forecasts at this share of ALL that winter's pillows
+LAG_DAYS = 2             # the provider's archive trails today: days after today - LAG_DAYS are not yet expected
+STALL_DAYS = 3           # no new pillow or forecast day for more than this many days is called a stall
+PRIORITY_DAYS = 14       # this season's last days are fetched before anything older, backfill included
+FAIL_FREE = 3            # consecutive failing days of a batch retried the next day; then 2, 4, ... days, at most FAIL_MAX_DELAY
+FAIL_MAX_DELAY = 7
 LOCK = threading.Lock()
 
 
@@ -106,7 +122,8 @@ def connect(path=None) -> sqlite3.Connection:
                                   PRIMARY KEY(model, stn, day));
     CREATE TABLE IF NOT EXISTS budget(day TEXT PRIMARY KEY, used REAL);
     CREATE TABLE IF NOT EXISTS attempts(model TEXT, stn TEXT, day TEXT, n INTEGER, last TEXT, PRIMARY KEY(model, stn, day));
-    CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);""")
+    CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
+    CREATE TABLE IF NOT EXISTS fails(model TEXT, stn TEXT, n INTEGER, last TEXT, PRIMARY KEY(model, stn));""")
     return c
 
 
@@ -308,21 +325,59 @@ def window_sites(c, w0: date, w1: date) -> list[tuple]:
                                         " WHERE p.stn = s.id AND p.day BETWEEN ? AND ?) ORDER BY s.id", (str(w0), str(w1)))]
 
 
+def fail_delay(n: int) -> int:
+    """Days to leave a batch alone after its n-th failing day in a row: 1 for the first FAIL_FREE, then 2, 4, ..., FAIL_MAX_DELAY."""
+    return 1 if n <= FAIL_FREE else min(2 ** (n - FAIL_FREE), FAIL_MAX_DELAY)
+
+
+def backed_off(c, model: str, stn: str, today: date) -> bool:
+    """Has this batch (named by its first pillow) failed recently enough that it should not be asked for again yet?"""
+    r = c.execute("SELECT n, last FROM fails WHERE model = ? AND stn = ?", (model, stn)).fetchone()
+    return bool(r) and today < date.fromisoformat(r[1]) + timedelta(days=fail_delay(r[0]))
+
+
+def note_failure(c, model: str, stn: str, today: date) -> None:
+    """One more failing day for the batch (several failures on one day count once). Days are never given up on for
+    this: it only spaces the retries, so a short outage costs a day or two and a batch that always errors costs
+    one request per FAIL_MAX_DELAY days."""
+    with c:
+        c.execute("INSERT INTO fails VALUES (?,?,1,?) ON CONFLICT(model, stn) DO UPDATE SET"
+                  " n = CASE WHEN last = excluded.last THEN n ELSE n + 1 END, last = excluded.last", (model, stn, str(today)))
+
+
+def plan_segments(windows: list[tuple[date, date]], today: date) -> list[tuple[int, date, date]]:
+    """(window index, first, last) in the order they are worked: the current season's last PRIORITY_DAYS first (the
+    daily top-up), then the rest of the season (windows[0]), then every other window (backfills), oldest first
+    inside each."""
+    out = []
+    for wi, (w0, w1) in enumerate(windows):
+        if wi == 0:
+            a = max(w0, min(w1, today) - timedelta(days=PRIORITY_DAYS - 1))
+            out.append((wi, a, w1))
+            if w0 < a:
+                out.append((wi, w0, a - timedelta(days=1)))
+        else:
+            out.append((wi, w0, w1))
+    return out
+
+
 def update_forecasts(c, http: Http, windows: list[tuple[date, date]], pause: float = PAUSE_S, cap: float | None = None,
                      today: date | None = None) -> dict:
-    """Fill fc for the date windows, skipping what is already stored, oldest month first across all models (so a
-    stopped run leaves contiguous coverage). Each request is paid for out of today's weighted-call budget before it
-    is sent, failed ones included; the run stops when the budget is spent or after two 429s in a row (the next
-    daily step continues). rep["windows"] says, per window, how many pillows it had and how many requests are
-    still to do (failures and unattempted ones included)."""
+    """Fill fc for the date windows (windows[0] is the current season, the others backfills), skipping what is
+    already stored. Order: the season's last PRIORITY_DAYS, the rest of the season, then the backfills, so a queued
+    backfill never starves the daily top-up; oldest month first inside each, across all models (a stopped run leaves
+    contiguous coverage). Each request is paid for out of today's weighted-call budget before it is sent, failed ones
+    included; the run stops when the budget is spent or after two 429s in a row (the next daily step continues).
+    A batch whose request fails (an HTTP error, not a 429) is not asked again for fail_delay() days. rep["windows"]
+    says, per window, how many pillows it had and how many requests are still to do (failures, back-offs and
+    unattempted ones included)."""
     cap = CAP if cap is None else cap
     today = today or datetime.now(timezone.utc).date()
     rep: dict = {"weighted": 0.0, "requests": 0, "capped": False, "rate_limited": False}
     todo = []                                    # (window, model, batch, first, last)
-    wsites = []
-    for wi, (w0, w1) in enumerate(windows):
-        sites = window_sites(c, w0, w1)
-        wsites.append(len(sites))
+    wsites = [len(window_sites(c, *w)) for w in windows]
+    for wi, w0, w1 in plan_segments(windows, today):
+        sites = window_sites(c, *windows[wi])
         d = w0
         while d <= min(w1, today):
             e = min(d + timedelta(days=CHUNK_DAYS - 1), w1, today)
@@ -344,6 +399,9 @@ def update_forecasts(c, http: Http, windows: list[tuple[date, date]], pause: flo
     first = True
     for wi, model, sub, a, b in todo:
         wt = weight(len(sub), (b - a).days + 1)
+        if backed_off(c, model, sub[0][0], today):
+            rep["backed_off"] = rep.get("backed_off", 0) + 1
+            continue
         if not reserve(c, str(today), wt, cap):
             rep["capped"] = True
             break
@@ -356,12 +414,18 @@ def update_forecasts(c, http: Http, windows: list[tuple[date, date]], pause: flo
         except (NotAvailable, OSError, ValueError, KeyError) as e:
             log.warning("snowverify %s %s..%s: %s", model, a, b, e)
             rep[f"{model}_errors"] = rep.get(f"{model}_errors", 0) + 1
-            streak = streak + 1 if "429" in str(e) else 0
-            if streak >= 2:
-                rep["rate_limited"] = True
-                break
+            if "HTTP Error 429" in str(e):
+                streak += 1
+                if streak >= 2:
+                    rep["rate_limited"] = True
+                    break
+            else:
+                streak = 0
+                note_failure(c, model, sub[0][0], today)
             continue
         streak = 0
+        with c:
+            c.execute("DELETE FROM fails WHERE model = ? AND stn = ?", (model, sub[0][0]))
         left[wi] -= 1
         rep["requests"] += 1
         rep[model] = rep.get(model, 0) + len(rows)
@@ -395,18 +459,22 @@ def metrics(m: np.ndarray, net: np.ndarray) -> dict:
     big, f = g >= BIG_MM, m >= BIG_MM
     hits = int((big & f).sum())
     r = float(np.corrcoef(m, g)[0, 1]) if len(m) > 2 and m.std() > 0 and g.std() > 0 else None
+    ne, nf = int(big.sum()), int(f.sum())
     rd = lambda x, k=2: None if x is None or not math.isfinite(x) else round(float(x), k)
     return {"days": int(len(m)), "bias": rd((m - net).mean()), "mae": rd(np.abs(e).mean()), "r": rd(r),
             "event_days": int(big.sum()), "forecast_days": int(f.sum()),
-            "hit": rd(hits / big.sum()) if big.any() else None,
-            "false_alarm": rd(1 - hits / f.sum()) if f.any() else None,
-            "csi": rd(hits / (big | f).sum()) if (big | f).any() else None}
+            "hit": rd(hits / ne) if ne >= MIN_EVENTS else None,                    # too few events: no rate
+            "false_alarm": rd(1 - hits / nf) if nf >= MIN_EVENTS else None,
+            "csi": rd(hits / (big | f).sum()) if ne >= MIN_EVENTS else None}
 
 
-def quartiles(x) -> dict:
+def quartiles(x, min_n: int = 1) -> dict:
+    """n, median and quartiles; with fewer than min_n values only n (the others null: too little to publish)."""
     a = np.asarray(x, float)
     if len(a) == 0:
         return {"n": 0}
+    if len(a) < min_n:
+        return {"n": int(len(a)), "median": None, "q1": None, "q3": None}
     q1, md, q3 = np.percentile(a, [25, 50, 75])
     return {"n": int(len(a)), "median": round(float(md), 2), "q1": round(float(q1), 2), "q3": round(float(q3), 2)}
 
@@ -450,11 +518,13 @@ def three_day(P: dict, k: int = 3) -> dict:
     g = [(b[1], b[2]) for b in blocks.values() if b[0] == k and (b[2] >= STORM_MM or b[1] >= STORM_MM)]
     if not g:
         return {"n": 0}
+    if len(g) < MIN_STORMS:
+        return {"n": len(g), "thin": True}
     m, o = np.array(g).T
     obs = o >= STORM_MM
     return {"n": len(g), "pillow_storms": int(obs.sum()), "model_storms": int((m >= STORM_MM).sum()),
             "mae": round(float(np.abs(m - o).mean()), 1), "bias": round(float((m - o).mean()), 1),
-            "within_30pct": round(float((np.abs(m[obs] / o[obs] - 1) < 0.3).mean()), 2) if obs.any() else None}
+            "within_30pct": round(float((np.abs(m[obs] / o[obs] - 1) < 0.3).mean()), 2) if obs.sum() >= MIN_STORMS else None}
 
 
 def ratios(P: dict) -> list[float]:
@@ -474,53 +544,85 @@ def block(P: dict) -> dict:
     for key in ("all", *REGION_LABEL):
         k = np.ones(len(rg), bool) if key == "all" else rg == key
         if k.any():
-            regions[key] = {"stations": int(len(set(P["stn"][k]))), **metrics(P["m"][k], P["net"][k])}
-    return {"regions": regions, "three_day": three_day(P), "season_ratio": quartiles(ratios(P))}
+            n, days = int(len(set(P["stn"][k]))), int(k.sum())
+            regions[key] = ({"stations": n, "days": days, "thin": True} if n < REGION_MIN_PILLOWS or days < REGION_MIN_DAYS
+                            else {"stations": n, **metrics(P["m"][k], P["net"][k])})
+    return {"regions": regions, "three_day": three_day(P), "season_ratio": quartiles(ratios(P), RATIO_MIN_PILLOWS)}
 
 
-def coverage(c) -> list[dict]:
-    """Per winter (October to April): days with at least half that winter's pillows stored, of the days expected to
-    date, per model. Days given up on after MAX_ATTEMPTS are counted as missing, never as stored."""
-    last = c.execute("SELECT max(day) FROM fc WHERE n >= ?", (MIN_HOURS,)).fetchone()[0]
-    if not last:
-        return []
+def utc_today() -> date:
+    return datetime.now(timezone.utc).date()
+
+
+def coverage(c, today: date | None = None) -> list[dict]:
+    """Per winter (October to April): the days expected so far run to today - LAG_DAYS (never to the last stored
+    day, so a stalled feed shows as incomplete). A day is stored for a model when it has forecasts at at least half
+    of ALL that winter's pillows (those with a reading), not half of its own. Also the pillows each model covers.
+    Days given up on after MAX_ATTEMPTS are counted as missing, never as stored."""
+    exp_to = (today or utc_today()) - timedelta(days=LAG_DAYS)
     wexpr = "CASE WHEN CAST(substr(day, 6, 2) AS INTEGER) >= 7 THEN CAST(substr(day, 1, 4) AS INTEGER) ELSE CAST(substr(day, 1, 4) AS INTEGER) - 1 END"
     season = "(substr(day, 6, 2) >= '10' OR substr(day, 6, 2) <= '04')"
-    nst = {(m, w): n for m, w, n in c.execute(f"SELECT model, {wexpr}, count(DISTINCT stn) FROM fc WHERE n >= ? AND {season} GROUP BY 1, 2", (MIN_HOURS,))}
-    out: dict = {}
-    for m, w, day, k in c.execute(f"SELECT model, {wexpr}, day, count(*) FROM fc WHERE n >= ? AND {season} GROUP BY 1, 2, 3", (MIN_HOURS,)):
-        if k * 2 >= nst[(m, w)]:
-            out.setdefault(w, {}).setdefault(m, set()).add(day)
+    upto = f"day <= '{exp_to}'"
+    npill = {w: n for w, n in c.execute(f"SELECT {wexpr}, count(DISTINCT stn) FROM pillow WHERE {season} AND {upto} GROUP BY 1")}
+    nst = {(m, w): n for m, w, n in c.execute(
+        f"SELECT model, {wexpr}, count(DISTINCT stn) FROM fc WHERE n >= ? AND {season} AND {upto} GROUP BY 1, 2", (MIN_HOURS,))}
+    out: dict = {w: {} for _, w in nst}
+    for m, w, day, k in c.execute(f"SELECT model, {wexpr}, day, count(*) FROM fc WHERE n >= ? AND {season} AND {upto} GROUP BY 1, 2, 3", (MIN_HOURS,)):
+        if k * 2 >= max(npill.get(w, 0), 1):
+            out[w].setdefault(m, set()).add(day)
     gave = {w: n for w, n in c.execute(f"SELECT {wexpr}, count(*) FROM attempts a WHERE n >= ? AND {season} AND NOT EXISTS"
                                        f" (SELECT 1 FROM fc f WHERE f.model = a.model AND f.stn = a.stn AND f.day = a.day AND f.n >= ?) GROUP BY 1",
                                        (MAX_ATTEMPTS, MIN_HOURS))}
     res = []
     for y0 in sorted(out):
-        end = min(date(y0 + 1, 4, 30), date.fromisoformat(last))
+        end = min(date(y0 + 1, 4, 30), exp_to)
+        if end < date(y0, 10, 1):
+            continue
         res.append({"id": f"{y0}-{str(y0 + 1)[2:]}", "expected_days": (end - date(y0, 10, 1)).days + 1,
-                    "to_date": date.fromisoformat(last) < date(y0 + 1, 4, 30), "given_up": gave.get(y0, 0),
+                    "to_date": exp_to < date(y0 + 1, 4, 30), "given_up": gave.get(y0, 0), "pillows": npill.get(y0, 0),
                     "days_present": {m: len(ds) for m, ds in out[y0].items()},
+                    "pillows_present": {m: n for (m, w), n in nst.items() if w == y0},
                     "months": sorted({d[:7] for ds in out[y0].values() for d in ds})})
     return res
 
 
-def score(c) -> dict:
-    """Per winter, the models with >= ELIGIBLE of the days expected so far are compared on the station-days they all
+def freshness(c, today: date | None = None) -> dict:
+    """What the data runs to, and what has stalled: the newest pillow day and the newest complete forecast day of each
+    model, against today. A source whose newest day is more than STALL_DAYS old is listed in stalled with that day
+    (since: null when it has nothing at all)."""
+    today = today or utc_today()
+    pil = c.execute("SELECT max(day) FROM pillow").fetchone()[0]
+    fcl = {m: d for m, d in c.execute("SELECT model, max(day) FROM fc WHERE n >= ? GROUP BY model", (MIN_HOURS,))}
+    old = lambda d: d is None or (today - date.fromisoformat(d)).days > STALL_DAYS
+    stalled = ([{"what": "pillows", "label": "pillow readings", "since": pil}] if old(pil) else [])
+    stalled += [{"what": m, "label": f"{LABEL[m]} forecasts", "since": fcl.get(m)} for m in MODELS if m in fcl and old(fcl[m])]
+    if not fcl and pil:
+        stalled.append({"what": "forecasts", "label": "forecasts", "since": None})
+    return {"today": str(today), "expected_to": str(today - timedelta(days=LAG_DAYS)), "pillows_last": pil,
+            "forecast_last": fcl, "stalled": stalled}
+
+
+def score(c, today: date | None = None) -> dict:
+    """Per winter, the models with >= ELIGIBLE of the days expected so far, forecasts at >= PILLOW_SHARE of all the winter's pillows, are compared on the station-days they all
     have AND that every one of them calls cold; the rest are listed as excluded. No winters are pooled."""
     meta = {r[0]: r for r in c.execute("SELECT id, name, lat, lng, elev FROM stn")}
     allp = {m: pairs(c, m) for m in MODELS}
-    cov = coverage(c)
-    out: dict = {"models": {}, "stations": []}
+    today = today or utc_today()
+    cov = coverage(c, today)
+    out: dict = {"models": {}, "stations": [], "freshness": freshness(c, today)}
     per_st: dict = {}
     for w in cov:
         exp, have = w["expected_days"], w["days_present"]
-        w["eligible"] = [m for m in MODELS if have.get(m, 0) >= ELIGIBLE * exp]
-        w["excluded"] = [{"model": m, "label": LABEL[m], "days_present": have.get(m, 0)} for m in MODELS if m not in w["eligible"]]
+        pil = w["pillows_present"]
+        w["eligible"] = [m for m in MODELS if have.get(m, 0) >= ELIGIBLE * exp and pil.get(m, 0) >= PILLOW_SHARE * w["pillows"]]
+        w["excluded"] = [{"model": m, "label": LABEL[m], "days_present": have.get(m, 0), "pillows": pil.get(m, 0)}
+                         for m in MODELS if m not in w["eligible"]]
         w["partial"] = any(have[m] < PARTIAL * exp for m in w["eligible"]) or any(x["days_present"] for x in w["excluded"])
         w["scored_days"], w["cold_filter"], w["reason"] = 0, None, None
         el = w["eligible"]
         if not el:
-            w["reason"] = f"no model has {round(ELIGIBLE * 100)}% of the {exp} days expected so far"
+            w["reason"] = (f"no model has {round(ELIGIBLE * 100)}% of the {exp} days expected so far"
+                           f" at {round(PILLOW_SHARE * 100)}% of the winter's {w['pillows']} pillows")
             continue
         sel = {m: take(allp[m], allp[m]["w"] == w["id"]) for m in el}
         idx = {m: {k: i for i, k in enumerate(zip(sel[m]["stn"].tolist(), sel[m]["day"].tolist()))} for m in el}
@@ -543,14 +645,15 @@ def score(c) -> dict:
             P = {"stn": stn, "day": day, "m": np.array([sel[m]["m"][idx[m][k]] for k in kk]), "net": net[cold]}
             b = block(P)
             own = take(sel[m], sel[m]["t"] < COLD_C)               # the model's own cold days, whatever the others say
-            b["own"] = {**metrics(own["m"], own["net"]), "season_ratio": quartiles(ratios(own))}
+            b["own"] = {**metrics(own["m"], own["net"]), "season_ratio": quartiles(ratios(own), RATIO_MIN_PILLOWS)}
             out["models"].setdefault(m, {"label": LABEL[m], "scores": {}})["scores"][w["id"]] = b
             for s in sorted(set(stn.tolist())):
                 k = stn == s
                 e = metrics(P["m"][k], P["net"][k])
                 mm, oo = float(P["m"][k].sum()), float(P["net"][k].sum())
                 per_st.setdefault(s, {}).setdefault(w["id"], {})[m] = {
-                    "days": e["days"], "bias": e["bias"], "mae": e["mae"], "model_mm": round(mm), "pillow_mm": round(oo),
+                    "days": e["days"], "bias": e["bias"] if e["days"] >= STATION_MIN_DAYS else None,
+                    "mae": e["mae"] if e["days"] >= STATION_MIN_DAYS else None, "model_mm": round(mm), "pillow_mm": round(oo),
                     "ratio": round(mm / oo, 2) if oo >= RATIO_MIN_MM and e["days"] >= RATIO_MIN_DAYS else None}
     for s, ms in sorted(per_st.items()):
         _, name, lat, lng, elev = meta.get(s, (s, s, None, None, None))      # a station the list no longer has is still scored
@@ -563,12 +666,16 @@ def score(c) -> dict:
     return out
 
 
-def publish(c) -> dict:
-    res = score(c)
+def publish(c, today: date | None = None) -> dict:
+    res = score(c, today)
     res.update({"generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
                 "rules": {"cold_c": COLD_C, "event_mm": BIG_MM, "storm_mm": STORM_MM, "max_jump_mm": MAX_JUMP,
                           "min_hours": MIN_HOURS, "ratio_min_days": RATIO_MIN_DAYS, "ratio_min_mm": RATIO_MIN_MM,
-                          "eligible_share": ELIGIBLE, "partial_share": PARTIAL, "max_attempts": MAX_ATTEMPTS},
+                          "eligible_share": ELIGIBLE, "partial_share": PARTIAL, "max_attempts": MAX_ATTEMPTS,
+                          "ratio_min_pillows": RATIO_MIN_PILLOWS, "region_min_pillows": REGION_MIN_PILLOWS,
+                          "region_min_days": REGION_MIN_DAYS, "min_events": MIN_EVENTS, "min_storms": MIN_STORMS,
+                          "station_min_days": STATION_MIN_DAYS, "pillow_share": PILLOW_SHARE, "lag_days": LAG_DAYS,
+                          "stall_days": STALL_DAYS},
                 "regions": REGION_LABEL,
                 "forecast": "Open-Meteo historical-forecast archive: short-lead stitched runs, not a 1-3 day forecast",
                 "pillows": "BC automated snow weather stations (Open Government Licence - British Columbia)"})
@@ -596,6 +703,7 @@ def update(backfill: tuple[date, date] | None = None, http: Http | None = None, 
         if backfill:
             with c:
                 c.execute("DELETE FROM attempts WHERE day BETWEEN ? AND ?", (str(backfill[0]), str(backfill[1])))   # try them all again
+                c.execute("DELETE FROM fails")
                 c.execute("INSERT OR REPLACE INTO kv VALUES ('backfill', ?)", (f"{backfill[0]},{backfill[1]}",))
         pend = c.execute("SELECT v FROM kv WHERE k = 'backfill'").fetchone()
         windows = [(date(today.year if today.month >= 10 else today.year - 1, 10, 1), today)]
@@ -605,7 +713,7 @@ def update(backfill: tuple[date, date] | None = None, http: Http | None = None, 
         if pend and window_done(c, *windows[1]):
             with c:
                 c.execute("DELETE FROM kv WHERE k = 'backfill'")
-        res = publish(c)
+        res = publish(c, today)
     rep["window"] = res["window"]
     rep["requests"] = http.requests
     return rep
@@ -759,7 +867,7 @@ def sequence(td, messy: bool = True) -> tuple:
             notes["pending_end"] = c.execute("SELECT count(*) FROM kv WHERE k = 'backfill'").fetchone()[0]
             if messy:
                 c.execute("DELETE FROM stn WHERE id = '1A03P'")                   # score() must cope with an unknown station
-                res = score(c)
+                res = score(c, date(2025, 12, 12))
                 notes["unknown_station_ok"] = any(s["id"] == "1A03P" for s in res["stations"])
             t = _tables(c, "1A03P")
             notes["dropped_rows_kept"] = c.execute("SELECT count(*) FROM fc WHERE stn = '1A03P'").fetchone()[0] > 0 if messy else True
@@ -786,7 +894,10 @@ def selfcheck() -> list[tuple[str, bool]]:
     rh = np.full(len(t), 80.0)
     rh[20] = np.nan
     ck("a missing humidity makes the hour missing, not dry", daily(t, pr, np.full(len(t), -10.0), rh)[1][4] == 23)
-    ck("metrics: perfect forecast", metrics(np.array([0, 12.0, 3]), np.array([0, 12.0, 3]))["csi"] == 1.0)
+    ck("metrics: perfect forecast", metrics(np.array([0, 3.0] + [12.0] * 12), np.array([0, 3.0] + [12.0] * 12))["csi"] == 1.0)
+    thin = metrics(np.array([0, 12.0, 3]), np.array([0, 12.0, 3]))
+    ck("metrics: 1 event day gives no hit rate, false alarm or CSI, but still the MAE", thin["hit"] is None and thin["csi"] is None
+       and thin["false_alarm"] is None and thin["mae"] == 0.0)
     ck("regions: 2F Okanagan, 1D with the coast, 2A Columbia", [region("2F05P"), region("1D06P"), region("2A01P")]
        == ["okanagan", "coast", "columbia_kootenay"])
     ck("October to April only", in_season("2025-10-01") and in_season("2026-04-30") and not in_season("2025-07-15") and not in_season("2026-05-01"))
@@ -812,7 +923,7 @@ def selfcheck() -> list[tuple[str, bool]]:
             _step(w, date(2025, 12, 5))
             with closing(connect()) as c:
                 old = c.execute("SELECT count(*) FROM fc WHERE day = '2025-11-20'").fetchone()[0]
-                cov = coverage(c)
+                cov = coverage(c, date(2025, 12, 5))
                 gave = c.execute("SELECT count(*) FROM attempts WHERE n >= ?", (MAX_ATTEMPTS,)).fetchone()[0]
             ck("four null days: given up on, counted as missing in coverage, never stored", old == 0 and gave > 0 and cov[0]["given_up"] > 0
                and all(v < cov[0]["expected_days"] for v in cov[0]["days_present"].values()))
@@ -834,14 +945,15 @@ def selfcheck() -> list[tuple[str, bool]]:
         rows += fc("rdps", days[:10], lambda d: -5.0) + fc("gdps", days[:10], lambda d: -5.0) + fc("ecmwf", days[:10], lambda d: -5.0)
         c.executemany("INSERT INTO fc VALUES (?,?,?,?,?,?,?)", rows)
         c.executemany("INSERT INTO fc VALUES (?,?,?,?,?,?,?)", [("hrdps", f"1A0{i}P", "2025-10-01", 0, 0, -5, 24) for i in range(0)])
-        r1 = score(c)
+        TODAY = date(2026, 1, 2)                                                      # days expected so far: to 31 Dec
+        r1 = score(c, TODAY)
         w = r1["winters"][0]
         ck("HRDPS complete, the others at 10 days: only HRDPS is compared, the rest listed with their days",
            w["eligible"] == ["hrdps"] and {x["model"]: x["days_present"] for x in w["excluded"]} == {"rdps": 10, "gdps": 10, "ecmwf": 10}
            and w["partial"] and list(r1["models"]) == ["hrdps"] and w["reason"] is None)
         ck("only October to April is scored (the July day is left out)", r1["models"]["hrdps"]["scores"][w["id"]]["regions"]["all"]["days"] == 4 * 92 and w["scored_days"] == 4 * 92)
         c.executemany("INSERT INTO fc VALUES (?,?,?,?,?,?,?)", fc("ecmwf", days[10:], lambda d: 2.0 if d.day % 10 == 0 else -5.0))
-        r2_ = score(c)
+        r2_ = score(c, TODAY)
         w2 = r2_["winters"][0]
         warm = sum(1 for d in days[10:] if d.day % 10 == 0)
         ck("a day counts only when every compared model calls it cold",
@@ -849,8 +961,148 @@ def selfcheck() -> list[tuple[str, bool]]:
            and r2_["models"]["hrdps"]["scores"][w2["id"]]["regions"]["all"]["days"] == 4 * (92 - warm))
         c.executemany("INSERT INTO fc VALUES (?,?,?,?,?,?,?)", [("hrdps", "1A00P", str(date(2024, 10, 1) + timedelta(i)), 0, 1.0, -5.0, 24) for i in range(3)])
         c.executemany("INSERT INTO pillow VALUES (?,?,?)", [("1A00P", str(date(2024, 9, 30) + timedelta(i)), 100.0 + i) for i in range(4)])
-        r3 = score(c)
+        r3 = score(c, TODAY)
         ck("a winter no model covers is listed with the reason it has no scores", r3["winters"][0]["id"] == "2024-25" and r3["winters"][0]["reason"]
            and r3["winters"][1]["reason"] is None)
+        r4 = score(c, date(2026, 1, 20))
+        w4 = r4["winters"][1]
+        ck("expected days run to today minus the lag, not to the last stored day: a stalled feed is partial, with the stall named",
+           w4["expected_days"] == (date(2026, 1, 18) - date(2025, 10, 1)).days + 1 and w4["partial"]
+           and {x["what"] for x in r4["freshness"]["stalled"]} == {"pillows", "hrdps", "rdps", "gdps", "ecmwf"}
+           and next(x for x in r4["freshness"]["stalled"] if x["what"] == "hrdps")["since"] == "2025-12-31"
+           and r4["freshness"]["expected_to"] == "2026-01-18" and {x["what"] for x in score(c, TODAY)["freshness"]["stalled"]} == {"rdps", "gdps"})
         c.close()
+        _checks_thin(ck)
+        _checks_eligibility(ck, td)
+        _checks_order_and_failures(ck, td)
     return out
+
+
+def _checks_thin(ck) -> None:
+    rng = np.random.default_rng(1)
+    ck("quartiles: 9 values give a count and no median, 10 give one",
+       quartiles(range(9), RATIO_MIN_PILLOWS) == {"n": 9, "median": None, "q1": None, "q3": None}
+       and quartiles(range(10), RATIO_MIN_PILLOWS)["median"] == 4.5 and quartiles([]) == {"n": 0})
+    one = {"stn": np.array(["1A01P"] * 60), "day": np.array([str(date(2025, 11, 1) + timedelta(i)) for i in range(60)]),
+           "m": rng.uniform(0, 12, 60), "net": rng.uniform(0, 12, 60)}
+    b = block(one)
+    ck("one pillow: the season ratio is null with its count, the region row has counts only",
+       b["season_ratio"] == {"n": 1, "median": None, "q1": None, "q3": None} and b["regions"]["all"] == {"stations": 1, "days": 60, "thin": True}
+       and b["regions"]["fraser_interior"]["thin"])
+    many = {k: np.concatenate([v] * 10) for k, v in one.items()}
+    many["stn"] = np.array([f"1A{i:02d}P" for i in range(10) for _ in range(60)])
+    b = block(many)
+    ck("ten pillows and 600 station-days: the ratio and the region metrics are published",
+       b["season_ratio"]["n"] == 10 and b["season_ratio"]["median"] is not None and "bias" in b["regions"]["all"]
+       and "thin" not in b["regions"]["all"])
+
+
+def _checks_eligibility(ck, td) -> None:
+    from pathlib import Path
+    c = connect(Path(td) / "e.sqlite")
+    days = [date(2025, 10, 1) + timedelta(i) for i in range(30)]
+    c.executemany("INSERT INTO stn VALUES (?,?,?,?,?)", [(f"1A{i:02d}P", "x", 50.0, -120.0, 1500.0) for i in range(10)])
+    c.executemany("INSERT INTO pillow VALUES (?,?,?)", [(f"1A{i:02d}P", str(d), 100.0 + j) for i in range(10) for j, d in enumerate([date(2025, 9, 30)] + days)])
+    for m, n in (("hrdps", 10), ("rdps", 9), ("gdps", 6), ("ecmwf", 3)):
+        c.executemany("INSERT INTO fc VALUES (?,?,?,?,?,?,?)", [(m, f"1A{i:02d}P", str(d), 0.0, 1.0, -5.0, 24) for i in range(n) for d in days])
+    w = score(c, date(2025, 11, 2))["winters"][0]
+    ck("a model with every day stored at 6 or 3 of 10 pillows is not compared (days alone no longer decide); 9 of 10 is",
+       w["eligible"] == ["hrdps", "rdps"] and {x["model"]: x["pillows"] for x in w["excluded"]} == {"gdps": 6, "ecmwf": 3}
+       and w["pillows"] == 10 and w["days_present"]["gdps"] == 30 and w["days_present"].get("ecmwf", 0) == 0)   # 3 pillows are under half of 10: no day stored
+    c.close()
+
+
+class _scratch:
+    """Point DB, OUT and STATE at fresh files in td for a with-block."""
+
+    def __init__(self, td, name):
+        from pathlib import Path
+        self.new = {"DB": Path(td) / f"{name}.sqlite", "OUT": Path(td) / f"{name}.json", "STATE": Path(td) / f"{name}-state.json"}
+
+    def __enter__(self):
+        self.g = globals()
+        self.saved = {k: self.g[k] for k in self.new}
+        self.g.update(self.new)
+        return self
+
+    def __exit__(self, *a):
+        self.g.update(self.saved)
+
+
+def _checks_order_and_failures(ck, td) -> None:
+    import sqlite3 as sq
+    bf = (date(2024, 11, 1), date(2024, 12, 10))
+    # 2: the season's last days come before a queued backfill, whatever the cap leaves
+    with _scratch(td, "order"):
+        w = _World()
+        r = _step(w, date(2025, 12, 12), backfill=bf, cap=110)
+        with closing(connect()) as c:
+            d0, d1 = c.execute("SELECT min(day), max(day) FROM fc").fetchone()
+            nfc = c.execute("SELECT count(*) FROM fc").fetchone()[0]
+        ck("a queued backfill does not starve this season's last days: the cap runs out after the last 14 days, none of the backfill is fetched",
+           r["forecast"]["capped"] and d0 == "2025-11-29" and d1 == "2025-12-12" and nfc > 1000)
+        _step(w, date(2025, 12, 13), cap=110)
+        with closing(connect()) as c:
+            ck("the next day tops up the new day first, again before the older season and the backfill",
+               c.execute("SELECT max(day) FROM fc").fetchone()[0] == "2025-12-13" and c.execute("SELECT min(day) FROM fc").fetchone()[0] == "2025-11-29")
+    # 5: an HTTP error that always comes back is retried less and less, and never costs a day
+    with _scratch(td, "fail"):
+        w = _World()
+        per = []
+        for day in range(1, 11):
+            n0 = w.requests
+            _step(w, date(2025, 12, day), fail="500", cap=10000)
+            first = w.requests - n0
+            n1 = w.requests
+            _step(w, date(2025, 12, day), fail="500", cap=10000)
+            per.append((first, w.requests - n1))
+        with closing(connect()) as c:
+            att = c.execute("SELECT count(*) FROM attempts").fetchone()[0]
+            nfc = c.execute("SELECT count(*) FROM fc").fetchone()[0]
+        ck("an always-failing batch is asked once a day for 3 days, then every 2, 4 and 7 days, never twice in a day",
+           [x > 0 for x, _ in per] == [True, True, True, True, False, True, False, False, False, True] and all(y == 0 for _, y in per))
+        ck("failed answers are not attempts: no day is given up on, nothing is stored", att == 0 and nfc == 0)
+    # ... and a short outage loses nothing: the data equals a clean run
+    with _scratch(td, "outage"):
+        w = _World()
+        _step(w, date(2025, 12, 1), fail="503")
+        _step(w, date(2025, 12, 2), fail="503")
+        _step(w, date(2025, 12, 3))
+        with closing(connect()) as c:
+            a = _tables(c)
+            att = c.execute("SELECT count(*) FROM attempts WHERE n >= ?", (MAX_ATTEMPTS,)).fetchone()[0]
+    with _scratch(td, "outage-clean"):
+        _step(_World(), date(2025, 12, 3))
+        with closing(connect()) as c:
+            b = _tables(c)
+    ck("a two-day outage costs nothing: the next run fetches everything, equal to a clean run, no day given up", len(a[0]) > 1000 and a == b and att == 0)
+    # an existing snow.sqlite (schema as on main, pending backfill, no fails table) opens and carries on
+    with _scratch(td, "old"):
+        old = sq.connect(DB)
+        old.executescript("""
+        CREATE TABLE stn(id TEXT PRIMARY KEY, name TEXT, lat REAL, lng REAL, elev REAL);
+        CREATE TABLE pillow(stn TEXT, day TEXT, swe REAL, PRIMARY KEY(stn, day));
+        CREATE TABLE fc(model TEXT, stn TEXT, day TEXT, pr REAL, snw REAL, t REAL, n INTEGER, PRIMARY KEY(model, stn, day));
+        CREATE TABLE budget(day TEXT PRIMARY KEY, used REAL);
+        CREATE TABLE attempts(model TEXT, stn TEXT, day TEXT, n INTEGER, last TEXT, PRIMARY KEY(model, stn, day));
+        CREATE TABLE kv(k TEXT PRIMARY KEY, v TEXT);
+        INSERT INTO kv VALUES ('backfill', '2024-11-01,2024-12-10');
+        INSERT INTO fc VALUES ('hrdps', '9Z99P', '2025-11-30', 1.0, 1.0, -5.0, 24);
+        INSERT INTO attempts VALUES ('hrdps', '9Z99P', '2025-10-05', 2, '2025-12-01');
+        INSERT INTO budget VALUES ('2025-12-12', 5.0);""")
+        old.commit()
+        old.close()
+        w = _World()
+        r = _step(w, date(2025, 12, 12), cap=110)
+        with closing(connect()) as c:
+            kept = (c.execute("SELECT count(*) FROM fc WHERE stn = '9Z99P'").fetchone()[0] == 1 and
+                    c.execute("SELECT n FROM attempts WHERE stn = '9Z99P'").fetchone()[0] == 2 and
+                    c.execute("SELECT v FROM kv WHERE k = 'backfill'").fetchone() is not None)
+            ck("an old snow.sqlite (no fails table, pending backfill) opens, keeps its rows and goes on",
+               kept and c.execute("SELECT count(*) FROM fails").fetchone()[0] == 0 and r["forecast"]["requests"] > 0)
+    # 6: nothing stored at all publishes a file the page can say so from
+    with _scratch(td, "empty"):
+        with closing(connect()) as c:
+            res = publish(c, date(2025, 12, 12))
+        ck("with no forecasts stored the file has no winters, no window and a stall note", res["winters"] == [] and res["window"] == {"first": None, "last": None}
+           and res["models"] == {} and res["freshness"]["stalled"])

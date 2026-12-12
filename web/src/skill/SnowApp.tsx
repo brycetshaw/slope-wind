@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { REGION_LABEL, REGION_ORDER, defaultKey, hasScores, loadSnow, num, pct, stationRows, winterLabel, type SnowFile } from "../lib/snowscore";
+import { REGION_LABEL, REGION_ORDER, defaultKey, hasScores, isEmpty, loadSnow, num, pct, ratioText, stallText, stationRows, winterLabel, type SnowFile } from "../lib/snowscore";
 
 type Col = "name" | "elev" | "days" | "mae" | "bias" | "ratio";
 
@@ -26,6 +26,32 @@ export function SnowApp() {
 }
 
 function Board({ file }: { file: SnowFile }) {
+  if (isEmpty(file)) return <Empty file={file} />;
+  return <Scores file={file} />;
+}
+
+function Stall({ file }: { file: SnowFile }) {
+  const t = stallText(file);
+  return t ? <section><p><b>{t}.</b> The feed is not keeping up; numbers below are as of the last data.</p></section> : null;
+}
+
+/** The file exists but no forecast is stored yet (a first run, or every fetch failing): say so instead of empty tables. */
+function Empty({ file }: { file: SnowFile }) {
+  const pend = file.backfill_pending;
+  return (
+    <>
+      <Stall file={file} />
+      <section>
+        <h2>No forecasts stored yet</h2>
+        <p className="muted">The snow scoreboard has no model forecasts to compare with the pillows yet, so there is nothing to score. They are downloaded in the background, a few days of the free quota at a time{pend ? ` (the forecasts for ${pend.start} to ${pend.end} are queued)` : ""}. Check back in a day or two.</p>
+        {file.generated ? <p className="muted small">Last checked {file.generated}.</p> : null}
+      </section>
+      <Limits file={file} />
+    </>
+  );
+}
+
+function Scores({ file }: { file: SnowFile }) {
   const models = Object.keys(file.models);
   const [key, setKey] = useState(() => defaultKey(file));
   const [model, setModel] = useState(() => models[0]);
@@ -41,13 +67,16 @@ function Board({ file }: { file: SnowFile }) {
   const w = file.winters.find((x) => x.id === key);
   const cf = w?.cold_filter;
   const pend = file.backfill_pending;
+  const minRatio = r.ratio_min_pillows ?? 10;
+  const exp = file.freshness?.expected_to;
   return (
     <>
+      <Stall file={file} />
       {pend ? <section><p><b>Still filling in.</b> The forecasts for {pend.start} to {pend.end} are still being downloaded (a few days of the free quota); numbers below cover what is stored so far.</p></section> : null}
       <section>
         <h2>What this is</h2>
         <p>Every day at 16:00 UTC (08:00 PST, 09:00 PDT) BC's snow pillows report how much water is sitting in the snowpack (SWE, in mm of water; roughly 1 mm of water is 1 cm of fresh snow at typical new-snow density). When the pillow's reading goes up from one day to the next, that is snow that fell. For the same sites and days we take each model's forecast precipitation, keep the part that fell as snow (decided from the wet-bulb temperature), add up the 24 hours to the same time, and compare. Only October to April is scored.</p>
-        <p className="muted small">Days counted: <b>every model compared</b> puts the day's mean temperature below {r.cold_c} °C, the pillow has a reading on both days, the reading did not jump by {r.max_jump_mm} mm or more, and each model has at least {r.min_hours} complete hours. Rain and melt days are mostly sensor noise, so this scores snow days, not all days{cf ? <>: for {key} the cold-day rule drops {pct(cf.dropped_days)} of station-days and {cf.dropped_event_days != null ? pct(cf.dropped_event_days) : "some"} of the days with {r.event_mm} mm or more</> : null}. Data {file.window.first} to {file.window.last}; updated {file.generated}.</p>
+        <p className="muted small">Days counted: <b>every model compared</b> puts the day's mean temperature below {r.cold_c} °C, the pillow has a reading on both days, the reading did not jump by {r.max_jump_mm} mm or more, and each model has at least {r.min_hours} complete hours. Rain and melt days are mostly sensor noise, so this scores snow days, not all days{cf ? <>: for {key} the cold-day rule drops {pct(cf.dropped_days)} of station-days and {cf.dropped_event_days != null ? pct(cf.dropped_event_days) : "some"} of the days with {r.event_mm} mm or more</> : null}. Forecasts stored {file.window.first} to {file.window.last}; updated {file.generated}.</p>
       </section>
 
       <section>
@@ -61,13 +90,13 @@ function Board({ file }: { file: SnowFile }) {
                   <td>{winterLabel(file, x.id)}</td>
                   {models.map((m) => <td key={m}>{x.days_present[m] ?? 0} of {x.expected_days}</td>)}
                   <td>{x.months.join(", ")}</td>
-                  <td>{x.eligible.map((m) => file.models[m]?.label ?? m).join(", ") || "none"}{x.excluded.length ? <span className="muted small"> · left out for too few days: {x.excluded.map((e) => `${e.label} (${e.days_present})`).join(", ")}</span> : null}</td>
+                  <td>{x.eligible.map((m) => file.models[m]?.label ?? m).join(", ") || "none"}{x.excluded.length ? <span className="muted small"> · left out for too few days or pillows: {x.excluded.map((e) => `${e.label} (${e.days_present} days${e.pillows != null && x.pillows ? `, ${e.pillows} of ${x.pillows} pillows` : ""})`).join(", ")}</span> : null}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        <p className="muted small">A winter is October to April; "days stored" are days with at least half that winter's pillows. A model is compared in a winter only with at least {pct(r.eligible_share)} of the days expected so far; otherwise it is listed as left out. "To date" means the winter is still under way; "partial" means a compared model is under {pct(r.partial_share)} of the days or a model was left out. A day the provider could not supply after {r.max_attempts} tries on different days counts as missing{file.winters.some((x) => x.given_up) ? ` (${file.winters.reduce((n, x) => n + x.given_up, 0)} model-pillow-days so far)` : ""}, never as stored.</p>
+        <p className="muted small">A winter is October to April; "days stored" are days with forecasts at at least half of all that winter's pillows. "Expected so far" runs to {exp ?? "two days ago"} (today less the provider's {r.lag_days ?? 2}-day lag), not to the last day stored. A model is compared in a winter only with at least {pct(r.eligible_share)} of the days expected so far, at {pct(r.pillow_share ?? 0.8)} of the winter's pillows; otherwise it is listed as left out. "To date" means the winter is still under way; "partial" means a compared model is under {pct(r.partial_share)} of the days or a model was left out. A day the provider could not supply after {r.max_attempts} tries on different days counts as missing{file.winters.some((x) => x.given_up) ? ` (${file.winters.reduce((n, x) => n + x.given_up, 0)} model-pillow-days so far)` : ""}, never as stored.</p>
         <div className="row">
           <label>Show <select value={key} onChange={(e) => setKey(e.target.value)}>
             {file.winters.map((x) => <option key={x.id} value={x.id}>{winterLabel(file, x.id)}</option>)}
@@ -79,13 +108,19 @@ function Board({ file }: { file: SnowFile }) {
 
       <section>
         <h2>Daily snowfall, by region and model</h2>
-        <p className="muted small">Mm of water per station-day. <b>Bias</b> is model minus the pillow's net change (negative: the model gives too little); <b>MAE</b> and the event scores use the pillow's gain clipped at zero, since a pillow cannot snow negative water (clipping alone would make every model look drier than it is, because sensor noise only ever counts upward). Event = a day with at least {r.event_mm} mm on the pillow: <b>hit</b> is the share of events the model also called, <b>false alarm</b> the share of its calls that weren't events, <b>CSI</b> combines both (1 is perfect).</p>
+        <p className="muted small">Mm of water per station-day. <b>Bias</b> is model minus the pillow's net change (negative: the model gives too little); <b>MAE</b> and the event scores use the pillow's gain clipped at zero, since a pillow cannot snow negative water (clipping alone would make every model look drier than it is, because sensor noise only ever counts upward). Hit, false alarm and CSI need at least {r.min_events ?? 10} events (or forecasts) and show a dash below that. Event = a day with at least {r.event_mm} mm on the pillow: <b>hit</b> is the share of events the model also called, <b>false alarm</b> the share of its calls that weren't events, <b>CSI</b> combines both (1 is perfect).</p>
         <div className="scroll">
           <table className="board">
             <thead><tr><th>Region</th><th>Model</th><th>Pillows</th><th>Days</th><th>Bias</th><th>MAE</th><th>r</th><th>Hit</th><th>False alarm</th><th>CSI</th></tr></thead>
             <tbody>
               {REGION_ORDER.flatMap((reg) => blocks.filter((m) => file.models[m].scores[key].regions[reg]).map((m, i) => {
                 const x = file.models[m].scores[key].regions[reg];
+                if (x.thin) return (
+                  <tr key={reg + m} style={reg === "all" ? { fontWeight: 600 } : undefined}>
+                    <td>{i === 0 ? REGION_LABEL[reg] ?? reg : ""}</td><td>{file.models[m].label}</td><td>{x.stations}</td><td>{x.days.toLocaleString()}</td>
+                    <td colSpan={6} className="muted small">too few pillows or days to score (needs {r.region_min_pillows ?? 5} pillows and {r.region_min_days ?? 100} station-days)</td>
+                  </tr>
+                );
                 return (
                   <tr key={reg + m} style={reg === "all" ? { fontWeight: 600 } : undefined}>
                     <td>{i === 0 ? REGION_LABEL[reg] ?? reg : ""}</td><td>{file.models[m].label}</td><td>{x.stations}</td><td>{x.days.toLocaleString()}</td>
@@ -101,17 +136,17 @@ function Board({ file }: { file: SnowFile }) {
 
       <section>
         <h2>Storm totals and cold-day snowfall</h2>
-        <p className="muted small"><b>Three days</b>: consecutive three-day totals, taken wherever the pillow <i>or</i> the model reached {r.storm_mm} mm (choosing on the pillow alone would build in a dry bias); net pillow change. <b>Cold-day snowfall, model / pillow</b>: for each pillow, everything the model gave over the scored days divided by the pillow's net change (up minus down, not clipped); the median and the middle half of pillows, only pillows with {r.ratio_min_days}+ scored days and {r.ratio_min_mm}+ mm. 1.0 means the model got the total right; below 1, too little. It covers cold days only, not the whole season{w?.to_date || w?.partial ? ", and this winter is incomplete" : ""}. Near-freezing days where the models disagree are left out of the compared set, which lowers the ratio slightly: the last column is the same ratio on each model's own cold days.</p>
+        <p className="muted small"><b>Three days</b>: consecutive three-day totals, taken wherever the pillow <i>or</i> the model reached {r.storm_mm} mm (choosing on the pillow alone would build in a dry bias); net pillow change. <b>Cold-day snowfall, model / pillow</b>: for each pillow, everything the model gave over the scored days divided by the pillow's net change (up minus down, not clipped); the median and the middle half of pillows, only pillows with {r.ratio_min_days}+ scored days and {r.ratio_min_mm}+ mm, and only when at least {minRatio} pillows qualify (fewer: &ldquo;too few pillows yet&rdquo;). 1.0 means the model got the total right; below 1, too little. It covers cold days only, not the whole season{w?.to_date || w?.partial ? ", and this winter is incomplete" : ""}. Near-freezing days where the models disagree are left out of the compared set, which lowers the ratio slightly: the last column is the same ratio on each model's own cold days.</p>
         <div className="scroll">
           <table className="board">
             <thead><tr><th>Model</th><th>3-day totals</th><th>Pillow storms</th><th>Model storms</th><th>MAE</th><th>Bias</th><th>Pillow storms within 30%</th><th>Cold-day snowfall, model / pillow</th><th>Same, on its own cold days</th></tr></thead>
             <tbody>
               {blocks.map((m) => {
                 const b = file.models[m].scores[key], t = b.three_day, s = b.season_ratio, o = b.own.season_ratio;
-                const cell = (x: typeof s) => (x.median != null ? <>{x.median.toFixed(2)} <span className="muted">({x.q1?.toFixed(2)}–{x.q3?.toFixed(2)}, {x.n} pillows)</span></> : "–");
+                const cell = (x: typeof s) => ratioText(x, minRatio);
                 return (
                   <tr key={m}>
-                    <td>{file.models[m].label}</td><td>{t.n}</td><td>{t.pillow_storms ?? "–"}</td><td>{t.model_storms ?? "–"}</td><td>{num(t.mae)}</td><td>{num(t.bias, true)}</td><td>{pct(t.within_30pct)}</td>
+                    <td>{file.models[m].label}</td><td>{t.n}</td>{t.thin ? <td colSpan={5} className="muted small">too few storms yet</td> : <><td>{t.pillow_storms ?? "–"}</td><td>{t.model_storms ?? "–"}</td><td>{num(t.mae)}</td><td>{num(t.bias, true)}</td><td>{pct(t.within_30pct)}</td></>}
                     <td>{cell(s)}</td><td>{cell(o)}</td>
                   </tr>
                 );
