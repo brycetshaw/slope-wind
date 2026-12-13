@@ -51,6 +51,7 @@ class PacingTest(unittest.TestCase):
             create table if not exists task(slice,chunk,batch,nrows,weight,ts,primary key(slice,chunk,batch));
             create table if not exists ground(kind,model,station,elev,primary key(kind,model,station));""")
         st = [(f"s{i}", 50.0, -120.0) for i in range(50)]
+        self.addCleanup(setattr, om, 'tasks', om.tasks); self.addCleanup(setattr, om, 'SLICES', om.SLICES); self.addCleanup(setattr, common, 'FC_DB', common.FC_DB)
         om.tasks = lambda c_, sl: [(date(2025, 10, 1 + k), date(2025, 10, 1 + k), [(f"b{k}{x[0]}", x[1], x[2]) for x in st]) for k in range(n_tasks)]
         om.SLICES = [("hrdps", "prev1", "2025-26", "A")]
         pacer = common.Pacer(L, sleep=clock.sleep, now=clock.now)
