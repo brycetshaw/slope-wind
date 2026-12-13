@@ -52,10 +52,10 @@ def run(model, L, cap):
     N.CAP, old = (cap,) * 6, N.CAP
     pred = np.full(len(n), np.nan)
     for f in np.unique(fo):
-        a, d = N._fit_ad(ot[f_ != f], pt[f_ != f], orr[f_ != f], pr[f_ != f], s_[f_ != f], w_[f_ != f], cap)
+        a, d, u = N._fit_ad(ot[f_ != f], pt[f_ != f], orr[f_ != f], pr[f_ != f], s_[f_ != f], w_[f_ != f], cap)
         m = fo == f
         e = Or[m] - Pr[m]
-        pred[m] = N._apply(Pt[m], e, a, d, ((Pt[m] - Pr[m]) >= N.RISE_KMH) & (e < 0))
+        pred[m] = N._apply(Pt[m], e, a, d, u, (Pt[m] - Pr[m]) >= N.RISE_KMH)
     N.CAP = old
     w = (Ot >= 20) | (Pt >= 20)
     sidn = np.array([ix[s] for s in S])

@@ -395,8 +395,13 @@ were tested and don't help), only on the fitted wind level. a(h) is fitted per m
   QC's stuck-at-zero rule misses these long rime-like runs (Disraeli, 50: zero while the HRDPS fit reached 65 km/h; Kasiks High, 56: 57).
   Shown end to end on the archive: HRDPS at Disraeli, reading 0 at 16Z 13 Nov with the fit at 46, so the 2 h-ahead fit (45.4) stays 45.4
   (the old rule would have said 4.1); Kasiks High, reading 0 at 23Z 7 Nov with the fit at 52, the fit at 2 h (38.3) stays 38.3 (the old rule: 0).
-- Where the model itself forecasts a rise of >= 10 km/h from the reading's hour to the target hour, a downward correction is damped by
-  a share fitted on training weeks only (`rise_down`; HRDPS 0.8 / 0.45 / 0.2 at 1 / 3 / 6 h).
+- Partly iced: a reading under 5 km/h while any model's plain fit is >= 30 km/h is refused too (5-10 rows per model in 7 weeks).
+  When refused, the Corrections list says so ("reads 0 while HRDPS shows 40: the sensor may be iced"), as it does for a reading that is too old or flagged.
+- Where the model itself forecasts a rise of >= 10 km/h from the reading's hour to the target hour, the correction is cut by a share fitted on training
+  weeks only: `rise_down` where the reading is below the fit, `rise_up` where it is above (HRDPS down 0.8 / 0.5 / 0.0, up 0.15 / 0.25 / 0.25 at 1 / 3 / 6 h).
+  The first version cut only downward corrections; the harm turned out to be upward (a reading above the fit, then the model rises: the
+  correction overshoots). On the rows where the forecast rises, the shipped correction may not be worse than the plain fit by more than 0.3 km/h at any lead:
+  if it is, the upward share is set to 0 there (then the downward one). No model needed it.
 - a(h) is capped at 0.9 at 1 h and 0.8 from 3 h (own true-lead runs best support 0.90 / 0.80 / 0.75) until >= 4 weeks of own runs exist;
   then refit on them.
 - If a lead fails its gate the correction ends at the last lead below which every lead passed, with no fade beyond it (after a full 6 h it fades to nothing by 9 h).
@@ -414,30 +419,50 @@ the app's own definition** (observed, fixed blend or plain 10 m >= 20 km/h; `gat
 
 *Delay assumption.* The database stores no fetch times, so the age of the newest reading when you look is assumed, not measured: feeds label hourly
 values at the hour's end, publish ~30 min later, and the ingest polls every 30 min, so a reading is on average 1 h old when you look. "h ahead" =
-h hours after the moment you look = h + 1 hours after the reading. Sensitivity (app windy hours): at age 0 h the windy change at 1 / 3 / 6 h is
--4.1 / -2.3 / -1.3 (HRDPS) and at age 2 h -2.3 / -1.5 / -0.9; every model passes at both ages.
+h hours after the moment you look = h + 1 hours after the reading. Sensitivity (cross-check below, app windy hours): at age 0 h the windy change at 1 / 3 / 6 h is
+-4.1 / -2.3 / -1.3 (HRDPS) and at age 2 h -2.4 / -1.6 / -1.0; every model passes at both ages.
 
-App windy hours, windy-hour MAE km/h, 198-233 stations per cell: baseline / persistence / corrected, change [95 % interval]. Every cell passes the gate; all-hours change at 1 / 3 / 6 h
-is -1.2 / -0.7 / -0.4 (HRDPS), -1.5 / -0.9 / -0.5 (ECMWF), never worse.
+**Published figures** (what `calib.json` carries, from the calibration's own cross-validation on the app's windy hours: the station fit there is trained on all the data
+the app uses, so its baseline is the strongest): windy-hour MAE km/h, baseline -> corrected, change [95 % interval]; 198-234 stations per cell. Every cell passes the gate.
 
 | lead | HRDPS | RDPS | GDPS | ECMWF |
 |---|---|---|---|---|
-| 1 h | 7.64 / 4.92 / 4.67, -2.97 [-3.64,-2.42] | 7.91 / 4.86 / 4.91, -3.00 [-3.65,-2.37] | 8.10 / 4.94 / 4.81, -3.29 [-4.06,-2.63] | 7.95 / 4.52 / 4.45, -3.50 [-4.05,-2.90] |
-| 3 h | 7.63 / 6.76 / 5.76, -1.87 [-2.39,-1.39] | 7.94 / 6.74 / 6.09, -1.85 [-2.42,-1.35] | 8.09 / 6.85 / 6.04, -2.05 [-2.63,-1.56] | 7.96 / 6.17 / 5.67, -2.29 [-2.80,-1.85] |
-| 6 h | 7.61 / 8.54 / 6.57, -1.04 [-1.55,-0.61] | 7.92 / 8.54 / 6.89, -1.03 [-1.53,-0.62] | 8.08 / 8.69 / 6.92, -1.16 [-1.69,-0.74] | 7.95 / 7.79 / 6.48, -1.47 [-2.02,-1.01] |
+| 1 h | 7.16 -> 4.59, -2.57 [-3.26,-2.01] | 7.42 -> 4.83, -2.59 [-3.27,-2.00] | 7.56 -> 4.73, -2.83 [-3.53,-2.20] | 7.25 -> 4.38, -2.87 [-3.38,-2.31] |
+| 3 h | 7.13 -> 5.60, -1.52 [-2.09,-1.04] | 7.43 -> 5.97, -1.47 [-2.04,-1.04] | 7.54 -> 5.87, -1.67 [-2.27,-1.20] | 7.24 -> 5.49, -1.75 [-2.18,-1.34] |
+| 6 h | 7.11 -> 6.34, -0.77 [-1.18,-0.34] | 7.40 -> 6.64, -0.76 [-1.21,-0.37] | 7.51 -> 6.66, -0.85 [-1.34,-0.40] | 7.22 -> 6.21, -1.01 [-1.41,-0.66] |
 
-**Read the 6 h column with care.** The mean gain is real but it is not spread evenly: the median station gains about nothing at 6 h
-(HRDPS -0.12 km/h, RDPS -0.27, GDPS -0.14, ECMWF -0.39), and 92 of 204 HRDPS stations do worse there (84/201 RDPS, 89/198 GDPS, 93/233 ECMWF).
-At 3 h the median station gains -0.75 (HRDPS) and 50 of 204 do worse; at 1 h -1.7 and 18 of 204. Persistence beats the baseline at 1-3 h and
+All-hours change at 1 / 3 / 6 h: -1.0 / -0.5 / -0.2 (HRDPS), -1.2 / -0.6 / -0.3 (ECMWF), never worse.
+
+**Cross-check** (`research/nowcast/`, my own out-of-sample replica of the station fit, which is weaker: three of four week-folds): baseline / persistence / corrected, change [95 % interval].
+
+| lead | HRDPS | RDPS | GDPS | ECMWF |
+|---|---|---|---|---|
+| 1 h | 7.63 / 4.92 / 4.64, -2.99 [-3.65,-2.45] | 7.91 / 4.86 / 4.86, -3.05 [-3.69,-2.42] | 8.09 / 4.94 / 4.79, -3.31 [-4.08,-2.65] | 7.95 / 4.51 / 4.44, -3.52 [-4.07,-2.92] |
+| 3 h | 7.63 / 6.76 / 5.72, -1.91 [-2.44,-1.44] | 7.94 / 6.74 / 6.04, -1.90 [-2.46,-1.41] | 8.09 / 6.85 / 6.01, -2.09 [-2.67,-1.60] | 7.96 / 6.16 / 5.63, -2.32 [-2.83,-1.89] |
+| 6 h | 7.61 / 8.54 / 6.50, -1.11 [-1.61,-0.68] | 7.92 / 8.53 / 6.81, -1.10 [-1.59,-0.70] | 8.08 / 8.68 / 6.86, -1.22 [-1.74,-0.80] | 7.95 / 7.79 / 6.41, -1.53 [-2.07,-1.09] |
+
+**Read the 6 h column with care.** The mean gain is real but it is not spread evenly: in the cross-check the median station gains about nothing at 6 h
+(HRDPS -0.20 km/h, RDPS -0.31, GDPS -0.21, ECMWF -0.42), and 82 of 204 HRDPS stations do worse there (80/201 RDPS, 86/198 GDPS, 89/233 ECMWF).
+At 3 h the median HRDPS station gains -0.80 and 46 of 204 do worse; at 1 h -1.70 and 17 of 204. Persistence beats the baseline at 1-3 h and
 loses to it at 6 h; the correction beats persistence from 3 h on and ties it at 1 h.
 
-*Rising wind.* On windy rows where the model itself rises >= 10 km/h from the reading's hour and the correction is downward (HRDPS, 480 / 1,185 / 2,157
-rows at 1 / 3 / 6 h), MAE is baseline 10.21 / 8.19 / 7.34, correction undamped 8.15 / 7.86 / 7.71, damped 8.23 / 7.66 / 7.22. So undamped it helps at 1 and 3 h
-and hurts at 6 h (+0.37); the fitted damping removes the harm (RDPS 7.73 -> 7.86 undamped -> 7.51 damped at 6 h; ECMWF 8.04 -> 8.04 -> 7.94) and the gate still passes.
-*True lead.* The archive is short-lead, so the test was repeated on our own runs (5 days, `gate_own.py`; same run's forecast at the reading hour, run >= 3 h old).
-HRDPS windy change with the caps: -3.2 [-4.0,-2.4] at 1 h, -1.7 [-2.4,-1.1] at 3 h, -0.6 [-1.2,-0.04] at 6 h; uncapped it is smaller (-3.0, -1.5, -0.5 with the
-6 h interval reaching +0.07), which is why the caps are there. RDPS / GDPS / ECMWF steps are 3-hourly, so only some leads exist: at 5 h -0.75 [-1.6,-0.07] RDPS,
--0.73 [-1.5,-0.10] GDPS, -1.2 [-2.5,-0.2] ECMWF (few stations, 5 days: indicative).
+*Rising wind* (cross-check; windy rows where the model itself rises >= 10 km/h from the reading's hour): baseline / plain correction with no rising-wind share / shipped, MAE km/h, at 1 / 3 / 6 h.
+"Downward" = reading below the fit, "upward" = above it.
+
+| | downward | upward | all rises |
+|---|---|---|---|
+| HRDPS | 10.12 / 8.10 / 8.17 · 8.11 / 7.78 / 7.58 · 7.31 / 7.69 / 7.19 | 7.54 / 10.37 / 7.48 · 7.25 / 8.77 / 7.18 · 7.19 / 8.39 / 7.12 | 8.59 / 9.45 / 7.76 · 7.61 / 8.36 / 7.35 · 7.24 / 8.09 / 7.15 |
+| RDPS | 10.65 / 8.76 / 8.76 · 8.59 / 7.84 / 7.76 · 7.72 / 7.84 / 7.49 | 7.51 / 11.57 / 7.47 · 7.65 / 9.68 / 7.56 · 7.35 / 8.94 / 7.27 | 8.56 / 10.63 / 7.90 · 8.01 / 8.96 / 7.64 · 7.51 / 8.48 / 7.36 |
+| GDPS | 10.16 / 8.29 / 8.37 · 8.28 / 7.71 / 7.55 · 7.63 / 7.82 / 7.46 | 7.54 / 10.13 / 7.40 · 7.20 / 8.73 / 7.13 · 7.32 / 8.81 / 7.28 | 8.63 / 9.37 / 7.80 · 7.69 / 8.27 / 7.32 · 7.46 / 8.36 / 7.36 |
+| ECMWF | 10.31 / 8.88 / 8.84 · 8.17 / 7.68 / 7.67 · 8.04 / 8.03 / 7.92 | 8.58 / 11.30 / 8.28 · 8.10 / 9.85 / 8.11 · 7.67 / 9.35 / 7.64 | 9.35 / 10.22 / 8.53 · 8.13 / 8.86 / 7.91 · 7.83 / 8.77 / 7.77 |
+
+Where the model ramps up and the reading is above the fit, the plain correction is 1-4 km/h worse than the fit alone (HRDPS +2.8 / +1.5 / +1.2 on that subset); with the fitted
+upward share the shipped correction is no worse than the plain fit on rising rows at any lead in any model (ECMWF 3 h upward 8.10 -> 8.11 is the largest difference). The downward share
+helps from 3 h on (undamped it hurts at 6 h).
+
+*True lead.* The archive is short-lead, so the test was repeated on our own runs (5 days, `gate_own.py`; same run's forecast at the reading hour, run >= 3 h old, caps and shares as shipped).
+HRDPS windy change: -3.3 [-4.0,-2.5] at 1 h, -1.8 [-2.4,-1.2] at 3 h, -0.8 [-1.3,-0.2] at 6 h. RDPS / GDPS / ECMWF steps are 3-hourly, so only some leads exist: at 5 h
+-0.9 [-1.8,-0.2] RDPS, -0.8 [-1.5,-0.2] GDPS, -1.5 [-2.6,-0.5] ECMWF (few stations, 5 days: indicative).
 
 Not tested / open: the age assumption (log the fetch time to measure it); WindNinja stations; spring-summer winds (the archive is Oct-Dec);
 a(h) and the damping are fitted on the archive and should be refit on own runs once 4 weeks exist. Memory: nowcast.fit adds a few arrays of the model's row count.

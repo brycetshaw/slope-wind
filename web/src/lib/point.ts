@@ -11,7 +11,7 @@ import type { WnTable } from "./windninja";
 import type { WindFrame } from "./frames";
 import { sampleField } from "./tiles";
 import type { FitUse } from "./calib";
-import { PRESETS, asUv, available, corrected, correctedGust, iceSuspect, type Choice, type Nowcast, type Reading, type Spot } from "./pipeline";
+import { PRESETS, asUv, available, corrected, correctedGust, iceSuspect, iceWhy, type Choice, type Nowcast, type Reading, type Spot } from "./pipeline";
 import type {
   Bracket, ChartSeries, CloudSeries, VariantKey, WindVariant, GlyphInfo, Manifest, MetSeries, PointWx, SlopeWind, Station, Terrain,
 } from "./types";
@@ -144,12 +144,14 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
   const base = (k: string): ChartSeries => ({ key: k, label: m.models[k]?.label ?? k, color: MODEL_COLORS[k] || OTHER_COLOR, times: [] });
   const series: ChartSeries[] = [];
   // 0.38: an iced or dead sensor reads like a calm in a storm: if any model's plain fit says so, no model is corrected
-  const icedAny = !!reading && results.some((s, i) => {
+  const ice = { why: null as string | null };
+  results.forEach((s, i) => {
     const nf = fits?.[models[i]]?.nowcast;
-    if (s instanceof Error || !nf || !choice.on.has("fit") || !choice.on.has("now")) return false;
+    if (ice.why || !reading || s instanceof Error || !nf || !choice.on.has("fit") || !choice.on.has("now")) return;
     const rf = readingFits(s, { elev: t.elev, wn: wnTables?.[models[i]] ?? null, fit: fits?.[models[i]] ?? null }, choice, reading);
-    return !!rf && iceSuspect(reading, rf, nf);
+    if (rf && iceSuspect(reading, rf, nf)) ice.why = iceWhy(reading, rf[0], m.models[models[i]]?.label ?? models[i]);
   });
+  const icedAny = !!ice.why;
   results.forEach((s, i) => {
     if (s instanceof Error) return;
     const spot: Spot = { elev: t.elev, wn: wnTables?.[models[i]] ?? null, fit: fits?.[models[i]] ?? null }; // each model has its own fit and WindNinja ratio
@@ -175,7 +177,7 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
       const g0 = gAt.get(tt), m10 = Math.hypot(s.u10[j], s.v10[j]) * 3.6;
       return g0 == null || m10 < 5 ? null : g0 / m10;
     }) : undefined;
-    series.push({ ...base(models[i]), times: s.times, ...main, gf, variants, uv: s.times.map((_, j) => [s.u10[j], s.v10[j], s.u700[j], s.v700[j]]), ...(now ? { now } : {}) });
+    series.push({ ...base(models[i]), times: s.times, ...main, gf, variants, uv: s.times.map((_, j) => [s.u10[j], s.v10[j], s.u700[j], s.v700[j]]), ...(now ? { now } : {}), ...(ice.why && nf ? { nowWhy: ice.why } : {}) });
   });
   const mets = await metsP;
   const from = thisHour();

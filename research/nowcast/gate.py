@@ -43,6 +43,7 @@ if __name__ == "__main__":
             if r is None:
                 continue
             ri = r["rise"]
-            print(f"{m:6s} L={L} stn={r['stations']:3d} a={r['a']:.2f} d={r['d']:.2f} windy base {r['base']:.2f} pers {r['pers']:.2f} corr {r['corr']:.2f} "
+            f = lambda k: " ".join(f"{ri[k][x]:.2f}" if x in ri[k] else "-" for x in ("base", "plain", "shipped"))  # noqa: E731
+            print(f"{m:6s} L={L} stn={r['stations']:3d} a={r['a']:.2f} d={r['d']:.2f} u={r['u']:.2f} windy base {r['base']:.2f} pers {r['pers']:.2f} corr {r['corr']:.2f} "
                   f"d {r['windy']:+.2f} [{r['ci'][0]:+.2f},{r['ci'][1]:+.2f}] all {r['all']:+.2f} | median stn {r['median_station']:+.2f} worse {r['worse']}/{r['stations']} | "
-                  f"rise rows {ri['rows']} base {ri['base'] or 0:.2f} undamped {ri['plain'] or 0:.2f} damped {ri['damped'] or 0:.2f} | {'PASS' if r['passed'] else 'FAIL'}", flush=True)
+                  f"rises (base/plain/shipped) down[{ri['down']['rows']}] {f('down')} up[{ri['up']['rows']}] {f('up')} all[{ri['all']['rows']}] {f('all')} | {'PASS' if r['passed'] else 'FAIL'}", flush=True)

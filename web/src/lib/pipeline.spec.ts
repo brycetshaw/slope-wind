@@ -132,8 +132,8 @@ describe("0.36 towardAxis", () => {
 });
 
 describe("latest reading at a station", () => {
-  const nf: NowcastFit = { ready: true, a: [1, 0.9, 0.8, 0.7, 0.6, 0.5], rise_down: [0, 0, 0, 0, 0, 0], rise_kmh: 10, end_h: 6, taper_h: 9, age_h: 1, max_age_h: 2,
-    ice: { zero_kmh: 1.8, fit_now_kmh: 20, run_h: 3, fit_run_kmh: 15 } };
+  const nf: NowcastFit = { ready: true, a: [1, 0.9, 0.8, 0.7, 0.6, 0.5], rise_down: [0, 0, 0, 0, 0, 0], rise_up: [0, 0, 0, 0, 0, 0], rise_kmh: 10, end_h: 6, taper_h: 9, age_h: 1, max_age_h: 2,
+    ice: { zero_kmh: 1.8, fit_now_kmh: 20, run_h: 3, fit_run_kmh: 15, part_kmh: 5, part_fit_kmh: 30 } };
   const H = 3600e3, t0 = 1e12;
   const rd = (spd: number, prev: (number | null)[] = [spd, spd]) => ({ station: "s", name: "Test", at: t0, spd, prev });
   const spot = (at: number, spd: number, fitted = 30, f: NowcastFit = nf, fp: FitUse = fit): Spot =>
@@ -187,15 +187,41 @@ describe("latest reading at a station", () => {
     expect(correctedGust(60, pwDown)!).toBeLessThan(10);
   });
 
-  it("cuts a downward correction where the model itself ramps up, but not an upward one", () => {
-    const f = { ...nf, rise_down: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5] };
+  it("fades from 6 to 9 h without a NaN, in the number and in the words", () => {
+    const f = { ...nf, rise_down: [0.5, 0.5, 0.5, 0.5, 0.5, 0.4], rise_up: [0.3, 0.3, 0.3, 0.3, 0.3, 0.2] };
+    const plainSp = spd(corrected(uv, { elev: 2000, wn: null, fit }, choiceOf(3, false)));
+    for (const [hours, share] of [[7, 0.5 * 2 / 3], [8, 0.5 / 3], [8.5, 0.5 * 0.5 / 3], [9, 0]] as const) {
+      const sp = spot(t0 + (hours + 1) * H, plainSp - 10, plainSp, f);   // reading 10 below the fit, flat forecast
+      const step = trace(uv, sp, choiceOf(3, false), "HRDPS").find((x) => x.key === "now");
+      if (share === 0) { expect(step).toBeUndefined(); continue; }
+      expect(Number.isFinite(step!.speed)).toBe(true);
+      expect(step!.speed).toBeCloseTo(plainSp - 10 * share, 6);
+      expect(step!.detail).not.toMatch(/NaN/);
+      expect(step!.detail).toMatch(new RegExp(`${hours % 1 ? "" : `to ${hours} h ahead`}`));
+      // and the same with the model rising by 20: the rising-wind share is read at the clamped lead, never past the table
+      const up = trace(uv, spot(t0 + (hours + 1) * H, plainSp + 10, plainSp - 20, f), choiceOf(3, false), "HRDPS").find((x) => x.key === "now")!;
+      expect(Number.isFinite(up.speed)).toBe(true);
+      expect(up.detail).not.toMatch(/NaN/);
+    }
+  });
+
+  it("cuts an upward correction too where the model itself ramps up", () => {
+    const f = { ...nf, rise_down: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5], rise_up: [0.2, 0.2, 0.2, 0.2, 0.2, 0.2] };
+    const plainSp = spd(corrected(uv, { elev: 2000, wn: null, fit }, choiceOf(3, false)));
+    const up = trace(uv, spot(t0 + 2 * H, plainSp - 10, plainSp - 20, f), choiceOf(3, false), "HRDPS").find((x) => x.key === "now")!;
+    expect(up.speed).toBeCloseTo(plainSp + 2);                        // reading 10 above the fit, a = 1, cut to 20 %
+    expect(up.detail).toMatch(/upward correction is cut to 20%/);
+  });
+
+  it("cuts a downward correction where the model itself ramps up, but not on a flat forecast", () => {
+    const f = { ...nf, rise_down: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5], rise_up: [0.2, 0.2, 0.2, 0.2, 0.2, 0.2] };
     const plainSp = spd(corrected(uv, { elev: 2000, wn: null, fit }, choiceOf(3, false)));
     const rising = spot(t0 + 2 * H, plainSp - 30, plainSp - 20, f);   // reading 10 below the fit at its hour; the fit then rises by 20
     const down = trace(uv, rising, choiceOf(3, false), "HRDPS").find((x) => x.key === "now")!;
     expect(down.speed).toBeCloseTo(plainSp - 5);                              // half of -10
     const flat = spot(t0 + 2 * H, plainSp - 10, plainSp, f);                // no rise: full correction
     expect(trace(uv, flat, choiceOf(3, false), "HRDPS").find((x) => x.key === "now")!.speed).toBeCloseTo(plainSp - 10);
-    const upward = spot(t0 + 2 * H, plainSp - 20 + 10, plainSp - 20, f);
+    const upward = spot(t0 + 2 * H, plainSp + 10, plainSp, f);              // above the fit, no rise: full correction
     expect(trace(uv, upward, choiceOf(3, false), "HRDPS").find((x) => x.key === "now")!.speed).toBeCloseTo(plainSp + 10);
   });
 
@@ -214,5 +240,7 @@ describe("latest reading at a station", () => {
     expect(iceSuspect(rd(0, [0, 3]), [10, 16, 12], nf)).toBe(false);            // not a run
     expect(iceSuspect(rd(0, [0, 0]), [8, 9, 12], nf)).toBe(false);               // a real calm
     expect(iceSuspect(rd(25), [40, 40, 40], nf)).toBe(false);                    // a working sensor
+    expect(iceSuspect(rd(3, [3, 3]), [44, 40, 40], nf)).toBe(true);               // partly iced: 3 km/h while a model says 44
+    expect(iceSuspect(rd(3, [3, 3]), [28, 28, 28], nf)).toBe(false);
   });
 });

@@ -42,6 +42,8 @@ interface Props {
   suspect?: string | null;
   /** The station's wind was decoupled at the selected time: far off the model under a stable layer (0.35). */
   decoupled?: boolean;
+  /** Why the station's latest reading isn't used for the latest-reading correction (too old, QC), if it isn't. */
+  nowWhy?: string | null;
   /** Snow transport here (map model), when the snow view is on. */
   snow?: SnowHere | null;
   /** WindNinja terrain table for this pin or station, if there is one. */
@@ -104,8 +106,10 @@ function ErrLine({ err, label }: { err: ErrRange; label: string }) {
 }
 
 /** The corrections, as switches shared by every model (and the map, where they apply there). */
-function Corrections({ s, set, spot, gap, models, labels, fits }: {
+function Corrections({ s, set, spot, gap, models, labels, fits, nowNote }: {
   s: Settings; set: SetSettings; spot: Spot; gap: GapFile | null; models: string[]; labels: Record<string, string>; fits: Record<string, FitUse> | null;
+  /** Stations on a model with a passed latest-reading test: the line to show (used, or why not), else undefined. */
+  nowNote?: string | null;
 }) {
   const free = s.level === 1;
   const box = (id: CorrId, checked: boolean, label: string, extra?: React.ReactNode, note?: string) => (
@@ -123,6 +127,13 @@ function Corrections({ s, set, spot, gap, models, labels, fits }: {
         {box("height", s.level === 2, available("height", spot) ? "Height blend" : "Height blend (no effect below 1,600 m)", null,
           s.level === 2 && spot.wn && s.wn ? "Here WindNinja replaces it while WindNinja is on; the map still uses it." : undefined)}
         {box("fit", s.level === 3, "Fitted to stations", fits && <p>{fitSummary(models, labels, fits)}.</p>)}
+        {nowNote !== undefined && (
+          <div className="corr-item" key="now">
+            <label title="Follows “Fitted to stations”: it corrects that wind"><input type="checkbox" checked={s.level === 3 && !!nowNote && !nowNote.startsWith("Not used")} disabled /> Latest reading</label>
+            <Info info={INFO.now}>{nowNote && <p className="info-note">{nowNote}</p>}</Info>
+            {nowNote && <div className="st-src">{nowNote}</div>}
+          </div>
+        )}
         {spot.wn && box("wn", s.wn, "WindNinja terrain")}
         {gap && (
           <div className="corr-item" key="gap">
@@ -270,7 +281,7 @@ function WxLine({ wx, labels }: { wx: Record<string, PointWx | null> | null; lab
   );
 }
 
-export function Detail({ point, pin, station, suspect = null, decoupled = false, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, labels, s, set, series, loading, setTime, onClose, onPin }: Props) {
+export function Detail({ point, pin, station, suspect = null, decoupled = false, nowWhy = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, labels, s, set, series, loading, setTime, onClose, onPin }: Props) {
   const header = useHeightVar("--hd-h", 6);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -281,6 +292,11 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
   const now = Number.isFinite(s.t) ? s.t : Date.now();
   const spot: Spot = { elev: t.elev, wn: wnTables?.[s.a] ?? null, fit: null };
   const models = (series ?? []).filter((x) => x.key !== "obs" && !x.extra).map((x) => x.key);
+  // the latest-reading correction, in the corrections list: used (which reading) or why not
+  const nowUsed = (series ?? []).find((x) => x.now)?.now?.reading, nowRefused = nowWhy ?? (series ?? []).find((x) => x.nowWhy)?.nowWhy ?? null;
+  const nowNote = !station || s.level !== 3 || !fits || !Object.values(fits).some((f) => f.nowcast) ? undefined
+    : nowRefused ? `Not used now: ${nowRefused}.`
+    : nowUsed ? `Used now: ${nowUsed.name} read ${Math.round(nowUsed.spd)} km/h at ${new Date(nowUsed.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.` : "";
   // the chart's "every correction" view: the opened model, else the map's
   const focus = open && models.includes(open) ? open : models.includes(s.a) ? s.a : models[0];
   const sun = useMemo(() => ({ lat: point.lat, lng: point.lng }), [point.lat, point.lng]);
@@ -315,7 +331,7 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
       {series && <Models series={series} t={now} s={s} set={set} spot={spot} wnTables={wnTables} fits={fits} gap={gap} terrain={t} flat={flat} bearing={bearing}
         runOf={runOf} open={open} setOpen={setOpen} />}
       {s.level === 3 && fits?.[s.a]?.err && <ErrLine err={fits[s.a].err!} label={short(labels[s.a] ?? s.a)} />}
-      <Corrections s={s} set={set} spot={{ ...spot, fit: fits?.[s.a] ?? null }} gap={gap} models={models} labels={labels} fits={fits} />
+      <Corrections s={s} set={set} spot={{ ...spot, fit: fits?.[s.a] ?? null }} gap={gap} models={models} labels={labels} fits={fits} nowNote={nowNote} />
       <WxLine wx={wx} labels={labels} />
       {snow && <div id="ptSnow" className={snow.reverse ? "reverse" : snow.kind}>{short(labels[s.a] ?? s.a)}: {snowText(snow)}</div>}
       {!pin && (

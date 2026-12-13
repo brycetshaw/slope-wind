@@ -67,21 +67,30 @@ export const to10 = (st: { sensor_m?: number }): number => {
   return z && z >= 1 && z <= 50 && Math.abs(z - 10) > 0.5 ? Math.log(10 / Z0) / Math.log(z / Z0) : 1;
 };
 
-/** The station's newest reading, unless it is older than the tested limit, missing, or flagged by QC. */
-export function latestReading(st: Station, qc: QcFile | null, maxAgeH: number, now = Date.now()): Reading | null {
+/** The station's newest reading and, if there is none to use, why not (for the corrections list). */
+export function readingStatus(st: Station, qc: QcFile | null, maxAgeH: number, now = Date.now()): { reading: Reading | null; why: string | null } {
   const f = to10(st);
   for (let i = st.times.length - 1; i >= 0 && i >= st.times.length - 6; i--) {
     const spd = st.spd[i], at = st.times[i];
     if (spd == null || at > now) continue;
-    if (now - at > maxAgeH * HOUR_MS || suspectAt(qc, st.id, at)) return null;
+    if (now - at > maxAgeH * HOUR_MS) return { reading: null, why: `its newest reading is ${Math.round((now - at) / HOUR_MS * 10) / 10} h old (the limit is ${maxAgeH} h)` };
+    const bad = suspectAt(qc, st.id, at);
+    if (bad) return { reading: null, why: `the station's newest reading is flagged by quality control (${bad})` };
     const prev = [1, 2].map((k) => {
       const v = i - k >= 0 ? st.spd[i - k] : null;
       return v != null && at - st.times[i - k] <= 3 * HOUR_MS ? v * f : null;
     });
-    return { station: st.id, name: st.name, at, spd: spd * f, prev };
+    return { reading: { station: st.id, name: st.name, at, spd: spd * f, prev }, why: null };
   }
-  return null;
+  return { reading: null, why: "it has no recent reading" };
 }
+
+/** The station's newest reading, unless it is older than the tested limit, missing, or flagged by QC. */
+export const latestReading = (st: Station, qc: QcFile | null, maxAgeH: number, now = Date.now()): Reading | null => readingStatus(st, qc, maxAgeH, now).reading;
+
+/** Why a model's plain fit refuses an iced-looking reading, in words. */
+export const iceWhy = (r: Reading, fitted: number, model: string): string =>
+  `${r.name} reads ${Math.round(r.spd)} km/h while ${model} shows ${Math.round(fitted)}: the sensor may be iced`;
 
 /**
  * An iced or dead sensor reads like a calm in a storm (QC's stuck-at-zero rule misses long rime-like runs):
@@ -91,6 +100,7 @@ export function latestReading(st: Station, qc: QcFile | null, maxAgeH: number, n
  */
 export function iceSuspect(r: Reading, fitted: readonly number[], f: NowcastFit): boolean {
   const z = f.ice.zero_kmh;
+  if (r.spd < f.ice.part_kmh && fitted[0] >= f.ice.part_fit_kmh) return true;  // partly iced: slow while a model says a gale
   if (!(r.spd < z)) return false;
   if (fitted[0] >= f.ice.fit_now_kmh) return true;
   const run = r.prev.length >= f.ice.run_h - 1 && r.prev.every((v) => v != null && v < z);
@@ -99,8 +109,8 @@ export function iceSuspect(r: Reading, fitted: readonly number[], f: NowcastFit)
 
 /** A per-lead table (index 0 = 1 h ahead) at h hours ahead, linear between leads, up to the last lead tested (end_h). */
 function leadAt(arr: readonly number[], h: number, end: number): number {
-  if (h <= 1) return arr[0];
-  const i = Math.floor(h) - 1, w = h - Math.floor(h);
+  const x = Math.min(Math.max(h, 1), end);  // beyond the last tested lead the last value holds (never reads past the table)
+  const i = Math.min(Math.floor(x) - 1, end - 1), w = x - Math.floor(x);
   return arr[i] * (1 - w) + arr[Math.min(i + 1, end - 1)] * w;
 }
 
@@ -126,7 +136,7 @@ function nowAdj(spot: Spot, s0?: number): { a: number; k: number; e: number; del
   if (!(a > 0)) return null;
   const e = n.reading.spd - n.fitted;
   const rising = s0 != null && s0 - n.fitted >= n.fit.rise_kmh;
-  const damp = e < 0 && rising ? leadAt(n.fit.rise_down, Math.max(k - n.fit.age_h, 1), n.fit.end_h) : 1;
+  const damp = rising ? leadAt(e < 0 ? n.fit.rise_down : n.fit.rise_up, k - n.fit.age_h, n.fit.end_h) : 1;
   return { a, k, e, damp, delta: a * damp * e };
 }
 
@@ -200,7 +210,7 @@ export const INFO: Record<CorrId | "gap" | "model" | "free", CorrInfo> = {
     title: "Latest reading", scope: "spot",
     what: "At a weather station, the fitted wind of the first hours is nudged by how far the station's newest reading is from what the fit said at that time. The share carried forward is largest for the next hour and falls to nothing by about 9 hours.",
     source: "The app's calibration (ingest nowcast.py): the share is fitted per model on weeks it wasn't fitted on, and used only where it beat the plain station fit out of sample by 0.3 km/h or more on windy hours at 1, 3 and 6 hours ahead.",
-    limits: "Only at the station itself (neighbours' readings didn't help when tested). Not used when the reading is over 2 hours old or flagged as suspect. It carries the model's miss forward; it cannot see a front that hasn't arrived.",
+    limits: "Only at the station itself (neighbours' readings didn't help when tested). Not used when the reading is over 2 hours old or flagged as suspect, nor when it looks like an iced or dead sensor (near zero while a model's plain fit says 20 km/h or more, near zero for 3 hours while one said 15, or under 5 km/h while one says 30). Where the model itself has the wind rising 10 km/h or more, the correction is cut by a share fitted on weeks it wasn't fitted on (the upward one is usually cut hardest, since it overshoots when the wind is rising anyway). It carries the model's miss forward; it cannot see a front that hasn't arrived.",
   },
   model: {
     title: "Model 10 m wind", scope: "map",
@@ -300,7 +310,7 @@ const CORRECTIONS: Correction[] = [
       const n = spot.now!, [fu, fv] = outFit(st), j = nowAdj(spot, Math.hypot(fu, fv) * 3.6)!;
       const ahead = (j.k - n.fit.age_h).toFixed(0);
       const what = `${n.reading.name} read ${Math.round(n.reading.spd)} km/h at ${clock(n.reading.at)}; the fitted wind said ${Math.round(n.fitted)} then (${sgn(j.e)}). ${Math.round(j.a * 100)}% of it carried to ${ahead} h ahead: ${sgn(j.delta)} km/h.`
-        + (j.damp < 1 ? ` The model itself has the wind rising ${n.fit.rise_kmh} km/h or more by then, so a downward correction is cut to ${Math.round(j.damp * 100)}%.` : "");
+        + (j.damp < 1 ? ` The model itself has the wind rising ${n.fit.rise_kmh} km/h or more by then, so an ${j.e < 0 ? "downward" : "upward"} correction is cut to ${Math.round(j.damp * 100)}%.` : "");
       return { st: { ...st, nc: (st.nc ?? 0) + j.delta }, what };
     },
   },

@@ -235,6 +235,8 @@ export interface ChartSeries {
   uv?: number[][];
   /** Stations only (0.38): this model's fit corrected by the station's latest reading; see lib/pipeline.ts. */
   now?: import("./pipeline").Nowcast;
+  /** Stations only: why this model's latest-reading correction was refused (an iced-looking reading). */
+  nowWhy?: string;
   up?: number[];
   cross?: number[];
   speed?: number[];
