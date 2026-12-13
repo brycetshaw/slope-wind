@@ -4,3 +4,8 @@ data/
 __pycache__/
 *.pyc
 .DS_Store
+
+# research/ (offline experiments): large data lives outside the repo in ../slope-wind-data
+research/.venv/
+research/__pycache__/
+research/*.log
