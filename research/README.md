@@ -63,10 +63,8 @@ true lead). Only HRDPS and ECMWF are downloaded, so "4 models" in the spike beco
 Same method as the spike (scripts `build.py`, `exp2.py`, `exp5.py` in `docs/experiments/accuracy-2026-12-11` of the main slope-wind checkout, not in this branch), nothing tuned on test folds: hidden = ~100 km block and whole week
 both unseen, windy = observed or HRDPS >= 20 km/h, stations weigh equally, baseline = the global HRDPS fit chosen on training folds, learned
 variants = gradient boosting on its residual (the spike's hyper-parameters). The headline is per station (mean of each station's own windy-hour MAE); the pooled number (the spike's table, windy hours weighted 1/station hours) is printed beside it and labelled. Intervals bootstrap ~100 km blocks, for each variant vs the fit and for GIS vs no-GIS, with the share of blocks and stations that get worse and breakdowns by region, elevation and tree cover. With two or more winters it also holds a whole
-winter out; `python score.py gate` is B3's gate (held-out winter both ways x hidden blocks, all stations, per station; forest switch-off chosen on the training winter only; `--split-test` cuts the one winter in two by date to test the plumbing, it is not evidence). Variants: HRDPS-only vs all models, with and without terrain, land cover, canopy height.
+winter out; `python score.py gate` (code in `gate.py`) is B3's gate exactly as the plan's B3 block states it; it has no options (winters pinned to 2024-25 and 2025-26, stride 7). It scores nothing and prints no verdict until every task of the four day-ahead slices is done and `pairs_hist_prev1.parquet` is newer than the downloads. Main result = stations present in both winters, one vote each, all stations beside it; each direction reported with its own block interval; open stations, tree classes and elevation bands (1500-2200 m on its own line) are judged on the final predictions after the forest switch-off; the short-lead check (4) must pass or the verdict is NOT PASSED. Training weights come from training rows only (history and gate; the spike reproduction keeps the original all-rows weights). Variants: HRDPS-only vs all models, with and without terrain, land cover, canopy height.
 
-## Test
-`python -m unittest test_quota` (ledger cap and the two-429 stop).
 
 
 ## Credits (CC BY 4.0, needed if anything derived is shown or shipped)
@@ -95,6 +93,10 @@ Day-ahead (HRDPS previous_day1, 10 m only), winter 2025-26, 498 stations, 404 sc
 GIS vs no GIS, per station: -7.9 % [-10.2, -5.7] (blocks worse 23 %, stations worse 32 %). Forest (> 60 % trees within 500 m): -2.4 % [-5.5, +0.7], 45 % of stations worse.
 Elevation 1500-2200 m: +4.7 % [-1.5, +12.7] (62 % of stations worse). The baseline is weak at true lead (no 700 hPa), so "vs the fit" overstates; GIS vs no GIS is the number to use.
 
-Gate (`score.py gate`): the plumbing runs and has been tested on one winter cut in two by date (`--split-test`: -6.9 % [-9.2, -4.5], not evidence). On the real data it
-prints PRELIMINARY because winter 2024-25 is only partly downloaded (250 stations, to mid-March): do not read it as the gate.
-Downloaded so far (day-ahead HRDPS): 2025-26 A and B complete, 2024-25 A 11 of 20 tasks, 2024-25 B none.
+Gate: see Scoring above. The numbers in this section were produced before training weights were taken from training rows only, so they differ slightly from a re-run.
+
+## Note for B3 (not part of the gate)
+The mid-elevation loss (1500-2200 m) comes mostly from forested ridge stations: tree cover is read as shelter even on summits well above the model's ground, so the correction cuts the wind where the site is actually exposed. A tree-cover feature needs a height-above-ground or ridge-position companion, or the forest switch-off needs an elevation condition.
+
+## Tests
+`python -m unittest test_quota test_pacing test_gate` from `research/`. `test_gate` has synthetic tables with known answers and one forced failure per gate condition (1 interval, 1 average, 2 open, 3 tree class, 3b elevation band, 4 missing and failed short lead, main-result station set, completeness and stale pairs), plus two end-to-end runs on synthetic pairs (a learnable site factor is found in both directions; an unlearnable second winter fails condition 1).
