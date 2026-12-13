@@ -8,7 +8,7 @@ import { usePins } from "../hooks/usePins";
 import { useAxis, useCalib, useDecouple, useGap, useQc, useManifest, usePinData, usePointSeries, useSnow, useStations, useTune, useWeather, useWeatherAll, useWind, useWindNinja } from "../hooks/queries";
 import { borrowedTurn, confidenceOf, errorRange, fitUse, nearestOpenKm, decoupledAt, suspectAt, valleyTurn } from "../lib/calib";
 import { gapRelevant } from "../lib/gap";
-import { choiceOf, mapUniforms, mapWind } from "../lib/pipeline";
+import { choiceOf, mapUniforms, mapWind, readingStatus } from "../lib/pipeline";
 import { wnTableFor, wnTablesFor } from "../lib/windninja";
 import { useDismissed } from "../hooks/useDismissed";
 import { useSettings } from "../hooks/useSettings";
@@ -263,7 +263,15 @@ export function App() {
   const suspect = station ? suspectAt(qc, String(station.id), Number.isFinite(s.t) ? s.t : Date.now()) : null;
   const decoupled = station ? decoupledAt(dcpl, String(station.id), Number.isFinite(s.t) ? s.t : Date.now()) : false;
   const pointFit = pointFits?.[s.a] ?? null;
-  const seriesQ = usePointSeries(manifest, point, choice, station, wnAvail, pointFits);
+  // 0.38: the station's newest reading, for the latest-reading correction (none when stale or flagged by QC)
+  const [minute, setMinute] = useState(0);  // a reading ages while the tab stays open: look again every minute
+  useEffect(() => { const id = setInterval(() => setMinute((m) => m + 1), 60_000); return () => clearInterval(id); }, []);
+  const readingSt = useMemo(() => {
+    const maxAge = Object.values(calib?.models ?? {}).find((m) => m.nowcast?.ready)?.nowcast?.max_age_h;
+    return station && maxAge ? readingStatus(station, qc, maxAge) : { reading: null, why: null };
+  }, [station, qc, calib, minute]);
+  const reading = readingSt.reading;
+  const seriesQ = usePointSeries(manifest, point, choice, station, wnAvail, pointFits, reading);
   const baseSeries = point ? seriesQ.data ?? null : null;
   const loading = seriesQ.isFetching;
   // gap flow (valley channelling) at an opened pin or station in a valley or basin
@@ -404,7 +412,7 @@ export function App() {
       <TimeBar times={times} t={s.t} setTime={setTime} status={status} warn={statusWarn} sun={center && { lat: center.lat, lng: center.lng }} />
 
       {point && pointInfo && (
-        <Detail key={point.id} point={point} pin={pin} station={station} suspect={suspect} decoupled={decoupled} snow={pointSnow} wnTables={wnAvail} fits={pointFits} wx={pointWxAll} runOf={runOf}
+        <Detail key={point.id} point={point} pin={pin} station={station} nowWhy={readingSt.why} suspect={suspect} decoupled={decoupled} snow={pointSnow} wnTables={wnAvail} fits={pointFits} wx={pointWxAll} runOf={runOf}
           gap={gapFile} bearing={bearing} labels={labels} s={s} set={set} series={baseSeries} loading={loading} setTime={setTime}
           onClose={requestClose} onPin={addPin} />
       )}

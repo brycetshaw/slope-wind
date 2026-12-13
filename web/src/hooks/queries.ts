@@ -6,7 +6,7 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useEffect, useRef, useState } from "react";
 import { loadManifest, terrainPoint, toNorm } from "../lib/data";
 import { needKey, snowAt, windAt, type Need, type SnowFrame } from "../lib/frames";
-import { choiceKey, type Choice } from "../lib/pipeline";
+import { choiceKey, type Choice, type Reading } from "../lib/pipeline";
 import { loadWindNinja, type WnFile, type WnTable } from "../lib/windninja";
 import { loadGap, type GapFile } from "../lib/gap";
 import { pointSeries, weatherAt } from "../lib/point";
@@ -84,13 +84,13 @@ export interface SpotQuery {
 
 /** All models' series for the point chart (and the station's observations, if it's a station). */
 export function usePointSeries(manifest: Manifest | null, spot: SpotQuery | null, choice: Choice, station: Station | null, wnTables: Record<string, WnTable> | null = null,
-  fits: Record<string, FitUse> | null = null) {
+  fits: Record<string, FitUse> | null = null, reading: Reading | null = null) {
   const client = useQueryClient();
   const last = station?.times[station.times.length - 1];
   return useQuery({
-    queryKey: ["series", manifest?.updated, spot?.id, choiceKey(choice), station?.id, last, wnTables ? JSON.stringify(wnTables) : null, fits ? JSON.stringify(fits) : null],
+    queryKey: ["series", manifest?.updated, spot?.id, choiceKey(choice), station?.id, last, wnTables ? JSON.stringify(wnTables) : null, fits ? JSON.stringify(fits) : null, reading?.at, reading?.spd],
     queryFn: async () => {
-      const r = await pointSeries(manifest!, spot!.nx, spot!.ny, spot!.terrain, choice, station, wnTables, fits);
+      const r = await pointSeries(manifest!, spot!.nx, spot!.ny, spot!.terrain, choice, station, wnTables, fits, reading);
       if (r.manifest) client.setQueryData(keys.manifest, r.manifest); // the data changed under us
       return r.series;
     },

@@ -177,6 +177,8 @@ export interface Station {
   network: string;
   src?: string;
   url?: string;
+  /** Anemometer height (m), where the feed gives it (readings are moved to 10 m for training and the nowcast). */
+  sensor_m?: number;
   times: number[];
   spd: (number | null)[];
   gust: (number | null)[];
@@ -231,6 +233,10 @@ export interface ChartSeries {
   variants?: Partial<Record<VariantKey, WindVariant>>;
   /** Models only: the raw [u10, v10, u700, v700] (m/s) at `times`, for the point view's step-by-step corrections. */
   uv?: number[][];
+  /** Stations only (0.38): this model's fit corrected by the station's latest reading; see lib/pipeline.ts. */
+  now?: import("./pipeline").Nowcast;
+  /** Stations only: why this model's latest-reading correction was refused (an iced-looking reading). */
+  nowWhy?: string;
   up?: number[];
   cross?: number[];
   speed?: number[];

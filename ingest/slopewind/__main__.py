@@ -385,6 +385,9 @@ def selftest() -> int:
     check("stations: impossible values published as missing",
           S.sane({"spd": [1000.0, 30.0], "gust": [22734.0, 40.0], "dir": [-5.0, 90.0]}) ==
           {"spd": [None, 30.0], "gust": [None, 40.0], "dir": [None, 90.0]})
+    from . import nowcast
+    for name, passed in nowcast.selfcheck():
+        check("nowcast: " + name, passed)
     from . import snowverify
     for name, passed in snowverify.selfcheck():
         check("snowverify: " + name, passed)

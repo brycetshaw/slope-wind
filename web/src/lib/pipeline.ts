@@ -16,13 +16,14 @@
 // forced on and whatever it conflicts with off.
 
 import { blendWeight, compass, type Level } from "./data";
-import { arrowC, fitW, POW_S0, type FitUse } from "./calib";
+import { arrowC, fitW, POW_S0, suspectAt, type FitUse, type NowcastFit, type QcFile } from "./calib";
+import type { Station } from "./types";
 import { wnAdjust, wnLookup, type WnTable } from "./windninja";
 
 /** Elevations (m) where the fixed height blend goes from 10 m to 700 hPa. */
 export const BLEND = [1600, 2600] as const;
 
-export type CorrId = "height" | "wn" | "fit";
+export type CorrId = "height" | "wn" | "fit" | "now";
 export type Base = "10m" | "700";
 
 /** What the user has switched on (from the settings: wind level and the WindNinja toggle). */
@@ -38,7 +39,110 @@ export interface Spot {
   wn: WnTable | null;
   /** This model's fit here (a station's own fit, or the global rule). */
   fit: FitUse | null;
+  /** 0.38, stations only: the latest reading's error against this model's fit, and the time (ms) this wind is for. */
+  now?: Nowcast | null;
+  at?: number;
 }
+
+const HOUR_MS = 3600e3;
+
+/** The newest reading of a station, as the latest-reading correction uses it (km/h at 10 m, as in training). */
+export interface Reading {
+  station: string; name: string; at: number; spd: number;
+  /** The two readings before it (km/h at 10 m; null when missing or more than 3 h earlier). */
+  prev: (number | null)[];
+}
+
+/** A model's fit at a station, corrected with that station's latest reading (0.38; ingest nowcast.py). */
+export interface Nowcast {
+  fit: NowcastFit;
+  reading: Reading;
+  /** What the model's fitted wind said at the reading's time (km/h). */
+  fitted: number;
+}
+
+/** The factor that takes a station's reading to 10 m by the neutral log profile (as ingest verify.py does for training). */
+export const to10 = (st: { sensor_m?: number }): number => {
+  const z = st.sensor_m, Z0 = 0.03;
+  return z && z >= 1 && z <= 50 && Math.abs(z - 10) > 0.5 ? Math.log(10 / Z0) / Math.log(z / Z0) : 1;
+};
+
+/** The station's newest reading and, if there is none to use, why not (for the corrections list). */
+export function readingStatus(st: Station, qc: QcFile | null, maxAgeH: number, now = Date.now()): { reading: Reading | null; why: string | null } {
+  const f = to10(st);
+  for (let i = st.times.length - 1; i >= 0 && i >= st.times.length - 6; i--) {
+    const spd = st.spd[i], at = st.times[i];
+    if (spd == null || at > now) continue;
+    if (now - at > maxAgeH * HOUR_MS) return { reading: null, why: `its newest reading is ${Math.round((now - at) / HOUR_MS * 10) / 10} h old (the limit is ${maxAgeH} h)` };
+    const bad = suspectAt(qc, st.id, at);
+    if (bad) return { reading: null, why: `the station's newest reading is flagged by quality control (${bad})` };
+    const prev = [1, 2].map((k) => {
+      const v = i - k >= 0 ? st.spd[i - k] : null;
+      return v != null && at - st.times[i - k] <= 3 * HOUR_MS ? v * f : null;
+    });
+    return { reading: { station: st.id, name: st.name, at, spd: spd * f, prev }, why: null };
+  }
+  return { reading: null, why: "it has no recent reading" };
+}
+
+/** The station's newest reading, unless it is older than the tested limit, missing, or flagged by QC. */
+export const latestReading = (st: Station, qc: QcFile | null, maxAgeH: number, now = Date.now()): Reading | null => readingStatus(st, qc, maxAgeH, now).reading;
+
+/** Why a model's plain fit refuses an iced-looking reading, in words. */
+export const iceWhy = (r: Reading, fitted: number, model: string): string =>
+  `${r.name} reads ${Math.round(r.spd)} km/h while ${model} shows ${Math.round(fitted)}: the sensor may be iced`;
+
+/**
+ * An iced or dead sensor reads like a calm in a storm (QC's stuck-at-zero rule misses long rime-like runs):
+ * the reading is near zero while a model's plain fit is windy, or the station has read near zero for
+ * `run_h` hours while a fit was fairly windy. `fitted` = a model's plain fit at the reading's time and the two
+ * hours before (km/h, NaN where unknown). Same rule as ingest nowcast.iced(); the caller asks every model.
+ */
+export function iceSuspect(r: Reading, fitted: readonly number[], f: NowcastFit): boolean {
+  const z = f.ice.zero_kmh;
+  if (r.spd < f.ice.part_kmh && fitted[0] >= f.ice.part_fit_kmh) return true;  // partly iced: slow while a model says a gale
+  if (!(r.spd < z)) return false;
+  if (fitted[0] >= f.ice.fit_now_kmh) return true;
+  const run = r.prev.length >= f.ice.run_h - 1 && r.prev.every((v) => v != null && v < z);
+  return run && Math.max(...fitted.filter((x) => !Number.isNaN(x)), -Infinity) >= f.ice.fit_run_kmh;
+}
+
+/** A per-lead table (index 0 = 1 h ahead) at h hours ahead, linear between leads, up to the last lead tested (end_h). */
+function leadAt(arr: readonly number[], h: number, end: number): number {
+  const x = Math.min(Math.max(h, 1), end);  // beyond the last tested lead the last value holds (never reads past the table)
+  const i = Math.min(Math.floor(x) - 1, end - 1), w = x - Math.floor(x);
+  return arr[i] * (1 - w) + arr[Math.min(i + 1, end - 1)] * w;
+}
+
+/**
+ * The share of the reading's error carried to a target time: the fitted a(h) at h hours ahead of the moment
+ * you look. The newest reading is taken to be `age_h` old when you look (so h = hours since the reading − age_h).
+ * a(h) holds its 1 h value before h = 1 and follows the tested leads up to `end_h`; if that is 6 h it then
+ * fades to nothing by `taper_h`, otherwise it stops there.
+ */
+export function nowWeight(f: NowcastFit, hoursSinceReading: number): number {
+  const h = hoursSinceReading - f.age_h;
+  if (hoursSinceReading <= 0 || !f.ready || !f.end_h) return 0;
+  if (h <= f.end_h) return leadAt(f.a, h, f.end_h);
+  return h >= f.taper_h || f.taper_h <= f.end_h ? 0 : f.a[f.end_h - 1] * (f.taper_h - h) / (f.taper_h - f.end_h);
+}
+
+/** The adjustment at a spot's target time, in km/h to add, with its parts; null if none applies. `s0` = the fitted
+ * speed there (km/h): where the model itself forecasts a rise from the reading's hour, a downward correction is damped. */
+function nowAdj(spot: Spot, s0?: number): { a: number; k: number; e: number; delta: number; damp: number } | null {
+  const n = spot.now;
+  if (!n || spot.at == null) return null;
+  const k = (spot.at - n.reading.at) / HOUR_MS, a = nowWeight(n.fit, k);
+  if (!(a > 0)) return null;
+  const e = n.reading.spd - n.fitted;
+  const rising = s0 != null && s0 - n.fitted >= n.fit.rise_kmh;
+  const damp = rising ? leadAt(e < 0 ? n.fit.rise_down : n.fit.rise_up, k - n.fit.age_h, n.fit.end_h) : 1;
+  return { a, k, e, damp, delta: a * damp * e };
+}
+
+const ageTxt = (ms: number) => { const m = Math.max(0, Math.round(ms / 60000)); return m < 90 ? `${m} min` : `${(m / 60).toFixed(1)} h`; };
+const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const sgn = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(x).toFixed(1)}`;
 
 interface State {
   su: number; sv: number;
@@ -49,6 +153,8 @@ interface State {
   b?: number; az?: readonly number[] | null; tz?: readonly number[] | null; tf?: number;
   /** 0.36 valley turn at a pin: the axis (deg, either end) and the share of the angle turned toward it. */
   ax?: number | null; af?: number;
+  /** 0.38 latest reading: km/h added to the final speed. */
+  nc?: number;
 }
 
 /** The popover text for a correction: what it does, where its numbers come from, its limits. */
@@ -76,6 +182,8 @@ interface Correction {
   gpu?: GpuPart;
   label: (spot: Spot) => string;
   info: CorrInfo;
+  /** A popover text that depends on the spot (0.38: which reading, how old). */
+  infoFor?: (spot: Spot) => CorrInfo;
   /** Whether it exists here at all (listed in the steps). */
   has: (spot: Spot) => boolean;
   apply: (st: State, spot: Spot) => { st: State; what: string };
@@ -98,6 +206,12 @@ const pc = (x: number) => `${Math.round(x * 100)}%`;
 const freeTxt = (st: State) => `${Math.round(kmh(st.fu, st.fv))} from ${compass(dirFrom(st.fu, st.fv))}`;
 
 export const INFO: Record<CorrId | "gap" | "model" | "free", CorrInfo> = {
+  now: {
+    title: "Latest reading", scope: "spot",
+    what: "At a weather station, the fitted wind of the first hours is nudged by how far the station's newest reading is from what the fit said at that time. The share carried forward is largest for the next hour and falls to nothing by about 9 hours.",
+    source: "The app's calibration (ingest nowcast.py): the share is fitted per model on weeks it wasn't fitted on, and used only where it beat the plain station fit out of sample by 0.3 km/h or more on windy hours at 1, 3 and 6 hours ahead.",
+    limits: "Only at the station itself (neighbours' readings didn't help when tested). Not used when the reading is over 2 hours old or flagged as suspect, nor when it looks like an iced or dead sensor (near zero while a model's plain fit says 20 km/h or more, near zero for 3 hours while one said 15, or under 5 km/h while one says 30). Where the model itself has the wind rising 10 km/h or more, the correction is cut by a share fitted on weeks it wasn't fitted on (the upward one is usually cut hardest, since it overshoots when the wind is rising anyway). It carries the model's miss forward; it cannot see a front that hasn't arrived.",
+  },
   model: {
     title: "Model 10 m wind", scope: "map",
     what: "The wind 10 m above the model's own ground. Each model smooths the terrain to its grid (2.5 km for HRDPS up to ~28 km for ECMWF), so ridges are lower and valleys shallower than real.",
@@ -183,6 +297,23 @@ const CORRECTIONS: Correction[] = [
       return { st: { ...st, w, k, gk: st.gk * k, b: f.b ?? 1, az: f.arrowZ ?? null, tz: f.turnZ ?? null, tf: f.turnFrac ?? 1, ax: f.axisTurn?.axis ?? null, af: f.axisTurn?.frac ?? 0 }, what: what + speed + turn };
     },
   },
+  {
+    id: "now", label: () => "Latest reading", info: INFO.now,
+    infoFor: (spot) => {
+      const n = spot.now;
+      if (!n) return INFO.now;
+      const age = ageTxt(Date.now() - n.reading.at);
+      return { ...INFO.now, what: `${n.reading.name} reported ${Math.round(n.reading.spd)} km/h at ${clock(n.reading.at)} (${age} old now); this model's fitted wind said ${Math.round(n.fitted)} then. ${INFO.now.what}` };
+    },
+    has: (spot) => nowAdj(spot) != null,
+    apply: (st, spot) => {
+      const n = spot.now!, [fu, fv] = outFit(st), j = nowAdj(spot, Math.hypot(fu, fv) * 3.6)!;
+      const ahead = (j.k - n.fit.age_h).toFixed(0);
+      const what = `${n.reading.name} read ${Math.round(n.reading.spd)} km/h at ${clock(n.reading.at)}; the fitted wind said ${Math.round(n.fitted)} then (${sgn(j.e)}). ${Math.round(j.a * 100)}% of it carried to ${ahead} h ahead: ${sgn(j.delta)} km/h.`
+        + (j.damp < 1 ? ` The model itself has the wind rising ${n.fit.rise_kmh} km/h or more by then, so an ${j.e < 0 ? "downward" : "upward"} correction is cut to ${Math.round(j.damp * 100)}%.` : "");
+      return { st: { ...st, nc: (st.nc ?? 0) + j.delta }, what };
+    },
+  },
 ];
 const BY_ID = Object.fromEntries(CORRECTIONS.map((c) => [c.id, c])) as Record<CorrId, Correction>;
 /** When two selected corrections conflict, the earlier one wins. */
@@ -206,7 +337,7 @@ function resolve(choice: Choice, spot: Spot, force?: CorrId): { act: Set<CorrId>
   if (choice.base === "700") return { act, why };
   const sel = new Set(choice.on);
   if (force) sel.add(force);
-  const order = force ? [force, ...PRIORITY.filter((x) => x !== force)] : PRIORITY;
+  const order = (force && force !== "now" ? [force, ...PRIORITY.filter((x) => x !== force)] : PRIORITY).filter((x) => x !== "now");
   for (const id of order) {
     if (!BY_ID[id].has(spot)) continue;
     if (!sel.has(id)) { why[id] = "off"; continue; }
@@ -215,6 +346,10 @@ function resolve(choice: Choice, spot: Spot, force?: CorrId): { act: Set<CorrId>
     act.add(id);
   }
   if (act.has("fit") && spot.fit?.wn) { act.add("wn"); delete why.wn; } // this station's fit was made on WindNinja's wind
+  if (BY_ID.now.has(spot)) {  // the latest reading corrects the fitted wind, so it needs it
+    if (act.has("fit") && sel.has("now")) act.add("now");
+    else why.now = sel.has("now") ? "it corrects the station-fitted wind, which is off" : "off";
+  }
   return { act, why };
 }
 
@@ -223,6 +358,13 @@ function start(uv: readonly number[], base: Base): State {
   return { su: u10, sv: v10, fu: u7, fv: v7, w: base === "700" ? 1 : 0, k: 1, gk: 1 };
 }
 function out(st: State): [number, number] {
+  const [u, v] = outFit(st);
+  const sp = Math.hypot(u, v);
+  if (!st.nc || !(sp > 0)) return [u, v];
+  const s = Math.max(0, sp + st.nc / 3.6) / sp;  // the reading's correction moves the speed, not the direction
+  return [u * s, v * s];
+}
+function outFit(st: State): [number, number] {
   const u = (1 - st.w) * st.su + st.w * st.fu, v = (1 - st.w) * st.sv + st.w * st.fv;
   let ou: number, ov: number;
   if (st.az) {  // the arrow: c(θ)·V sets speed and direction together
@@ -269,6 +411,10 @@ export function corrected(uv: readonly number[], spot: Spot, choice: Choice): Co
   const [u, v] = out(st);
   // the gust follows the surface wind's scaling: with a power law or arrow that is the speed ratio here
   let gk = st.gk;
+  if (st.nc) {  // the latest-reading correction moves the gust by the same ratio (the branch below sees it in u, v)
+    const [fu, fv] = outFit(st), s1 = Math.hypot(fu, fv);
+    if (!(st.az || (st.b != null && st.b !== 1)) && s1 > 0) gk *= Math.hypot(u, v) / s1;
+  }
   if (st.az || (st.b != null && st.b !== 1)) {
     const bu = (1 - st.w) * st.su + st.w * st.fu, bv = (1 - st.w) * st.sv + st.w * st.fv, s0 = Math.hypot(bu, bv);
     if (s0 > 0) gk = (st.gk / st.k) * (Math.hypot(u, v) / s0);
@@ -316,7 +462,7 @@ export function trace(uv: readonly number[], spot: Spot, choice: Choice, model: 
   for (const c of CORRECTIONS) {
     if (!c.has(spot)) continue;
     const d = r.done.find((x) => x.id === c.id);
-    const step: Step = { key: c.id, label: c.label(spot), info: c.info, off: d ? null : r.why[c.id] ?? "off", detail: "", speed: 0, from: 0 };
+    const step: Step = { key: c.id, label: c.label(spot), info: c.infoFor?.(spot) ?? c.info, off: d ? null : r.why[c.id] ?? "off", detail: "", speed: 0, from: 0 };
     if (c.id === "fit") step.source = spot.fit?.about;
     if (d) {
       const [u, v] = out(d.st);
@@ -340,7 +486,7 @@ export const shownStep = (steps: Step[]): Step => [...steps].reverse().find((s) 
 export function choiceOf(level: Level, wn: boolean): Choice {
   const on = new Set<CorrId>();
   if (level === 2) on.add("height");
-  if (level === 3) on.add("fit");
+  if (level === 3) { on.add("fit"); on.add("now"); }
   if (wn) on.add("wn");
   return { base: level === 1 ? "700" : "10m", on };
 }
@@ -348,6 +494,7 @@ export function choiceOf(level: Level, wn: boolean): Choice {
 /** Settings after switching a correction on or off (height and fit share the wind level). */
 export function toggle(id: CorrId | "free", on: boolean, level: Level): { level?: Level; wn?: boolean } {
   if (id === "wn") return { wn: on };
+  if (id === "now") return {};  // follows the fitted level at stations
   const lv = id === "height" ? 2 : id === "fit" ? 3 : 1;
   return { level: on ? lv : level === lv ? 0 : level };
 }
