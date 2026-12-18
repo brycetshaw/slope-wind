@@ -253,6 +253,8 @@ export interface ChartSeries {
   precip?: number[];
   prain?: number[];
   psnow?: number[];
+  /** Models only: modelled precipitation for the last 24/48/72 h and next 24 h from the real now (lib/met). */
+  psum?: import("./met").PrecipSummary;
   // cloud
   ctimes?: number[];
   cloud?: (number | null)[] | null;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accumulate, freezingLevel, pointWeather, snowFraction, tempAt, totals } from "./met";
+import { accumulate, freezingLevel, pointWeather, precipSummary, snowFraction, tempAt, totals, windowText } from "./met";
 import type { MetSeries } from "./types";
 
 const H = 3600e3;
@@ -39,5 +39,37 @@ describe("precipitation totals", () => {
     expect(acc.times[0]).toBe(t0 + 4 * H);
     expect(acc.total[0]).toBe(0);
     expect(acc.snow.at(-1)).toBeCloseTo(4, 9);
+  });
+});
+
+describe("past precipitation windows", () => {
+  const now = t0 + 72 * H;
+  const hourly = (from: number, to: number, f: (h: number) => number): MetSeries => {
+    const times: number[] = [];
+    for (let h = from; h <= to; h++) times.push(t0 + h * H);
+    return { times, hgt: 1398, t2: times.map(() => -3), t700: times.map(() => -12), z700: times.map(() => 3000), prate: times.map((_, i) => f(from + i)) };
+  };
+  // 1 mm/h in hours (60, 72], 2 mm/h in (48, 60], 0.5 mm/h before: all snow
+  const rate = (h: number) => (h > 60 ? 1 : h > 48 ? 2 : 0.5);
+  it("sums the past windows by hand", () => {
+    const s = precipSummary(pointWeather(hourly(0, 96, rate), 2000), now);
+    expect(s.past24.snow).toBeCloseTo(12 * 2 + 12 * 1, 9);
+    expect(s.past48.snow).toBeCloseTo(36 + 24 * 0.5, 9);
+    expect(s.past72.snow).toBeCloseTo(48 + 24 * 0.5, 9);
+    expect(s.next24.snow).toBeCloseTo(24, 9);
+    expect(s.past72.covered && s.next24.covered).toBe(true);
+  });
+  it("reports a late start or a missing hour as not covered, but accepts 3-hourly steps", () => {
+    expect(precipSummary(pointWeather(hourly(24, 96, rate), 2000), now).past48.covered).toBe(true);
+    expect(precipSummary(pointWeather(hourly(24, 96, rate), 2000), now).past72.covered).toBe(false);
+    const holey = hourly(0, 96, rate);
+    const k = holey.times.indexOf(t0 + 60 * H);
+    for (const a of ["times", "t2", "t700", "z700", "prate"] as const) holey[a].splice(k, 1);
+    expect(precipSummary(pointWeather(holey, 2000), now).past24.covered).toBe(false);
+    expect(windowText([totals(pointWeather(holey, 2000), now - 24 * H, 24)])).toBe("not enough data");
+    const three = hourly(0, 96, rate);
+    const keep = three.times.map((t) => (t - t0) % (3 * H) === 0);
+    for (const a of ["times", "t2", "t700", "z700", "prate"] as const) three[a] = three[a].filter((_, i) => keep[i]) as never;
+    expect(precipSummary(pointWeather(three, 2000), now).past72.covered).toBe(true);
   });
 });

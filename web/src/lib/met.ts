@@ -74,8 +74,29 @@ export function pointWeather(met: MetSeries, elev: number): PointWeather {
 type Precip = Pick<PointWeather, "times" | "rain" | "snow">;
 
 /**
+ * Does the model have every step of [t0, t1]? Needs a time at or before t0 (a step covers (times[i-1], times[i]]),
+ * one at or after t1, and no missing steps between. A normal step is an hour, 3 h on the UTC 3-hourly grid
+ * (some models go 3-hourly), or the series' own typical step; anything longer is a hole.
+ */
+export function covers(times: number[], t0: number, t1: number): boolean {
+  const n = times.length;
+  if (!n || times[0] > t0 || times[n - 1] < t1) return false;
+  const steps = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b);
+  const typical = steps.length ? steps[steps.length >> 1] : HOUR;
+  for (let i = 1; i < n; i++) {
+    if (times[i] <= t0 || times[i - 1] >= t1) continue;
+    const d = times[i] - times[i - 1];
+    const grid3 = d === 3 * HOUR && times[i] % (3 * HOUR) === 0;
+    if (d > HOUR && !grid3 && !(d === typical && d <= 6 * HOUR)) return false;
+  }
+  return true;
+}
+
+/**
  * Totals over [t0, t0 + hours): rain mm and snow cm. Each value is a rate over the
- * model step ending at its time, so a step covers (times[i-1], times[i]].
+ * model step ending at its time, so a step covers (times[i-1], times[i]]. `covered` is false
+ * if the model starts after t0, ends before the window does, or has missing steps inside it:
+ * the sum is then partial and must not be shown as a full one.
  */
 export function totals(w: Precip, t0: number, hours: number): { rain: number; snow: number; covered: boolean } {
   const t1 = t0 + hours * HOUR;
@@ -87,7 +108,33 @@ export function totals(w: Precip, t0: number, hours: number): { rain: number; sn
     rain += w.rain[i] * h;
     snow += w.snow[i] * h;
   }
-  return { rain, snow, covered: w.times.length > 0 && w.times[w.times.length - 1] >= t1 };
+  return { rain, snow, covered: covers(w.times, t0, t1) };
+}
+
+export type PrecipWindow = ReturnType<typeof totals>;
+/** Modelled precipitation around the real current time: the last 24, 48, 72 h and the next 24 h. */
+export interface PrecipSummary { past24: PrecipWindow; past48: PrecipWindow; past72: PrecipWindow; next24: PrecipWindow }
+
+export function precipSummary(w: Precip, now: number): PrecipSummary {
+  const past = (h: number) => totals(w, now - h * HOUR, h);
+  return { past24: past(24), past48: past(48), past72: past(72), next24: totals(w, now, 24) };
+}
+
+export const PRECIP_WINDOWS: [keyof PrecipSummary, string][] = [["past24", "last 24 h"], ["past48", "48 h"], ["past72", "72 h"], ["next24", "next 24 h"]];
+
+/** One window across models as a range (never an average); models without full data are left out, and none left reads "not enough data". */
+export function windowText(ws: PrecipWindow[]): string {
+  const ok = ws.filter((x) => x.covered);
+  if (!ok.length) return "not enough data";
+  const rng = (xs: number[], f: (x: number) => string) => {
+    const lo = Math.min(...xs), hi = Math.max(...xs);
+    return f(lo) === f(hi) ? f(lo) : `${f(lo)}–${f(hi)}`;
+  };
+  const p: string[] = [];
+  const sn = ok.map((x) => x.snow), rn = ok.map((x) => x.rain);
+  if (Math.max(...sn) >= 0.5) p.push(`${rng(sn, (x) => x.toFixed(x < 10 ? 1 : 0))} cm snow`);
+  if (Math.max(...rn) >= 0.5) p.push(`${rng(rn, (x) => x.toFixed(1))} mm rain`);
+  return `${p.length ? p.join(", ") : "dry"}${ok.length < ws.length ? ` (${ok.length} of ${ws.length} models)` : ""}`;
 }
 
 export interface Accumulation {
@@ -164,6 +211,6 @@ export function weatherRange(wxs: PointWx[]): string[] | null {
   const p: string[] = [];
   if (Math.max(...sn) >= 0.5) p.push(`${rng(sn, (x) => x.toFixed(x < 10 ? 1 : 0), " cm snow")}`);
   if (Math.max(...rn) >= 0.5) p.push(`${rng(rn, (x) => x.toFixed(1), " mm rain")}`);
-  parts.push(`next 24 h: ${p.length ? p.join(", ") : "dry"}`);
+  parts.push(`24 h after selected time: ${p.length ? p.join(", ") : "dry"}`);
   return parts;
 }
