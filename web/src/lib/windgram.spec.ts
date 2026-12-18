@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { column, freezingAt, gramModel, indexAt, parseProfile, profileUrl, speedColor } from "./windgram";
+import { column, freezingAt, gramModel, indexAt, parseProfile, overRed, profileUrl, speedColor } from "./windgram";
 
 const t0 = Date.UTC(2026, 11, 10) / 1000;
 // Three hours over a 1400 m valley: 875 hPa is under the ground (filled), 750 crosses 0 °C.
@@ -57,4 +57,13 @@ describe("windgram", () => {
     expect(new Set([calm, kite, strong]).size).toBe(3);
     expect(speedColor(15, band)).toBe(speedColor(15.0, band));
   });
+});
+
+it("keeps wind colour steps distinct and ordered for any band top", () => {
+  for (const hi of [35, 70]) {
+    const band: [number, number] = [15, hi];
+    const cs = [hi + 12, overRed(hi) + 10].map((v) => speedColor(v, band));
+    expect(new Set([speedColor(hi, band), ...cs]).size).toBe(3);
+    expect(overRed(hi)).toBeGreaterThan(hi);
+  }
 });

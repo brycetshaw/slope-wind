@@ -52,6 +52,7 @@ export function parseSettings(search: string): Settings {
   const oneOf = <T extends string>(k: string, opts: readonly T[], d: T): T => (opts as readonly string[]).includes(q.get(k) ?? "") ? q.get(k) as T : d;
   // 10 m by default: against stations the blend ran +20 to +35 km/h high above 2,200 m (Dec 2026).
   // The key changed from "lv" with that, so old links (which all carried lv=2) get the new default.
+  // "wmax" (was "smax") so old links, which always carry smax=35, get the 15–70 default; same trick as "lev" for "lv".
   const lv = num("lev", 0);
   return {
     a: q.get("m") || "rrfs",
@@ -67,7 +68,7 @@ export function parseSettings(search: string): Settings {
     labels: q.get("lbl") !== "0",
     relief: oneOf("3d", RELIEFS, "auto"),
     filter: q.get("f") !== "0",
-    smin: num("smin", 15), smax: num("smax", 35),
+    smin: num("smin", 15), smax: num("wmax", 70),
     slmin: num("slmin", 5), slmax: num("slmax", 25),
     maxOff: num("off", 60),
     flatDeg: num("flat", 4),
@@ -85,7 +86,7 @@ export function settingsQuery(s: Settings): string {
   const p = new URLSearchParams({
     m: s.a, cmp: s.compare, lev: String(s.level), comp: String(s.comp), arr: s.arrows ? "1" : "0",
     st: s.stations ? "1" : "0", cv: s.chartView, base: s.base, lbl: s.labels ? "1" : "0", f: s.filter ? "1" : "0",
-    smin: String(s.smin), smax: String(s.smax), slmin: String(s.slmin), slmax: String(s.slmax), off: String(s.maxOff),
+    smin: String(s.smin), wmax: String(s.smax), slmin: String(s.slmin), slmax: String(s.slmax), off: String(s.maxOff),
     flat: String(s.flatDeg), op: String(s.opacity), sc: String(s.scale),
   });
   if (s.relief !== "auto") p.set("3d", s.relief);
