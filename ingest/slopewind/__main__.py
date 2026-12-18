@@ -391,6 +391,9 @@ def selftest() -> int:
     from . import snowverify
     for name, passed in snowverify.selfcheck():
         check("snowverify: " + name, passed)
+    from . import checks
+    for name, passed in checks.precip_selfcheck():
+        check("precip: " + name, passed)
     print(f"terrain grid {G.TERRAIN.nx}x{G.TERRAIN.ny}, wind grid {G.WIND.nx}x{G.WIND.ny}")
     return 0 if ok else 1
 

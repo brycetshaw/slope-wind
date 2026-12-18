@@ -4,7 +4,12 @@ Per stored hour, met/{model}/{YYYYMMDDHH}.bin is int16 [ny][nx][4] on the wind g
     t2    2 m temperature at the model's ground, °C x 100
     t700  700 hPa temperature, °C x 100
     z700  700 hPa height, m
-    prate precipitation rate over the model step ending at this hour, mm/h x 100
+    prate precipitation rate over the model step ending at this hour, mm/h x 100, or -1 if missing
+
+A run's lead 0 has no accumulated precipitation, so ingest.py takes that hour's rate from an older
+run. The manifest's "met" entry says which: [run, lead] for later leads, [run, 0, precipRun] for a
+lead 0 with real precipitation, [run, 0] where it is missing (not zero; frames stored before this
+rule hold 0 there).
 cloud/{model}/{YYYYMMDDHH}.bin is int16 [ny][nx][4], cloud cover in %: total, low, mid,
 high (-1 where the model doesn't publish the layer: HRDPS and GDPS only give the total);
 and met/{model}/hgt.bin is int16 [ny][nx], the model's ground height in m (from the
@@ -32,6 +37,7 @@ log = logging.getLogger(__name__)
 K = 273.15
 SCALE_T = 100
 SCALE_P = 100
+MISSING_P = -1  # stored prate where there is none
 
 
 def _field(path) -> np.ndarray:
@@ -49,23 +55,40 @@ def _celsius(a: np.ndarray) -> np.ndarray:
     raise ValueError(f"temperature median {med} is neither °C nor K")
 
 
+def rate(ap: tuple) -> np.ndarray:
+    """Stored precipitation rate (mm/h x SCALE_P) from what Model.fetch_apcp returns."""
+    if len(ap) >= 3:  # RRFS/ECMWF: total since start, minus the previous step's total
+        now, hours, prev = ap[:3]
+        scale = ap[3] if len(ap) > 3 else 1.0  # ECMWF tp is in metres
+        acc = (_field(now) - (_field(prev) if prev else 0.0)) * scale
+    else:
+        path, hours = ap
+        acc = _field(path)
+    return np.clip(np.rint(np.maximum(acc, 0.0) / hours * SCALE_P), 0, 32767)
+
+
 def load(paths: dict) -> np.ndarray:
-    """GRIB paths from Model.fetch_met -> int16 [ny][nx][4]."""
+    """GRIB paths from Model.fetch_met -> int16 [ny][nx][4]; prate is MISSING_P without precipitation."""
     t2, t7 = _celsius(_field(paths["t2"])), _celsius(_field(paths["t700"]))
     z7 = _field(paths["z700"])
-    pr = np.zeros_like(t2)
     ap = paths.get("apcp")
-    if ap:
-        if len(ap) >= 3:  # RRFS/ECMWF: total since start, minus the previous step's total
-            now, hours, prev = ap[:3]
-            scale = ap[3] if len(ap) > 3 else 1.0  # ECMWF tp is in metres
-            acc = (_field(now) - (_field(prev) if prev else 0.0)) * scale
-        else:
-            path, hours = ap
-            acc = _field(path)
-        pr = np.maximum(acc, 0.0) / hours
-    a = np.stack([t2 * SCALE_T, t7 * SCALE_T, z7, pr * SCALE_P], axis=-1)
+    pr = rate(ap) if ap else np.full_like(t2, MISSING_P)
+    a = np.stack([t2 * SCALE_T, t7 * SCALE_T, z7, pr], axis=-1)
     return np.clip(np.rint(a), -32767, 32767).astype("<i2")
+
+
+def precip_missing(entry) -> bool:
+    """Whether a manifest "met" entry says its frame has no precipitation."""
+    return isinstance(entry, (list, tuple)) and len(entry) == 2 and entry[1] == 0
+
+
+def read(model: str, key: str) -> np.ndarray | None:
+    """A stored frame (a writable copy), or None if it is missing or the wrong size."""
+    try:
+        buf = (DATA / "met" / model / f"{key}.bin").read_bytes()
+        return np.frombuffer(buf, "<i2").reshape(G.WIND.ny, G.WIND.nx, 4).copy()
+    except (FileNotFoundError, ValueError):
+        return None
 
 
 CLOUD_LAYERS = ("total", "low", "mid", "high")

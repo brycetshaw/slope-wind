@@ -5,6 +5,9 @@ For each lead, skip it if that valid hour is already stored from a run at least
 as new. So the first pass fills the forecast from the latest run, and older runs
 only add past hours (their first few leads) that newer runs don't cover. That is
 the archive: every downloaded hour is kept until it is older than HISTORY_DAYS.
+
+Precipitation is the exception: a run's lead 0 has none, so that hour keeps the older run's rate
+(carry_precip), or has it fetched from an older run once the forecast is out (repair_pass).
 """
 
 from __future__ import annotations
@@ -33,6 +36,12 @@ HISTORY_DAYS = float(os.environ.get("SW_HISTORY_DAYS", 7))
 # models whose gusts are not fetched (RRFS's gust sits in the big 3 km file: ~8 MB per hour)
 NO_GUST = {m for m in os.environ.get("SW_NO_GUST", "").split(",") if m}
 FMT = "%Y%m%d%H"
+# Fetching the precipitation of lead-0 frames from older runs (repair_precip)
+REPAIR_FRAMES = 8       # per model and pass
+REPAIR_RUNS = 2         # older runs tried per frame
+REPAIR_TRIES = 3        # per frame, at least REPAIR_RETRY_H apart
+REPAIR_RETRY_H = 6
+REPAIR_BUDGET_S = 180   # per pass, all models: no new download after this
 
 
 def _key(t: datetime) -> str:
@@ -146,6 +155,122 @@ def prune(m: dict, now: datetime) -> set[str]:
     return changed
 
 
+def _before(keys, key: str) -> str | None:
+    """The stored hour before key: a rate stands for the time since then (as web/src/lib/met.ts sums it)."""
+    return max((k for k in keys if k < key), default=None)
+
+
+def _hours_between(a: str, b: str) -> int:
+    return round((_parse(b) - _parse(a)).total_seconds() / 3600)
+
+
+def carry_precip(model, methours: dict, key: str, a: np.ndarray) -> str | None:
+    """Give a new lead-0 frame a the precipitation of the older run's frame it replaces; returns that run.
+
+    None (and a stays without) unless the old frame certainly has it, over exactly the hours since the
+    frame before. An old frame without a drop anywhere is no proof either: an interrupted pass can leave
+    a dry lead-0 file under the older run's manifest entry. repair_precip then fetches the real thing."""
+    old, prev = methours.get(key), _before(methours, key)
+    if not old or old[1] <= 0 or prev is None or model.precip_step(old[1]) != _hours_between(prev, key):
+        return None
+    f = met.read(model.key, key)
+    if f is None or f[..., 3].min() < 0 or not f[..., 3].any():
+        return None
+    a[..., 3] = f[..., 3]
+    return old[0]
+
+
+def _precip_sources(model, valid: datetime, step: int) -> list[tuple[datetime, int]]:
+    """(run, lead) of the latest older runs whose precipitation at valid covers exactly step hours."""
+    out = []
+    for lead in range(1, max(model.leads) + 1):
+        run = valid - timedelta(hours=lead)
+        if run.hour in model.cycles and lead in model.leads and model.precip_step(lead) == step:
+            out.append((run, lead))
+            if len(out) == REPAIR_RUNS:
+                break
+    return out
+
+
+def repair_precip(model_key: str, mm: dict, http: Http, now: datetime, deadline: float = float("inf")) -> dict:
+    """Fetch the precipitation that stored lead-0 frames miss from the latest older run still upstream,
+    newest frames first. Returns {"changed", "fetched", "missing"}."""
+    model, methours = MODELS[model_key], mm.get("met", {})
+    path = DATA / "state" / f"precip-tries-{model_key}.json"
+    tries = {k: v for k, v in read_json(path, {}).items() if k in methours}
+    stats = {"changed": 0, "fetched": 0, "missing": 0}
+    keys = sorted(methours)
+    asked = 0
+    tmp = Path(tempfile.mkdtemp(prefix=f"sw-precip-{model_key}-"))
+    try:
+        for prev, key in reversed(list(zip(keys, keys[1:]))):  # nothing is summed before the first frame
+            e = methours[key]
+            if e[1] != 0:
+                continue
+            step = _hours_between(prev, key)
+            if len(e) > 2:
+                if model.precip_step(_hours_between(e[2], key)) == step:
+                    continue
+                methours[key] = e[:2]  # the frame before changed since: that rate stands for other hours
+                tries.pop(key, None)
+                stats["changed"] += 1
+            stats["missing"] += 1
+            n, last = tries.get(key, (0, 0))
+            sources = _precip_sources(model, _parse(key), step)
+            if (not sources or asked >= REPAIR_FRAMES or time.monotonic() > deadline
+                    or n >= REPAIR_TRIES or now.timestamp() - last < REPAIR_RETRY_H * 3600):
+                continue
+            asked += 1
+            tries[key] = [n + 1, int(now.timestamp())]
+            for run, lead in sources:
+                try:
+                    pr = met.rate(model.fetch_apcp(http, run, lead, tmp))
+                    a = met.read(model_key, key)
+                    if a is None:
+                        break
+                    a[..., 3] = pr
+                    met.store(model_key, key, a)
+                except (NotAvailable, ValueError, RuntimeError, OSError) as err:
+                    log.warning("%s %s precipitation from %s f%03d: %s", model_key, key, _key(run), lead, err)
+                    continue
+                methours[key] = [e[0], 0, _key(run)]
+                tries.pop(key)
+                stats["changed"] += 1
+                stats["fetched"] += 1
+                stats["missing"] -= 1
+                break
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+        if tries or path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(__import__("json").dumps(tries))
+    return stats
+
+
+def repair_pass(keys, m: dict, http: Http, now: datetime) -> dict:
+    """repair_precip for each model, then what is built from the frames, then the manifest. Runs once the
+    forecasts are published. The manifest comes last: if this stops halfway, the frame still counts as
+    missing and is repaired again."""
+    deadline, out = time.monotonic() + REPAIR_BUDGET_S, {}
+    for key in keys:
+        mm = m["models"].get(key)
+        if not mm or not mm.get("met"):
+            continue
+        r0 = http.requests
+        st = repair_precip(key, mm, http, now, deadline)
+        if st["changed"]:
+            series.rebuild(key, sorted(mm["met"]), kind="met")
+            if mm.get("hours"):
+                try:
+                    snow.build(key, mm)
+                except Exception:  # an indicator; the repaired totals still count
+                    log.exception("%s snow transport failed", key)
+            save_manifest(m)
+        if st["changed"] or st["missing"]:
+            out[key] = {**st, "requests": http.requests - r0}
+    return out
+
+
 def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: int | None = None) -> dict:
     model = MODELS[model_key]
     mm = m["models"].setdefault(model_key, {"hours": {}})
@@ -243,9 +368,10 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
                                 met.store_hgt(model_key, grib.warp(str(hp))[0], "model")
                             hgt = _read_hgt(model_key)
                         a = met.load(model.fetch_met(http, run, lead, tmp))
+                        prun = carry_precip(model, methours, _key(valid), a) if lead == 0 else None
                         met.store(model_key, _key(valid), a)
                         _stab_met(model, model_key, http, run, lead, tmp, a, hgt, vconn, samplers, stats)
-                        methours[_key(valid)] = [rk, lead]
+                        methours[_key(valid)] = [rk, lead, prun] if prun else [rk, lead]
                         stats["met_hours"] += 1
                     except NotAvailable as e:
                         log.warning("%s %s f%03d met: %s", model_key, rk, lead, e)
@@ -351,6 +477,12 @@ def run_once(models=None, max_hours: int | None = None) -> dict:
             except Exception:  # an indicator; never block the forecast
                 log.exception("%s snow transport failed", key)
         save_manifest(m)  # after each model, so the site updates early
+    try:
+        fixed = repair_pass(models or ENABLED, m, http, now)
+        if fixed:
+            report["precip"] = fixed
+    except Exception:  # the forecast is already out; unsaved repairs are redone next pass
+        log.exception("precipitation repair failed")
     try:
         with closing(verify.connect()) as c:
             report["gap"] = gap.build(m, c)

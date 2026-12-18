@@ -429,3 +429,192 @@ def pbl(days: float = 45) -> dict:
     out["test"] = {"cv_plain": round(a0, 2), "cv_pbl": round(a1, 2), "w_above_per_fold": picks,
                    "passes": bool(a1 < a0 - MARGIN)}
     return out
+
+
+# ---------------------------------------------------------------- precipitation at run starts (B10)
+
+class _SteadyRain:
+    """Stands in for Http: ECCC files whose content is one number, with 1 mm/h of precipitation in every
+    run. `runs` are the run keys published; `gone` those whose precipitation is no longer there."""
+
+    def __init__(self, runs=()):
+        self.runs, self.gone, self.requests, self.bytes = set(runs), set(), 0, 0
+
+    def get(self, url, rng=None, head=False):
+        import re
+        from .sources import NotAvailable
+        self.requests += 1
+        day, hh, name = re.search(r"/(\d{8})T(\d\d)Z_MSC_(.*)$", url).groups()
+        acc = re.search(r"Accum(\d)h", name)
+        if day + hh not in self.runs or (acc and day + hh in self.gone):
+            raise NotAvailable(url)
+        if acc:
+            return acc.group(1).encode()
+        return b"3000" if "0700" in name and ("HGT" in name or "Height" in name) else b"-5"
+
+    def exists(self, url):
+        from .sources import NotAvailable
+        try:
+            return bool(self.get(url))
+        except NotAvailable:
+            return False
+
+
+def precip_selfcheck() -> list[tuple[str, bool]]:
+    """Offline: steady rain through the real ingest, for an hourly and a 3-hourly model, summed as
+    web/src/lib/met.ts does (each rate covers the time since the frame before)."""
+    import tempfile
+    from dataclasses import replace
+    from datetime import datetime, timedelta, timezone
+    from pathlib import Path
+    from unittest import mock
+
+    from . import grib, ingest, met, series, snow, tiles
+    from . import grid as G
+    from .sources import MODELS
+
+    g = G.Grid(0, 0, 1, 1, 10, 9)
+    day = datetime(2026, 12, 10, tzinfo=timezone.utc)
+    res = []
+
+    def at(h):
+        return day + timedelta(hours=h)
+
+    def k(h):
+        return at(h).strftime(ingest.FMT)
+
+    def number(path):
+        try:
+            return float(path)
+        except ValueError:
+            return float(Path(path).read_text())
+
+    def warp(path, *_):
+        return np.full((g.ny, g.nx), number(path), np.float32), ""
+
+    def uv(*_):
+        return np.full((g.ny, g.nx), 12.0), np.zeros((g.ny, g.nx)), {}
+
+    def one_pass(m, key, http, h):
+        st = ingest.ingest_model(key, m, http, at(h))
+        ingest.series.rebuild(key, sorted(m["models"][key]["met"]), kind="met")
+        return st, ingest.repair_pass([key], m, http, at(h))
+
+    def total(m, key):
+        """(mm summed from the point series, hours from the first frame to the last, hours missing)."""
+        mh = m["models"][key]["met"]
+        ks = sorted(mh)
+        s = np.frombuffer((ingest.DATA / "series" / key / "m0_0.bin").read_bytes(), "<i2").reshape(len(ks), 8, 8, 4)
+        mm = gap = 0
+        for i in range(1, len(ks)):
+            dt = ingest._hours_between(ks[i - 1], ks[i])
+            mm += max(0, s[i, 4, 4, 3]) / met.SCALE_P * dt
+            gap += dt * met.precip_missing(mh[ks[i]])
+        return mm, ingest._hours_between(ks[0], ks[-1]), gap
+
+    models = {"hrdps": replace(MODELS["hrdps"], cycles=(0, 6, 12, 18), leads=tuple(range(0, 25)), latency_h=3),
+              "rdps": replace(MODELS["rdps"], cycles=(0, 12), leads=tuple(range(0, 37, 3)), latency_h=3)}
+    with tempfile.TemporaryDirectory() as d, mock.patch.dict(MODELS, models), \
+            mock.patch.object(G, "WIND", g), mock.patch.object(grib, "warp", warp), \
+            mock.patch.object(grib, "load_uv", uv), mock.patch.object(ingest, "NO_GUST", set()), \
+            mock.patch.object(ingest, "LOOKBACK_H", 72), mock.patch.object(ingest, "HISTORY_DAYS", 7.0), \
+            mock.patch.object(verify.Sampler, "from_disk", classmethod(lambda cls: None)):
+        for i, (key, model) in enumerate(models.items()):
+            every, n = model.interval, 48 // model.interval
+            runs = [k(every * j) for j in range(n)]
+            starts = runs[1:]  # nothing is summed before the first frame
+
+            def fresh(name):
+                root = Path(d) / key / name
+                for mod in (ingest, met, tiles, series, snow):
+                    mod.DATA = root
+                return {"models": {}}
+
+            saved = [(mod, mod.DATA) for mod in (ingest, met, tiles, series, snow)]
+            try:
+                # Runs arriving one by one: each start hour keeps the rate of the run before it.
+                m, http, fixes = fresh("live"), _SteadyRain(), []
+                for j, r in enumerate(runs):
+                    http.runs.add(r)
+                    fixes.append(one_pass(m, key, http, every * j + 4)[1])
+                mh = m["models"][key]["met"]
+                mm, hours, gap = total(m, key)
+                res.append((f"{key}: steady rain over {n} runs sums to 1 mm/h, nothing fetched twice",
+                            abs(mm - hours) < 1e-6 and gap == 0 and hours > 48 and not any(fixes)
+                            and all(mh[r] == [r, 0, runs[j]] for j, r in enumerate(starts))))
+                res.append((f"{key}: later leads are untouched", all(e == [runs[-1], e[1]] and e[1] > 0
+                            for q, e in mh.items() if q > runs[-1])))
+
+                # Everything at once, newest run first: no older frame to copy, so it is fetched.
+                m, http = fresh("outage"), _SteadyRain(runs)
+                fix = one_pass(m, key, http, 48)[1].get(key, {})
+                mm, hours, gap = total(m, key)
+                res.append((f"{key}: after an outage the older runs fill in, one request each",
+                            abs(mm - hours) < 1e-6 and gap == 0 and fix.get("fetched") == fix.get("requests") == len(starts)))
+
+                # The older runs are gone: missing, never dry, and not asked for again at once.
+                m, http = fresh("gone"), _SteadyRain(runs)
+                ingest.ingest_model(key, m, http, at(48))
+                http.gone = set(runs)
+                first = ingest.repair_pass([key], m, http, at(48)).get(key, {})
+                again = ingest.repair_pass([key], m, http, at(48.25)).get(key, {})
+                mh = m["models"][key]["met"]
+                res.append((f"{key}: missing stays missing, with no retry the next pass",
+                            all(mh[r] == [r, 0] and (met.read(key, r)[..., 3] == met.MISSING_P).all() for r in starts)
+                            and first["missing"] == len(starts) and first["requests"] > 0 and again["requests"] == 0))
+
+                # Snow transport: missing snowfall is not a dry step.
+                def snow_at_end(dry):
+                    for r in starts:
+                        a = met.read(key, r)
+                        a[..., 3] = 0 if dry else met.MISSING_P
+                        met.store(key, r, a)
+                        mh[r] = [r, 0, "x"] if dry else [r, 0]
+                    snow.build(key, m["models"][key])
+                    return (ingest.DATA / "snow" / key / f"{k(24)}.bin").read_bytes()
+                missing, dry = snow_at_end(False), snow_at_end(True)
+                for r in starts:
+                    a = met.read(key, r)
+                    a[..., 3] = met.SCALE_P
+                    met.store(key, r, a)
+                snow.build(key, m["models"][key])
+                real = (ingest.DATA / "snow" / key / f"{k(24)}.bin").read_bytes()
+                res.append((f"{key}: snow transport doesn't read missing precipitation as dry", missing == real != dry))
+
+                # A dry lead-0 file left under the older run's entry by an interrupted pass is no evidence.
+                m, http = fresh("crash"), _SteadyRain(runs[:1])
+                ingest.ingest_model(key, m, http, at(4))
+                a = met.read(key, runs[1])
+                a[..., 3] = 0
+                met.store(key, runs[1], a)
+                http.runs.add(runs[1])
+                http.gone.add(runs[0])
+                one_pass(m, key, http, every + 4)
+                res.append((f"{key}: a dry file from an interrupted pass isn't taken as real",
+                            m["models"][key]["met"][runs[1]] == [runs[1], 0]))
+            finally:
+                for mod, old in saved:
+                    mod.DATA = old
+
+        # Coarser late leads: 1 h of precipitation at a 3 h spacing must not stand for all 3 hours.
+        key = "hrdps"
+        MODELS[key] = replace(models[key], cycles=(0, 12), leads=(*range(0, 7), *range(9, 25, 3)))
+        saved = [(mod, mod.DATA) for mod in (ingest, met, tiles, series, snow)]
+        try:
+            for mod, _ in saved:
+                mod.DATA = Path(d) / "coarse"
+            m, http = {"models": {}}, _SteadyRain([k(0)])
+            one_pass(m, key, http, 4)
+            http.runs.add(k(12))
+            fix = one_pass(m, key, http, 16)[1].get(key, {})
+            res.append(("a rate over other hours than the gap is left out, without a request",
+                        m["models"][key]["met"][k(12)] == [k(12), 0] and fix.get("requests") == 0))
+            # ... and one that stops matching (here the hour before appears) is taken back.
+            mh = m["models"][key]["met"]
+            mh[k(12)] = [k(12), 0, k(0)]
+            ingest.repair_pass([key], m, http, at(16))
+            res.append(("a stored rate that no longer matches the gap is taken back", mh[k(12)] == [k(12), 0]))
+        finally:
+            for mod, old in saved:
+                mod.DATA = old
+    return res
