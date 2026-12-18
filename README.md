@@ -220,6 +220,11 @@ LAN only for now (`http://cube:8097`).
   wholly covered by finer ones are skipped, and fine terrain tiles are fetched only near the centre.
   Colours still come from the 30 m MRDEM; the relief only shapes them. CSP allows `s3.amazonaws.com`.
 - Wind arrows (2 km grid, thinned by zoom).
+- Wind stripes: short dashes along the wind on terrain that passes the kite filter, pointed and dark at the
+  downwind end, fading upwind. On by default (`str=0` in the URL turns them off). Drawn in the layer's fragment
+  shader on a square lattice fixed to the map; its cells double with zoom (and distance when tilted), so a dash
+  stays 22–43 px long. Each cell has one direction: the corrected wind at its centre, at the overview terrain's
+  elevation there, as the wind arrows use. No stripes below about 4 km/h, with the filter off, in A − B or in snow transport.
 - Pins: one shared list for everyone, stored by the `pins` service (SQLite,
   `pins/server.py`, proxied by nginx at `/api/pins`). Anyone can add, rename or delete;
   deletes are soft, every change is logged with a salted IP hash, writes are rate limited

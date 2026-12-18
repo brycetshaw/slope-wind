@@ -16,8 +16,8 @@
 // week before (see lib/snow.ts); slopes are loading (lee), cross-loading or scouring (windward),
 // and reverse loading (loaded now, scoured the week before) is striped yellow.
 //
-// Wind stripes: terrain that passes the kite filter carries short dashes along the wind, dark at the
-// downwind end and fading upwind. They sit in a square lattice fixed to the map whose cells double or halve
+// Wind stripes: terrain that passes the kite filter carries short dashes along the wind, dark and
+// pointed at the downwind end and fading upwind. They sit in a square lattice fixed to the map whose cells double or halve
 // with zoom (and with distance when tilted). Each cell has one direction, the wind at its centre, and
 // its dashes stay inside the cell's circle, so a turning wind never bends or cuts a dash at a cell edge.
 
@@ -156,7 +156,7 @@ vec3 diverge(float v, vec3 neg, vec3 pos) {
   return t >= 0.0 ? mix(NEUTRAL, pos, pow(t, 0.75)) : mix(NEUTRAL, neg, pow(-t, 0.75));
 }
 
-const float CELL = 46.0;      // stripe cell size on screen, CSS px (between CELL / 1.41 and CELL * 1.41)
+const float CELL = 38.0;      // stripe cell size on screen, CSS px (between CELL / 1.41 and CELL * 1.41)
 
 // Wind stripes of one lattice level (n cells per coarsest cell, each px wide on screen) at this pixel:
 // x = the dark dash, y = the dash with its light edge. dx, dy: v_cell's change per device pixel.
@@ -178,17 +178,19 @@ vec2 dashes(float n, float px, vec2 dx, vec2 dy) {
   // two dashes side by side, staggered along the wind
   float x = dot(q, a), y = dot(q, b);
   float side = y < 0.0 ? -1.0 : 1.0;
-  float s = (x - side * 0.09) / 0.33;         // -1 at the upwind end, 1 at the downwind end
-  float r = (abs(y) - 0.23) * px;             // CSS px off the dash's axis
+  float s = (x - side * 0.05) / 0.4;         // -1 at the upwind end, 1 at the downwind end
+  float r = (abs(y) - 0.2) * px;             // CSS px off the dash's axis
   float tail = clamp(0.5 * s + 0.5, 0.0, 1.0);
   // antialias by the pixel's footprint across and along the dash, in CSS px
   float fr = max(1e-3, (abs(dot(dx, b)) + abs(dot(dy, b))) * n * px);
   float fs = max(1e-3, (abs(dot(dx, a)) + abs(dot(dy, a))) * n * px);
-  float end = clamp((1.0 - abs(s)) * 0.33 * px / fs + 0.5, 0.0, 1.0);
-  float hw = mix(0.4, 1.15, tail);
+  float end = clamp((1.0 - abs(s)) * 0.4 * px / fs + 0.5, 0.0, 1.0);
+  // a thin shaft with a small pointed head (the last 6 px): a plain wedge reads as pointing upwind
+  float left = (1.0 - s) * 0.4 * px;
+  float hw = left < 6.0 ? 0.42 * max(left, 0.0) : 0.75;
   vec2 hws = vec2(hw, hw + 1.0);
   vec2 cov = clamp((hws + 0.5 * fr - abs(r)) / fr, 0.0, 1.0) * min(vec2(1.0), 2.0 * hws / fr);
-  return cov * end * on * smoothstep(0.0, 0.9, tail) * smoothstep(12.0, 22.0, px);
+  return cov * end * on * smoothstep(0.0, 0.85, tail) * smoothstep(12.0, 22.0, px);
 }
 
 void main() {
@@ -282,8 +284,8 @@ void main() {
     vec2 m = vec2(0.0);
     if (f < 1.0) m += (1.0 - f) * dashes(n, px0 / n, cdx, cdy);
     if (f > 0.0) m += f * dashes(2.0 * n, 0.5 * px0 / n, cdx, cdy);
-    col = mix(col, vec3(1.0), 0.45 * (m.y - m.x));
-    col = mix(col, vec3(0.07), 0.8 * m.x);
+    col = mix(col, vec3(1.0), 0.5 * (m.y - m.x));
+    col = mix(col, vec3(0.07), 0.88 * m.x);
   }
   o = vec4(col * alpha, alpha);
 }`;

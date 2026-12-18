@@ -26,6 +26,12 @@ it("keeps the provisional pins switch, on by default", () => {
   expect(parseSettings("?" + settingsQuery(parseSettings("?prov=0"))).prov).toBe(false);
 });
 
+it("keeps the wind stripes switch, on by default", () => {
+  expect(parseSettings("").stripes).toBe(true);
+  expect(settingsQuery(parseSettings(""))).not.toContain("str=");
+  expect(parseSettings("?" + settingsQuery(parseSettings("?str=0"))).stripes).toBe(false);
+});
+
 it("keeps the 3D terrain setting, auto by default", () => {
   expect(parseSettings("").relief).toBe("auto");
   expect(parseSettings("?3d=off").relief).toBe("off");
