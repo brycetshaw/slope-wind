@@ -14,7 +14,8 @@ import { useDismissed } from "../hooks/useDismissed";
 import { useSettings } from "../hooks/useSettings";
 import type { PinView } from "./PinsTab";
 import { terrainView, useTerrainPyramid } from "../hooks/useTerrain";
-import { HOUR, bracket, clampTime, hourlyTimes, terrainPoint, toNorm } from "../lib/data";
+import { keyTimes, stepKey } from "../lib/keytimes";
+import { bracket, clampTime, hourlyTimes, terrainPoint, toNorm } from "../lib/data";
 import { prefetch } from "../lib/frames";
 import { sampleField } from "../lib/tiles";
 import { useNeed } from "../hooks/useNeed";
@@ -80,6 +81,7 @@ export function App() {
 
   // ---------------------------------------------------------------- time
   const times = useMemo(() => hourlyTimes(manifest), [manifest]);
+  const keyed = useMemo(() => keyTimes(times), [times]);
   const setTime = useCallback((t: number) => { if (times.length) set({ t: clampTime(times, t) }); }, [times, set]);
 
   // when the data changes: keep the models and the time valid
@@ -311,16 +313,16 @@ export function App() {
 
   useEffect(() => { document.body.classList.toggle("detail-open", !!point); }, [point]);
 
-  // keyboard: ← → step the time, Esc closes the point view
-  const keys = useRef({ t: s.t, setTime, requestClose });
-  keys.current = { t: s.t, setTime, requestClose };
+  // keyboard: ← → step to the previous / next key time, Esc closes the point view
+  const keys = useRef({ t: s.t, keyed, setTime, requestClose });
+  keys.current = { t: s.t, keyed, setTime, requestClose };
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if ((e.target as Element | null)?.closest?.("input, select, textarea")) return;
       const k = keys.current;
       if (e.key === "Escape" && pointRef.current) k.requestClose();
-      if (e.key === "ArrowLeft") k.setTime(k.t - HOUR);
-      if (e.key === "ArrowRight") k.setTime(k.t + HOUR);
+      if (e.key === "ArrowLeft") k.setTime(stepKey(k.keyed, k.t, -1));
+      if (e.key === "ArrowRight") k.setTime(stepKey(k.keyed, k.t, 1));
     };
     document.addEventListener("keydown", down);
     return () => document.removeEventListener("keydown", down);
