@@ -24,11 +24,18 @@ Missing values are null (never 0). The last SW_STATIONS_DAYS days are kept. Ever
 time (a station carried over from an older pass lacks pcp and swe until its feed answers again).
 
 Precipitation and snow water equivalent (what each station reported; the models are not involved):
-- pcp: mm in the hour ending at t. MSC: pcpn_amt_pst1hr (weighing gauge, all precipitation). Avalanche
-  Canada: hourlyPrecip, else the rise of the running total totalPrecip since the hour before (checked
-  on Boulder Creek, where the two agree for 167 of 167 hours; the total only rises, in mm). Partners
-  (PC-NRMB, BC-FOR) send rnfl_amt_pst1hr only, rainfall: a tipping bucket that reads little or nothing in
-  snow (Fidelity, Dec 2026: 1-2 mm/h of snowfall on Avalanche Canada's gauge, 0 on the partner feed).
+- pcp: mm in the hour ending at t, on the hour only (null at :15, :30, :45 of a station that reports every
+  15 minutes: those rows repeat the last hour's amount). MSC: pcpn_amt_pst1hr (weighing gauge, all
+  precipitation). Avalanche Canada: hourlyPrecip, else the change of the running total totalPrecip over the hour
+  (checked on Boulder Creek, where the two agree for 167 of 167 hours; the total is in mm). Partners (PC-NRMB,
+  BC-FOR) send rnfl_amt_pst1hr only, rainfall: a tipping bucket that reads little or nothing in snow (Fidelity,
+  Dec 2026: 1-2 mm/h of snowfall on Avalanche Canada's gauge, 0 on the partner feed). Small negatives (down
+  to -2 mm) are gauge noise and are published as reported, so a sum over a period stays unbiased; sentinels,
+  values below -2 or above 100 mm, hourly amounts above 30 mm (a gauge serviced, not weather) and totals that
+  are not plausible (0..20000 mm) are null. Values whose SWOB qa_summary is -10 (suppressed: the provider says
+  not to use it), -1 (missing) or 0 (error) are null: PC-NRMB sends 0 mm with qa -10 from gauges it has
+  suppressed (8 of 16 stations in Dec 2026). SWOB-ML User Guide, qa_summary: -10 suppressed, -1 missing,
+  0 error, 10 doubtful, 15 suspect, 20 inconsistent, 100 passed (dd.weather.gc.ca/observations/doc).
 - rain_only: true on a station whose pcp is rainfall only, so it under-reads snow. A zero there in
   winter means "no rain", not "no precipitation".
 - swe: mm of water in the snowpack, a snow pillow (Avalanche Canada snowWaterEquivalent: 129 mm under
@@ -66,7 +73,7 @@ STATE = DATA / "state" / "stations.json"
 PAD = 0.05  # degrees: include stations just outside the wind area
 ECCC = os.environ.get("SW_ECCC_URL", "https://api.weather.gc.ca/collections/swob-realtime/items")
 ECCC_FIELDS = ("stn_nam-value,tc_id-value,date_tm-value,avg_wnd_spd_10m_pst1hr,max_wnd_spd_10m_pst1hr,"
-               "avg_wnd_dir_10m_pst1hr,air_temp,snw_dpth,avg_snw_dpth_pst5mts,pcpn_amt_pst1hr,rnfl_amt_pst1hr")
+               "avg_wnd_dir_10m_pst1hr,air_temp,snw_dpth,avg_snw_dpth_pst5mts,pcpn_amt_pst1hr,pcpn_amt_pst1hr-qa,rnfl_amt_pst1hr,rnfl_amt_pst1hr-qa")
 KEEP_UPPER = {"CS", "A", "AUT", "RCS", "CDA", "UBC", "BC", "AB"}
 # GeoMet partner providers: (data_pvdr, id prefix, network label)
 PARTNERS = (("PC-NRMB", "pc", "Parks Canada fire weather"), ("BC-FOR", "bcws", "BC Wildfire Service"))
@@ -118,22 +125,40 @@ def series(rows: list[dict]) -> dict:
             "pcp": avcan_pcp(by_t, times), "swe": col("snowWaterEquivalent")}
 
 
-TOTAL_JUMP_MM = 30.0   # a running total rising by more than this in an hour is the gauge (serviced, recalibrated), not weather
+HOURLY_MAX_MM = 30.0    # more in one hour (an hourlyPrecip, or a running total's rise) is the gauge, not weather
+PCP_NOISE_MM = 2.0      # a weighing gauge reads small negatives (-0.1 to -1.3 mm seen) as noise: kept as reported
+TOTAL_MAX_MM = 20000.0  # a running total outside 0..this is a sentinel or a fault
 
 
 def avcan_pcp(by_t: dict, times: list[int]) -> list:
-    """mm in the hour ending at each time: hourlyPrecip, else the rise of totalPrecip (a running total in
-    mm) since the hour before. A total that fell (a reset, a gauge emptied), jumped (Big Bend, 16 Dec 2026:
-    +95 mm in one hour on a dry day) or has no hour before it is missing."""
+    """mm in the hour ending at each time, on the hour only (a station reporting every 15 minutes repeats the
+    last hour's amount at :15, :30 and :45; summing those rows counts it four times). hourlyPrecip, else the
+    change of totalPrecip (a running total in mm) over the full hour, when both totals are plausible (0 to
+    TOTAL_MAX_MM, so -99.9 sentinels do not make a 0). Small negatives are gauge noise and stay; more than
+    HOURLY_MAX_MM (a gauge serviced: Big Bend, 16 Dec 2026, +95 mm on a dry hour) or a total that fell by more
+    than the noise (a reset) is missing."""
     out = []
-    for i, t in enumerate(times):
+    def total(t):
+        x = _num(by_t.get(t, {}).get("totalPrecip"))
+        return x if x is not None and 0 <= x <= TOTAL_MAX_MM else None
+
+    for t in times:
+        if t % 3600000:
+            out.append(None)
+            continue
         v = _num(by_t[t].get("hourlyPrecip"))
-        if v is None and i and times[i - 1] == t - 3600000:
-            a, b = _num(by_t[t].get("totalPrecip")), _num(by_t[times[i - 1]].get("totalPrecip"))
-            if a is not None and b is not None and 0 <= a - b <= TOTAL_JUMP_MM:
-                v = round(a - b, 1)
-        out.append(v)
+        if v is None:
+            a, b = total(t), total(t - 3600000)
+            v = None if a is None or b is None else round(a - b, 1)
+        out.append(v if v is not None and -PCP_NOISE_MM <= v <= HOURLY_MAX_MM else None)
     return out
+
+
+def qa_ok(p: dict, key: str) -> bool:
+    """SWOB-ML qa_summary of `key`: -10 suppressed (the provider says not to use it), -1 missing, 0 error are
+    not readings (a suppressed gauge sends 0 with qa -10). Above that, or no flag, the value stands."""
+    q = p.get(f"{key}-qa")
+    return not (isinstance(q, (int, float)) and not isinstance(q, bool) and q <= 0)
 
 
 def eccc_name(n: str) -> str:
@@ -180,9 +205,10 @@ def eccc_stations(http: Http, start: datetime) -> list[dict]:
         times = sorted(st["rows"])
         col = lambda *ks: [next((_num(st["rows"][t].get(k)) for k in ks if st["rows"][t].get(k) is not None), None)  # noqa: E731
                            for t in times]
-        pcp, rain = col("pcpn_amt_pst1hr"), False
+        rows = [st["rows"][t] for t in times]
+        pcp, rain = [_num(r.get("pcpn_amt_pst1hr")) if qa_ok(r, "pcpn_amt_pst1hr") else None for r in rows], False
         if not any(v is not None for v in pcp):   # no all-weather gauge: rainfall only, if that
-            pcp = col("rnfl_amt_pst1hr")
+            pcp = [_num(r.get("rnfl_amt_pst1hr")) if qa_ok(r, "rnfl_amt_pst1hr") else None for r in rows]
             rain = any(v is not None for v in pcp)
         out.append({"id": f"eccc-{tc}", "name": eccc_name(st["name"]), "lat": round(st["lat"], 5),
                     "lng": round(st["lng"], 5), "elev": None if st["elev"] is None else round(st["elev"]),
@@ -232,7 +258,8 @@ def partner_stations(http: Http, start: datetime) -> list[dict]:
             times = sorted(st["rows"])
             rows = [st["rows"][t] for t in times]
             spd = [_pick(r, "avg_wnd_spd_10m_pst1hr", "avg_wnd_spd_10m_pst10mts", "avg_wnd_spd_pst10mts") for r in rows]
-            temp, pcp = [_pick(r, "air_temp") for r in rows], [_pick(r, "rnfl_amt_pst1hr") for r in rows]
+            temp = [_pick(r, "air_temp") for r in rows]
+            pcp = [_pick(r, "rnfl_amt_pst1hr") if qa_ok(r, "rnfl_amt_pst1hr") else None for r in rows]
             if not any(v is not None for v in spd + temp + pcp):
                 continue
             out.append({"id": f"{prefix}-{sid}", "name": eccc_name(st["name"]), "lat": round(st["lat"], 5),
@@ -316,9 +343,10 @@ def _km(a: dict, b: dict) -> float:
 
 def sane(s: dict) -> dict:
     """Impossible readings (any source) become missing: a mean over 200 km/h or below 0, a gust outside
-    0..300, a direction outside 0..360, an hour's precipitation outside 0..100 mm, SWE outside 0..5000 mm.
-    Feeds send such values for sensor faults and "no reading" codes (-99, -9999)."""
-    lim = {"spd": (0, 200), "gust": (0, 300), "dir": (0, 360), "pcp": (0, 100), "swe": (0, 5000)}
+    0..300, a direction outside 0..360, an hour's precipitation outside -2..100 mm, SWE outside 0..5000 mm.
+    Feeds send such values for sensor faults and "no reading" codes (-99, -9999). Precipitation between -2 and
+    0 is gauge noise (-0.1 to -1.3 mm on 8 of 12 Avalanche Canada gauges) and is kept as reported."""
+    lim = {"spd": (0, 200), "gust": (0, 300), "dir": (0, 360), "pcp": (-PCP_NOISE_MM, 100), "swe": (0, 5000)}
     s = dict(s)   # a copy: the archive keeps the raw values (qc.py needs them as evidence)
     for k, (lo, hi) in lim.items():
         if s.get(k):
@@ -443,14 +471,24 @@ def selfcheck() -> list[tuple[str, bool]]:
     t0 = int(time.time()) // 3600 * 3600 * 1000 - 40 * H
     iso = lambda k: datetime.fromtimestamp((t0 + k * H) / 1000, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
 
-    # avcan: the hour's amount where given, else the total's rise; a gap, a reset or no total is missing
-    rows = [{"measurementDateTime": iso(k), **r} for k, r in
-            ((0, {"totalPrecip": 10.0}), (1, {"totalPrecip": 10.5}), (2, {"totalPrecip": 10.5, "hourlyPrecip": 0.2}),
-             (4, {"totalPrecip": 11.0}), (5, {"totalPrecip": 2.0}), (6, {"totalPrecip": 2.4}),
-             (7, {"totalPrecip": 97.4, "snowWaterEquivalent": 129}))]
+    # avcan: the hour's amount where given, else the total's change over the hour; a gap, a reset, a jump or no
+    # total is missing; a station reporting every 15 minutes gets pcp on the hour only
+    isom = lambda m: datetime.fromtimestamp(t0 / 1000 + m * 60, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+    rows = [{"measurementDateTime": isom(m), **r} for m, r in
+            ((0, {"totalPrecip": 10.0}), (60, {"totalPrecip": 10.5}), (120, {"totalPrecip": 10.5, "hourlyPrecip": 0.2}),
+             (240, {"totalPrecip": 11.0}), (300, {"totalPrecip": 2.0}), (360, {"totalPrecip": 2.4}),
+             (420, {"totalPrecip": 97.4, "snowWaterEquivalent": 129}),
+             (480, {"totalPrecip": -99.9}), (540, {"totalPrecip": -99.9}), (600, {"totalPrecip": -7.0}),
+             (660, {"totalPrecip": 12.0}), (720, {"totalPrecip": 12.0}), (780, {"totalPrecip": 11.8}))]
     ser = series(rows)
+    quarter = [{"measurementDateTime": isom(m), "hourlyPrecip": v} for m, v in
+               ((0, 0.4), (15, 0.4), (30, 0.4), (45, 0.4), (60, 0.0), (75, 0.0), (90, 0.0), (105, 0.0), (120, -0.3),
+                (135, -0.3), (180, 50.0), (195, 50.0), (240, -99.9))]
+    qs = series(quarter)["pcp"]
+    qt = series([{"measurementDateTime": isom(m), "totalPrecip": v} for m, v in
+                 ((0, 10.0), (15, 10.2), (30, 10.4), (45, 10.5), (60, 10.6), (75, 10.9), (120, 10.6))])["pcp"]
     # feed values that cannot be: a negative or "no reading" code
-    bad = sane({"pcp": [-99.9, 0.0, 400.0, 2.4], "swe": [-9999, 130.0, None, 9e9], "spd": [3.0]})
+    bad = sane({"pcp": [-99.9, -0.3, 0.0, 400.0, 2.4], "swe": [-9999, 130.0, None, 9e9, 5.0], "spd": [3.0]})
     # MSC: the all-weather gauge; a station with only the rainfall reading is marked rain-only
     feats = lambda **p: {"type": "Feature", "geometry": {"coordinates": [-115.5, 51.2, 1500]},  # noqa: E731
                          "properties": {"stn_nam-value": "TEST", "date_tm-value": iso(0), **p}}
@@ -461,14 +499,17 @@ def selfcheck() -> list[tuple[str, bool]]:
             got.append(f)
         fake = types.SimpleNamespace(requests=0, get=lambda url, **k: json.dumps({"features": got}).encode())
         return {s["id"]: s for s in eccc_stations(fake, datetime.now(timezone.utc))}
-    ec = eccc([{"pcpn_amt_pst1hr": 0.6, "rnfl_amt_pst1hr": 0}, {"rnfl_amt_pst1hr": 0.3}, {"air_temp": -5}])
+    ec = eccc([{"pcpn_amt_pst1hr": 0.6, "rnfl_amt_pst1hr": 0}, {"rnfl_amt_pst1hr": 0.3}, {"air_temp": -5},
+                {"pcpn_amt_pst1hr": 0.0, "pcpn_amt_pst1hr-qa": -10}])
     # partners: rainfall only; one with no wind is kept but is not a wind station
     def partners(props):
         got = [feats(**{"stn_id-value": f"P{i}", "_is-minutely_obs-value": False, "date_tm-value": iso(0), **p})
                for i, p in enumerate(props)]
         fake = types.SimpleNamespace(requests=0, get=lambda url, **k: json.dumps({"features": got if "PC-NRMB" in url else []}).encode())
         return {s["id"]: s for s in partner_stations(fake, datetime.now(timezone.utc))}
-    pt = partners([{"avg_wnd_spd_pst10mts": 12.0, "rnfl_amt_pst1hr": 0.0}, {"air_temp": -3.0, "rnfl_amt_pst1hr": 1.2}, {"foo": 1}])
+    pt = partners([{"avg_wnd_spd_pst10mts": 12.0, "rnfl_amt_pst1hr": 0.0, "rnfl_amt_pst1hr-qa": -10},
+                   {"air_temp": -3.0, "rnfl_amt_pst1hr": 1.2, "rnfl_amt_pst1hr-qa": 100}, {"foo": 1},
+                   {"avg_wnd_spd_pst10mts": 9.0, "rnfl_amt_pst1hr": 0.0, "rnfl_amt_pst1hr-qa": 100}])
 
     # update(): the no-wind partner goes to no_wind only; the archive and `stations` hold wind stations alone
     from . import verify as V
@@ -501,16 +542,25 @@ def selfcheck() -> list[tuple[str, bool]]:
     finally:
         V.DB, g["OUT"], g["STATE"], g["avcan_stations"], g["eccc_stations"], g["partner_stations"], g["windsmobi_stations"] = saved
     return [
-        ("avcan precipitation: hourly amount, else the total's rise; a gap, a reset, a jump or no total is missing, SWE is a level",
-         ser["pcp"] == [None, 0.5, 0.2, None, None, 0.4, None] and ser["swe"][-1] == 129 and len({len(v) for v in ser.values()}) == 1),
+        ("avcan precipitation: hourly amount, else the total's change; a gap, a reset, a jump, a sentinel or no total is missing; "
+         "a total of -7 then 12 is not a 19; small negatives are kept; SWE is a level",
+         ser["pcp"] == [None, 0.5, 0.2, None, None, 0.4, None, None, None, None, None, 0.0, -0.2]
+         and ser["swe"][6] == 129 and len({len(v) for v in ser.values()}) == 1),
+        ("a station reporting every 15 minutes: pcp on the hour only, so the day's sum is not counted four times; "
+         "-0.3 noise kept, 50 mm in an hour and -99.9 are missing",
+         qs == [0.4, None, None, None, 0.0, None, None, None, -0.3, None, None, None, None]
+         and qt == [None, None, None, None, 0.6, None, 0.0]),
         ("impossible precipitation and SWE (negative, 'no reading' codes, absurd) are missing; wind is untouched",
-         bad == {"pcp": [None, 0.0, None, 2.4], "swe": [None, 130.0, None, None], "spd": [3.0]}),
-        ("MSC: the all-weather gauge is pcp; rainfall alone is pcp and marks the station rain-only; no gauge is null, not 0",
+         bad == {"pcp": [None, -0.3, 0.0, None, 2.4], "swe": [None, 130.0, None, None, 5.0], "spd": [3.0]}),
+        ("MSC: the all-weather gauge is pcp; rainfall alone is pcp and marks the station rain-only; no gauge, or a suppressed one (qa -10), is null, not 0",
          ec["eccc-T0"]["pcp"] == [0.6] and "rain_only" not in ec["eccc-T0"] and ec["eccc-T1"]["pcp"] == [0.3]
-         and ec["eccc-T1"].get("rain_only") and ec["eccc-T2"]["pcp"] == [None] and "rain_only" not in ec["eccc-T2"]),
-        ("partners: rainfall is pcp on a rain-only station; a station with no wind but a reading is kept; nothing at all is not",
-         pt["pc-P0"]["pcp"] == [0.0] and pt["pc-P0"].get("rain_only") and "pc-P1" in pt and not has_wind(pt["pc-P1"])
-         and pt["pc-P1"]["pcp"] == [1.2] and "pc-P2" not in pt),
+         and ec["eccc-T1"].get("rain_only") and ec["eccc-T2"]["pcp"] == [None] and "rain_only" not in ec["eccc-T2"]
+         and ec["eccc-T3"]["pcp"] == [None]),
+        ("partners: rainfall is pcp on a rain-only station; a zero flagged suppressed (qa -10) is null, not a dry hour; "
+         "a station with no wind but a reading is kept; nothing at all is not",
+         pt["pc-P3"]["pcp"] == [0.0] and pt["pc-P3"].get("rain_only") and "pc-P1" in pt and not has_wind(pt["pc-P1"])
+         and pt["pc-P1"]["pcp"] == [1.2] and "pc-P2" not in pt
+         and pt["pc-P0"]["pcp"] == [None] and not pt["pc-P0"].get("rain_only")),
         ("a partner station with no wind is listed in no_wind only: not in stations, the archive or the stations count",
          ids == {"stations": ["a1", "pc-w", "wm-w"], "no_wind": ["pc-n"]} and arch == {"a1", "pc-w", "wm-w"}),
         ("a no-wind partner at the site of a paragliding station does not displace it",
