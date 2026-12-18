@@ -28,6 +28,7 @@ function StationRow({ st, t, onOpen }: { st: Station; t: number; onOpen: () => v
     const temp = st.temp?.[i], hs = st.hs?.[i];
     if (temp != null) bits.push(`${temp.toFixed(1)} °C`);
     if (hs != null) bits.push(`snow ${Math.round(hs)} cm`);
+    if (temp == null && st.spd[i] == null && st.pcp?.[i] != null) bits.push(`${st.pcp[i]!.toFixed(1)} mm in the hour`);
     const d24 = hsChange(st, i, 24);
     if (d24 != null && Math.abs(d24) >= 1) bits.push(`${d24 > 0 ? "+" : ""}${Math.round(d24)} cm in 24 h`);
   }

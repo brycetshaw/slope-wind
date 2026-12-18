@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { STATION_MIN_ZOOM, fmtObsWind, hsChange, obsAt, stationSeries, stationsInView } from "./stations";
+import { STATION_MIN_ZOOM, depthChange, fmtObsWind, hsChange, mergeNoWind, notReported, obsAt, precipWindow, reports, rowAt, stationSeries, stationsInView } from "./stations";
 import type { Station } from "./types";
 
 const H = 3600e3;
@@ -52,4 +52,55 @@ describe("stationsInView", () => {
     expect(ids(8)).toEqual(["b", "c"]); // a and b are ~70 m apart: one marker, the one reporting
     expect(ids(17)).toEqual(["a", "b", "c"]); // far apart on screen when zoomed in
   });
+});
+
+describe("measured precipitation windows", () => {
+  const now = t0 + 200 * H + 20 * 60e3;
+  // hourly amounts ending 0..n-1 hours before now's hour
+  const gauge = (pcp: (number | null)[], lag = 0) => {
+    const times = pcp.map((_, k) => t0 + (200 - lag - (pcp.length - 1 - k)) * H), none = pcp.map(() => null);
+    return station({ times, spd: none, gust: none, dir: none, temp: none, pcp });
+  };
+  it("counts gauge noise in the sum, and never totals below 0", () => {
+    const v = Array(24).fill(0.5); v[3] = -0.4; v[9] = -0.1;
+    expect(precipWindow(gauge(v), 24, now)).toMatchObject({ n: 24, complete: true, mm: expect.closeTo(10.5, 6) });
+    expect(precipWindow(gauge(Array(24).fill(-0.1)), 24, now).mm).toBe(0);
+  });
+  it("is incomplete when many hours are missing, and has no amount without readings", () => {
+    const v: (number | null)[] = Array(24).fill(0); v.fill(null, 4, 12);
+    expect(precipWindow(gauge(v), 24, now)).toMatchObject({ n: 16, complete: false });
+    expect(precipWindow(gauge(Array(24).fill(null)), 24, now)).toMatchObject({ n: 0, mm: null, complete: false });
+  });
+  it("allows for a late feed, but a feed that stopped two days ago has nothing for the last 24 h", () => {
+    expect(precipWindow(gauge(Array(72).fill(1), 2), 24, now)).toMatchObject({ n: 24, mm: 24, complete: true });
+    expect(precipWindow(gauge(Array(100).fill(1), 48), 24, now)).toMatchObject({ n: 0, mm: null });
+    expect(precipWindow(gauge(Array(100).fill(1), 48), 72, now)).toMatchObject({ n: 24, complete: false });
+  });
+  it("gives the snow-depth change from the reading nearest each window's start", () => {
+    const st = { ...gauge(Array(100).fill(null)), hs: Array.from({ length: 100 }, (_, k) => (k === 75 ? null : 100 + k)) };
+    expect(depthChange(st, 24, now)).toBeCloseTo(24, -1);
+    expect(depthChange(st, 168, now)).toBeNull();
+    expect(depthChange({ ...st, hs: st.hs.map((v, k) => (k === 99 ? 400 : v)) }, 24, now)).toBe("jump");
+  });
+});
+
+it("names what a station never reports, and keeps 'not in the file' apart from 'no readings'", () => {
+  const nulls = [null, null, null, null];
+  expect(notReported(station({ spd: nulls, gust: nulls, dir: nulls, pcp: nulls, hs: nulls, swe: nulls }))).toBe("wind, precipitation, snow depth or SWE");
+  expect(notReported(station({ pcp: [0, 0, 0, 0], hs: [1, 1, 1, 1], swe: [1, 1, 1, 1] }))).toBeNull();
+  expect(reports(station(), "pcp")).toBe("unknown");
+});
+
+it("does not pass a neighbour's reading off as a missing hour's", () => {
+  expect(rowAt(station(), t0 + H)).toBe(-1);
+  expect(rowAt(station(), t0 + 2 * H)).toBe(2);
+});
+
+it("lists stations without a wind sensor with the others, once, and finds their readings", () => {
+  const nulls = [null, null, null, null];
+  const gauge = station({ id: "g", spd: nulls, gust: nulls, dir: nulls, temp: nulls, pcp: [0, 1, 2, 3] });
+  const f = mergeNoWind({ updated: "", stations: [station()], no_wind: [gauge, station()] });
+  expect(f.stations.map((s) => s.id)).toEqual(["s", "g"]);
+  expect(obsAt(gauge, t0 + 2 * H)).toEqual({ i: 2, stale: 0 });
+  expect(stationSeries(gauge, null).times).toEqual([]);
 });
