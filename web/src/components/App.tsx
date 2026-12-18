@@ -151,9 +151,9 @@ export function App() {
       elevEnc: meta ? [meta.encoding.elev_offset, meta.encoding.elev_step] : [0, 1],
       filt: [s.smin, s.smax, s.slmin, s.slmax], maxOff: s.maxOff,
       filter: s.filter, scale: s.scale, diffScale: s.scale / 2, opacity: s.opacity,
-      flat: s.flatDeg, compare: s.compare,
+      flat: s.flatDeg, compare: s.compare, stripes: s.stripes,
     });
-  }, [layer, manifest, chain, s.comp, s.smin, s.smax, s.slmin, s.slmax, s.maxOff, s.filter, s.scale, s.opacity, s.flatDeg, s.compare]);
+  }, [layer, manifest, chain, s.comp, s.smin, s.smax, s.slmin, s.slmax, s.maxOff, s.filter, s.scale, s.opacity, s.flatDeg, s.compare, s.stripes]);
 
   useEffect(() => { if (map && ready) applyBase(map, s.base, s.labels, s.arrows); }, [map, ready, s.base, s.labels, s.arrows]);
 

@@ -15,6 +15,8 @@ export interface Settings {
   /** 0 = up/down slope, 1 = cross-slope, 2 = snow transport. */
   comp: 0 | 1 | 2;
   arrows: boolean;
+  /** Dashes along the wind on terrain that passes the kite filter. */
+  stripes: boolean;
   stations: boolean;
   /** Draw the provisional pins (researched candidate sites) on the map. */
   prov: boolean;
@@ -61,6 +63,7 @@ export function parseSettings(search: string): Settings {
     level: lv === 0 || lv === 1 || lv === 2 || lv === 3 ? lv : 0,
     comp: ([0, 1, 2] as const).find((c) => c === num("comp", 0)) ?? 0,
     arrows: q.get("arr") === "1",
+    stripes: q.get("str") !== "0",
     stations: q.get("st") !== "0",
     prov: q.get("prov") !== "0",
     chartView: oneOf("cv", ["wind", "weather", "cloud", "gram"], "wind"),
@@ -92,6 +95,7 @@ export function settingsQuery(s: Settings): string {
   if (s.relief !== "auto") p.set("3d", s.relief);
   if (!s.wn) p.set("wn", "0");
   if (!s.gap) p.set("gap", "0");
+  if (!s.stripes) p.set("str", "0");
   if (!s.prov) p.set("prov", "0");
   if (s.lines === "corr") p.set("ln", "corr");
   if (s.compare !== "off") p.set("b", s.b);

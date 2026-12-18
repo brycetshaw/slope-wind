@@ -20,7 +20,7 @@ export interface LegendModel {
   notes: LegendNote[];
 }
 
-export function legendModel(s: Pick<Settings, "compare" | "comp" | "scale" | "flatDeg" | "filter" | "a" | "b">, manifest: Manifest | null): LegendModel {
+export function legendModel(s: Pick<Settings, "compare" | "comp" | "scale" | "flatDeg" | "filter" | "stripes" | "a" | "b">, manifest: Manifest | null): LegendModel {
   if (s.comp === 2) {
     return {
       ramp: "linear-gradient(90deg, #cccccc, #9e1a85)",
@@ -50,6 +50,9 @@ export function legendModel(s: Pick<Settings, "compare" | "comp" | "scale" | "fl
   const notes: LegendNote[] = [];
   if (!diff) notes.push({ text: `flat ground (< ${s.flatDeg}°): total wind`, swatch: "linear-gradient(90deg, #ccc, #fac200)", wide: true });
   if (s.filter && !diff) notes.push({ text: "outside kite filter", swatch: "#eee", opacity: 0.5 });
+  if (s.filter && s.stripes && !diff) {
+    notes.push({ text: "stripes: wind direction, dark end downwind", swatch: "linear-gradient(90deg, #11111100, #111) center / 18px 2px no-repeat #fac200", wide: true });
+  }
   if (cross) notes.push({ text: "Left/right as you face uphill." });
   if (diff) notes.push({ text: `A = ${manifest?.models[s.a]?.label ?? s.a}, B = ${manifest?.models[s.b]?.label ?? s.b}` });
   return { ramp, labels, notes };
