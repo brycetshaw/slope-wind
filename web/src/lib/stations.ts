@@ -74,10 +74,21 @@ export interface PrecipWindow {
   complete: boolean;
 }
 
-/** Where a station's windows end: its newest value of the field if under 3 h old (feeds lag), else now. A dead feed's windows stay empty. */
+const median = (v: number[]) => { const s = [...v].sort((a, b) => a - b), k = s.length >> 1; return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2; };
+
+/** A feed's usual spacing of snow-depth readings up to a time, h (at least 1). */
+function depthStep(st: Station, now: number): number {
+  const ts = st.times.filter((t, i) => t <= now && st.hs?.[i] != null);
+  return Math.max(1, ts.length > 1 ? median(ts.slice(1).map((t, i) => (t - ts[i]) / HOUR)) : 1);
+}
+
+/** How old (h) a field's newest reading may be before its feed counts as stopped: 3 h, or two steps of a sparse snow-depth feed. */
+const freshFor = (st: Station, f: ObsField, now: number) => (f === "hs" ? Math.max(3, Math.min(9, 2 * depthStep(st, now))) : 3) * HOUR;
+
+/** Where a station's windows end: its newest value of the field while its feed is fresh (feeds lag), else now. A dead feed's windows stay empty. */
 export function windowEnd(st: Station, f: ObsField, now: number): number {
   const i = lastWith(st, [f], now);
-  return i >= 0 && now - st.times[i] < 3 * HOUR ? st.times[i] : Math.floor(now / HOUR) * HOUR;
+  return i >= 0 && now - st.times[i] < freshFor(st, f, now) ? st.times[i] : Math.floor(now / HOUR) * HOUR;
 }
 
 /** Measured precipitation over the last `hours`. */
@@ -92,25 +103,27 @@ export function precipWindow(st: Station, hours: number, now: number): PrecipWin
   return { hours, n, mm: n ? Math.max(0, sum) : null, complete: hours - n <= hours * 0.1 };
 }
 
-const median = (v: number[]) => { const s = [...v].sort((a, b) => a - b), k = s.length >> 1; return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2; };
-
 /**
  * Snow-depth change (cm) over the last `hours`. Depth sensors throw single wild readings, so each end is the
- * median of the readings near it (the last 4 h; 6 h about the start), null with fewer than 3 of them.
- * "jump" if still too large to be snow, or if a shorter window has a jump: a sensor stuck at its limit at both
- * ends of a long window would read as no change.
+ * median of the 3 readings nearest it, or of all within an hour's span where the feed is faster (3 readings
+ * 15 min apart could all be one glitch). They may lie up to 9 h away, for feeds that
+ * report every 3 h or skip hours; null with fewer than 3. "jump" if still too large to be snow, or if a shorter window has a jump:
+ * a sensor stuck at its limit at both ends of a long window would read as no change.
  */
 export function depthChange(st: Station, hours: number, now: number): number | "jump" | null {
   if (OBS_WINDOWS.some((h) => h < hours && depthChange(st, h, now) === "jump")) return "jump";
-  const end = windowEnd(st, "hs", now), start = end - hours * HOUR;
-  const near = (a: number, b: number) => {
-    const v = st.times.flatMap((t, i) => (t >= a && t <= b && st.hs?.[i] != null ? [st.hs[i]!] : []));
-    return v.length < 3 ? null : median(v);
+  const last = lastWith(st, ["hs"], now);
+  if (last < 0 || now - st.times[last] >= freshFor(st, "hs", now)) return null;
+  const end = st.times[last], step = depthStep(st, now), reach = 9 * HOUR;
+  // the file keeps 7 days up to now, so a feed running late has no readings before a 7-day window: start at its first
+  const start = Math.max(end - hours * HOUR, st.times[0]);
+  if (start - (end - hours * HOUR) > (2 + step) * HOUR) return null;
+  const near = (at: number, span: number) => {
+    const v = st.times.flatMap((t, i) => (t <= end && Math.abs(t - at) <= reach && st.hs?.[i] != null ? [{ d: Math.abs(t - at), v: st.hs[i]! }] : []))
+      .sort((a, b) => a.d - b.d).filter((x, k) => k < 3 || x.d <= span);
+    return v.length < 3 ? null : median(v.map((x) => x.v));
   };
-  // the file keeps 7 days up to now, so a feed running late has no readings before a 7-day window: use its first 6 h
-  const from = Math.max(start - 3 * HOUR, st.times[0]);
-  if (from > start + 3 * HOUR) return null;
-  const was = near(from, from + 6 * HOUR), is = near(end - 4 * HOUR, end);
+  const was = near(start, HOUR / 2), is = near(end, HOUR);
   if (was == null || is == null) return null;
   const d = is - was, k = Math.sqrt(hours / 24);
   return d > 80 * k || d < -40 * k ? "jump" : d;

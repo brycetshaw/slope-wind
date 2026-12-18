@@ -155,7 +155,7 @@ function Totals({ st, now }: { st: Station; now: number }) {
           )}
         </tbody>
       </table>
-      {hs && <p className="hint">Snow depth: change between the medians of a few hours of readings at each end, so one wild reading doesn't count.</p>}
+      {hs && <p className="hint">Snow depth: change between the medians of the three or more readings nearest each end, so one wild reading doesn't count.</p>}
       {pcp && st.rain_only && <p className="hint warn">This gauge measures rain and under-reads snow. A 0 in freezing weather doesn't mean it was dry.</p>}
     </section>
   );
