@@ -16,6 +16,10 @@ const C = GLYPH_SIZE / 2;
 /** Ring radius. */
 export const RING = 22;
 
+/** Pin arrow length: 10 to 28 px over 0-60 km/h, then on to 36 px at 120 (head tip reaches the ring), flat above. */
+export const arrowLen = (speed: number): number =>
+  speed <= 60 ? 10 + (18 * speed) / 60 : 28 + (8 * (Math.min(speed, 120) - 60)) / 60;
+
 /** Screen unit vector for a compass direction (y down). */
 export const dirVec = (deg: number): [number, number] => [Math.sin((deg * Math.PI) / 180), -Math.cos((deg * Math.PI) / 180)];
 
@@ -47,7 +51,7 @@ export function glyphShapes(info: GlyphInfo, mapBearing = 0): GlyphShapes {
   const w = info.wind;
   if (w && w.speed > 0.5) {
     const [dx, dy] = dirVec((w.from + 180) % 360 - mapBearing);
-    const len = 10 + (18 * Math.min(w.speed, 60)) / 60;
+    const len = arrowLen(w.speed);
     const color = info.flat ? FLAT_COLOR : w.up >= 0 ? UP_COLOR : DOWN_COLOR;
     const hx = C + (dx * len) / 2 + dx * 4, hy = C + (dy * len) / 2 + dy * 4;
     const px = -dy, py = dx;
