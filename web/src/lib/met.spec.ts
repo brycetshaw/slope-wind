@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accumulate, freezingLevel, pointWeather, precipSummary, snowFraction, tempAt, totals, windowText } from "./met";
+import { accumulate, freezingLevel, pointWeather, precipSummary, snowFraction, tempAt, totals, weatherRange, windowText } from "./met";
 import type { MetSeries } from "./types";
 
 const H = 3600e3;
@@ -90,5 +90,23 @@ describe("past precipitation windows", () => {
     expect(acc.times.at(-1)).toBe(t0 + 59 * H);
     expect(acc.snow.at(-1)).toBeCloseTo(24 * 0.5 + 11 * 2, 9);
     expect(accumulate(pointWeather(hourly(30, 96, rate), 2000), t0 + 24 * H).times).toEqual([]);
+  });
+  it("does not take paired holes for a schedule, but accepts 1 -> 3 -> 6 h", () => {
+    const drop = (m: MetSeries, hs: number[]) => { for (const h of hs) { const k = m.times.indexOf(t0 + h * H); for (const a of ["times", "t2", "t700", "z700", "prate"] as const) m[a].splice(k, 1); } return m; };
+    const paired = drop(hourly(0, 96, rate), [64, 65, 67, 68]);
+    expect(precipSummary(pointWeather(paired, 2000), now).past24.covered).toBe(false);
+    const sched = hourly(0, 120, rate);
+    const keep = sched.times.map((t) => { const h = (t - t0) / H; return h <= 60 || (h <= 96 && h % 3 === 0) || h % 6 === 0; });
+    for (const a of ["times", "t2", "t700", "z700", "prate"] as const) sched[a] = sched[a].filter((_, i) => keep[i]) as never;
+    expect(precipSummary(pointWeather(sched, 2000), now).past72.covered).toBe(true);
+    expect(precipSummary(pointWeather(sched, 2000), now).next24.covered).toBe(true);
+  });
+});
+
+describe("weather line with partly covered models", () => {
+  const wx = (covered: boolean, snow24: number) => ({ temp: -3, fzl: 1000, inversion: false, below: false, prate: 0, snowFrac: 1, rain24: 0, snow24, covered, cloud: null, clow: null, cmid: null, chigh: null });
+  it("uses only fully covered models, says how many, and never shows a partial sum", () => {
+    expect(weatherRange([wx(true, 10), wx(false, 3)])!.at(-1)).toBe("24 h after selected time: 10 cm snow (1 of 2 models)");
+    expect(weatherRange([wx(false, 3), wx(false, 4)])!.at(-1)).toBe("24 h after selected time: not enough data");
   });
 });

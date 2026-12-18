@@ -116,7 +116,9 @@ export const fmtDayTick = (t: number): string => fmtDay.format(t);
 
 /** The panels worth drawing: those with data, minus the slope panels on flat ground. */
 export function visiblePanels(which: Panel[], series: ChartSeries[], flat: boolean): Panel[] {
-  return which.filter((P) => !(flat && P.slope) && series.some((s) => has(s, P)));
+  // the precipitation panel stays (saying "not enough data") while any model has weather but no usable total
+  const noTotal = (P: Panel) => P.field === "precip" && series.some((s) => s.key !== "obs" && !s.extra && s.wtimes?.length);
+  return which.filter((P) => !(flat && P.slope) && (series.some((s) => has(s, P)) || noTotal(P)));
 }
 
 /** Every time with a value in any shown panel. */

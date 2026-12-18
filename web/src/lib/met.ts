@@ -79,17 +79,27 @@ type Precip = Pick<PointWeather, "times" | "rain" | "snow"> & { missing?: boolea
 /**
  * Where the model's steps can be trusted from t0: the end (ms) of the unbroken run of steps starting at t0, or null
  * if t0 itself isn't covered. A step covers (times[i-1], times[i]]. The model must have a time at or before t0; a step
- * is broken if its precipitation is missing or it is a hole: longer than an hour, unless a neighbouring step is
- * the same length (a model really stepping 3-hourly there, not an hourly one missing hours).
+ * is broken if its precipitation is missing or it is a hole. A step longer than an hour is real only as part of the
+ * model's own schedule: the run of equal steps it belongs to must not sit between shorter steps on both sides (hourly
+ * with hours missing, or 3-hourly with steps missing), so 1 -> 3 -> 6 h schedules and a transition step pass.
+ * Known limit: a hole right at the end of the series, after a shorter step, looks like a schedule change.
  */
 export function coverEnd(w: { times: number[]; missing?: boolean[] }, t0: number): number | null {
   const { times } = w, n = times.length;
   if (!n || times[0] > t0) return null;
+  const step = (i: number) => times[i] - times[i - 1];
+  const real = (i: number) => {
+    const d = step(i);
+    if (d <= HOUR) return true;
+    let a = i, b = i;
+    while (a > 1 && step(a - 1) === d) a--;
+    while (b < n - 1 && step(b + 1) === d) b++;
+    const left = a > 1 ? step(a - 1) : Infinity, right = b < n - 1 ? step(b + 1) : Infinity;
+    return !(left < d && right < d);
+  };
   for (let i = 1; i < n; i++) {
     if (times[i] <= t0) continue;
-    const d = times[i] - times[i - 1];
-    const real = d <= HOUR || d === times[i - 1] - times[i - 2] || d === times[i + 1] - times[i];
-    if (w.missing?.[i] || !real) return times[i - 1] > t0 ? times[i - 1] : null;
+    if (w.missing?.[i] || !real(i)) return times[i - 1] > t0 ? times[i - 1] : null;
   }
   return times[n - 1];
 }
@@ -219,10 +229,12 @@ export function weatherRange(wxs: PointWx[]): string[] | null {
   else if (valley) parts.push("freezing to the valley floor");
   const cl = wxs.filter((w) => w.cloud != null).map((w) => w.cloud!);
   if (cl.length) parts.push(`cloud ${rng(cl, (x) => String(Math.round(x)), "%")}`);
-  const sn = wxs.map((w) => w.snow24), rn = wxs.map((w) => w.rain24);
+  // only models with the whole 24 h: a partial sum must not read as a full one
+  const ok = wxs.filter((w) => w.covered);
+  const sn = ok.map((w) => w.snow24), rn = ok.map((w) => w.rain24);
   const p: string[] = [];
-  if (Math.max(...sn) >= 0.5) p.push(`${rng(sn, (x) => x.toFixed(x < 10 ? 1 : 0), " cm snow")}`);
-  if (Math.max(...rn) >= 0.5) p.push(`${rng(rn, (x) => x.toFixed(1), " mm rain")}`);
-  parts.push(`24 h after selected time: ${p.length ? p.join(", ") : "dry"}`);
+  if (sn.length && Math.max(...sn) >= 0.5) p.push(`${rng(sn, (x) => x.toFixed(x < 10 ? 1 : 0), " cm snow")}`);
+  if (rn.length && Math.max(...rn) >= 0.5) p.push(`${rng(rn, (x) => x.toFixed(1), " mm rain")}`);
+  parts.push(`24 h after selected time: ${!ok.length ? "not enough data" : p.length ? p.join(", ") : "dry"}${ok.length && ok.length < wxs.length ? ` (${ok.length} of ${wxs.length} models)` : ""}`);
   return parts;
 }

@@ -163,6 +163,9 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
                   <text x={x(now) + 3} y={top + 22} className="tick">now · forecast</text>
                 </>
               )}
+              {P.field === "precip" && !series.some((s) => s.precip?.length) && (
+                <text x={(M.l + W - M.r) / 2} y={top + 12 + (PH - 12) / 2} className="tick" textAnchor="middle">not enough data</text>
+              )}
               {P.top && <text x={W - M.r - 2} y={y(hi) + 10} className="tick" textAnchor="end">{P.top}</text>}
               {P.bottom && <text x={W - M.r - 2} y={y(lo) - 4} className="tick" textAnchor="end">{P.bottom}</text>}
               {refV != null && (
@@ -210,7 +213,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
       )}
 
       {panels.some((P) => P.field === "precip") && skipped.length > 0 && (
-        <div className="st-src">No total for {skipped.join(", ")}: data starts after the 48 h mark.</div>
+        <div className="st-src">No total for {skipped.join(", ")}: its data starts after the 48 h mark or has missing steps there.</div>
       )}
 
       <details onToggle={(e) => setTableOpen(e.currentTarget.open)}>
