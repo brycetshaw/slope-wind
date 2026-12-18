@@ -52,7 +52,7 @@ export function fmtVal(field: Field, v: number, s: ChartSeries, i: number): stri
     case "cross": return `cross ${sg(v)}`;
     case "temp": return `${v.toFixed(1)} °C`;
     case "precip": {
-      if (v < 0.05) return "dry so far";
+      if (v < 0.05) return "total 0";
       const sn = s.psnow?.[i] ?? 0, rn = s.prain?.[i] ?? 0;
       const p: string[] = [];
       if (sn >= 0.05) p.push(`${sn.toFixed(sn < 10 ? 1 : 0)} cm snow`);
@@ -98,7 +98,7 @@ export const WIND_PANELS: Panel[] = [
 ];
 export const WEATHER_PANELS: Panel[] = [
   { field: "temp", short: "Temp", times: "wtimes", title: "Temperature at this elevation, °C", range: "auto", zero: true },
-  { field: "precip", short: "Precip from now", times: "ptimes", title: "Precipitation from now, total mm water (≈ cm snow when cold)", range: "zero" },
+  { field: "precip", short: "Precip total", times: "ptimes", title: "Precip, total since 48 h ago (modelled), mm", range: "zero" },
   { field: "fzl", short: "Freezing lvl", times: "wtimes", title: "Freezing level, m", range: "auto", refKey: "elev", refLabel: "this spot" },
 ];
 export const CLOUD_PANELS: Panel[] = [
@@ -116,7 +116,9 @@ export const fmtDayTick = (t: number): string => fmtDay.format(t);
 
 /** The panels worth drawing: those with data, minus the slope panels on flat ground. */
 export function visiblePanels(which: Panel[], series: ChartSeries[], flat: boolean): Panel[] {
-  return which.filter((P) => !(flat && P.slope) && series.some((s) => has(s, P)));
+  // the precipitation panel stays (saying "not enough data") while any model has weather but no usable total
+  const noTotal = (P: Panel) => P.field === "precip" && series.some((s) => s.key !== "obs" && !s.extra && s.wtimes?.length);
+  return which.filter((P) => !(flat && P.slope) && (series.some((s) => has(s, P)) || noTotal(P)));
 }
 
 /** Every time with a value in any shown panel. */

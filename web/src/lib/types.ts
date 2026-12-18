@@ -40,8 +40,11 @@ export interface TerrainMeta {
   order: string[];
 }
 
-/** [run key YYYYMMDDHH, lead hours]. */
-export type RunRef = [string, number];
+/**
+ * [run key YYYYMMDDHH, lead hours]. A met entry at lead 0 is [run, 0, precipRun] when its precipitation is real;
+ * [run, 0] means the precipitation for that step is MISSING (not zero).
+ */
+export type RunRef = [string, number] | [string, number, string];
 
 export interface ModelMeta {
   label: string;
@@ -56,6 +59,8 @@ export interface ModelMeta {
   times: number[];
   metKeys: string[];
   metTimes: number[];
+  /** False where a met step's precipitation is missing (lead 0 without a precip run). */
+  metPrecipOk: boolean[];
   cloudKeys: string[];
   cloudTimes: number[];
   gustKeys: string[];
@@ -141,6 +146,8 @@ export interface MetSeries {
   z700: number[];
   /** mm/h. */
   prate: number[];
+  /** False at a step whose precipitation is missing (not zero). */
+  precipOk?: boolean[];
 }
 
 export interface CloudSeries {
@@ -265,6 +272,8 @@ export interface ChartSeries {
   precip?: number[];
   prain?: number[];
   psnow?: number[];
+  /** Models only: modelled precipitation for the last 24/48/72 h and next 24 h from the real now (lib/met). */
+  psum?: import("./met").PrecipSummary;
   // cloud
   ctimes?: number[];
   cloud?: (number | null)[] | null;
