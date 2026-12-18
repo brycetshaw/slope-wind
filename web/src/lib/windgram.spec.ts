@@ -59,11 +59,15 @@ describe("windgram", () => {
   });
 });
 
-it("keeps wind colour steps distinct and ordered for any band top", () => {
+it("switches from orange to red 25 km/h above the band top, for tops of 35 and 70", () => {
+  const red = (c: string) => Number(c.match(/\d+/g)![0]);
   for (const hi of [35, 70]) {
     const band: [number, number] = [15, hi];
-    const cs = [hi + 12, overRed(hi) + 10].map((v) => speedColor(v, band));
-    expect(new Set([speedColor(hi, band), ...cs]).size).toBe(3);
-    expect(overRed(hi)).toBeGreaterThan(hi);
+    expect(overRed(hi)).toBe(hi + 25);
+    const [top, justBelow, atRed] = [hi + 1, overRed(hi) - 0.01, overRed(hi)].map((v) => speedColor(v, band));
+    expect(justBelow).not.toBe(atRed);
+    // orange (r ~226-239, g > 80) before the switch, deep red (r <= 204, g < 50) at it
+    expect(top).toMatch(/^rgb\(2[23]\d,/);
+    expect(red(atRed)).toBeLessThanOrEqual(204);
   }
 });
