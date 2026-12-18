@@ -235,7 +235,7 @@ export function addLayers(map: MapLibreMap, layer: SlopeWindLayer): void {
     layout: {
       "icon-image": "wind-arrow", "icon-rotate": ["get", "rot"], "icon-rotation-alignment": "map",
       "icon-allow-overlap": true, "icon-ignore-placement": true,
-      "icon-size": ["interpolate", ["linear"], ["get", "spd"], 0, 0.25, 30, 0.5, 80, 0.85],
+      "icon-size": ["interpolate", ["linear"], ["get", "spd"], 0, 0.25, 30, 0.5, 80, 0.85, 120, 1.1],
     },
     paint: { "icon-color": "#111", "icon-halo-color": "#fff", "icon-halo-width": 1.2, "icon-opacity": 0.85 },
   });
