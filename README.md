@@ -10,7 +10,7 @@ upslope = -(u·dₑ + v·dₙ) × 3.6  km/h
 ```
 `(u, v)` is true-north model wind, `(dₑ, dₙ)` the 30 m downslope unit vector.
 Cross-slope mode shows `cross = −u·dₙ + v·dₑ` (+ = from your left as you face uphill).
-Grey = flat (< 2°). The kite filter (default wind 15–35 km/h, slope 5–25°, ≤ 60° off
+Grey = flat (< 2°). The kite filter (default wind 15–70 km/h, slope 5–25°, ≤ 60° off
 straight upslope) washes out everything else.
 
 ## Layout
