@@ -160,8 +160,8 @@ LAN only for now (`http://cube:8097`).
 - Weather stations: observed wind (average–gust, direction) from the stations on
   [avalanche.ca/weather/stations](https://avalanche.ca/weather/stations) (Parks Canada,
   BC MoTI, Kananaskis Country), 45 in the area. The ingest fetches the last 7 days every
-  30 min into `data/stations.json` (~40 KB gz). Square markers = measured; clicking one adds
-  an "Observed" line to the point chart next to the models. The endpoint
+  30 min into `data/stations.json` (~40 KB gz). Square markers = measured; clicking one opens
+  the station view (below). The endpoint
   (`weather.prod.avalanche.ca/stations`) is the one their map uses, not a documented API,
   so requests are kept light (one pass per 30 min, 0.5 s apart).
   Plus Environment Canada's own automatic stations (Banff CS, Nakiska Ridgetop, Yoho Park,
@@ -173,7 +173,18 @@ LAN only for now (`http://cube:8097`).
   `rain_only: true` on gauges that read rainfall only and under-read snow (Parks Canada and
   BC Wildfire partner feeds). Missing is null, small negatives are gauge noise and kept, values the
   provider flags suppressed (SWOB qa -10) are null. Partner stations with no wind sensor are in
-  `no_wind`, never in `stations`, so nothing in the wind fits or scores sees them.
+  `no_wind`, never in `stations`, so nothing in the wind fits or scores sees them; the web adds
+  them to its map and Stations tab (`loadStations`). A marker without a wind reading shows the temperature.
+- Station view: only what the station reported over the 7 days kept, with nothing from the models
+  loaded or computed. Latest reading and its age, what the station doesn't report, measured
+  precipitation and snow-depth change over 24/48/72 h and 7 days with the hours of readings each
+  total rests on ("incomplete" when more than 1 hour in 10 is missing), charts with gaps hatched, and
+  every row in a table, newest first. Negative hourly amounts count in the sums. Rain-only gauges are
+  labelled. Windows end at the newest reading if it is under 3 h old
+  (the view says when), else now. Snow-depth change compares the median of a few hours of readings at each
+  end, as depth sensors throw single wild values; the table shows them as sent. **Model forecast
+  here** opens the model view for that station (its fits, latest-reading correction and an "Observed"
+  line beside the models); it starts closed for every station opened.
 - Default model: RRFS 3 km.
 - Weather: temperature, precipitation (rain vs snow) and freezing level per model.
   The ingest stores 2 m temperature, 700 hPa temperature and height, and the precipitation
@@ -206,7 +217,8 @@ LAN only for now (`http://cube:8097`).
   pick a time of day on the selected day. Now, shared links and chart taps can still land on
   any hour, which the slider shows at its true position. Play pauses 1.6 s on each stop.
 - Stations tab: every station, nearest first, with observed wind (avg–gust), temperature,
-  snow height and its 24 h change (changes > 80 cm or < -40 cm are treated as sensor glitches).
+  snow height and its 24 h change, worked out as in the station view (changes > 80 cm or < -40 cm are
+  treated as sensor glitches).
 
 - Base map: OpenFreeMap (light), OpenTopoMap (topo, contours, trails) or Esri World Imagery (satellite), plus an overlay
   of peaks (with elevations), huts and trails from OpenStreetMap drawn above the wind colours.
@@ -325,7 +337,7 @@ reverse-engineered, and Alberta Environment's other data pages were not checked;
 ## Calibration and the /skill page (0.17)
 
 **0.31 changes** (from Andrew's review; details in the `calib.py` docstring and course Lesson 14):
-station QC (`qc.py`, flagged hours in `verify/qc.json`, "sensor suspect" in the station view; since 0.37 also impossible readings: a mean over 200 km/h, below 0 or above its own gust, a gust over 300 treated as missing, and a station with ≥ 3 % garbage hours dropped as an unreliable sensor; the station view shows them as missing); open
+station QC (`qc.py`, flagged hours in `verify/qc.json`, "sensor suspect" in the station view and its model view; since 0.37 also impossible readings: a mean over 200 km/h, below 0 or above its own gust, a gust over 300 treated as missing, and a station with ≥ 3 % garbage hours dropped as an unreliable sensor; the station view shows them as missing); open
 stations = ≥ 2 % of hours at 20 km/h (`SW_CALIB_OPEN_SHARE`); the gate scores windy hours against the
 better of plain 10 m and the fixed blend, with an all-hours guard; a physics baseline is scored beside
 it; hidden-station scores and the typical miss at pins (`global.err` in calib.json).
@@ -354,7 +366,7 @@ decoupled when the station is ≥ 10 km/h and 2× off its usual correction (or �
 thick between the surface and 700 hPa cools by < 1 °C/km or warms. The profile is the station thermometer, then
 the model's 1000–750 hPa temperatures (`fc_arch.tp*`, from Open-Meteo's forecast API `past_days`; ECMWF has
 1000/925/850 only), then 700 hPa. Recomputed after each calibration; hours most models flag are marked
-"decoupled (stable layer)" in the station view. 45 days to 11 Dec, 160 open stations: layer on 27–48 % of
+"decoupled (stable layer)" in the station's model view. 45 days to 11 Dec, 160 open stations: layer on 27–48 % of
 hours, big miss on 8–10 %, both on 2–4 %. A coupled-only station fit and a station factor on model-layer
 hours both lost the 0.3 km/h gate for every model, so the map is unchanged. `proffill --days 45` back-fills
 the profiles for open stations (`--force`: all); the daily archive top-up keeps every station current.
@@ -400,7 +412,7 @@ averaged to hours. Not added: ski-area summits (no open feed found), Alberta 511
 
 ## Next hours at a station from its latest reading (0.38)
 
-At a station's point view, each model's station fit is nudged by the station's newest reading:
+In a station's model view ("Model forecast here"), each model's station fit is nudged by the station's newest reading:
 `speed(t) = fit(t) + a(h) * (reading - fit at the reading's time)`, direction untouched, the gust scaled by the same
 ratio (never below the wind). It is its own step ("Latest reading", after "Fitted to this station"), with an "i" saying
 which reading and how old, and the plain fit stays one step above it. Not at pins or on the map (neighbours' errors

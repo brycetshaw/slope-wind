@@ -1,9 +1,9 @@
 import type { Map as MapLibreMap } from "maplibre-gl";
-import { fmtObsWind, fmtStale, obsAt } from "../lib/stations";
+import { fmtObsWind, fmtStale, obsAt, reports } from "../lib/stations";
 import type { Station } from "../lib/types";
 import { MapMarker } from "./MapMarker";
 
-/** Square marker (square = measured, round = model) with an arrow where the wind blows to. */
+/** Square marker (square = measured, round = model) with an arrow where the wind blows to, or the temperature where there is no wind reading. */
 export function StationIcon({ st, i, bearing }: { st: Station; i: number | null; bearing: number }) {
   const spd = i == null ? null : st.spd[i], dir = i == null ? null : st.dir[i];
   let mark;
@@ -20,6 +20,10 @@ export function StationIcon({ st, i, bearing }: { st: Station; i: number | null;
         <path d={`M${hx},${hy} L${hx - dx * 6 + px * 4},${hy - dy * 6 + py * 4} L${hx - dx * 6 - px * 4},${hy - dy * 6 - py * 4} Z`} fill="#fff" />
       </>
     );
+  } else if (spd == null) {
+    // no wind reading must not look like a calm: the temperature instead, else a dash
+    const temp = st.temp?.[i];
+    mark = <text x={18} y={22} textAnchor="middle" fill="#fff" fontSize={11} fontWeight={600}>{temp != null ? `${Math.round(temp)}°`.replace("-", "−").replace(/^−0/, "0") : "–"}</text>;
   } else {
     mark = <circle cx={18} cy={18} r={2.5} fill="#fff" />;
   }
@@ -36,15 +40,17 @@ interface Props {
   st: Station;
   t: number;
   bearing: number;
+  /** Its view is open. */
+  open?: boolean;
   onClick: (st: Station) => void;
 }
 
-export function StationMarker({ map, st, t, bearing, onClick }: Props) {
+export function StationMarker({ map, st, t, bearing, open = false, onClick }: Props) {
   const o = obsAt(st, t);
   const temp = o ? st.temp?.[o.i] : null;
   return (
     <MapMarker map={map} lng={st.lng} lat={st.lat} className="station-marker"
-      toggles={{ stale: !!o?.stale, none: !o }}
+      toggles={{ stale: !!o?.stale, none: !o, open }}
       title={`${st.name} (${st.elev} m) · ${st.network} weather station`} onClick={() => onClick(st)}>
       <div className="station-icon"><StationIcon st={st} i={o?.i ?? null} bearing={bearing} /></div>
       <div className="station-label">
@@ -52,8 +58,9 @@ export function StationMarker({ map, st, t, bearing, onClick }: Props) {
         {o ? (
           <>
             <div>
-              {[fmtObsWind(st.spd[o.i], st.dir[o.i], st.gust[o.i]), temp != null ? `${temp.toFixed(0)} °C` : null]
-                .filter(Boolean).join(" · ") || "no wind or temperature"}
+              {[fmtObsWind(st.spd[o.i], st.dir[o.i], st.gust[o.i]), temp != null ? `${temp.toFixed(0)} °C` : null,
+                st.spd[o.i] == null && temp == null && st.pcp?.[o.i] != null ? `${st.pcp[o.i]!.toFixed(1)} mm in the hour` : null]
+                .filter(Boolean).join(" · ") || "no wind or temperature"}{reports(st, "spd") === "no" && " · no wind sensor"}
             </div>
             {o.stale > 0 && <div className="age">latest report, {fmtStale(o.stale)} before this time</div>}
           </>

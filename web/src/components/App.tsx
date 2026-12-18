@@ -18,6 +18,7 @@ import { keyTimes, stepKey } from "../lib/keytimes";
 import { bracket, clampTime, hourlyTimes, terrainPoint, toNorm } from "../lib/data";
 import { prefetch } from "../lib/frames";
 import { sampleField } from "../lib/tiles";
+import { latestOnly } from "../hooks/latestOnly";
 import { useNeed } from "../hooks/useNeed";
 import { atLevel, classify } from "../lib/snow";
 import { thisHour } from "../lib/format";
@@ -29,6 +30,7 @@ import { PROV_GAP_PX, SITES, mapSites, pinName, type ProvSite } from "../lib/pro
 import type { Pin, Station, Terrain } from "../lib/types";
 import { Controls } from "./Controls";
 import { Detail } from "./Detail";
+import { StationDetail } from "./StationDetail";
 import { GlyphMarkerBody } from "./Glyph";
 import { MapMarker } from "./MapMarker";
 import { PinsTab } from "./PinsTab";
@@ -54,11 +56,19 @@ interface PointState {
   lat: number;
   nx: number;
   ny: number;
-  terrain: Terrain;
+  /** Null in the station view, which shows readings only: the terrain is loaded when its model forecast is asked for. */
+  terrain: Terrain | null;
   pinId: string | null;
   stationId: string | null;
+  /** The station as opened, should a later file drop it. */
+  station: Station | null;
+  /** Back from this station's model view. */
+  returned?: boolean;
   placeholder: string;
 }
+
+/** A point whose model view is open. */
+type ModelPoint = PointState & { terrain: Terrain };
 
 let pointIds = 0;
 
@@ -78,6 +88,10 @@ export function App() {
   const [point, setPoint] = useState<PointState | null>(null);
   const pointRef = useRef(point);
   pointRef.current = point;
+  // every open and close takes a number: a slower, older one's answer is dropped
+  const [opens] = useState(latestOnly);
+  // everything from the models hangs on this: null while only a station's own readings are shown
+  const modelPoint = point?.terrain ? point as ModelPoint : null;
 
   // ---------------------------------------------------------------- time
   const times = useMemo(() => hourlyTimes(manifest), [manifest]);
@@ -102,9 +116,9 @@ export function App() {
   // the tiles to load: the view's, and those under the opened point and (while their list is open) the pins
   const pinsShown = tab === "pins" && !collapsed;
   const points = useMemo(() => [
-    ...(point ? [[point.lng, point.lat] as const] : []),
+    ...(modelPoint ? [[modelPoint.lng, modelPoint.lat] as const] : []),
     ...(pinsShown ? pins.map((p) => [p.lng, p.lat] as const) : []),
-  ], [point, pinsShown, pins]);
+  ], [modelPoint, pinsShown, pins]);
   const need = useNeed(map, ready, view, manifest, points);
   const wind = useWind(manifest, s.a, s.b, s.compare !== "off" && !snowView, s.t, need);
   const snow = useSnow(manifest, s.a, s.t, snowView, need);
@@ -211,14 +225,33 @@ export function App() {
 
   /** Open the point view; name (a provisional site's) is offered as the pin name. */
   const showPoint = useCallback(async (lng: number, lat: number, pin: Pin | null = null, station: Station | null = null, name: string | null = null) => {
-    if (!manifest?.terrain) return;
+    const current = opens();
     const [nx, ny] = toNorm(lng, lat);
-    const terrain = await terrainPoint(manifest.terrain, nx, ny);
-    if (!terrain) return; // outside the area
+    let terrain: Terrain | null = null;
+    if (!station) { // a station opens on its readings: no terrain or model data needed
+      if (!manifest?.terrain) return;
+      terrain = await terrainPoint(manifest.terrain, nx, ny);
+      if (!terrain || !current()) return; // outside the area, or something else was opened or closed meanwhile
+    }
     const placeholder = station?.name || name || (map ? nearbyName(map, [lng, lat]) : null) || "Name this place";
     if (!pointRef.current && PHONE.matches && !history.state?.detail) history.pushState({ detail: 1 }, "", location.href);
-    setPoint({ id: ++pointIds, lng, lat, nx, ny, terrain, pinId: pin?.id ?? null, stationId: station?.id ?? null, placeholder });
-  }, [manifest, map]);
+    setPoint({ id: ++pointIds, lng, lat, nx, ny, terrain, pinId: pin?.id ?? null, stationId: station?.id ?? null, station, placeholder });
+  }, [manifest, map, opens]);
+
+  /** The station view's "Model forecast here", and the way back. */
+  const [opening, setOpening] = useState<number | null>(null);
+  const openForecast = async () => {
+    const at = pointRef.current;
+    if (!at || !manifest?.terrain) return;
+    const current = opens();
+    setOpening(at.id);
+    const terrain = await terrainPoint(manifest.terrain, at.nx, at.ny).catch(() => null);
+    setOpening((id) => (id === at.id ? null : id));
+    if (!current()) return;
+    if (terrain) setPoint((p) => (p?.id === at.id ? { ...p, terrain } : p));
+    else toast("No model forecast could be loaded at this station.");
+  };
+  const closeForecast = () => { opens(); setPoint((p) => p && { ...p, terrain: null, returned: true }); };
 
   const showRef = useRef(showPoint);
   showRef.current = showPoint;
@@ -230,14 +263,15 @@ export function App() {
   }, [map]);
 
   const pin = point?.pinId ? pins.find((p) => p.id === point.pinId) ?? null : null;
-  const station = point?.stationId ? stationData?.stations.find((x) => x.id === point.stationId) ?? null : null;
+  const station = point?.stationId ? stationData?.stations.find((x) => x.id === point.stationId) ?? point.station : null;
 
   // WindNinja terrain table for an opened pin or station (when the worker has made one)
   // (each model's own: the speed-up is relative to the model's grid cell)
-  const wnAvail = useMemo(() => (point && manifest ? wnTablesFor(wnFile, point.pinId, point.stationId == null ? null : String(point.stationId), Object.keys(manifest.models)) : null),
-    [point, manifest, wnFile]);
+  const wnAvail = useMemo(() => (modelPoint && manifest ? wnTablesFor(wnFile, modelPoint.pinId, modelPoint.stationId == null ? null : String(modelPoint.stationId), Object.keys(manifest.models)) : null),
+    [modelPoint, manifest, wnFile]);
   // each model's fit at this spot (its own station fit at a station, else its global fit)
   const pointFits = useMemo(() => {
+    const point = modelPoint;
     if (!point || !manifest) return null;
     const sid = point.stationId == null ? null : String(point.stationId);
     const sts = stationData?.stations ?? [];
@@ -261,35 +295,37 @@ export function App() {
       }
       return [m, fu];
     }));
-  }, [point, manifest, calib, tune, wnAvail, stationData, axes]);
+  }, [modelPoint, manifest, calib, tune, wnAvail, stationData, axes]);
   const suspect = station ? suspectAt(qc, String(station.id), Number.isFinite(s.t) ? s.t : Date.now()) : null;
   const decoupled = station ? decoupledAt(dcpl, String(station.id), Number.isFinite(s.t) ? s.t : Date.now()) : false;
+  const stationSuspect = useCallback((t: number) => suspectAt(qc, String(point?.stationId), t), [qc, point?.stationId]);
   const pointFit = pointFits?.[s.a] ?? null;
   // 0.38: the station's newest reading, for the latest-reading correction (none when stale or flagged by QC)
   const [minute, setMinute] = useState(0);  // a reading ages while the tab stays open: look again every minute
   useEffect(() => { const id = setInterval(() => setMinute((m) => m + 1), 60_000); return () => clearInterval(id); }, []);
   const readingSt = useMemo(() => {
     const maxAge = Object.values(calib?.models ?? {}).find((m) => m.nowcast?.ready)?.nowcast?.max_age_h;
-    return station && maxAge ? readingStatus(station, qc, maxAge) : { reading: null, why: null };
-  }, [station, qc, calib, minute]);
+    return modelPoint && station && maxAge ? readingStatus(station, qc, maxAge) : { reading: null, why: null };
+  }, [modelPoint, station, qc, calib, minute]);
   const reading = readingSt.reading;
-  const seriesQ = usePointSeries(manifest, point, choice, station, wnAvail, pointFits, reading);
-  const baseSeries = point ? seriesQ.data ?? null : null;
+  const seriesQ = usePointSeries(manifest, modelPoint, choice, modelPoint && station, wnAvail, pointFits, reading);
+  const baseSeries = modelPoint ? seriesQ.data ?? null : null;
   const loading = seriesQ.isFetching;
   // gap flow (valley channelling) at an opened pin or station in a valley or basin
-  const gapKey = point ? (point.pinId ? `pin:${point.pinId}` : point.stationId != null ? `st:${point.stationId}` : null) : null;
+  const gapKey = modelPoint ? (modelPoint.pinId ? `pin:${modelPoint.pinId}` : modelPoint.stationId != null ? `st:${modelPoint.stationId}` : null) : null;
   const gapFileAll = useGap(gapKey);
   const gapFile = gapFileAll && gapRelevant(gapFileAll.site) ? gapFileAll : null;
-  const pointInfo = useMemo(() => (point ? glyphInfo(windCtx, point.terrain, point.nx, point.ny, wnAvail?.[s.a] ?? null, pointFit) : null), [point, windCtx, wnAvail, pointFit, s.a]);
+  const pointInfo = useMemo(() => (modelPoint ? glyphInfo(windCtx, modelPoint.terrain, modelPoint.nx, modelPoint.ny, wnAvail?.[s.a] ?? null, pointFit) : null), [modelPoint, windCtx, wnAvail, pointFit, s.a]);
   const pointSnow = useMemo(() => {
+    const point = modelPoint;
     if (!snowView || !snow || !point) return null;
     const qw = sampleField(snow.win.fine, point.nx, point.ny), qp = sampleField(snow.prior.fine, point.nx, point.ny);
     if (!qw || !qp) return null; // its tile is loading
     const q = atLevel(qw, point.terrain.elev, choice, globalFit);
     const p = atLevel(qp, point.terrain.elev, choice, globalFit);
     return classify(q, p, point.terrain);
-  }, [snowView, snow, point, choice, globalFit]);
-  const spotWx = useMemo(() => point && { nx: point.nx, ny: point.ny, elev: point.terrain.elev }, [point]);
+  }, [snowView, snow, modelPoint, choice, globalFit]);
+  const spotWx = useMemo(() => modelPoint && { nx: modelPoint.nx, ny: modelPoint.ny, elev: modelPoint.terrain.elev }, [modelPoint]);
   const pointWx = useWeather(manifest, s.a, spotWx, s.t);
   const pointWxAll = useWeatherAll(manifest, spotWx, s.t);
   const runOf = useCallback((m: string) => {
@@ -298,7 +334,7 @@ export function App() {
   }, [manifest, s.t]);
   const labels = useMemo(() => Object.fromEntries(Object.entries(manifest?.models ?? {}).map(([k, m]) => [k, m.label])), [manifest]);
 
-  const closeDetail = useCallback(() => setPoint(null), []);
+  const closeDetail = useCallback(() => { opens(); setPoint(null); }, [opens]);
   const requestClose = useCallback(() => {
     if (history.state?.detail) history.back(); // popstate closes it
     else closeDetail();
@@ -345,7 +381,7 @@ export function App() {
     if (!at) return false;
     try {
       const p = await pinsApi.add(name, at.lng, at.lat);
-      if (pointRef.current?.id === at.id) setPoint({ ...at, pinId: p.id });
+      setPoint((cur) => (cur?.id === at.id ? { ...cur, pinId: p.id } : cur));
       toast(`Pinned "${p.name}".`, 2500);
       return true;
     } catch (err) {
@@ -358,8 +394,7 @@ export function App() {
   const addProv = async (site: ProvSite): Promise<boolean> => {
     try {
       const p = await pinsApi.add(pinName(site), site.lng, site.lat);
-      const at = pointRef.current;
-      if (at && !at.pinId && at.lng === site.lng && at.lat === site.lat) setPoint({ ...at, pinId: p.id });
+      setPoint((cur) => (cur && !cur.pinId && cur.lng === site.lng && cur.lat === site.lat ? { ...cur, pinId: p.id } : cur));
       toast(`Pinned "${p.name}".`, 2500);
       return true;
     } catch (err) {
@@ -413,8 +448,12 @@ export function App() {
 
       <TimeBar times={times} t={s.t} setTime={setTime} status={status} warn={statusWarn} sun={center && { lat: center.lat, lng: center.lng }} />
 
-      {point && pointInfo && (
-        <Detail key={point.id} point={point} pin={pin} station={station} nowWhy={readingSt.why} suspect={suspect} decoupled={decoupled} snow={pointSnow} wnTables={wnAvail} fits={pointFits} wx={pointWxAll} runOf={runOf}
+      {point && station && !modelPoint && (
+        <StationDetail key={`st-${point.id}`} st={station} pin={pin} suspectAt={stationSuspect} s={s} t={now} setTime={setTime}
+          onForecast={manifest?.terrain ? openForecast : null} opening={opening === point.id} returned={!!point.returned} onClose={requestClose} onPin={addPin} />
+      )}
+      {modelPoint && pointInfo && (
+        <Detail key={modelPoint.id} point={modelPoint} onBack={station ? closeForecast : null} pin={pin} station={station} nowWhy={readingSt.why} suspect={suspect} decoupled={decoupled} snow={pointSnow} wnTables={wnAvail} fits={pointFits} wx={pointWxAll} runOf={runOf}
           gap={gapFile} bearing={bearing} labels={labels} s={s} set={set} series={baseSeries} loading={loading} setTime={setTime}
           onClose={requestClose} onPin={addPin} />
       )}
@@ -431,14 +470,14 @@ export function App() {
           </MapMarker>
         );
       })}
-      {map && point && pointInfo && !pin && (
-        <MapMarker key={`cursor-${point.id}`} map={map} lng={point.lng} lat={point.lat} className="glyph-marker cursor">
+      {map && modelPoint && pointInfo && !pin && (
+        <MapMarker key={`cursor-${modelPoint.id}`} map={map} lng={modelPoint.lng} lat={modelPoint.lat} className="glyph-marker cursor">
           <GlyphMarkerBody info={{ ...pointInfo, wx: pointWx }} bearing={bearing} />
         </MapMarker>
       )}
       {map && provOnMap.map((site) => <ProvMarker key={site.id} map={map} site={site} onClick={(x) => openProv(x, null)} />)}
-      {map && s.stations && stationsShown.map((st) => (
-        <StationMarker key={st.id} map={map} st={st} t={now} bearing={bearing} onClick={(x) => openStation(x, false)} />
+      {map && stationsShown.filter((st) => s.stations || st.id === point?.stationId).map((st) => (
+        <StationMarker key={st.id} map={map} st={st} t={now} open={st.id === point?.stationId} bearing={bearing} onClick={(x) => openStation(x, false)} />
       ))}
     </>
   );

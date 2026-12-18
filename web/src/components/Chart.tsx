@@ -6,7 +6,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import {
   TOUCH_QUERY, WIND_PANELS, allTimes, areaPath, axisTicks, dayTicks, fmtCell, fmtDayTick, fmtReadoutTime, fmtTipTime, fmtVal,
-  linePath, panelAxis, tableRows, tickLabel, valueAt, valuesOf, visiblePanels, timesOf, type Panel,
+  dotLone, linePath, nearestIndex, noReadings, panelAxis, tolOf, tableRows, tickLabel, valueAt, valuesOf, visiblePanels, timesOf, type Panel, type StationSeries,
 } from "../lib/chart";
 import { spreadBand } from "../lib/spread";
 import { CIVIL_ALT, nights } from "../lib/sun";
@@ -31,6 +31,8 @@ export interface ChartProps {
   elev?: number;
   /** The spot, for night shading (sunset to sunrise, darker after civil twilight). */
   sun?: { lat: number; lng: number } | null;
+  /** Station view: a fixed time span, no legend, readout or table (the view has its own), gaps marked. */
+  span?: [number, number] | null;
 }
 
 /** Width of an element, kept up to date. */
@@ -50,7 +52,7 @@ function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] 
 
 const Key = ({ color }: { color: string }) => <i style={{ background: color }} />;
 
-export function Chart({ series, panels: which = WIND_PANELS, now, current, onPick, flat = false, band = null, elev, sun = null }: ChartProps) {
+export function Chart({ series, panels: which = WIND_PANELS, now, current, onPick, flat = false, band = null, elev, sun = null, span = null }: ChartProps) {
   const [root, width] = useWidth<HTMLDivElement>();
   const touch = useMemo(() => typeof matchMedia === "function" && matchMedia(TOUCH_QUERY).matches, []);
   const [hover, setHover] = useState<number | null>(null);
@@ -63,9 +65,9 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
   const all = allTimes(panels, series);
   const shown = series.filter((s) => panels.some((P) => valuesOf(s, P.field)?.length));
 
-  const W = width || 360, PH = panels.length === 1 ? 130 : 96;
-  const H = M.t + panels.length * PH + (panels.length - 1) * GAP + M.b;
-  const t0 = all.length ? Math.min(...all) : 0, t1 = all.length ? Math.max(...all) : 0;
+  const W = width || 360, heights = panels.map((P) => P.h ?? (panels.length === 1 ? 130 : 96));
+  const H = M.t + heights.reduce((a, b) => a + b, 0) + (panels.length - 1) * GAP + M.b;
+  const t0 = span ? span[0] : all.length ? Math.min(...all) : 0, t1 = span ? span[1] : all.length ? Math.max(...all) : 0;
   const x = (t: number) => M.l + ((t - t0) / (t1 - t0 || 1)) * (W - M.l - M.r);
   const yb = H - M.b;
   // models with weather but no precipitation total: their data starts too late or is missing at the start of the 48 h
@@ -84,6 +86,8 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
 
   if (!all.length) return <div ref={root} className="chart-root">No model data at this point.</div>;
 
+  const lineOf = (s: ChartSeries, ts: readonly number[], vs: readonly (number | null)[], y: (v: number) => number, step = false) =>
+    "gapH" in s ? dotLone(linePath(ts, vs, x, y, (s as StationSeries).gapH, step)) : linePath(ts, vs, x, y, s.key === "obs" ? 3 : 6, step);
   const tAt = (clientX: number) => {
     const px = clientX - (svgRef.current?.getBoundingClientRect().left ?? 0);
     const t = t0 + ((px - M.l) / (W - M.l - M.r)) * (t1 - t0);
@@ -110,12 +114,12 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
 
   return (
     <div ref={root} className="chart-root">
-      <div className="legend-row">
+      {!span && <div className="legend-row">
         {shown.map((s) => <span key={s.key}><Key color={s.color} />{s.label}</span>)}
-      </div>
+      </div>}
 
       {/* fixed readout at the selected time (shown on touch screens, see style.css) */}
-      <table className="readout">
+      {!span && <table className="readout">
         <thead>
           <tr>
             <th className="ro-time">{fmtReadoutTime(current)}</th>
@@ -130,16 +134,21 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
             </tr>
           ))}
         </tbody>
-      </table>
+      </table>}
 
       <svg ref={svgRef} width={W} height={H} className="chart" role="img"
-        aria-label={`${panels.map((P) => P.title).join("; ")}, over time by model`}>
+        aria-label={`${panels.map((P) => P.title).join("; ")}, over time${span ? "" : " by model"}`}>
+        {span && (
+          <defs>
+            <pattern id="nodata" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#191919" /><line x1="0" x2="0" y1="0" y2="6" stroke="#555" strokeWidth="2" /></pattern>
+          </defs>
+        )}
         {/* night: sunset to sunrise, darker between the ends of civil twilight */}
         {night?.map((ns, k) => ns.map(([a, b]) => (
           <rect key={`n${k}-${a}`} x={x(a)} width={Math.max(0, x(b) - x(a))} y={M.t + 12} height={yb - M.t - 12} className={k ? "night dark" : "night"} />
         )))}
         {panels.map((P, pi) => {
-          const top = M.t + pi * (PH + GAP);
+          const PH = heights[pi], top = M.t + heights.slice(0, pi).reduce((a, b) => a + b + GAP, 0);
           const refV = P.refKey === "elev" ? elev ?? null : null;
           const isSpeed = P.field === "speed";
           const axis = panelAxis(P, series.flatMap((s) => [...(valuesOf(s, P.field) || []), ...(isSpeed ? s.gust || [] : [])]), refV);
@@ -155,6 +164,12 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
                 <g key={v}>
                   <line x1={M.l} x2={W - M.r} y1={y(v)} y2={y(v)} className={v === 0 && (P.range === "sym" || P.zero) ? "zero" : "grid"} />
                   <text x={M.l - 5} y={y(v) + 3} className="tick" textAnchor="end">{tickLabel(P, v)}</text>
+                </g>
+              ))}
+              {span && series.flatMap((s) => noReadings(timesOf(s, P), t0, t1, (s as StationSeries).gapH, P.mark === "bars" ? 1 : 0)).map(([a, b]) => (
+                <g key={`x${a}`}>
+                  <rect x={x(a)} width={x(b) - x(a)} y={top + 12} height={PH - 12} className="nodata" />
+                  {x(b) - x(a) > 62 && <text x={(x(a) + x(b)) / 2} y={top + 12 + (PH - 12) / 2 + 3} className="nodata-label" textAnchor="middle">no readings</text>}
                 </g>
               ))}
               {P.field === "precip" && now > t0 && now < t1 && (
@@ -176,12 +191,23 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
               )}
               {spread && spread.times.length > 1 && <path d={areaPath(spread.times, spread.lo, spread.hi, x, y)} className="spread" />}
               {isSpeed && series.map((s) => s.gust?.some((g) => g != null) && (
-                <path key={`g-${s.key}`} d={linePath(s.times, s.gust, x, y, s.key === "obs" ? 3 : 6)} stroke={s.color} className="series gust" />
+                <path key={`g-${s.key}`} d={lineOf(s, s.times, s.gust, y)} stroke={s.color} className={span ? "series gust solid" : "series gust"} />
               ))}
               {series.map((s) => {
                 const vs = valuesOf(s, P.field);
                 if (!vs?.length) return null;
-                return <path key={s.key} d={linePath(timesOf(s, P), vs, x, y, s.key === "obs" ? 3 : 6, P.step)}
+                const ts = timesOf(s, P);
+                const at = span ? nearestIndex(ts, current, tolOf(s)) : -1;
+                const sel = at >= 0 && vs[at] != null && <circle cx={x(ts[at])} cy={y(Math.max(lo, vs[at]!))} r={4} className="picked" />;
+                if (P.mark) return (
+                  <g key={s.key} fill={s.color}>
+                    {ts.map((t, i) => vs[i] == null || t <= t0 ? null : P.mark === "dots" ? <circle key={t} cx={x(t)} cy={y(vs[i]!)} r={1.6} />
+                      : vs[i]! > 0 && <rect key={t} x={x(t - HOUR)} width={Math.max(1.2, x(t) - x(t - HOUR) - 0.4)} y={y(vs[i]!)} height={y(0) - y(vs[i]!)} className="bar" />)}
+                    {sel}
+                  </g>
+                );
+                if (span) return <g key={s.key}><path d={lineOf(s, ts, vs, y, P.step)} stroke={s.color} className="series obs" />{sel}</g>;
+                return <path key={s.key} d={lineOf(s, ts, vs, y, P.step)}
                   stroke={s.color} className={s.key === "obs" ? "series obs" : s.dash ? "series extra" : "series"} />;
               })}
             </g>
@@ -216,7 +242,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
         <div className="st-src">No total for {skipped.join(", ")}: its data starts after the 48 h mark or has missing steps there.</div>
       )}
 
-      <details onToggle={(e) => setTableOpen(e.currentTarget.open)}>
+      {!span && <details onToggle={(e) => setTableOpen(e.currentTarget.open)}>
         <summary>Table</summary>
         {table && (
           <table>
@@ -224,7 +250,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
             <tbody>{table.rows.map((r) => <tr key={r[0]}>{r.map((c, i) => <td key={i}>{c}</td>)}</tr>)}</tbody>
           </table>
         )}
-      </details>
+      </details>}
     </div>
   );
 }

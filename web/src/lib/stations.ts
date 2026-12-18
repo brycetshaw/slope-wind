@@ -14,7 +14,121 @@ const HOUR = 3600e3;
 export async function loadStations(): Promise<StationsFile> {
   const r = await fetch("data/stations.json", { cache: "no-cache" });
   if (!r.ok) throw new Error(`stations ${r.status}`);
-  return r.json();
+  return mergeNoWind(await r.json());
+}
+
+/** One list for the map and the Stations tab: the ingest keeps stations without a wind sensor apart (no_wind). */
+export function mergeNoWind(f: StationsFile): StationsFile {
+  const have = new Set(f.stations.map((s) => s.id));
+  const extra = (f.no_wind ?? []).filter((s) => !have.has(s.id));
+  return extra.length ? { ...f, stations: [...f.stations, ...extra] } : f;
+}
+
+export type ObsField = "spd" | "gust" | "dir" | "temp" | "pcp" | "hs" | "swe";
+export const OBS_FIELDS: ObsField[] = ["spd", "gust", "dir", "temp", "pcp", "hs", "swe"];
+
+/**
+ * Whether a station gave any value for a field in the days kept: "no" = its feed had none,
+ * "unknown" = the file doesn't say (written before the ingest collected precipitation and SWE).
+ */
+export function reports(st: Station, f: ObsField): "yes" | "no" | "unknown" {
+  const a = st[f];
+  if (!a) return f === "pcp" || f === "swe" ? "unknown" : "no";
+  return a.some((v) => v != null) ? "yes" : "no";
+}
+
+/** "wind, snow depth or SWE": what a station gave no value for (gust and direction only if it has wind). */
+export function notReported(st: Station): string | null {
+  const names: [ObsField, string][] = [["spd", "wind"], ...(reports(st, "spd") === "yes" ? [["gust", "gusts"], ["dir", "wind direction"]] as [ObsField, string][] : []),
+    ["temp", "temperature"], ["pcp", "precipitation"], ["hs", "snow depth"], ["swe", "SWE"]];
+  const list = names.filter(([f]) => reports(st, f) === "no").map(([, n]) => n);
+  return list.length ? (list.length > 1 ? `${list.slice(0, -1).join(", ")} or ${list[list.length - 1]}` : list[0]) : null;
+}
+
+/** Index of the newest row (up to a time) with a value for one of the fields, or -1. */
+export function lastWith(st: Station, fields: readonly ObsField[] = OBS_FIELDS, until = Infinity): number {
+  for (let i = st.times.length - 1; i >= 0; i--) if (st.times[i] <= until && fields.some((f) => st[f]?.[i] != null)) return i;
+  return -1;
+}
+
+/** The row for a selected time: the nearest one with any value, within 45 min (a missing hour is not filled by its neighbour), or -1. */
+export function rowAt(st: Station, t: number): number {
+  let best = -1, bd = 0.75 * HOUR;
+  st.times.forEach((tt, i) => {
+    const d = Math.abs(tt - t);
+    if ((d < bd || (best < 0 && d === bd)) && OBS_FIELDS.some((f) => st[f]?.[i] != null)) { bd = d; best = i; }
+  });
+  return best;
+}
+
+/** The windows of the station view's summary, hours. */
+export const OBS_WINDOWS = [24, 48, 72, 168] as const;
+
+export interface PrecipWindow {
+  hours: number;
+  /** Hours with a reading, of `hours`. */
+  n: number;
+  /** mm over those hours: negatives (gauge noise) counted, the total never below 0. Null without readings. */
+  mm: number | null;
+  /** At most 1 hour in 10 is missing: only then is mm the total for the window. */
+  complete: boolean;
+}
+
+/** Where a station's windows end: its newest value of the field if under 3 h old (feeds lag), else now. A dead feed's windows stay empty. */
+export function windowEnd(st: Station, f: ObsField, now: number): number {
+  const i = lastWith(st, [f], now);
+  return i >= 0 && now - st.times[i] < 3 * HOUR ? st.times[i] : Math.floor(now / HOUR) * HOUR;
+}
+
+/** Measured precipitation over the last `hours`. */
+export function precipWindow(st: Station, hours: number, now: number): PrecipWindow {
+  const end = windowEnd(st, "pcp", now), start = end - hours * HOUR;
+  let n = 0, sum = 0;
+  st.times.forEach((t, i) => {
+    const v = st.pcp?.[i];
+    if (v == null || t <= start || t > end) return;
+    n++; sum += v;
+  });
+  return { hours, n, mm: n ? Math.max(0, sum) : null, complete: hours - n <= hours * 0.1 };
+}
+
+const median = (v: number[]) => { const s = [...v].sort((a, b) => a - b), k = s.length >> 1; return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2; };
+
+/**
+ * Snow-depth change (cm) over the last `hours`. Depth sensors throw single wild readings, so each end is the
+ * median of the readings near it (the last 4 h; 6 h about the start), null with fewer than 3 of them.
+ * "jump" if still too large to be snow, or if a shorter window has a jump: a sensor stuck at its limit at both
+ * ends of a long window would read as no change.
+ */
+export function depthChange(st: Station, hours: number, now: number): number | "jump" | null {
+  if (OBS_WINDOWS.some((h) => h < hours && depthChange(st, h, now) === "jump")) return "jump";
+  const end = windowEnd(st, "hs", now), start = end - hours * HOUR;
+  const near = (a: number, b: number) => {
+    const v = st.times.flatMap((t, i) => (t >= a && t <= b && st.hs?.[i] != null ? [st.hs[i]!] : []));
+    return v.length < 3 ? null : median(v);
+  };
+  // the file keeps 7 days up to now, so a feed running late has no readings before a 7-day window: use its first 6 h
+  const from = Math.max(start - 3 * HOUR, st.times[0]);
+  if (from > start + 3 * HOUR) return null;
+  const was = near(from, from + 6 * HOUR), is = near(end - 4 * HOUR, end);
+  if (was == null || is == null) return null;
+  const d = is - was, k = Math.sqrt(hours / 24);
+  return d > 80 * k || d < -40 * k ? "jump" : d;
+}
+
+/**
+ * The 24 h depth change for the Stations tab at a selected time. From the current hour on it is the change up to
+ * now, the same number as in the station view; for a past hour, the change up to then. Null if there is none to trust.
+ */
+export function depthChange24(st: Station, t: number, now = Date.now()): number | null {
+  const d = depthChange(st, 24, t >= Math.floor(now / HOUR) * HOUR ? now : t);
+  return d === "jump" ? null : d;
+}
+
+/** "12 min ago", "5 h ago", "2 d ago". */
+export function fmtSince(ms: number): string {
+  const m = Math.max(0, Math.round(ms / 60e3));
+  return m < 90 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
 }
 
 export interface ObsRef {
@@ -26,11 +140,16 @@ export interface ObsRef {
 
 /** The report for time t, or null. */
 export function obsAt(st: Station, t: number): ObsRef | null {
+  // a station with only a gauge or a pillow goes by those; elsewhere they don't outrank a row with wind or temperature
+  const main = (i: number) => st.spd[i] != null || st.temp?.[i] != null || st.hs?.[i] != null;
+  return nearestRow(st, t, main) ?? nearestRow(st, t, (i) => st.pcp?.[i] != null || st.swe?.[i] != null);
+}
+
+function nearestRow(st: Station, t: number, has: (i: number) => boolean): ObsRef | null {
   const n = st.times.length;
   if (!n) return null;
   let lo = 0, hi = n - 1;
   while (lo < hi) { const m = (lo + hi) >> 1; if (st.times[m] < t) lo = m + 1; else hi = m; }
-  const has = (i: number) => st.spd[i] != null || st.temp?.[i] != null || st.hs?.[i] != null;
   let best = -1, bd = Infinity;
   for (const i of [lo - 1, lo]) {
     if (i < 0 || i >= n || !has(i)) continue;
@@ -54,22 +173,6 @@ export function fmtObsWind(spd: number | null | undefined, dir: number | null | 
 export function fmtStale(ms: number): string {
   const h = Math.round(ms / HOUR);
   return h < 48 ? `${h} h` : `${Math.round(h / 24)} d`;
-}
-
-/** Snow-height change (cm) over the `hours` before report i, from the nearest earlier report. */
-export function hsChange(st: Station, i: number, hours: number): number | null {
-  const hs = st.hs;
-  if (hs?.[i] == null) return null;
-  const target = st.times[i] - hours * HOUR;
-  for (let j = i; j >= 0; j--) {
-    if (st.times[j] <= target + 1.5 * HOUR) {
-      const before = hs[j];
-      if (before == null || st.times[j] < target - 3 * HOUR) return null;
-      const d = hs[i]! - before;
-      return d > 80 || d < -40 ? null : d; // larger changes are sensor glitches
-    }
-  }
-  return null;
 }
 
 /**
