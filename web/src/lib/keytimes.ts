@@ -36,3 +36,16 @@ export function nearestKey(keys: readonly number[], t: number): number {
   for (const k of keys) if (Math.abs(k - t) < Math.abs(best - t)) best = k;
   return best;
 }
+
+/**
+ * The key time for each of KEY_HOURS on t's local day (null where the data has none), in order.
+ * A stand-in for a skipped hour (03:00 for 02:00) fills its slot.
+ */
+export function dayStops(keys: readonly number[], t: number): (number | null)[] {
+  const d = day.format(t);
+  const same = keys.filter((k) => day.format(k) === d);
+  return KEY_HOURS.map((h, i) => {
+    const next = KEY_HOURS[i + 1] ?? 24;
+    return same.find((k) => hourOf(k) === h || (hourOf(k) > h && hourOf(k) < next && hourOf(k - HOUR) < h)) ?? null;
+  });
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { hourOf } from "./format";
-import { keyTimes, nearestKey, stepKey } from "./keytimes";
+import { dayStops, keyTimes, nearestKey, stepKey } from "./keytimes";
 
 const HOUR = 3600e3;
 const hours = (from: string, days: number) => {
@@ -42,5 +42,20 @@ describe("stepping from an off-stop time", () => {
   it("stays put at the ends", () => {
     expect(stepKey(keys, keys[keys.length - 1], 1)).toBe(keys[keys.length - 1]);
     expect(stepKey(keys, keys[0], -1)).toBe(keys[0]);
+  });
+});
+
+describe("dayStops", () => {
+  it("fills the five slots, with 03:00 for the skipped 02:00 and gaps outside the data", () => {
+    const ts = hours("2025-03-09T07:00:00Z", 1); // from 00:00 MST on spring-forward day
+    const stops = dayStops(keyTimes(ts), ts[10]);
+    expect(stops.map((s) => s && hourOf(s))).toEqual([3, 9, 12, 16, 20]);
+    const late = hours("2025-12-18T22:00:00Z", 1); // starts 15:00 local
+    expect(dayStops(keyTimes(late), late[0]).map((s) => s && hourOf(s))).toEqual([null, null, null, 16, 20]);
+  });
+  it("falls back to every hour when the range holds no key time, leaving the slots empty", () => {
+    const ts = [10, 11].map((h) => Date.parse("2025-12-18T00:00:00Z") + (h - 10) * HOUR + 17 * HOUR); // 10:00, 11:00 local
+    expect(keyTimes(ts)).toEqual(ts);
+    expect(dayStops(keyTimes(ts), ts[0]).every((s) => s === null)).toBe(true);
   });
 });

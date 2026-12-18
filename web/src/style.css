@@ -86,9 +86,10 @@ output { min-width: 56px; color: var(--text-2); font-size: 12px; }
 /* day/night strip under the slider, inset by half the thumb so times line up with it */
 #nights { position: relative; height: 5px; margin: 1px 8px 2px; background: #d9b44a55; border-radius: 3px; overflow: hidden; }
 #nights span { position: absolute; top: 0; bottom: 0; background: #1d2740; }
-#stops { position: relative; height: 13px; font-size: 10.5px; color: var(--text-2); margin: 0 8px; }
-#stops span { position: absolute; top: 0; transform: translateX(-50%); padding-top: 4px; white-space: nowrap; line-height: 1; }
-#stops span::before { content: ""; position: absolute; top: 0; left: 50%; width: 1px; height: 3px; background: var(--text-2); }
+#stops { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 2px 0 2px; }
+#stops button { padding: 0; min-width: 0; }
+#stops button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #000; font-weight: 600; }
+#stops button:disabled { opacity: .35; cursor: default; }
 #ticks { position: relative; height: 14px; font-size: 11px; color: var(--text-2); margin: 0 8px; }
 #ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 #ticks span.now { color: var(--text); }
@@ -174,6 +175,7 @@ svg.chart rect:focus { outline: none; }
   #chartView label { font-size: 12px; }
   #timebar { bottom: 22px; }
   .tb-row { flex-wrap: wrap; }
+  #stops button { height: 36px; }
   .tb-label { flex-basis: 100%; margin: 4px 0 0; white-space: normal; font-size: 13px; }
   .maplibregl-ctrl-top-right { top: 48px; }
 }

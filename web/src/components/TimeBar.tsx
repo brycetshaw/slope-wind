@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { HOUR } from "../lib/data";
-import { keyTimes, nearestKey, stepKey } from "../lib/keytimes";
+import { dayStops, keyTimes, nearestKey, stepKey } from "../lib/keytimes";
 import { fmtTick, fmtTime, hourOf, thisHour } from "../lib/format";
 import { nights } from "../lib/sun";
 
@@ -27,6 +27,8 @@ export function useHeightVar(name: string, extra = 0) {
   return ref;
 }
 
+const STOP_LABELS = ["2am", "9am", "12pm", "4pm", "8pm"];
+
 export function TimeBar({ times, t, setTime, status, warn, sun = null }: Props) {
   const [playing, setPlaying] = useState(false);
   const ref = useHeightVar("--tb-h");
@@ -34,9 +36,9 @@ export function TimeBar({ times, t, setTime, status, warn, sun = null }: Props) 
   const latest = useRef({ t, keys, setTime });
   latest.current = { t, keys, setTime };
   const [width, setWidth] = useState(0);
-  const stopsRef = useRef<HTMLDivElement>(null);
+  const ticksRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const el = stopsRef.current;
+    const el = ticksRef.current;
     if (!el) return;
     const ro = new ResizeObserver(() => setWidth(el.offsetWidth));
     ro.observe(el);
@@ -58,14 +60,11 @@ export function TimeBar({ times, t, setTime, status, warn, sun = null }: Props) 
   const now = thisHour();
   // reckoned at a ~0.1° grid so panning the map doesn't recompute it every frame
   const lat = sun ? Math.round(sun.lat * 10) / 10 : null, lng = sun ? Math.round(sun.lng * 10) / 10 : null;
-  const x = (v: number) => `${((v - t0) / span) * 100}%`;
-  // label a stop only if it clears the previous label by ~38 px
-  const labelled = new Set<number>();
-  let lastPx = -Infinity;
-  for (const k of keys) {
-    const px = ((k - t0) / span) * width;
-    if (px - lastPx >= 38) { labelled.add(k); lastPx = px; }
-  }
+  // day labels: every nth midnight, so they stay ~46 px apart whatever the width
+  const midnights = times.filter((x) => hourOf(x) === 0);
+  const perDay = (width * 24 * HOUR) / span;
+  const every = Math.max(1, Math.ceil(46 / Math.max(perDay, 1)));
+  const stops = Number.isFinite(t) ? dayStops(keys, t) : [];
   const dark = useMemo(() => (lat != null && lng != null && t1 > t0 ? nights(t0, t1, lat, lng) : []), [lat, lng, t0, t1]);
   return (
     <div id="timebar" ref={ref as React.RefObject<HTMLDivElement>}>
@@ -88,17 +87,19 @@ export function TimeBar({ times, t, setTime, status, warn, sun = null }: Props) 
       <div id="nights" aria-hidden="true" title="Night: sunset to sunrise">
         {dark.map(([a, b]) => <span key={a} style={{ left: `${((a - t0) / span) * 100}%`, width: `${((b - a) / span) * 100}%` }} />)}
       </div>
-      <div id="stops" ref={stopsRef} aria-hidden="true">
-        {keys.length < times.length && keys.map((k) => (
-          <span key={k} style={{ left: x(k) }}>{labelled.has(k) ? String(hourOf(k)).padStart(2, "0") : ""}</span>
-        ))}
-      </div>
-      <div id="ticks" aria-hidden="true">
-        {times.filter((x) => hourOf(x) === 0).map((x) => (
+      <div id="ticks" ref={ticksRef} aria-hidden="true">
+        {width > 0 && midnights.map((x, i) => i % every === 0 && !(Math.abs(x - now) / HOUR / 24 * perDay < 24) && (
           <span key={x} style={{ left: `${((x - t0) / span) * 100}%` }}>{fmtTick(x)}</span>
         ))}
         {times.length > 0 && now >= t0 && now <= t1 && <span className="now" style={{ left: `${((now - t0) / span) * 100}%` }}>▲</span>}
       </div>
+      {stops.some((k) => k != null) && (
+        <div id="stops" role="group" aria-label="Times of day">
+          {stops.map((k, i) => (
+            <button key={i} className="text" disabled={k == null} aria-pressed={k != null && k === t} onClick={() => k != null && setTime(k)}>{STOP_LABELS[i]}</button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
