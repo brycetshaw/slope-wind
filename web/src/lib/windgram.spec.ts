@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arrowLen, cloudKind, cloudLayers, cloudSlots, iconY, cloudLook, column, hasCloud, summarise, freezingAt, gramModel, indexAt, parseProfile, overRed, profileUrl, speedColor } from "./windgram";
+import { arrowLen, cloudKind, cloudLayers, iconY, pairSlices, thinArrows, cloudLook, column, hasCloud, summarise, freezingAt, gramModel, indexAt, parseProfile, overRed, profileUrl, speedColor } from "./windgram";
 
 const t0 = Date.UTC(2026, 11, 10) / 1000;
 // Three hours over a 1400 m valley: 875 hPa is under the ground (filled), 750 crosses 0 °C.
@@ -119,20 +119,30 @@ describe("cloud icons", () => {
     expect(iconY(101, 100, 200, 6)).toBe(109);
   });
 
-  it("centres an icon on the hours it describes, first columns and tail included", () => {
-    const xs = [40, 44, 48, 52, 56, 60, 64, 68, 72, 76, 80, 84, 88, 92, 96, 100];
-    const slots = cloudSlots(xs, [7, 11], 40, 100, 14);
-    expect(slots.map((s) => s.cols[0])).toEqual([0, 7, 11]);
-    expect(slots[0].cols).toContain(0);
-    expect(slots[2].cols).toContain(15);
-    for (const sl of slots) {
-      const mean = sl.cols.reduce((a, i) => a + xs[i], 0) / sl.cols.length;
-      expect(Math.abs(mean - sl.x)).toBeLessThanOrEqual(2.1);
+  it("keeps each pair's arrow and icon inside the hours they stand for, side by side", () => {
+    const edgesFor = (n: number, w: number): [number, number][] => Array.from({ length: n }, (_, i) => [40 + w * i, 40 + w * (i + 1)]);
+    // hourly (4.4 px), 3-hourly on a phone (14 px), ECMWF wide (50 and 120 px per column)
+    for (const [n, w] of [[78, 4.4], [26, 14], [24, 50], [24, 120]] as const) {
+      const edges = edgesFor(n, w), pairs = pairSlices(edges);
+      expect(pairs.flatMap((p) => p.cols)).toEqual(edges.map((_, i) => i));
+      for (const p of pairs) {
+        const first = edges[p.cols[0]][0], last = edges[p.cols[p.cols.length - 1]][1];
+        expect(p.iconX).toBeGreaterThanOrEqual(first);
+        expect(p.iconX).toBeLessThanOrEqual(last);
+        expect(p.cols).toContain(p.arrowCol);
+        // the longest arrow (13 px each way) ends before the icon's slot starts
+        expect(p.arrowX - 13).toBeGreaterThanOrEqual(first);
+        expect(p.iconX - p.iconW / 2).toBeGreaterThan(p.arrowX + 13);
+      }
+      if (w >= 48) expect(pairs.every((p) => p.cols.length === 1)).toBe(true);
     }
-    // a 3-hourly model: columns 14 px apart, still every column in exactly one slot
-    const x3 = Array.from({ length: 12 }, (_, i) => 40 + 14 * i);
-    const s3 = cloudSlots(x3, [2, 4, 6, 8], 40, 194, 14);
-    expect(s3.flatMap((s) => s.cols).sort((a, b) => a - b)).toEqual(x3.map((_, i) => i));
+  });
+
+  it("thins crowded arrow levels instead of shortening any arrow", () => {
+    // three vertical 13 px arrows 14 px apart cannot all fit: the middle one goes
+    expect(thinArrows([{ y: 100, half: 13 }, { y: 114, half: 13 }, { y: 128, half: 13 }])).toEqual([0, 2]);
+    // flat arrows fit side by side at any spacing
+    expect(thinArrows([{ y: 100, half: 0 }, { y: 104, half: 0 }])).toEqual([0, 1]);
   });
 
   it("grows arrows on to 120 km/h without changing 0-60", () => {
@@ -141,5 +151,6 @@ describe("cloud icons", () => {
     expect(arrowLen(90)).toBeGreaterThan(9);
     expect(arrowLen(120)).toBeGreaterThan(arrowLen(90));
     expect(arrowLen(200)).toBe(arrowLen(120));
+    expect(arrowLen(120)).toBe(13);
   });
 });

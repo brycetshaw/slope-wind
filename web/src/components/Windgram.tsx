@@ -11,8 +11,8 @@ import { compass } from "../lib/data";
 import { dirVec } from "../lib/glyph";
 import { CIVIL_ALT, nights } from "../lib/sun";
 import {
-  CLEAR_UNDER, CLOUD_STEPS, OM_MODELS, TOP, arrowLen, cloudBox, cloudColor, cloudKind, cloudLayers, cloudLean, cloudLook, cloudSlots, column,
-  freezingAt, gramModel, hasCloud, iconY, indexAt, inkOn, overRed, parseProfile, profileUrl, speedColor, summarise,
+  CLEAR_UNDER, CLOUD_STEPS, OM_MODELS, TOP, arrowLen, cloudBox, cloudColor, cloudKind, cloudLayers, cloudLean, cloudLook, column,
+  freezingAt, gramModel, hasCloud, iconY, indexAt, inkOn, overRed, pairSlices, parseProfile, profileUrl, speedColor, summarise, thinArrows,
   type CloudKind,
   type Cell, type Windgram as Gram,
 } from "../lib/windgram";
@@ -23,6 +23,8 @@ const M = { l: 40, r: 8, t: 6, b: 20 };
 const H = 300;
 /** Pixels between wind arrows (28 keeps two 120 km/h arrows, 13 px each way, from touching; 22 would not). */
 const GAP = 28;
+/** Wind + cloud: pixels for one arrow slot (26) and one icon slot beside it. */
+const PAIR = 48;
 
 /** One cloud, white with a dark outline so it reads on every cell colour: puffy when calm; squashed and
  *  leaning downwind (`dir` = +1 east, -1 west) as the wind rises; a low torn cloud with wisps trailing
@@ -35,9 +37,9 @@ function CloudIcon({ x, y, k, kind, lean, dir, opacity }: { x: number; y: number
   const draw = (pass: "o" | "f") => (
     <g className={`gram-cloud-${pass}`}>
       {kind === "torn" ? (
-        <g transform="translate(-1.5,0)">
-          <rect x={-11} y={-2} width={15} height={5.5} rx={2.75} /><circle cx={-6} cy={-3.2} r={4.8} /><circle cx={-1} cy={-3} r={3.8} />
-          <g className="w" strokeLinecap="round" strokeDasharray="7 3"><path d="M3.5,0.3L13,-0.5" /><path d="M2,3.8L9,4.4" /></g>
+        <g transform="translate(-1.5,-0.5)">
+          <path d="M-11,3.5C-11.5,-1.5 -6.5,-3.8 -2,-3.4C0.8,-3.2 3,-2 4,-0.5L6,-1.2L4.4,0.8L7,1.2L4.8,2.6L6.2,3.5Z" />
+          <g className="w" strokeLinecap="round" strokeDasharray="6 3"><path d="M7,0.2L13.5,-0.4" /><path d="M6.5,3.6L11.5,4.2" /></g>
         </g>
       ) : kind === "shredded" ? (
         <g transform="translate(-1,-0.5)">
@@ -152,50 +154,47 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
   const zTicks = [1000, 2000, 3000, 4000, 5000].filter((z) => z > lo + 150 && z <= TOP);
   const fzPath = fz.map((v, i) => (typeof v === "number" && g ? `${i && typeof fz[i - 1] === "number" ? "L" : "M"}${x(g.times[i]).toFixed(1)},${y(v).toFixed(1)}` : "")).join("");
   const models = Object.keys(OM_MODELS).filter((k) => labels[k]);
-  // arrows on columns at least GAP px apart, the first and last clear of the plot's edges
-  const arrowList: number[] = [];
-  g?.times.reduce((last, t, i) => (x(t) - last >= GAP && x(t) <= W - M.r - GAP / 2 ? (arrowList.push(i), x(t)) : last), M.l);
-  const arrowAt = new Set(arrowList);
   const gotCloud = g ? hasCloud(g) : true;
   const cloudGaps = useMemo(() => cols.some((cs) => cs.some((c) => c.cloud == null)), [cols]);
-  // cloud icons: one per slice between arrows (the first and last slices too), standing for the hours in it,
-  // centred on them and at the height of the cloud (see cloudSlots, cloudLayers, iconY)
+  const paired = shade === "both" && gotCloud;
+  // Wind + cloud: the plot is cut into slices of about PAIR px, each with its own arrow slot (the longest arrow
+  // fits) and icon slot side by side, so they never meet. Otherwise arrows go on columns at least GAP px apart.
+  const pairs = useMemo(() => (g && paired ? pairSlices(g.times.map((_, i) => [edge(i, -1), edge(i, 1)] as [number, number]), PAIR) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [g, paired, W]);
+  const spots: { col: number; cx: number }[] = [];
+  if (g) {
+    if (paired) pairs.forEach((pr) => spots.push({ col: pr.arrowCol, cx: pr.arrowX }));
+    else g.times.reduce((last, t, i) => (x(t) - last >= GAP && x(t) <= W - M.r - GAP / 2 ? (spots.push({ col: i, cx: x(t) }), x(t)) : last), M.l);
+  }
+  // one icon per slice and cloud layer, at the cloud's height (see cloudLayers, iconY)
   const icons = useMemo(() => {
-    if (!g || shade !== "both" || !gotCloud) return [];
+    if (!g) return [];
     const pxPerM = (H - M.t - M.b) / (TOP - lo);
-    const xs = g.times.map(x);
-    return cloudSlots(xs, arrowList, M.l, W - M.r).flatMap((sl) => cloudLayers(summarise(sl.cols.map((i) => cols[i])), pxPerM).flatMap((L) => {
+    return pairs.flatMap((pr) => cloudLayers(summarise(pr.cols.map((i) => cols[i])), pxPerM).flatMap((L) => {
       const look = cloudLook(L.cover);
       if (!look) return [];
       const kind = cloudKind(L.speed), lean = cloudLean(L.speed), bx = cloudBox(kind, lean);
       const top = y(L.hi), bot = y(L.lo);
-      const k = Math.min(((GAP - 4) / 26) * look.size, (bot - top - 6) / (2 * bx.hh), (sl.w - 2) / (2 * bx.hw));
+      const k = Math.min(((GAP - 4) / 26) * look.size, (bot - top - 6) / (2 * bx.hh), pr.iconW / (2 * bx.hw));
       if (k < 0.3) return [];
       const dir = L.from == null ? 1 : Math.sign(dirVec(L.from + 180)[0]) || 1;
-      return [{ x: sl.x, y: iconY(y(L.z), top, bot, bx.hh * k), k, kind, lean, dir, opacity: look.opacity, hw: bx.hw * k, hh: bx.hh * k, key: `c${sl.x.toFixed(0)}-${L.lo.toFixed(0)}` }];
+      return [{ x: pr.iconX, y: iconY(y(L.z), top, bot, bx.hh * k), k, kind, lean, dir, opacity: look.opacity, key: `c${pr.iconX.toFixed(0)}-${L.lo.toFixed(0)}` }];
     }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [g, cols, shade, gotCloud, W, lo]);
-  // arrows: where the cell's own height puts them, moved up or down inside the cell, then shortened, if an icon is in the way
-  const arrows = g ? cols.flatMap((cs, i) => (!arrowAt.has(i) ? [] : cs.flatMap((c) => {
-    if (c.from == null || y(c.lo) - y(c.hi) < 7) return [];
-    const [dx, dy] = dirVec(c.from + 180);
-    const cellPx = y(c.lo) - y(c.hi), cx = x(g.times[i]);
-    // longer along the screen's horizontal; a steep arrow is limited by the cell's height as before
-    let L = Math.min(arrowLen(c.speed, GAP / 2 - 1), Math.abs(dy) > 0.01 ? Math.max(9, cellPx / 2) / Math.abs(dy) : Infinity);
-    const mid = y(c.z > c.lo && c.z < c.hi ? c.z : (c.lo + c.hi) / 2), pref = shade === "both" ? y(c.lo + (c.hi - c.lo) * 0.3) : mid;
-    const hits = (cy: number, len: number) => icons.some((ic) =>
-      Math.abs(cx - ic.x) < ic.hw + Math.abs(dx) * len + 5 && Math.abs(cy - ic.y) < ic.hh + Math.abs(dy) * len + 4);
-    const cands = [pref];
-    for (let d = 2; d <= cellPx / 2 - 2; d += 2) cands.push(pref - d, pref + d);
-    let cy = pref;
-    for (let tries = 0; tries < 8; tries++, L = Math.max(4, L * 0.85)) {
-      const ok = cands.find((v) => v - Math.abs(dy) * L >= y(c.hi) - 2 && v + Math.abs(dy) * L <= y(c.lo) + 2 && !hits(v, L));
-      if (ok != null) { cy = ok; break; }
-    }
-    return [{ key: `a${i}-${c.level.hpa}`, cx, cy, dx, dy, L, speed: c.speed }];
-  }))) : [];
-  const hoursPer = g && t1 > t0 ? Math.max(1, Math.round((GAP * (t1 - t0)) / HOUR / (W - M.l - M.r))) : 0;
+  }, [g, cols, pairs, lo, W]);
+  // arrows: length from the speed alone, at the band's centre; where steep long ones would cross into the
+  // next band's arrow, that level gets none
+  const arrows = g ? spots.flatMap(({ col, cx }) => {
+    const items = cols[col].flatMap((c) => {
+      if (c.from == null || y(c.lo) - y(c.hi) < 7) return [];
+      const [dx, dy] = dirVec(c.from + 180), L = arrowLen(c.speed);
+      return [{ key: `a${col}-${c.level.hpa}`, cx, cy: y((c.lo + c.hi) / 2), dx, dy, L, speed: c.speed, y: y((c.lo + c.hi) / 2), half: Math.abs(dy) * L }];
+    });
+    return thinArrows(items).map((k) => items[k]);
+  }) : [];
+  const stepH = g && g.times.length > 1 ? (g.times[g.times.length - 1] - g.times[0]) / HOUR / (g.times.length - 1) : 1;
+  const hoursPer = Math.max(1, Math.round((pairs.map((pr) => pr.cols.length).sort((p, q) => p - q)[pairs.length >> 1] ?? 1) * stepH));
 
   return (
     <div ref={root} className="chart-root windgram">
@@ -283,7 +282,7 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
                 {([["puffy", `under ${CLOUD_STEPS.stretched}`], ["stretched", `${CLOUD_STEPS.stretched}–${CLOUD_STEPS.torn}`], ["torn", `${CLOUD_STEPS.torn}–${CLOUD_STEPS.shredded}`], ["shredded", `${CLOUD_STEPS.shredded}+`]] as [CloudKind, string][]).map(([kd, lbl]) => (
                   <b key={kd}><svg width={30} height={16} aria-hidden><CloudIcon x={15} y={8} k={0.62} kind={kd} lean={kd === "stretched" ? 0.6 : 0} dir={1} opacity={1} /></svg>{lbl}</b>
                 ))}
-                <em>km/h, the wind at that height, leaning downwind. Bigger and more solid = more cloud cover (none under {CLEAR_UNDER}%). Each icon covers about {hoursPer} h and leans toward the cloudiest hour.</em>
+                <em>km/h, the wind at that height, leaning downwind. Bigger and more solid = more cloud cover (none under {CLEAR_UNDER}%). Each icon sums up about {hoursPer} h of cloud; the arrow beside it shows the wind at one hour of them.</em>
               </span>
             )}
             <span><i className="gram-fz-key" />0 °C</span>

@@ -161,7 +161,7 @@ export const cloudLean = (speed: number): number =>
 export const cloudBox = (kind: CloudKind, lean = 0): { hw: number; hh: number } =>
   kind === "puffy" ? { hw: 12.5, hh: 8.5 }
     : kind === "stretched" ? { hw: 13 + 5 * lean, hh: 8.5 * (0.8 - 0.25 * lean) }
-      : kind === "torn" ? { hw: 13.5, hh: 7 } : { hw: 14, hh: 6.5 };
+      : kind === "torn" ? { hw: 13.5, hh: 5 } : { hw: 14, hh: 6.5 };
 
 /** Under this cover (%) a layer counts as clear and nothing is drawn. */
 export const CLEAR_UNDER = 10;
@@ -228,22 +228,53 @@ export function cloudLayers(cells: Cell[], pxPerM: number, minPx = 18): CloudLay
 
 /** Arrow half-length (px) for a wind speed: 3 + v/10 up to 60 km/h (9 px, as before), then growing
  *  to `max` px at 120 km/h. */
-export const arrowLen = (v: number, max = 13): number =>
+export const arrowLen = (v: number, max = ARROW_HALF): number =>
   v <= 60 ? 3 + v / 10 : Math.min(max, 9 + ((Math.min(v, 120) - 60) / 60) * (max - 9));
 
-/** Where the cloud icons go in time: the plot [left, right] is cut at the arrow columns (`arrowAt`, column
- *  indices into `xs`, the columns' x in px); each slice gets one icon at its middle, standing for the columns
- *  inside it. A short tail after the last arrow joins the slice before it. */
-export function cloudSlots(xs: number[], arrowAt: number[], left: number, right: number, minW = 22): { x: number; w: number; cols: number[] }[] {
-  const cuts = [left, ...arrowAt.map((i) => xs[i]), right];
-  if (cuts.length > 2 && right - cuts[cuts.length - 2] < minW) cuts.splice(cuts.length - 2, 1);
-  const out: { x: number; w: number; cols: number[] }[] = [];
-  for (let k = 0; k + 1 < cuts.length; k++) {
-    const a = cuts[k], b = cuts[k + 1], last = k + 2 === cuts.length;
-    const cols = xs.flatMap((x, i) => (x >= a && (x < b || (last && x <= b)) ? [i] : []));
-    if (cols.length) out.push({ x: (a + b) / 2, w: b - a, cols });
+export interface Pair {
+  /** The slice's x range and the columns in it. */
+  a: number; b: number; cols: number[];
+  /** Arrow centre x and its column (the hour the arrow shows), icon centre x and the most width it may have. */
+  arrowX: number; arrowCol: number; iconX: number; iconW: number;
+}
+/** Longest arrow, px each way from its centre (120 km/h). */
+export const ARROW_HALF = 13;
+
+/** Wind + cloud layout: the plot is cut into slices of about `pairW` px (whole columns; `edges[i]` is column
+ *  i's [x0, x1]); a wide column is a slice of its own. Each slice holds one arrow, in a zone the longest arrow
+ *  fits, and beside it one icon (in the rest of the slice) that stands for all the slice's hours. The arrow
+ *  shows the column nearest to it. Both lie inside the slice. A short tail joins the slice before it. */
+export function pairSlices(edges: [number, number][], pairW = 48): Pair[] {
+  const groups: number[][] = [];
+  let cur: number[] = [], w = 0;
+  edges.forEach((e, i) => {
+    cur.push(i); w += e[1] - e[0];
+    if (w >= pairW * 0.9) { groups.push(cur); cur = []; w = 0; }
+  });
+  if (cur.length) {
+    if (groups.length && w < pairW * 0.75) groups[groups.length - 1].push(...cur); else groups.push(cur);
   }
-  return out;
+  return groups.map((cols) => {
+    const a = edges[cols[0]][0], b = edges[cols[cols.length - 1]][1], wd = b - a;
+    const arrowX = a + Math.max(ARROW_HALF, (wd * ARROW_HALF) / pairW);
+    const lo = Math.min(b - 1, arrowX + ARROW_HALF + 1);
+    const arrowCol = cols.reduce((best, i) => (Math.abs((edges[i][0] + edges[i][1]) / 2 - arrowX) < Math.abs((edges[best][0] + edges[best][1]) / 2 - arrowX) ? i : best), cols[0]);
+    return { a, b, cols, arrowX, arrowCol, iconX: (lo + b - 1) / 2, iconW: Math.max(0, b - 1 - lo), };
+  });
+}
+
+/** Which arrows of one column to draw when their vertical reach (`half` px each way, plus 1) would cross the
+ *  previous one drawn: thins levels out rather than shortening any arrow. `ys` are the arrows' centres, bottom
+ *  to top order does not matter. */
+export function thinArrows(items: { y: number; half: number }[]): number[] {
+  const order = items.map((_, i) => i).sort((p, q) => items[q].y - items[p].y);
+  const keep: number[] = [];
+  let top = Infinity; // the highest edge (smallest y) drawn so far
+  for (const i of order) {
+    const { y, half } = items[i];
+    if (y + half + 1 <= top) { keep.push(i); top = y - half - 1; }
+  }
+  return keep.sort((p, q) => p - q);
 }
 
 /** Icon centre in px: where the cloud is (`yz`), but clearly inside its band [top, bottom] (not on its edge). */
