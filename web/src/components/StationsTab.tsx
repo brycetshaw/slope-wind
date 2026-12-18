@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { compass } from "../lib/data";
 import { fmtAgo, fmtTime } from "../lib/format";
-import { hsChange, obsAt } from "../lib/stations";
+import { depthChange24, obsAt } from "../lib/stations";
 import type { Station, StationsFile } from "../lib/types";
 
 interface Props {
@@ -29,7 +29,7 @@ function StationRow({ st, t, onOpen }: { st: Station; t: number; onOpen: () => v
     if (temp != null) bits.push(`${temp.toFixed(1)} °C`);
     if (hs != null) bits.push(`snow ${Math.round(hs)} cm`);
     if (temp == null && st.spd[i] == null && st.pcp?.[i] != null) bits.push(`${st.pcp[i]!.toFixed(1)} mm in the hour`);
-    const d24 = hsChange(st, i, 24);
+    const d24 = depthChange24(st, t);
     if (d24 != null && Math.abs(d24) >= 1) bits.push(`${d24 > 0 ? "+" : ""}${Math.round(d24)} cm in 24 h`);
   }
   // No wind value of any kind in the whole window: the station has no anemometer (temperature or snow only).

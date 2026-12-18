@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { STATION_MIN_ZOOM, depthChange, fmtObsWind, hsChange, mergeNoWind, notReported, obsAt, precipWindow, reports, rowAt, stationSeries, stationsInView } from "./stations";
+import { STATION_MIN_ZOOM, depthChange, depthChange24, fmtObsWind, mergeNoWind, notReported, obsAt, precipWindow, reports, rowAt, stationSeries, stationsInView } from "./stations";
 import type { Station } from "./types";
 
 const H = 3600e3;
@@ -25,11 +25,15 @@ it("shows average and gust as separate numbers, never a range", () => {
   expect(fmtObsWind(null, 90, 10)).toBeNull();
 });
 
-it("ignores snow-height jumps that are sensor glitches", () => {
-  const times = Array.from({ length: 6 }, (_, k) => t0 + 6 * k * H);
-  const hs = times.map((_, k) => 100 + 2 * k);
-  expect(hsChange(station({ times, hs }), 5, 24)).toBe(8);
-  expect(hsChange(station({ times, hs: hs.map((v, i) => (i === 5 ? v + 200 : v)) }), 5, 24)).toBeNull();
+it("gives the Stations tab the station view's 24 h depth change, and none for a sensor jump", () => {
+  const times = Array.from({ length: 61 }, (_, k) => t0 + k * H), now = t0 + 60.5 * H;
+  const snow = (f: (k: number) => number) => station({ times, spd: times.map(() => null), hs: times.map((_, k) => f(k)) });
+  const st = snow((k) => (k > 40 ? 110 : 100));
+  expect(depthChange24(st, t0 + 60 * H, now)).toBe(10);
+  expect(depthChange24(st, t0 + 60 * H, now)).toBe(depthChange(st, 24, now));
+  expect(depthChange24(st, t0 + 36 * H, now)).toBe(0); // a past hour looks back from then
+  expect(depthChange24(snow((k) => (k === 60 ? 300 : 100)), t0 + 60 * H, now)).toBe(0); // one wild reading
+  expect(depthChange24(snow((k) => (k > 50 ? 300 : 100)), t0 + 60 * H, now)).toBeNull(); // a jump that stays
 });
 
 it("resolves observed wind against the slope and skips reports without wind", () => {
@@ -85,6 +89,8 @@ describe("measured precipitation windows", () => {
     expect(depthChange(st, 101, now)).not.toBeNull(); // they start 2 h into the window: a late feed's 7 days
     expect(depthChange({ ...st, hs: st.hs.map((v, k) => (k > 93 && k < 98 ? null : v)) }, 24, now)).toBeNull(); // too few to judge
     expect(depthChange({ ...st, hs: st.hs.map((v, k) => (k > 93 ? 400 : v)) }, 24, now)).toBe("jump");
+    // stuck at its limit now and 72 h ago: not "no change"
+    expect(depthChange({ ...st, hs: st.hs.map((v, k) => (k > 93 || k < 35 ? 350 : v)) }, 72, now)).toBe("jump");
   });
 });
 

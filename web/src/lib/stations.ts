@@ -45,9 +45,9 @@ export function notReported(st: Station): string | null {
   return list.length ? (list.length > 1 ? `${list.slice(0, -1).join(", ")} or ${list[list.length - 1]}` : list[0]) : null;
 }
 
-/** Index of the newest row with a value for one of the fields, or -1. */
-export function lastWith(st: Station, fields: readonly ObsField[] = OBS_FIELDS): number {
-  for (let i = st.times.length - 1; i >= 0; i--) if (fields.some((f) => st[f]?.[i] != null)) return i;
+/** Index of the newest row (up to a time) with a value for one of the fields, or -1. */
+export function lastWith(st: Station, fields: readonly ObsField[] = OBS_FIELDS, until = Infinity): number {
+  for (let i = st.times.length - 1; i >= 0; i--) if (st.times[i] <= until && fields.some((f) => st[f]?.[i] != null)) return i;
   return -1;
 }
 
@@ -76,7 +76,7 @@ export interface PrecipWindow {
 
 /** Where a station's windows end: its newest value of the field if under 3 h old (feeds lag), else now. A dead feed's windows stay empty. */
 export function windowEnd(st: Station, f: ObsField, now: number): number {
-  const i = lastWith(st, [f]);
+  const i = lastWith(st, [f], now);
   return i >= 0 && now - st.times[i] < 3 * HOUR ? st.times[i] : Math.floor(now / HOUR) * HOUR;
 }
 
@@ -97,9 +97,11 @@ const median = (v: number[]) => { const s = [...v].sort((a, b) => a - b), k = s.
 /**
  * Snow-depth change (cm) over the last `hours`. Depth sensors throw single wild readings, so each end is the
  * median of the readings near it (the last 4 h; 6 h about the start), null with fewer than 3 of them.
- * "jump" if still too large to be snow.
+ * "jump" if still too large to be snow, or if a shorter window has a jump: a sensor stuck at its limit at both
+ * ends of a long window would read as no change.
  */
 export function depthChange(st: Station, hours: number, now: number): number | "jump" | null {
+  if (OBS_WINDOWS.some((h) => h < hours && depthChange(st, h, now) === "jump")) return "jump";
   const end = windowEnd(st, "hs", now), start = end - hours * HOUR;
   const near = (a: number, b: number) => {
     const v = st.times.flatMap((t, i) => (t >= a && t <= b && st.hs?.[i] != null ? [st.hs[i]!] : []));
@@ -112,6 +114,15 @@ export function depthChange(st: Station, hours: number, now: number): number | "
   if (was == null || is == null) return null;
   const d = is - was, k = Math.sqrt(hours / 24);
   return d > 80 * k || d < -40 * k ? "jump" : d;
+}
+
+/**
+ * The 24 h depth change for the Stations tab at a selected time. From the current hour on it is the change up to
+ * now, the same number as in the station view; for a past hour, the change up to then. Null if there is none to trust.
+ */
+export function depthChange24(st: Station, t: number, now = Date.now()): number | null {
+  const d = depthChange(st, 24, t >= Math.floor(now / HOUR) * HOUR ? now : t);
+  return d === "jump" ? null : d;
 }
 
 /** "12 min ago", "5 h ago", "2 d ago". */
@@ -162,22 +173,6 @@ export function fmtObsWind(spd: number | null | undefined, dir: number | null | 
 export function fmtStale(ms: number): string {
   const h = Math.round(ms / HOUR);
   return h < 48 ? `${h} h` : `${Math.round(h / 24)} d`;
-}
-
-/** Snow-height change (cm) over the `hours` before report i, from the nearest earlier report. */
-export function hsChange(st: Station, i: number, hours: number): number | null {
-  const hs = st.hs;
-  if (hs?.[i] == null) return null;
-  const target = st.times[i] - hours * HOUR;
-  for (let j = i; j >= 0; j--) {
-    if (st.times[j] <= target + 1.5 * HOUR) {
-      const before = hs[j];
-      if (before == null || st.times[j] < target - 3 * HOUR) return null;
-      const d = hs[i]! - before;
-      return d > 80 || d < -40 ? null : d; // larger changes are sensor glitches
-    }
-  }
-  return null;
 }
 
 /**
