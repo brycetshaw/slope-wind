@@ -168,6 +168,12 @@ LAN only for now (`http://cube:8097`).
   Bow Valley, Golden, Revelstoke, Jasper, …; 10 in the area), hourly records from the
   MSC GeoMet API (`api.weather.gc.ca/collections/swob-realtime`), one request per pass.
   If either source fails, its stations from the last good pass are kept.
+  Each station also carries what it measured of precipitation: `pcp` (mm in the hour ending at t,
+  on the hour only), `swe` (snow pillow, mm of water; Avalanche Canada's Sunshine only) and
+  `rain_only: true` on gauges that read rainfall only and under-read snow (Parks Canada and
+  BC Wildfire partner feeds). Missing is null, small negatives are gauge noise and kept, values the
+  provider flags suppressed (SWOB qa -10) are null. Partner stations with no wind sensor are in
+  `no_wind`, never in `stations`, so nothing in the wind fits or scores sees them.
 - Default model: RRFS 3 km.
 - Weather: temperature, precipitation (rain vs snow) and freezing level per model.
   The ingest stores 2 m temperature, 700 hPa temperature and height, and the precipitation

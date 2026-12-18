@@ -185,11 +185,23 @@ export interface Station {
   dir: (number | null)[];
   temp?: (number | null)[];
   hs?: (number | null)[];
+  /**
+   * mm in the hour ending at the time, on the hour only (null between, at stations that report every 15 min).
+   * Null = no reading, never 0. Small negatives (down to -2 mm) are gauge noise, published as reported:
+   * keep them in any sum (dropping them biases the total up). Absent on a station carried over from an older pass.
+   */
+  pcp?: (number | null)[];
+  /** Snow water equivalent (mm of water in the snowpack, a snow pillow): a level, not an hourly amount. Absent as pcp. */
+  swe?: (number | null)[];
+  /** The precipitation gauge reads rainfall only and under-reads snow: a 0 in winter means "no rain", not "dry". */
+  rain_only?: boolean;
 }
 
 export interface StationsFile {
   updated: string;
   stations: Station[];
+  /** Partner stations with no wind sensor (spd, gust and dir all null). Never in `stations`; add them when listing every station. */
+  no_wind?: Station[];
 }
 
 export interface Pin {
