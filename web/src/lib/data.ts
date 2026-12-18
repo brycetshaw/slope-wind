@@ -45,6 +45,7 @@ export function indexModels(m: Manifest): Manifest {
     mm.times = mm.keys.map(keyToMs);
     mm.metKeys = Object.keys(mm.met || {}).sort();
     mm.metTimes = mm.metKeys.map(keyToMs);
+    mm.metPrecipOk = mm.metKeys.map((k) => { const r = mm.met![k]; return !(r[1] === 0 && r.length < 3); });
     mm.cloudKeys = Object.keys(mm.cloud || {}).sort();
     mm.cloudTimes = mm.cloudKeys.map(keyToMs);
     mm.gustKeys = Object.keys(mm.gust || {}).sort();
@@ -286,7 +287,7 @@ export async function metSeriesAt(manifest: Manifest, model: string, nx: number,
     modelHeightAt(manifest, model, nx, ny),
   ]);
   return {
-    times: mm.metTimes, hgt, z700,
+    times: mm.metTimes, hgt, z700, precipOk: mm.metPrecipOk,
     t2: t2.map((v) => v / 100), t700: t700.map((v) => v / 100), prate: pr.map((v) => Math.max(0, v / 100)),
   };
 }

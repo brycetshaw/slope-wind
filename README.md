@@ -10,7 +10,7 @@ upslope = -(u·dₑ + v·dₙ) × 3.6  km/h
 ```
 `(u, v)` is true-north model wind, `(dₑ, dₙ)` the 30 m downslope unit vector.
 Cross-slope mode shows `cross = −u·dₙ + v·dₑ` (+ = from your left as you face uphill).
-Grey = flat (< 2°). The kite filter (default wind 15–35 km/h, slope 5–25°, ≤ 60° off
+Grey = flat (< 2°). The kite filter (default wind 15–70 km/h, slope 5–25°, ≤ 60° off
 straight upslope) washes out everything else.
 
 ## Layout
@@ -168,6 +168,12 @@ LAN only for now (`http://cube:8097`).
   Bow Valley, Golden, Revelstoke, Jasper, …; 10 in the area), hourly records from the
   MSC GeoMet API (`api.weather.gc.ca/collections/swob-realtime`), one request per pass.
   If either source fails, its stations from the last good pass are kept.
+  Each station also carries what it measured of precipitation: `pcp` (mm in the hour ending at t,
+  on the hour only), `swe` (snow pillow, mm of water; Avalanche Canada's Sunshine only) and
+  `rain_only: true` on gauges that read rainfall only and under-read snow (Parks Canada and
+  BC Wildfire partner feeds). Missing is null, small negatives are gauge noise and kept, values the
+  provider flags suppressed (SWOB qa -10) are null. Partner stations with no wind sensor are in
+  `no_wind`, never in `stations`, so nothing in the wind fits or scores sees them.
 - Default model: RRFS 3 km.
 - Weather: temperature, precipitation (rain vs snow) and freezing level per model.
   The ingest stores 2 m temperature, 700 hPa temperature and height, and the precipitation
@@ -178,8 +184,12 @@ LAN only for now (`http://cube:8097`).
   and "freezing to the valley floor"), and splits precipitation into rain and snow by that
   temperature (all snow ≤ -0.5 °C, all rain ≥ +1.5 °C; 10:1 snow). Shown in the point
   panel, the "Temp, precip & freezing level" chart, the cursor and the pin list. The chart's
-  precipitation panel is a running total from the current hour (mm water, ≈ cm snow when
-  cold); its tooltip splits it into cm snow and mm rain.
+  precipitation panel is a running total from 48 h ago through the forecast (modelled, not
+  measured; mm water, ≈ cm snow when cold), with "now" marked; its tooltip splits it into cm snow
+  and mm rain. A model whose data starts later, or that has a missing step (a met entry at
+  lead 0 without a precipitation run, `[run, 0]`, means missing, not zero), gets no total there;
+  one with a hole later stops at the hole. The point panel also sums the last 24/48/72 h and
+  next 24 h, and reads "not enough data" instead of a partial sum.
   `node web/test/met.test.mjs` checks the maths (run in the image build).
 - Cloud cover (%): RRFS gives total, low, mid and high cloud (TCDC/LCDC/MCDC/HCDC from
   `2dfld.13km`, instantaneous); HRDPS (`TCDC_Sfc`, ~2.8 MB/hour) and GDPS
@@ -191,6 +201,10 @@ LAN only for now (`http://cube:8097`).
   gesture) to return to the map. On phones and touch screens the chart has no hover
   tooltip; a fixed table under the legend shows every model's values at the selected
   time, which the time slider moves (tapping or dragging sideways on the chart works too).
+- Time bar: the slider, ‹ ›, ←/→ and play move between key times (2am, 9am, 12pm, 4pm, 8pm,
+  Mountain time) rather than every hour; dragging snaps to the nearest one, and five buttons
+  pick a time of day on the selected day. Now, shared links and chart taps can still land on
+  any hour, which the slider shows at its true position. Play pauses 1.6 s on each stop.
 - Stations tab: every station, nearest first, with observed wind (avg–gust), temperature,
   snow height and its 24 h change (changes > 80 cm or < -40 cm are treated as sensor glitches).
 

@@ -10,7 +10,7 @@ import { CLOUD_PANELS, WEATHER_PANELS, WIND_PANELS } from "../lib/chart";
 import { correctionSeries } from "../lib/corrections";
 import { compass, facing } from "../lib/data";
 import { signed } from "../lib/format";
-import { weatherRange, weatherText } from "../lib/met";
+import { PRECIP_WINDOWS, weatherRange, weatherText, windowText } from "../lib/met";
 import { INFO, available, choiceOf, shownStep, toggle, trace, type CorrId, type Spot, type Step } from "../lib/pipeline";
 import { uvAt } from "../lib/point";
 import { agreementAt, agreementText, modelValuesAt, gustiness, type ModelValue } from "../lib/spread";
@@ -269,6 +269,25 @@ function Models({ series, t, s, set, spot, wnTables, fits, gap, terrain, flat, b
   );
 }
 
+/** Modelled (not measured) precipitation around the real current time, per window across models. */
+function PastPrecip({ series, labels }: { series: ChartSeries[] | null | undefined; labels: Record<string, string> }) {
+  const ms = (series ?? []).filter((x) => x.psum);
+  if (!ms.length) return null;
+  return (
+    <details id="ptPast" style={{ fontSize: "12.5px", margin: "2px 0", color: "var(--text-2)" }}>
+      <summary style={{ cursor: "pointer" }}>
+        <b>Modelled precipitation, from now</b> (not measured)
+        {PRECIP_WINDOWS.map(([k, l]) => <div key={k}>{l}: {windowText(ms.map((m) => m.psum![k]))}</div>)}
+      </summary>
+      <ul style={{ listStyle: "none", margin: "4px 0 0", padding: 0, fontSize: 12 }}>
+        {ms.map((m) => (
+          <li key={m.key}><b>{short(labels[m.key] ?? m.key)}</b> {PRECIP_WINDOWS.map(([k, l]) => `${l.replace("last ", "")}: ${windowText([m.psum![k]])}`).join(" · ")}</li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function WxLine({ wx, labels }: { wx: Record<string, PointWx | null> | null; labels: Record<string, string> }) {
   const list = wx ? Object.entries(wx).filter((e): e is [string, PointWx] => !!e[1]) : [];
   const txt = weatherRange(list.map(([, w]) => w));
@@ -333,6 +352,7 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
       {s.level === 3 && fits?.[s.a]?.err && <ErrLine err={fits[s.a].err!} label={short(labels[s.a] ?? s.a)} />}
       <Corrections s={s} set={set} spot={{ ...spot, fit: fits?.[s.a] ?? null }} gap={gap} models={models} labels={labels} fits={fits} nowNote={nowNote} />
       <WxLine wx={wx} labels={labels} />
+      <PastPrecip series={series} labels={labels} />
       {snow && <div id="ptSnow" className={snow.reverse ? "reverse" : snow.kind}>{short(labels[s.a] ?? s.a)}: {snowText(snow)}</div>}
       {!pin && (
         <form id="pinForm" className="pin-form" onSubmit={submit}>

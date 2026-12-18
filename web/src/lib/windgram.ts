@@ -127,13 +127,17 @@ const mix = (a: string, b: string, f: number): string => {
   return `rgb(${[0, 1, 2].map((j) => Math.round(p(a, j) + (p(b, j) - p(a, j)) * k)).join(",")})`;
 };
 
+/** Where orange gives way to red: 25 km/h above the top of the band. */
+export const overRed = (hi: number): number => hi + 25;
+
 /** Wind cell colour: greys-blues under the kite range, gold through it, orange then red above. */
 export function speedColor(v: number, band: [number, number]): string {
   const [lo, hi] = band;
   if (v < lo) return mix("#262a31", "#3f5f8c", v / lo);
   if (v <= hi) return mix("#c9a100", "#ffd84d", (v - lo) / Math.max(1, hi - lo));
-  if (v < 60) return mix("#ef8a1c", "#e2551f", (v - hi) / Math.max(1, 60 - hi));
-  return mix("#cc2b26", "#8c1230", (v - 60) / 40);
+  const red = overRed(hi);
+  if (v < red) return mix("#ef8a1c", "#e2551f", (v - hi) / (red - hi));
+  return mix("#cc2b26", "#8c1230", (v - red) / 40);
 }
 /** Dark text on light cells. */
 export const inkOn = (v: number, band: [number, number]): string => (v >= band[0] && v <= band[1] ? "#191919" : "#efefef");
