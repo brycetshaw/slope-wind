@@ -191,6 +191,10 @@ LAN only for now (`http://cube:8097`).
   gesture) to return to the map. On phones and touch screens the chart has no hover
   tooltip; a fixed table under the legend shows every model's values at the selected
   time, which the time slider moves (tapping or dragging sideways on the chart works too).
+- Time bar: the slider, ‹ ›, ←/→ and play move between key times (2am, 9am, 12pm, 4pm, 8pm,
+  Mountain time) rather than every hour; dragging snaps to the nearest one, and five buttons
+  pick a time of day on the selected day. Now, shared links and chart taps can still land on
+  any hour, which the slider shows at its true position. Play pauses 1.6 s on each stop.
 - Stations tab: every station, nearest first, with observed wind (avg–gust), temperature,
   snow height and its 24 h change (changes > 80 cm or < -40 cm are treated as sensor glitches).
 
