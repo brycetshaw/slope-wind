@@ -5,7 +5,7 @@ import {
   HOUR, aspectOf, cloudSeriesAt, gustSeriesAt, keyToMs, loadManifest, metSeriesAt, seriesAt, slopeWind,
 } from "./data";
 import { fmtRun, thisHour } from "./format";
-import { accumulate, atTime, covers, pointWeather, precipSummary, snowFraction, totals } from "./met";
+import { accumulate, atTime, pointWeather, precipSummary, snowFraction, totals } from "./met";
 import { stationSeries } from "./stations";
 import type { WnTable } from "./windninja";
 import type { WindFrame } from "./frames";
@@ -187,9 +187,9 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
     const pw = pointWeather(met, t.elev);
     let o = series.find((x) => x.key === k);
     if (!o) series.push((o = base(k)));
-    // running total from 48 h ago through the forecast; a model that starts later or has holes has no
-    // comparable total, so it gets no line (rather than a partial sum drawn as a full one)
-    const acc = covers(pw.times, from, pw.times[pw.times.length - 1]) ? accumulate(pw, from) : accumulate({ times: [], rain: [], snow: [] }, from);
+    // running total from 48 h ago through the forecast; a model that starts later has no comparable
+    // total, so it gets no line; one with a hole stops at the hole (never a partial sum drawn as a full one)
+    const acc = accumulate(pw, from);
     Object.assign(o, { wtimes: pw.times, temp: pw.temp, fzl: pw.fzl, ptimes: acc.times, precip: acc.total, prain: acc.rain, psnow: acc.snow, psum: precipSummary(pw, nowMs) });
   });
   const clouds = await cloudsP;

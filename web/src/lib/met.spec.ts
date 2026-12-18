@@ -72,4 +72,23 @@ describe("past precipitation windows", () => {
     for (const a of ["times", "t2", "t700", "z700", "prate"] as const) three[a] = three[a].filter((_, i) => keep[i]) as never;
     expect(precipSummary(pointWeather(three, 2000), now).past72.covered).toBe(true);
   });
+  it("does not take two missing hours for a 3-hourly step", () => {
+    const m = hourly(0, 96, rate);
+    for (const h of [67, 68]) { const k = m.times.indexOf(t0 + h * H); for (const a of ["times", "t2", "t700", "z700", "prate"] as const) m[a].splice(k, 1); }
+    expect(precipSummary(pointWeather(m, 2000), now).past24.covered).toBe(false);
+  });
+  it("treats a step with missing precipitation as a gap, never as dry; forecast windows are unaffected", () => {
+    const m = hourly(0, 96, rate);
+    m.precipOk = m.times.map((t) => t !== t0 + 60 * H); // lead-0 step at hour 60: temperature kept, precipitation missing
+    const w = pointWeather(m, 2000);
+    expect(w.temp).toHaveLength(m.times.length);
+    const s = precipSummary(w, now);
+    expect(s.past24.covered).toBe(false);
+    expect(s.next24).toMatchObject({ covered: true, snow: 24 });
+    // the running total stops at the gap and keeps the part before it
+    const acc = accumulate(w, t0 + 24 * H);
+    expect(acc.times.at(-1)).toBe(t0 + 59 * H);
+    expect(acc.snow.at(-1)).toBeCloseTo(24 * 0.5 + 11 * 2, 9);
+    expect(accumulate(pointWeather(hourly(30, 96, rate), 2000), t0 + 24 * H).times).toEqual([]);
+  });
 });

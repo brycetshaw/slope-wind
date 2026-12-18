@@ -98,7 +98,7 @@ export const WIND_PANELS: Panel[] = [
 ];
 export const WEATHER_PANELS: Panel[] = [
   { field: "temp", short: "Temp", times: "wtimes", title: "Temperature at this elevation, °C", range: "auto", zero: true },
-  { field: "precip", short: "Precip total", times: "ptimes", title: "Precipitation, running total from 48 h ago (modelled), mm water (≈ cm snow when cold)", range: "zero" },
+  { field: "precip", short: "Precip total", times: "ptimes", title: "Precip, total since 48 h ago (modelled), mm", range: "zero" },
   { field: "fzl", short: "Freezing lvl", times: "wtimes", title: "Freezing level, m", range: "auto", refKey: "elev", refLabel: "this spot" },
 ];
 export const CLOUD_PANELS: Panel[] = [

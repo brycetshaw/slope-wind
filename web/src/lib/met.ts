@@ -51,11 +51,13 @@ export interface PointWeather {
   /** cm/h. */
   snow: number[];
   prate: number[];
+  /** Precipitation for the step ending here is missing (not zero). */
+  missing: boolean[];
 }
 
 /** Per-time weather at a point for one model; elev is the slope's elevation (m). */
 export function pointWeather(met: MetSeries, elev: number): PointWeather {
-  const out: PointWeather = { times: met.times, temp: [], fzl: [], inversion: [], below: [], rain: [], snow: [], prate: [] };
+  const out: PointWeather = { times: met.times, temp: [], fzl: [], inversion: [], below: [], rain: [], snow: [], prate: [], missing: [] };
   met.times.forEach((_, i) => {
     const t = tempAt(elev, met.hgt, met.t2[i], met.z700[i], met.t700[i]);
     const f = freezingLevel(met.hgt, met.t2[i], met.z700[i], met.t700[i]);
@@ -65,31 +67,37 @@ export function pointWeather(met: MetSeries, elev: number): PointWeather {
     out.inversion.push(f.inversion);
     out.below.push(!!f.below);
     out.prate.push(met.prate[i]);
+    out.missing.push(met.precipOk?.[i] === false);
     out.rain.push(met.prate[i] * (1 - sf));
     out.snow.push(met.prate[i] * sf); // mm water/h ~ cm snow/h at 10:1
   });
   return out;
 }
 
-type Precip = Pick<PointWeather, "times" | "rain" | "snow">;
+type Precip = Pick<PointWeather, "times" | "rain" | "snow"> & { missing?: boolean[] };
 
 /**
- * Does the model have every step of [t0, t1]? Needs a time at or before t0 (a step covers (times[i-1], times[i]]),
- * one at or after t1, and no missing steps between. A normal step is an hour, 3 h on the UTC 3-hourly grid
- * (some models go 3-hourly), or the series' own typical step; anything longer is a hole.
+ * Where the model's steps can be trusted from t0: the end (ms) of the unbroken run of steps starting at t0, or null
+ * if t0 itself isn't covered. A step covers (times[i-1], times[i]]. The model must have a time at or before t0; a step
+ * is broken if its precipitation is missing or it is a hole: longer than an hour, unless a neighbouring step is
+ * the same length (a model really stepping 3-hourly there, not an hourly one missing hours).
  */
-export function covers(times: number[], t0: number, t1: number): boolean {
-  const n = times.length;
-  if (!n || times[0] > t0 || times[n - 1] < t1) return false;
-  const steps = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b);
-  const typical = steps.length ? steps[steps.length >> 1] : HOUR;
+export function coverEnd(w: { times: number[]; missing?: boolean[] }, t0: number): number | null {
+  const { times } = w, n = times.length;
+  if (!n || times[0] > t0) return null;
   for (let i = 1; i < n; i++) {
-    if (times[i] <= t0 || times[i - 1] >= t1) continue;
+    if (times[i] <= t0) continue;
     const d = times[i] - times[i - 1];
-    const grid3 = d === 3 * HOUR && times[i] % (3 * HOUR) === 0;
-    if (d > HOUR && !grid3 && !(d === typical && d <= 6 * HOUR)) return false;
+    const real = d <= HOUR || d === times[i - 1] - times[i - 2] || d === times[i + 1] - times[i];
+    if (w.missing?.[i] || !real) return times[i - 1] > t0 ? times[i - 1] : null;
   }
-  return true;
+  return times[n - 1];
+}
+
+/** Does the model have every step of [t0, t1]? See coverEnd. */
+export function covers(w: { times: number[]; missing?: boolean[] }, t0: number, t1: number): boolean {
+  const e = coverEnd(w, t0);
+  return e != null && e >= t1;
 }
 
 /**
@@ -108,7 +116,7 @@ export function totals(w: Precip, t0: number, hours: number): { rain: number; sn
     rain += w.rain[i] * h;
     snow += w.snow[i] * h;
   }
-  return { rain, snow, covered: covers(w.times, t0, t1) };
+  return { rain, snow, covered: covers(w, t0, t1) };
 }
 
 export type PrecipWindow = ReturnType<typeof totals>;
@@ -148,6 +156,7 @@ export interface Accumulation {
 /**
  * Running precipitation total from t0 on. Starts at 0 at t0 (or the first model time after it);
  * each step's rate covers (times[i-1], times[i]], so the total is exact at each model time.
+ * Empty if the model starts after t0; stops at the first missing or missing-hour step.
  */
 export function accumulate(w: Precip, t0: number): Accumulation {
   const out: Accumulation = { times: [], total: [], rain: [], snow: [] };
@@ -155,9 +164,12 @@ export function accumulate(w: Precip, t0: number): Accumulation {
   let rain = 0, snow = 0;
   const start = Math.max(t0, w.times[0]);
   if (start > w.times[w.times.length - 1]) return out;
+  const end = coverEnd(w, t0);
+  if (end == null) return out;
   out.times.push(start); out.total.push(0); out.rain.push(0); out.snow.push(0);
   for (let i = 1; i < w.times.length; i++) {
     if (w.times[i] <= start) continue;
+    if (w.times[i] > end) break;
     const h = (w.times[i] - Math.max(w.times[i - 1], start)) / HOUR;
     rain += w.rain[i] * h;
     snow += w.snow[i] * h;
@@ -189,7 +201,7 @@ export function weatherText(wx: PointWx | null | undefined): string[] | null {
   const p: string[] = [];
   if (wx.snow24 >= 0.5) p.push(`${wx.snow24.toFixed(wx.snow24 < 10 ? 1 : 0)} cm snow`);
   if (wx.rain24 >= 0.5) p.push(`${wx.rain24.toFixed(1)} mm rain`);
-  parts.push(`next 24 h: ${p.length ? p.join(", ") : "dry"}${wx.covered ? "" : " (forecast ends sooner)"}`);
+  parts.push(`next 24 h: ${p.length ? p.join(", ") : "dry"}${wx.covered ? "" : " (data incomplete)"}`);
   return parts;
 }
 

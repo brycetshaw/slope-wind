@@ -68,8 +68,8 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
   const t0 = all.length ? Math.min(...all) : 0, t1 = all.length ? Math.max(...all) : 0;
   const x = (t: number) => M.l + ((t - t0) / (t1 - t0 || 1)) * (W - M.l - M.r);
   const yb = H - M.b;
-  // models with weather but no precipitation total: they don't cover the last 48 h without holes
-  const skipped = series.filter((s) => s.wtimes?.length && !s.precip?.length).map((s) => s.label);
+  // models with weather but no precipitation total: their data starts too late or is missing at the start of the 48 h
+  const skipped = series.filter((s) => s.key !== "obs" && !s.extra && s.wtimes?.length && !s.precip?.length).map((s) => s.label);
   const night = useMemo(() => (sun && t1 > t0 ? [nights(t0, t1, sun.lat, sun.lng), nights(t0, t1, sun.lat, sun.lng, CIVIL_ALT)] : null),
     [sun?.lat, sun?.lng, t0, t1]);
 
@@ -159,12 +159,9 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
               ))}
               {P.field === "precip" && now > t0 && now < t1 && (
                 <>
-                  <text x={x(now) - 3} y={top + 8} className="tick" textAnchor="end">modelled past</text>
-                  <text x={x(now) + 3} y={top + 8} className="tick">now · forecast</text>
+                  <text x={x(now) - 3} y={top + 22} className="tick" textAnchor="end">modelled past</text>
+                  <text x={x(now) + 3} y={top + 22} className="tick">now · forecast</text>
                 </>
-              )}
-              {P.field === "precip" && skipped.length > 0 && (
-                <text x={W - M.r - 2} y={y(hi) + 10} className="tick" textAnchor="end">{`no total (data starts late or has gaps): ${skipped.join(", ")}`}</text>
               )}
               {P.top && <text x={W - M.r - 2} y={y(hi) + 10} className="tick" textAnchor="end">{P.top}</text>}
               {P.bottom && <text x={W - M.r - 2} y={y(lo) - 4} className="tick" textAnchor="end">{P.bottom}</text>}
@@ -210,6 +207,10 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
             return parts.length ? <div key={s.key}><Key color={s.color} /><span> {s.label}: {parts.join(" · ")}</span></div> : null;
           })}
         </div>
+      )}
+
+      {panels.some((P) => P.field === "precip") && skipped.length > 0 && (
+        <div className="st-src">No total for {skipped.join(", ")}: data starts after the 48 h mark.</div>
       )}
 
       <details onToggle={(e) => setTableOpen(e.currentTarget.open)}>
