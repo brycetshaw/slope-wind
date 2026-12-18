@@ -7,20 +7,21 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ErrRange, FitUse } from "../lib/calib";
 import type { SetSettings } from "../hooks/useSettings";
 import { CLOUD_PANELS, WEATHER_PANELS, WIND_PANELS } from "../lib/chart";
-import { correctionSeries } from "../lib/corrections";
+import { correctionSeries, short } from "../lib/corrections";
 import { compass, facing } from "../lib/data";
 import { signed } from "../lib/format";
 import { PRECIP_WINDOWS, weatherRange, weatherText, windowText } from "../lib/met";
-import { INFO, available, choiceOf, shownStep, toggle, trace, type CorrId, type Spot, type Step } from "../lib/pipeline";
+import { INFO, choiceOf, shownStep, trace, type Spot, type Step } from "../lib/pipeline";
 import { uvAt } from "../lib/point";
 import { agreementAt, agreementText, modelValuesAt, gustiness, type ModelValue } from "../lib/spread";
 import { snowText, type SnowHere } from "../lib/snow";
-import { gapAt, gapModels, gapPlace, gapSeries, gapText, type GapFile } from "../lib/gap";
+import { gapAt, gapSeries, gapText, type GapFile } from "../lib/gap";
 import type { WnTable } from "../lib/windninja";
 import type { Settings } from "../lib/settings";
 import { fmtObsWind, fmtStale, obsAt } from "../lib/stations";
 import type { ChartSeries, GlyphInfo, Pin, PointWx, Station, Terrain } from "../lib/types";
 import { Chart } from "./Chart";
+import { Corrections } from "./Corrections";
 import { Seg } from "./Controls";
 import { Glyph } from "./Glyph";
 import { Info } from "./Info";
@@ -93,7 +94,6 @@ export function PinForm({ placeholder, onPin }: { placeholder: string; onPin: (n
 
 const PANELS = { wind: WIND_PANELS, weather: WEATHER_PANELS, cloud: CLOUD_PANELS, gram: WIND_PANELS };
 const kmh = (x: number) => Math.round(x);
-const short = (label: string) => label.replace(/ \d.*$/, "");
 
 /** Observed wind at a station: what it measured comes first, as the models can be far off in a valley. */
 function Observed({ st, t, suspect, decoupled }: { st: Station; t: number; suspect?: string | null; decoupled?: boolean }) {
@@ -109,68 +109,12 @@ function Observed({ st, t, suspect, decoupled }: { st: Station; t: number; suspe
   );
 }
 
-/** On the fitted level, which correction each model gets here: "HRDPS, GDPS: the fitted station correction; RRFS: plain 10 m wind (no fit yet)". */
-function fitSummary(models: string[], labels: Record<string, string>, fits: Record<string, FitUse>): string {
-  const kind = (f: FitUse | undefined) => !f || f.source === "default" ? "plain 10 m wind (no fit yet)"
-    : `${f.source === "tuned" ? "your tuned" : "the fitted"} ${f.station ? "station" : "global"} correction${f.wn ? " (with WindNinja)" : ""}`;
-  const groups = new Map<string, string[]>();
-  for (const m of models) { const k = kind(fits[m]); groups.set(k, [...(groups.get(k) ?? []), short(labels[m] ?? m)]); }
-  return [...groups].map(([k, ms]) => `${ms.join(", ")}: ${k}`).join("; ");
-}
-
 /** The fitted wind's typical miss on windy hours here (0.31). */
 function ErrLine({ err, label }: { err: ErrRange; label: string }) {
   return (
     <div id="ptErr" title={`From ${err.basis}.`}>
       {label} fitted wind, typical miss on windy hours ±{Math.round(err.p50)} km/h
       {err.p80 != null && <span> (8 in 10 within ±{Math.round(err.p80)})</span>} · confidence {err.label}
-    </div>
-  );
-}
-
-/** The corrections, as switches shared by every model (and the map, where they apply there). */
-function Corrections({ s, set, spot, gap, models, labels, fits, nowNote }: {
-  s: Settings; set: SetSettings; spot: Spot; gap: GapFile | null; models: string[]; labels: Record<string, string>; fits: Record<string, FitUse> | null;
-  /** Stations on a model with a passed latest-reading test: the line to show (used, or why not), else undefined. */
-  nowNote?: string | null;
-}) {
-  const free = s.level === 1;
-  const box = (id: CorrId, checked: boolean, label: string, extra?: React.ReactNode, note?: string) => (
-    <div className={`corr-item${free ? " disabled" : ""}`} key={id}>
-      <label title={free ? "The 700 hPa wind is shown as is: switch it off to correct the surface wind" : undefined}>
-        <input type="checkbox" checked={checked} disabled={free} onChange={(e) => set(toggle(id, e.target.checked, s.level))} /> {label}
-      </label>
-      <Info info={INFO[id]}>{extra}{note && <p className="info-note">{note}</p>}</Info>
-    </div>
-  );
-  return (
-    <div id="ptCorr" className="info-host" aria-label="Corrections, applied to every model">
-      <div className="corr-head">Corrections <span>applied to every model</span></div>
-      <div className="corr-list">
-        {box("height", s.level === 2, available("height", spot) ? "Height blend" : "Height blend (no effect below 1,600 m)", null,
-          s.level === 2 && spot.wn && s.wn ? "Here WindNinja replaces it while WindNinja is on; the map still uses it." : undefined)}
-        {box("fit", s.level === 3, "Fitted to stations", fits && <p>{fitSummary(models, labels, fits)}.</p>)}
-        {nowNote !== undefined && (
-          <div className="corr-item" key="now">
-            <label title="Follows “Fitted to stations”: it corrects that wind"><input type="checkbox" checked={s.level === 3 && !!nowNote && !nowNote.startsWith("Not used")} disabled /> Latest reading</label>
-            <Info info={INFO.now}>{nowNote && <p className="info-note">{nowNote}</p>}</Info>
-            {nowNote && <div className="st-src">{nowNote}</div>}
-          </div>
-        )}
-        {spot.wn && box("wn", s.wn, "WindNinja terrain")}
-        {gap && (
-          <div className="corr-item" key="gap">
-            {gapModels(gap).length
-              ? <label><input type="checkbox" checked={s.gap} onChange={(e) => set({ gap: e.target.checked })} /> Gap flow ({gapPlace(gap.site)}: {gapModels(gap).map((m) => short(labels[m] ?? m)).join(", ")})</label>
-              : <label className="muted"><input type="checkbox" disabled /> Gap flow ({gapPlace(gap.site)}): no model's estimate has passed verification yet</label>}
-            <Info info={INFO.gap} />
-          </div>
-        )}
-        <div className="corr-item" key="free">
-          <label><input type="checkbox" checked={free} onChange={(e) => set(toggle("free", e.target.checked, s.level))} /> 700 hPa instead</label>
-          <Info info={INFO.free} />
-        </div>
-      </div>
     </div>
   );
 }
@@ -365,7 +309,7 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
       {series && <Models series={series} t={now} s={s} set={set} spot={spot} wnTables={wnTables} fits={fits} gap={gap} terrain={t} flat={flat} bearing={bearing}
         runOf={runOf} open={open} setOpen={setOpen} />}
       {s.level === 3 && fits?.[s.a]?.err && <ErrLine err={fits[s.a].err!} label={short(labels[s.a] ?? s.a)} />}
-      <Corrections s={s} set={set} spot={{ ...spot, fit: fits?.[s.a] ?? null }} gap={gap} models={models} labels={labels} fits={fits} nowNote={nowNote} />
+      <Corrections where="point" s={s} set={set} spot={{ ...spot, fit: fits?.[s.a] ?? null }} gap={gap} models={models} labels={labels} fits={fits} nowNote={nowNote} />
       <WxLine wx={wx} labels={labels} />
       <PastPrecip series={series} labels={labels} />
       {snow && <div id="ptSnow" className={snow.reverse ? "reverse" : snow.kind}>{short(labels[s.a] ?? s.a)}: {snowText(snow)}</div>}

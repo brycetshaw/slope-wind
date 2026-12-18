@@ -388,7 +388,7 @@ First pass at ground-truth corrections, built to improve by itself as data accum
   cross-validation by alternate days. Runs every 3 h (`SW_CALIB_EVERY_H`), ~40 s.
 - **Output**: `verify/calib.json` (parameters, scores) and `verify/pairs.json` (30 days of hourly
   forecast/observation pairs, ~0.9 MB gzipped) for the browser.
-- **Map**: wind level **Fitted** (`lev=3`). Global fit everywhere, a station's own fit at that station,
+- **Map**: **Fitted** in the map panel's Corrections list, under Model (`lev=3`). Global fit everywhere, a station's own fit at that station,
   explained as a step in the point view and drawn in the "every correction" chart.
 - **/skill page** (`web/skill/index.html`, `src/skill/`): error by model and level, daily error over
   time, bias by station elevation, a sortable station table, a station chart (observed vs every
@@ -625,7 +625,7 @@ The point view no longer follows the map's model. It shows **every model** at th
 row each (wind, direction, gust, up/cross slope, a small slope glyph, gap-flow estimate), under the
 models' range and whether they agree. The **corrections** (height blend, fitted to stations, WindNinja,
 gap flow, or the 700 hPa wind instead) are switches shared by all models and with the map panel's
-wind level; each has an "i" with what it does, its source and its limits. Opening a model's row shows
+Corrections list (under Model, where WindNinja and gap flow are marked pins and stations only); each has an "i" with what it does, its source and its limits. Opening a model's row shows
 how its number was made, step by step, including the corrections that are off and what they would give.
 The map's model is only marked ("map"); weather is shown as the models' range (per model on tap).
 Night (sunset to sunrise; darker after civil twilight) is shaded on the point chart and as a strip
