@@ -13,6 +13,8 @@ Per model sample (weighted by the hours it stands for):
     available = 0.15 + 0.85 * min(1, new_snow / 15 cm), where new_snow is the model's snowfall at
                 ridge height (~2200 m) decaying over ~2 days, and halved per warm hour (> 0 °C:
                 wet or crusted snow doesn't drift). The 0.15 floor stands for old snow that still moves.
+Where a met frame's precipitation is missing (see met.py), its snowfall is unknown, not zero: the
+last known snowfall rate carries on.
 The browser blends the 10 m and 700 hPa vectors by elevation like the wind, and compares each
 30 m slope's downslope direction with the transport direction: lee = loading, side = cross-loading,
 windward = scouring. Reverse loading = loading now on a slope the prior week scoured.
@@ -29,6 +31,7 @@ from pathlib import Path
 import numpy as np
 
 from . import grid as G
+from . import met as M
 from . import tiles
 from .store import DATA, WIND_SCALE, read_rows, remove, write_bin
 
@@ -54,8 +57,9 @@ def rate(u, v):
     return (np.maximum(0.0, U - U0) / U1) ** 3
 
 
-def _met(path, hgt, nx: int, r0: int, h: int):
-    """(temperature °C at RIDGE_M, snowfall cm/h) for rows [r0, r0 + h) of a met frame, or None."""
+def _met(path, hgt, nx: int, r0: int, h: int, missing: bool = False):
+    """(temperature °C at RIDGE_M, snowfall cm/h) for rows [r0, r0 + h) of a met frame, or None.
+    Snowfall is NaN where the frame has no precipitation (missing: the manifest says so for all of it)."""
     a = read_rows(path, nx, 4, r0, h)
     if a is None:
         return None
@@ -63,7 +67,9 @@ def _met(path, hgt, nx: int, r0: int, h: int):
     f = np.clip((RIDGE_M - hgt) / np.maximum(z7 - hgt, 100.0), 0.0, 1.5)
     temp = t2 + (t7 - t2) * f
     snow_frac = np.clip((1.5 - temp) / 2.0, 0.0, 1.0)  # all snow <= -0.5 °C, all rain >= 1.5 °C (as met.ts)
-    return temp, pr * snow_frac  # mm water/h ~ cm snow/h at 10:1
+    if missing:
+        pr = np.full_like(pr, np.nan)
+    return temp, np.where(pr < 0, np.nan, pr) * snow_frac  # mm water/h ~ cm snow/h at 10:1
 
 
 # Rows of the grid per pass: memory is ~(hours + 1) x BAND x nx x 16 bytes (the running sums), so
@@ -72,7 +78,7 @@ def _met(path, hgt, nx: int, r0: int, h: int):
 BAND = 32
 
 
-def _band(model, keys, ts, met_keys, met_t, g, data, r0, h):
+def _band(model, keys, ts, met_keys, met_t, g, data, r0, h, no_pr=frozenset()):
     """Cumulative transport float32 [n + 1][h][nx][4] for rows [r0, r0 + h): flux[i+1] = sum up to sample i."""
     nx = g.nx
     hgt = read_rows(data / "met" / model / "hgt.bin", nx, 1, r0, h)
@@ -81,14 +87,17 @@ def _band(model, keys, ts, met_keys, met_t, g, data, r0, h):
     flux = np.zeros((n + 1, h, nx, 4), np.float32)
     new_snow = np.zeros((h, nx))
     last_met, met = None, None
+    snowing = np.zeros((h, nx))  # the last known snowfall rate
     for i, k in enumerate(keys):
         dt = 1.0 if i == 0 else float(min(ts[i] - ts[i - 1], MAX_STEP_H))
         if met_keys:
             j = int(np.searchsorted(met_t, ts[i], side="right")) - 1
             if j >= 0 and ts[i] - met_t[j] <= MAX_STEP_H and met_keys[j] != last_met:
-                last_met, met = met_keys[j], _met(data / "met" / model / f"{met_keys[j]}.bin", hgt, nx, r0, h)
+                last_met, met = met_keys[j], _met(data / "met" / model / f"{met_keys[j]}.bin", hgt, nx, r0, h,
+                                                   met_keys[j] in no_pr)
         if met is not None:
             temp, snow = met
+            snowing = snow = np.where(np.isnan(snow), snowing, snow)
             new_snow = new_snow * np.exp(-dt / DECAY_H) + snow * dt
             new_snow = np.where(temp > 0.0, new_snow * 0.5 ** dt, new_snow)
         avail = 0.15 + 0.85 * np.minimum(1.0, new_snow / NEW_SNOW_FULL_CM)
@@ -120,6 +129,7 @@ def build(model: str, mm: dict, g: G.Grid | None = None, data: Path | None = Non
     band = band or BAND
     met_keys = sorted(mm.get("met", {}))
     met_t = np.array([_t(k) for k in met_keys])
+    no_pr = {k for k in met_keys if M.precip_missing(mm["met"][k])}
     ts = np.array([_t(k) for k in keys])
     out = data / "snow" / model
     out.mkdir(parents=True, exist_ok=True)
@@ -132,7 +142,7 @@ def build(model: str, mm: dict, g: G.Grid | None = None, data: Path | None = Non
             st.truncate(len(keys) * size)
             for r0 in range(0, g.ny, band):
                 h = min(band, g.ny - r0)
-                flux = _band(model, keys, ts, met_keys, met_t, g, data, r0, h)
+                flux = _band(model, keys, ts, met_keys, met_t, g, data, r0, h, no_pr)
                 for i in range(len(keys)):
                     a = int(np.searchsorted(ts, ts[i] - WINDOW_H, side="right"))   # samples in (t-24h, t]
                     b = int(np.searchsorted(ts, ts[i] - WINDOW_H - PRIOR_H, side="right"))

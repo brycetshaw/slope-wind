@@ -87,10 +87,33 @@ describe("measured precipitation windows", () => {
     expect(depthChange(flat({ 27: 350, 99: 350 }), 72, now)).toBe(3); // one at each end
     expect(depthChange(st, 168, now)).toBeNull(); // the readings start days later
     expect(depthChange(st, 101, now)).not.toBeNull(); // they start 2 h into the window: a late feed's 7 days
-    expect(depthChange({ ...st, hs: st.hs.map((v, k) => (k > 93 && k < 98 ? null : v)) }, 24, now)).toBeNull(); // too few to judge
+    expect(depthChange({ ...st, hs: st.hs.map((v, k) => (k > 88 && k < 98 ? null : v)) }, 24, now)).toBeNull(); // too few to judge
     expect(depthChange({ ...st, hs: st.hs.map((v, k) => (k > 93 ? 400 : v)) }, 24, now)).toBe("jump");
     // stuck at its limit now and 72 h ago: not "no change"
     expect(depthChange({ ...st, hs: st.hs.map((v, k) => (k > 93 || k < 35 ? 350 : v)) }, 72, now)).toBe("jump");
+  });
+});
+
+describe("snow-depth change in a storm, by how often the feed reports", () => {
+  const now = t0 + 100 * H;
+  /** depth(h): cm, h hours before now; a reading every `step` h up to `stop` h before now. */
+  const feed = (step: number, depth: (h: number) => number, stop = 0) => {
+    const times = Array.from({ length: Math.floor((100 - stop) / step) + 1 }, (_, k) => t0 + k * step * H);
+    return station({ times, spd: times.map(() => null), hs: times.map((t) => depth((now - t) / H)) });
+  };
+  const storm = (h: number) => 100 + Math.max(0, 45 - 7.5 * h), steady = (h: number) => 200 - 2.5 * h;
+  it("keeps up with the snow", () => {
+    expect(depthChange(feed(1, storm), 24, now)).toBe(37.5); // one hour behind
+    expect(depthChange(feed(0.25, storm), 24, now)).toBeGreaterThan(40);
+    expect(depthChange(feed(1, steady), 24, now)).toBe(57.5);
+  });
+  it("works for a 3-hourly feed between its reports, but not once it has stopped", () => {
+    expect(depthChange(feed(3, steady, 4), 24, now)).toBe(52.5);
+    expect(depthChange(feed(3, steady, 10), 24, now)).toBeNull();
+    expect(depthChange(feed(0.25, steady, 3.25), 24, now)).toBeNull();
+  });
+  it("outvotes a short glitch on a 15-minute feed", () => {
+    expect(depthChange(feed(0.25, (h) => (h < 0.5 ? 70 : 50)), 24, now)).toBe(0);
   });
 });
 
