@@ -18,6 +18,7 @@ NOMADS sends a malformed HTTP/2 content-length; urllib speaks HTTP/1.1, which is
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import subprocess
@@ -45,6 +46,14 @@ LEVELS = ("10m", "700")
 
 class NotAvailable(Exception):
     pass
+
+
+class Outage(Exception):
+    """A QuickHttp request failed for any reason but a 404: upstream is in trouble, not out of data."""
+
+
+class OutOfTime(Outage):
+    """QuickHttp's deadline has passed; nothing was asked."""
 
 
 @dataclass
@@ -92,6 +101,49 @@ class Http:
             return True
         except NotAvailable:
             return False
+
+
+class QuickHttp:
+    """For requests that can wait for another day: one attempt with a short timeout, no waiting on a 429,
+    and nothing after the deadline (time.monotonic()), downloads under way included. Only a 404 means
+    NotAvailable. Counts into, and keeps the per-host pauses of, the Http it is made from."""
+    TIMEOUT_S = 30.0  # ECMWF often takes 10-25 s to start answering
+
+    def __init__(self, base: Http, deadline: float):
+        self.base, self.deadline = base, deadline
+
+    def _left(self, url: str) -> float:
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise OutOfTime(url)
+        return left
+
+    def get(self, url: str, rng: tuple[int, int | None] | None = None) -> bytes:
+        self._left(url)
+        self.base._wait(url)
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        if rng:
+            req.add_header("Range", f"bytes={rng[0]}-{'' if rng[1] is None else rng[1]}")
+        timeout = min(self.TIMEOUT_S, self._left(url))
+        self.base.requests += 1
+        data = bytearray()
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                while chunk := r.read1(1 << 16):  # at most one wait per turn, so a trickle can't outlast the deadline
+                    data += chunk
+                    self._left(url)
+                size = r.headers.get("Content-Length")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                raise NotAvailable(url) from None
+            raise Outage(f"{url}: {e}") from None
+        except (OSError, http.client.HTTPException) as e:  # URLError and timeouts are OSErrors
+            raise Outage(f"{url}: {e!r}") from None
+        finally:
+            self.base.bytes += len(data)
+        if size and size.isdigit() and len(data) < int(size):  # read1 doesn't complain about a cut-off body
+            raise Outage(f"{url}: {len(data)} of {size} bytes")
+        return bytes(data)
 
 
 @dataclass(frozen=True)

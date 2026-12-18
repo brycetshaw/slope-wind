@@ -7,7 +7,7 @@ only add past hours (their first few leads) that newer runs don't cover. That is
 the archive: every downloaded hour is kept until it is older than HISTORY_DAYS.
 
 Precipitation is the exception: a run's lead 0 has none, so that hour keeps the older run's rate
-(carry_precip), or has it fetched from an older run once the forecast is out (repair_pass).
+(carry_precip), or has it fetched from an older run once all forecasts are out (repair_pass).
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ import numpy as np
 
 from . import archive, calib, gap, grib, met, series, snow, stability, stations, tiles, verify
 from . import grid as G
-from .sources import ENABLED, LEVELS, MODELS, Http, NotAvailable, utcnow
+from .sources import ENABLED, LEVELS, MODELS, Http, NotAvailable, Outage, OutOfTime, QuickHttp, utcnow
 from .store import DATA, WIND_SCALE, read_json, remove, write_bin, write_json
 
 log = logging.getLogger(__name__)
@@ -36,12 +36,14 @@ HISTORY_DAYS = float(os.environ.get("SW_HISTORY_DAYS", 7))
 # models whose gusts are not fetched (RRFS's gust sits in the big 3 km file: ~8 MB per hour)
 NO_GUST = {m for m in os.environ.get("SW_NO_GUST", "").split(",") if m}
 FMT = "%Y%m%d%H"
-# Fetching the precipitation of lead-0 frames from older runs (repair_precip)
+# Fetching the precipitation of lead-0 frames from older runs (repair_pass)
 REPAIR_FRAMES = 8       # per model and pass
 REPAIR_RUNS = 2         # older runs tried per frame
-REPAIR_TRIES = 3        # per frame, at least REPAIR_RETRY_H apart
+REPAIR_TRIES = 3        # per frame that upstream no longer has, at least REPAIR_RETRY_H apart
 REPAIR_RETRY_H = 6
-REPAIR_BUDGET_S = 180   # per pass, all models: no new download after this
+REPAIR_PAUSE_S = 1800   # for the frame that met an outage
+REPAIR_BUDGET_S = 120   # all downloads of a pass, over all models
+REPAIR_FIRST = ("rrfs", "ecmwf")  # upstream keeps these ~1.5 and ~3.5 days, ECCC's over a week
 
 
 def _key(t: datetime) -> str:
@@ -169,7 +171,7 @@ def carry_precip(model, methours: dict, key: str, a: np.ndarray) -> str | None:
 
     None (and a stays without) unless the old frame certainly has it, over exactly the hours since the
     frame before. An old frame without a drop anywhere is no proof either: an interrupted pass can leave
-    a dry lead-0 file under the older run's manifest entry. repair_precip then fetches the real thing."""
+    a dry lead-0 file under the older run's manifest entry. repair_pass then fetches the real thing."""
     old, prev = methours.get(key), _before(methours, key)
     if not old or old[1] <= 0 or prev is None or model.precip_step(old[1]) != _hours_between(prev, key):
         return None
@@ -192,53 +194,60 @@ def _precip_sources(model, valid: datetime, step: int) -> list[tuple[datetime, i
     return out
 
 
-def repair_precip(model_key: str, mm: dict, http: Http, now: datetime, deadline: float = float("inf")) -> dict:
-    """Fetch the precipitation that stored lead-0 frames miss from the latest older run still upstream,
-    newest frames first. Returns {"changed", "fetched", "missing"}."""
+def _fetched_precip(model_key: str) -> dict:
+    """{valid hour: (precipitation run, file)} fetched by fetch_precip, waiting for apply_precip."""
+    d = DATA / "state" / "precip" / model_key
+    return {p.stem.split("-")[0]: (p.stem.split("-")[1], p) for p in d.glob("*-*.bin")}
+
+
+def fetch_precip(model_key: str, mm: dict, http: QuickHttp, now: datetime) -> dict:
+    """Download the precipitation that stored lead-0 frames miss from the latest older run still upstream,
+    newest frames first, into state/precip for apply_precip. Stops at the first sign of an outage, which
+    isn't held against the frame: only 404s and unreadable files count towards REPAIR_TRIES."""
     model, methours = MODELS[model_key], mm.get("met", {})
     path = DATA / "state" / f"precip-tries-{model_key}.json"
-    tries = {k: v for k, v in read_json(path, {}).items() if k in methours}
-    stats = {"changed": 0, "fetched": 0, "missing": 0}
+    tries = {k: v for k, v in read_json(path, {}).items() if k in methours}  # key: [tries, not before]
+    waiting = _fetched_precip(model_key)
+    for key, (_, p) in list(waiting.items()):
+        if not met.precip_missing(methours.get(key)):  # in its frame and the saved manifest by now, or gone
+            remove(p)
+            del waiting[key]
+    stats = {"fetched": 0, "missing": 0}
     keys = sorted(methours)
     asked = 0
     tmp = Path(tempfile.mkdtemp(prefix=f"sw-precip-{model_key}-"))
     try:
         for prev, key in reversed(list(zip(keys, keys[1:]))):  # nothing is summed before the first frame
-            e = methours[key]
-            if e[1] != 0:
+            if not met.precip_missing(methours[key]) or key in waiting:
                 continue
-            step = _hours_between(prev, key)
-            if len(e) > 2:
-                if model.precip_step(_hours_between(e[2], key)) == step:
-                    continue
-                methours[key] = e[:2]  # the frame before changed since: that rate stands for other hours
-                tries.pop(key, None)
-                stats["changed"] += 1
             stats["missing"] += 1
-            n, last = tries.get(key, (0, 0))
-            sources = _precip_sources(model, _parse(key), step)
-            if (not sources or asked >= REPAIR_FRAMES or time.monotonic() > deadline
-                    or n >= REPAIR_TRIES or now.timestamp() - last < REPAIR_RETRY_H * 3600):
+            n, not_before = tries.get(key, (0, 0))
+            sources = _precip_sources(model, _parse(key), _hours_between(prev, key))
+            if not sources or asked >= REPAIR_FRAMES or n >= REPAIR_TRIES or now.timestamp() < not_before:
                 continue
+            if "stopped" in stats:
+                continue  # only counting what is missing
             asked += 1
-            tries[key] = [n + 1, int(now.timestamp())]
-            for run, lead in sources:
-                try:
-                    pr = met.rate(model.fetch_apcp(http, run, lead, tmp))
-                    a = met.read(model_key, key)
-                    if a is None:
-                        break
-                    a[..., 3] = pr
-                    met.store(model_key, key, a)
-                except (NotAvailable, ValueError, RuntimeError, OSError) as err:
-                    log.warning("%s %s precipitation from %s f%03d: %s", model_key, key, _key(run), lead, err)
-                    continue
-                methours[key] = [e[0], 0, _key(run)]
-                tries.pop(key)
-                stats["changed"] += 1
-                stats["fetched"] += 1
-                stats["missing"] -= 1
-                break
+            try:
+                for run, lead in sources:
+                    try:
+                        pr = met.rate(model.fetch_apcp(http, run, lead, tmp)).astype("<i2")
+                    except (NotAvailable, ValueError, RuntimeError, OSError) as err:
+                        log.warning("%s %s precipitation from %s f%03d: %s", model_key, key, _key(run), lead, err)
+                        continue
+                    write_bin(DATA / "state" / "precip" / model_key / f"{key}-{_key(run)}.bin", pr.tobytes())
+                    tries.pop(key, None)
+                    stats["fetched"] += 1
+                    stats["missing"] -= 1
+                    break
+                else:
+                    tries[key] = [n + 1, int(now.timestamp()) + REPAIR_RETRY_H * 3600]
+            except OutOfTime:
+                stats["stopped"] = "out of time"
+            except Outage as err:
+                log.warning("%s %s precipitation: %s; no more this pass", model_key, key, err)
+                stats["stopped"] = "outage"
+                tries[key] = [n, int(now.timestamp()) + REPAIR_PAUSE_S]  # let other frames go first
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
         if tries or path.exists():
@@ -247,27 +256,59 @@ def repair_precip(model_key: str, mm: dict, http: Http, now: datetime, deadline:
     return stats
 
 
-def repair_pass(keys, m: dict, http: Http, now: datetime) -> dict:
-    """repair_precip for each model, then what is built from the frames, then the manifest. Runs once the
-    forecasts are published. The manifest comes last: if this stops halfway, the frame still counts as
-    missing and is repaired again."""
-    deadline, out = time.monotonic() + REPAIR_BUDGET_S, {}
-    for key in keys:
-        mm = m["models"].get(key)
-        if not mm or not mm.get("met"):
+def apply_precip(model_key: str, mm: dict) -> int:
+    """Put fetched precipitation into its lead-0 frames, and take back rates that no longer match the gap
+    before their frame. Returns the frames changed; the caller rebuilds what is made from them, then saves
+    the manifest. The fetched files stay until it is saved, so a pass that stops halfway is redone."""
+    model, methours = MODELS[model_key], mm.get("met", {})
+    waiting, changed = _fetched_precip(model_key), 0
+    keys = sorted(methours)
+    for prev, key in zip(keys, keys[1:]):
+        e, step = methours[key], _hours_between(prev, key)
+        if e[1] != 0:
             continue
+        if len(e) > 2 and model.precip_step(_hours_between(e[2], key)) != step:
+            methours[key] = e = e[:2]  # the frame before changed since: that rate stands for other hours
+            changed += 1
+        if len(e) == 2 and key in waiting:
+            run, p = waiting[key]
+            pr, a = np.frombuffer(p.read_bytes(), "<i2"), met.read(model_key, key)
+            if a is None or pr.size != a[..., 3].size or model.precip_step(_hours_between(run, key)) != step:
+                remove(p)
+                continue
+            a[..., 3] = pr.reshape(a.shape[:2])
+            met.store(model_key, key, a)
+            methours[key] = [e[0], 0, run]
+            changed += 1
+    return changed
+
+
+def repair_pass(keys, m: dict, http: Http, now: datetime, rebuilt=()) -> dict:
+    """After the forecasts are published: fetch missing lead-0 precipitation for at most REPAIR_BUDGET_S
+    over all models, those whose runs leave upstream soonest first. Then put it in, with one rebuild per
+    model; a model already rebuilt this pass (rebuilt) gets it at its next one."""
+    quick, out = QuickHttp(http, time.monotonic() + REPAIR_BUDGET_S), {}
+    keys = [k for k in keys if m["models"].get(k, {}).get("met")]
+    for key in sorted(keys, key=lambda k: REPAIR_FIRST.index(k) if k in REPAIR_FIRST else len(REPAIR_FIRST)):
         r0 = http.requests
-        st = repair_precip(key, mm, http, now, deadline)
-        if st["changed"]:
-            series.rebuild(key, sorted(mm["met"]), kind="met")
-            if mm.get("hours"):
-                try:
-                    snow.build(key, mm)
-                except Exception:  # an indicator; the repaired totals still count
-                    log.exception("%s snow transport failed", key)
-            save_manifest(m)
-        if st["changed"] or st["missing"]:
+        try:
+            st = fetch_precip(key, m["models"][key], quick, now)
+        except Exception:  # noqa: BLE001 - the other models still get their turn
+            log.exception("%s precipitation fetch failed", key)
+            continue
+        if any(st.values()):
             out[key] = {**st, "requests": http.requests - r0}
+    for key in keys:
+        mm = m["models"][key]
+        if key in rebuilt or not apply_precip(key, mm):
+            continue
+        series.rebuild(key, sorted(mm["met"]), kind="met")
+        if mm.get("hours"):
+            try:
+                snow.build(key, mm)
+            except Exception:  # an indicator; the repaired totals still count
+                log.exception("%s snow transport failed", key)
+        save_manifest(m)
     return out
 
 
@@ -451,6 +492,7 @@ def run_once(models=None, max_hours: int | None = None) -> dict:
             report["archive"] = ar
     except Exception:
         log.exception("archive failed")
+    rebuilt = set()
     for key in models or ENABLED:
         t1, b1 = time.time(), http.bytes
         try:
@@ -462,9 +504,16 @@ def run_once(models=None, max_hours: int | None = None) -> dict:
         st["download_mb"] = round((http.bytes - b1) / 1e6, 1)
         report["models"][key] = st
         mm = m["models"].get(key, {})
+        if st.get("hours") or st.get("met_hours") or key in pruned:  # a rebuild is due: put repairs in first
+            rebuilt.add(key)
+            try:
+                st["precip"] = apply_precip(key, mm)
+            except Exception:  # rebuild anyway: some frames may have changed
+                log.exception("%s precipitation repair failed", key)
+                st["precip"] = 1
         if st.get("hours") or key in pruned or not (DATA / "series" / key).exists():
             series.rebuild(key, sorted(mm.get("hours", {})))
-        if st.get("met_hours") or key in pruned or not (DATA / "series" / key / "m0_0.bin").exists():
+        if st.get("met_hours") or st.get("precip") or key in pruned or not (DATA / "series" / key / "m0_0.bin").exists():
             series.rebuild(key, sorted(mm.get("met", {})), kind="met")
         if st.get("cloud_hours") or key in pruned or not (DATA / "series" / key / "c0_0.bin").exists():
             series.rebuild(key, sorted(mm.get("cloud", {})), kind="cloud")
@@ -478,7 +527,7 @@ def run_once(models=None, max_hours: int | None = None) -> dict:
                 log.exception("%s snow transport failed", key)
         save_manifest(m)  # after each model, so the site updates early
     try:
-        fixed = repair_pass(models or ENABLED, m, http, now)
+        fixed = repair_pass(models or ENABLED, m, http, now, rebuilt)
         if fixed:
             report["precip"] = fixed
     except Exception:  # the forecast is already out; unsaved repairs are redone next pass
