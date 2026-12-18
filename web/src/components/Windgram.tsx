@@ -10,7 +10,7 @@ import { compass } from "../lib/data";
 import { dirVec } from "../lib/glyph";
 import { CIVIL_ALT, nights } from "../lib/sun";
 import {
-  OM_MODELS, TOP, cloudColor, column, freezingAt, gramModel, indexAt, inkOn, parseProfile, profileUrl, speedColor,
+  OM_MODELS, TOP, cloudColor, column, freezingAt, gramModel, indexAt, inkOn, overRed, parseProfile, profileUrl, speedColor,
   type Cell, type Windgram as Gram,
 } from "../lib/windgram";
 import { Seg } from "./Controls";
@@ -182,8 +182,8 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
               <>
                 <span><i style={{ background: speedColor(band[0] / 2, band) }} />under {band[0]}</span>
                 <span><i style={{ background: speedColor((band[0] + band[1]) / 2, band) }} />kite range {band[0]}–{band[1]} km/h</span>
-                <span><i style={{ background: speedColor(Math.min(59, band[1] + 10), band) }} />over {band[1]}</span>
-                <span><i style={{ background: speedColor(70, band) }} />over 60</span>
+                <span><i style={{ background: speedColor(band[1] + 12, band) }} />over {band[1]}</span>
+                <span><i style={{ background: speedColor(overRed(band[1]) + 10, band) }} />over {overRed(band[1])}</span>
               </>
             ) : (
               <span><i style={{ background: "linear-gradient(90deg, #20242b, #c8ccd2)" }} />clear → overcast</span>

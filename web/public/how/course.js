@@ -53,7 +53,7 @@ function hrender(){
   const de=DE[k],dn=DN[k],up=-(u*de+v*dn),cr=-u*dn+v*de,flat=SL[k]<2;
   let col=flat?mix(NEU,FLAT,clamp(H.spd/40,0,1)**0.75):H.mode==='cross'?div(cr,RIGHT,LEFT):div(up,DOWN,UP);
   let a=1;
-  if(H.filt){const windOk=H.spd>=15&&H.spd<=35;const ok=flat?windOk:windOk&&SL[k]>=5&&SL[k]<=25&&H.spd>0&&up/H.spd>=0.5;if(!ok){col=mix(col,[.93,.93,.93],.82);a=.55}}
+  if(H.filt){const windOk=H.spd>=15&&H.spd<=70;const ok=flat?windOk:windOk&&SL[k]>=5&&SL[k]<=25&&H.spd>0&&up/H.spd>=0.5;if(!ok){col=mix(col,[.93,.93,.93],.82);a=.55}}
   const x=k%GW,y=(k/GW)|0,band=Math.floor(Z[k]/200);
   const cont=(x+1<GW&&Math.floor(Z[k+1]/200)!==band)||(y+1<GH&&Math.floor(Z[k+GW]/200)!==band);
   const sh=(0.45+0.75*HS[k])*(cont?0.78:1)*a+(1-a)*0.95;

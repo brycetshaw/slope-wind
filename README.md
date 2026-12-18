@@ -10,7 +10,7 @@ upslope = -(u·dₑ + v·dₙ) × 3.6  km/h
 ```
 `(u, v)` is true-north model wind, `(dₑ, dₙ)` the 30 m downslope unit vector.
 Cross-slope mode shows `cross = −u·dₙ + v·dₑ` (+ = from your left as you face uphill).
-Grey = flat (< 2°). The kite filter (default wind 15–35 km/h, slope 5–25°, ≤ 60° off
+Grey = flat (< 2°). The kite filter (default wind 15–70 km/h, slope 5–25°, ≤ 60° off
 straight upslope) washes out everything else.
 
 ## Layout
@@ -168,6 +168,12 @@ LAN only for now (`http://cube:8097`).
   Bow Valley, Golden, Revelstoke, Jasper, …; 10 in the area), hourly records from the
   MSC GeoMet API (`api.weather.gc.ca/collections/swob-realtime`), one request per pass.
   If either source fails, its stations from the last good pass are kept.
+  Each station also carries what it measured of precipitation: `pcp` (mm in the hour ending at t,
+  on the hour only), `swe` (snow pillow, mm of water; Avalanche Canada's Sunshine only) and
+  `rain_only: true` on gauges that read rainfall only and under-read snow (Parks Canada and
+  BC Wildfire partner feeds). Missing is null, small negatives are gauge noise and kept, values the
+  provider flags suppressed (SWOB qa -10) are null. Partner stations with no wind sensor are in
+  `no_wind`, never in `stations`, so nothing in the wind fits or scores sees them.
 - Default model: RRFS 3 km.
 - Weather: temperature, precipitation (rain vs snow) and freezing level per model.
   The ingest stores 2 m temperature, 700 hPa temperature and height, and the precipitation
@@ -195,6 +201,10 @@ LAN only for now (`http://cube:8097`).
   gesture) to return to the map. On phones and touch screens the chart has no hover
   tooltip; a fixed table under the legend shows every model's values at the selected
   time, which the time slider moves (tapping or dragging sideways on the chart works too).
+- Time bar: the slider, ‹ ›, ←/→ and play move between key times (2am, 9am, 12pm, 4pm, 8pm,
+  Mountain time) rather than every hour; dragging snaps to the nearest one, and five buttons
+  pick a time of day on the selected day. Now, shared links and chart taps can still land on
+  any hour, which the slider shows at its true position. Play pauses 1.6 s on each stop.
 - Stations tab: every station, nearest first, with observed wind (avg–gust), temperature,
   snow height and its 24 h change (changes > 80 cm or < -40 cm are treated as sensor glitches).
 
