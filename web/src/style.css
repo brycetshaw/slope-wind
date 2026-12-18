@@ -23,7 +23,7 @@ button, input, select { font: inherit; color: inherit; }
 
 /* ---------- panel */
 #panel {
-  position: absolute; top: 10px; left: 10px; width: 300px; max-height: calc(100% - 130px);
+  position: absolute; top: 10px; left: 10px; width: 300px; max-height: calc(100% - var(--tb-h, 119px) - 43px);
   overflow: auto; background: color-mix(in srgb, var(--surface) 94%, transparent);
   border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 4px 18px #0007; z-index: 3;
 }
@@ -92,7 +92,7 @@ output { min-width: 56px; color: var(--text-2); font-size: 12px; }
 #stops button:disabled { opacity: .35; cursor: default; }
 #ticks { position: relative; height: 14px; font-size: 11px; color: var(--text-2); margin: 0 8px; }
 #ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
-#ticks span.now { color: var(--text); }
+#ticks span.now { color: var(--text); top: -11px; font-size: 9px; }
 .icon { background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; width: 30px; height: 28px; cursor: pointer; }
 .text { background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; height: 28px; padding: 0 10px; cursor: pointer; }
 .icon:hover, .text:hover { border-color: var(--text-2); }

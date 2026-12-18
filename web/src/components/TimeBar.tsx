@@ -64,6 +64,10 @@ export function TimeBar({ times, t, setTime, status, warn, sun = null }: Props) 
   const midnights = times.filter((x) => hourOf(x) === 0);
   const perDay = (width * 24 * HOUR) / span;
   const every = Math.max(1, Math.ceil(46 / Math.max(perDay, 1)));
+  // today's label wins over its neighbours; the others keep about 46 px apart
+  const today = midnights.filter((m) => m <= now).pop();
+  const shown = new Set(midnights.filter((m, i) => i % every === 0 && (today == null || m === today || Math.abs(m - today) / HOUR / 24 * perDay >= 46)));
+  if (today != null) shown.add(today);
   const stops = Number.isFinite(t) ? dayStops(keys, t) : [];
   const dark = useMemo(() => (lat != null && lng != null && t1 > t0 ? nights(t0, t1, lat, lng) : []), [lat, lng, t0, t1]);
   return (
@@ -88,7 +92,7 @@ export function TimeBar({ times, t, setTime, status, warn, sun = null }: Props) 
         {dark.map(([a, b]) => <span key={a} style={{ left: `${((a - t0) / span) * 100}%`, width: `${((b - a) / span) * 100}%` }} />)}
       </div>
       <div id="ticks" ref={ticksRef} aria-hidden="true">
-        {width > 0 && midnights.map((x, i) => i % every === 0 && !(Math.abs(x - now) / HOUR / 24 * perDay < 24) && (
+        {width > 0 && midnights.map((x) => shown.has(x) && (
           <span key={x} style={{ left: `${((x - t0) / span) * 100}%` }}>{fmtTick(x)}</span>
         ))}
         {times.length > 0 && now >= t0 && now <= t1 && <span className="now" style={{ left: `${((now - t0) / span) * 100}%` }}>▲</span>}
