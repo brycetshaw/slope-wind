@@ -15,10 +15,32 @@
   hours here. One listing request plus one per station.
 
 Output: DATA/stations.json, one file the browser loads:
-  {updated, source, stations: [{id, name, lat, lng, elev, network, src, url?,
+  {updated, source, units, stations: [{id, name, lat, lng, elev, network, src, url?, rain_only?,
                                 times: [epoch ms, ascending],
-                                spd, gust: [km/h], dir: [deg from], temp: [°C], hs: [cm]}]}
-Missing values are null. The last SW_STATIONS_DAYS days are kept.
+                                spd, gust: [km/h], dir: [deg from], temp: [°C], hs: [cm],
+                                pcp: [mm], swe: [mm]}],
+   no_wind: [same shape: partner stations with no wind sensor]}
+Missing values are null (never 0). The last SW_STATIONS_DAYS days are kept. Every array has one entry per
+time (a station carried over from an older pass lacks pcp and swe until its feed answers again).
+
+Precipitation and snow water equivalent (what each station reported; the models are not involved):
+- pcp: mm in the hour ending at t. MSC: pcpn_amt_pst1hr (weighing gauge, all precipitation). Avalanche
+  Canada: hourlyPrecip, else the rise of the running total totalPrecip since the hour before (checked
+  on Boulder Creek, where the two agree for 167 of 167 hours; the total only rises, in mm). Partners
+  (PC-NRMB, BC-FOR) send rnfl_amt_pst1hr only, rainfall: a tipping bucket that reads little or nothing in
+  snow (Fidelity, Dec 2026: 1-2 mm/h of snowfall on Avalanche Canada's gauge, 0 on the partner feed).
+- rain_only: true on a station whose pcp is rainfall only, so it under-reads snow. A zero there in
+  winter means "no rain", not "no precipitation".
+- swe: mm of water in the snowpack, a snow pillow (Avalanche Canada snowWaterEquivalent: 129 mm under
+  66 cm of snow at Sunshine, a density of 195 kg/m3). A level, not an hour's amount.
+- Left out: Avalanche Canada newSnow (cm; it is the hour's rise of snowHeight, so derivable from hs, not a
+  measurement of water) and hourlySnow (never present).
+- winds.mobi has no precipitation or SWE: all null.
+
+Partner stations without a wind sensor are kept, in no_wind, never in stations: everything that reads
+`stations` (the forecast sampler, archive top-ups, gap sites, verification) then sees the list it saw
+before this existed, and nothing in a wind fit, score or check can pick them up. Stations of the other
+networks that happen to lack wind were already in `stations` and stay there.
 """
 
 from __future__ import annotations
@@ -44,7 +66,7 @@ STATE = DATA / "state" / "stations.json"
 PAD = 0.05  # degrees: include stations just outside the wind area
 ECCC = os.environ.get("SW_ECCC_URL", "https://api.weather.gc.ca/collections/swob-realtime/items")
 ECCC_FIELDS = ("stn_nam-value,tc_id-value,date_tm-value,avg_wnd_spd_10m_pst1hr,max_wnd_spd_10m_pst1hr,"
-               "avg_wnd_dir_10m_pst1hr,air_temp,snw_dpth,avg_snw_dpth_pst5mts")
+               "avg_wnd_dir_10m_pst1hr,air_temp,snw_dpth,avg_snw_dpth_pst5mts,pcpn_amt_pst1hr,rnfl_amt_pst1hr")
 KEEP_UPPER = {"CS", "A", "AUT", "RCS", "CDA", "UBC", "BC", "AB"}
 # GeoMet partner providers: (data_pvdr, id prefix, network label)
 PARTNERS = (("PC-NRMB", "pc", "Parks Canada fire weather"), ("BC-FOR", "bcws", "BC Wildfire Service"))
@@ -92,7 +114,26 @@ def series(rows: list[dict]) -> dict:
     times = sorted(by_t)
     col = lambda k: [_num(by_t[t].get(k)) for t in times]  # noqa: E731
     return {"times": times, "spd": col("windSpeedAvg"), "gust": col("windSpeedGust"),
-            "dir": col("windDirAvg"), "temp": col("airTempAvg"), "hs": col("snowHeight")}
+            "dir": col("windDirAvg"), "temp": col("airTempAvg"), "hs": col("snowHeight"),
+            "pcp": avcan_pcp(by_t, times), "swe": col("snowWaterEquivalent")}
+
+
+TOTAL_JUMP_MM = 30.0   # a running total rising by more than this in an hour is the gauge (serviced, recalibrated), not weather
+
+
+def avcan_pcp(by_t: dict, times: list[int]) -> list:
+    """mm in the hour ending at each time: hourlyPrecip, else the rise of totalPrecip (a running total in
+    mm) since the hour before. A total that fell (a reset, a gauge emptied), jumped (Big Bend, 16 Dec 2026:
+    +95 mm in one hour on a dry day) or has no hour before it is missing."""
+    out = []
+    for i, t in enumerate(times):
+        v = _num(by_t[t].get("hourlyPrecip"))
+        if v is None and i and times[i - 1] == t - 3600000:
+            a, b = _num(by_t[t].get("totalPrecip")), _num(by_t[times[i - 1]].get("totalPrecip"))
+            if a is not None and b is not None and 0 <= a - b <= TOTAL_JUMP_MM:
+                v = round(a - b, 1)
+        out.append(v)
+    return out
 
 
 def eccc_name(n: str) -> str:
@@ -139,13 +180,18 @@ def eccc_stations(http: Http, start: datetime) -> list[dict]:
         times = sorted(st["rows"])
         col = lambda *ks: [next((_num(st["rows"][t].get(k)) for k in ks if st["rows"][t].get(k) is not None), None)  # noqa: E731
                            for t in times]
+        pcp, rain = col("pcpn_amt_pst1hr"), False
+        if not any(v is not None for v in pcp):   # no all-weather gauge: rainfall only, if that
+            pcp = col("rnfl_amt_pst1hr")
+            rain = any(v is not None for v in pcp)
         out.append({"id": f"eccc-{tc}", "name": eccc_name(st["name"]), "lat": round(st["lat"], 5),
                     "lng": round(st["lng"], 5), "elev": None if st["elev"] is None else round(st["elev"]),
-                    "network": "Environment Canada", "src": "eccc",
+                    "network": "Environment Canada", "src": "eccc", **({"rain_only": True} if rain else {}),
                     "url": f"https://weather.gc.ca/past_conditions/index_e.html?station={tc.lower()}",
                     "times": times, "spd": col("avg_wnd_spd_10m_pst1hr"), "gust": col("max_wnd_spd_10m_pst1hr"),
                     "dir": col("avg_wnd_dir_10m_pst1hr"), "temp": col("air_temp"),
-                    "hs": [v if v is None or v >= 0 else None for v in col("snw_dpth", "avg_snw_dpth_pst5mts")]})
+                    "hs": [v if v is None or v >= 0 else None for v in col("snw_dpth", "avg_snw_dpth_pst5mts")],
+                    "pcp": pcp, "swe": [None] * len(times)})
     return out
 
 
@@ -153,8 +199,13 @@ def _pick(p: dict, *ks):
     return next((_num(p.get(k)) for k in ks if p.get(k) is not None), None)
 
 
+def has_wind(s: dict) -> bool:
+    return any(v is not None for v in s.get("spd") or [])
+
+
 def partner_stations(http: Http, start: datetime) -> list[dict]:
-    """Parks Canada and BC Wildfire stations from GeoMet (hourly records)."""
+    """Parks Canada and BC Wildfire stations from GeoMet (hourly records): those with a wind speed, and
+    those with no wind but a temperature or rainfall reading (update() files these apart, see no_wind)."""
     w, south, e, n = G.BBOX
     out = []
     for pvdr, prefix, label in PARTNERS:
@@ -181,16 +232,17 @@ def partner_stations(http: Http, start: datetime) -> list[dict]:
             times = sorted(st["rows"])
             rows = [st["rows"][t] for t in times]
             spd = [_pick(r, "avg_wnd_spd_10m_pst1hr", "avg_wnd_spd_10m_pst10mts", "avg_wnd_spd_pst10mts") for r in rows]
-            if not any(v is not None for v in spd):
+            temp, pcp = [_pick(r, "air_temp") for r in rows], [_pick(r, "rnfl_amt_pst1hr") for r in rows]
+            if not any(v is not None for v in spd + temp + pcp):
                 continue
             out.append({"id": f"{prefix}-{sid}", "name": eccc_name(st["name"]), "lat": round(st["lat"], 5),
                         "lng": round(st["lng"], 5), "elev": None if st["elev"] is None else round(st["elev"]),
-                        "network": label, "src": "geomet", **({"sensor_m": st["sensor"]} if st["sensor"] else {}),
+                        "network": label, "src": "geomet", **({"rain_only": True} if any(v is not None for v in pcp) else {}),
+                        **({"sensor_m": st["sensor"]} if st["sensor"] else {}),
                         "times": times, "spd": spd,
                         "gust": [_pick(r, "max_wnd_spd_10m_pst1hr", "max_wnd_spd_pst1hr", "max_wnd_gst_spd_10m_pst10mts") for r in rows],
                         "dir": [_pick(r, "avg_wnd_dir_10m_pst1hr", "avg_wnd_dir_10m_pst10mts", "avg_wnd_dir_pst10mts") for r in rows],
-                        "temp": [_pick(r, "air_temp") for r in rows],
-                        "hs": [None] * len(times)})
+                        "temp": temp, "hs": [None] * len(times), "pcp": pcp, "swe": [None] * len(times)})
     return out
 
 
@@ -204,7 +256,7 @@ def hourly(samples: list[dict]) -> dict:
         if isinstance(t, (int, float)) and r.get("w-avg") is not None:
             by.setdefault(int(math.ceil(t / 3600) * 3600), []).append(r)
     times = sorted(by)
-    out = {"times": [], "spd": [], "gust": [], "dir": [], "temp": [], "hs": []}
+    out = {"times": [], "spd": [], "gust": [], "dir": [], "temp": [], "hs": [], "pcp": [], "swe": []}
     for t in times:
         rs = sorted(by[t], key=lambda r: r["_id"])
         if len(rs) < 3:  # too few samples to call it an hourly mean
@@ -220,6 +272,8 @@ def hourly(samples: list[dict]) -> dict:
         out["dir"].append(round((math.degrees(math.atan2(-ue, -vn)) + 360) % 360) if (ue or vn) else None)
         out["temp"].append(_num(temps[-1]) if temps else None)
         out["hs"].append(None)
+        out["pcp"].append(None)
+        out["swe"].append(None)
     return out
 
 
@@ -262,8 +316,9 @@ def _km(a: dict, b: dict) -> float:
 
 def sane(s: dict) -> dict:
     """Impossible readings (any source) become missing: a mean over 200 km/h or below 0, a gust outside
-    0..300, a direction outside 0..360. Feeds send such values for sensor faults and "no reading" codes."""
-    lim = {"spd": (0, 200), "gust": (0, 300), "dir": (0, 360)}
+    0..300, a direction outside 0..360, an hour's precipitation outside 0..100 mm, SWE outside 0..5000 mm.
+    Feeds send such values for sensor faults and "no reading" codes (-99, -9999)."""
+    lim = {"spd": (0, 200), "gust": (0, 300), "dir": (0, 360), "pcp": (0, 100), "swe": (0, 5000)}
     s = dict(s)   # a copy: the archive keeps the raw values (qc.py needs them as evidence)
     for k, (lo, hi) in lim.items():
         if s.get(k):
@@ -301,8 +356,9 @@ def update(http: Http | None = None, force: bool = False) -> dict | None:
     t0, r0 = time.time(), http.requests
     end = datetime.now(timezone.utc) + timedelta(hours=1)
     start = end - timedelta(days=DAYS)
-    prev = read_json(OUT, {}).get("stations", [])
-    rep, out, fresh = {}, [], []   # fresh: this pass's raw readings, the only ones recorded in the archive
+    old = read_json(OUT, {})
+    prev, prev_nw = old.get("stations", []), old.get("no_wind", [])
+    rep, out, nowind, fresh = {}, [], [], []   # fresh: this pass's raw readings, the only ones recorded in the archive
     # A source that fails this pass keeps its stations from the last good pass.
     for src, fetch in (("avcan", lambda: avcan_stations(http, start, end)),
                        ("eccc", lambda: (eccc_stations(http, start), 0)),
@@ -310,15 +366,22 @@ def update(http: Http | None = None, force: bool = False) -> dict | None:
                        ("windsmobi", lambda: windsmobi_stations(http, DAYS))):
         try:
             got, failed = fetch()
-            rep[src] = len(got)
             if failed:
                 rep[f"{src}_failed"] = failed
         except (NotAvailable, OSError, ValueError, AttributeError) as e:
             log.warning("%s stations unavailable: %s", src, e)
             out += [sane(s) for s in prev if s.get("src", "avcan") == src]
+            nowind += [sane(s) for s in prev_nw if s.get("src") == src]
             rep[f"{src}_error"] = str(e)[:200]
             continue
+        if src == "geomet":   # a partner station with no wind is not a wind station: kept apart, see the docstring
+            nw = [s for s in got if not has_wind(s)]
+            got = [s for s in got if has_wind(s)]
         got = dedupe(out, got) if src in ("geomet", "windsmobi") else got
+        if src == "geomet":
+            nowind += dedupe(out + got, nw)
+            rep["no_wind"] = len(nw)
+        rep[src] = len(got)
         fresh += got
         out += [sane(s) for s in got]
     if not out:
@@ -327,8 +390,9 @@ def update(http: Http | None = None, force: bool = False) -> dict | None:
                      "source": "Avalanche Canada weather stations (avalanche.ca/weather/stations); "
                                "Environment and Climate Change Canada (MSC GeoMet swob-realtime, incl. Parks Canada and "
                                "BC Wildfire partner stations); Holfuy paragliding stations via winds.mobi",
-                     "units": {"spd": "km/h", "gust": "km/h", "dir": "deg from", "temp": "C", "hs": "cm"},
-                     "stations": out})
+                     "units": {"spd": "km/h", "gust": "km/h", "dir": "deg from", "temp": "C", "hs": "cm",
+                               "pcp": "mm in the hour ending at t", "swe": "mm"},
+                     "stations": out, "no_wind": [sane(s) for s in nowind]})
     try:  # keep observations past the 7-day window, for verification
         rep["obs_rows"] = verify.record_obs(fresh)
     except Exception:
@@ -358,8 +422,101 @@ def backfill_obs(days: int, http: Http | None = None) -> dict:
             rep[f"{src}_error"] = str(e)[:200]
             continue
         got = dedupe(out, got) if src in ("geomet", "windsmobi") else got
+        got = [s for s in got if src != "geomet" or has_wind(s)]   # no_wind partners are not observations
         rep[src] = len(got)
         out += got
     rep["obs_rows"] = verify.record_obs(out)
     rep["requests"] = http.requests
     return rep
+
+
+def selfcheck() -> list[tuple[str, bool]]:
+    """Offline checks for `slopewind selftest`: what each feed's precipitation becomes, and that a partner
+    station with no wind never reaches the wind consumers (stations list, observation archive)."""
+    import sqlite3
+    import tempfile
+    import types
+    from contextlib import closing
+    from pathlib import Path
+
+    H = 3600000
+    t0 = int(time.time()) // 3600 * 3600 * 1000 - 40 * H
+    iso = lambda k: datetime.fromtimestamp((t0 + k * H) / 1000, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+
+    # avcan: the hour's amount where given, else the total's rise; a gap, a reset or no total is missing
+    rows = [{"measurementDateTime": iso(k), **r} for k, r in
+            ((0, {"totalPrecip": 10.0}), (1, {"totalPrecip": 10.5}), (2, {"totalPrecip": 10.5, "hourlyPrecip": 0.2}),
+             (4, {"totalPrecip": 11.0}), (5, {"totalPrecip": 2.0}), (6, {"totalPrecip": 2.4}),
+             (7, {"totalPrecip": 97.4, "snowWaterEquivalent": 129}))]
+    ser = series(rows)
+    # feed values that cannot be: a negative or "no reading" code
+    bad = sane({"pcp": [-99.9, 0.0, 400.0, 2.4], "swe": [-9999, 130.0, None, 9e9], "spd": [3.0]})
+    # MSC: the all-weather gauge; a station with only the rainfall reading is marked rain-only
+    feats = lambda **p: {"type": "Feature", "geometry": {"coordinates": [-115.5, 51.2, 1500]},  # noqa: E731
+                         "properties": {"stn_nam-value": "TEST", "date_tm-value": iso(0), **p}}
+    def eccc(props):
+        got = []
+        for i, p in enumerate(props):
+            f = feats(**{"tc_id-value": f"T{i}", **p})
+            got.append(f)
+        fake = types.SimpleNamespace(requests=0, get=lambda url, **k: json.dumps({"features": got}).encode())
+        return {s["id"]: s for s in eccc_stations(fake, datetime.now(timezone.utc))}
+    ec = eccc([{"pcpn_amt_pst1hr": 0.6, "rnfl_amt_pst1hr": 0}, {"rnfl_amt_pst1hr": 0.3}, {"air_temp": -5}])
+    # partners: rainfall only; one with no wind is kept but is not a wind station
+    def partners(props):
+        got = [feats(**{"stn_id-value": f"P{i}", "_is-minutely_obs-value": False, "date_tm-value": iso(0), **p})
+               for i, p in enumerate(props)]
+        fake = types.SimpleNamespace(requests=0, get=lambda url, **k: json.dumps({"features": got if "PC-NRMB" in url else []}).encode())
+        return {s["id"]: s for s in partner_stations(fake, datetime.now(timezone.utc))}
+    pt = partners([{"avg_wnd_spd_pst10mts": 12.0, "rnfl_amt_pst1hr": 0.0}, {"air_temp": -3.0, "rnfl_amt_pst1hr": 1.2}, {"foo": 1}])
+
+    # update(): the no-wind partner goes to no_wind only; the archive and `stations` hold wind stations alone
+    from . import verify as V
+    mk = lambda sid, lat, spd, src, **x: {"id": sid, "name": sid, "lat": lat, "lng": -115.0, "elev": 1500,  # noqa: E731
+                                          "network": "n", "src": src, "times": [t0 + k * H for k in range(3)],
+                                          "spd": [spd] * 3, "gust": [None] * 3, "dir": [None] * 3, "temp": [-4.0] * 3,
+                                          "hs": [None] * 3, "pcp": [0.3, None, 0.0], "swe": [None] * 3, **x}
+    saved = (V.DB, OUT, STATE, avcan_stations, eccc_stations, partner_stations, windsmobi_stations)
+    tmp = Path(tempfile.mkdtemp())
+    g = globals()
+    res, ids, arch, n2, nw2, st2 = {}, {}, set(), {}, [], []
+    try:
+        V.DB, g["OUT"], g["STATE"] = tmp / "v.sqlite", tmp / "stations.json", tmp / "state.json"
+        g["avcan_stations"] = lambda http, start, end: ([mk("a1", 51.0, 10.0, "avcan")], 0)
+        g["eccc_stations"] = lambda http, start: []
+        g["partner_stations"] = lambda http, start: [mk("pc-w", 51.1, 8.0, "geomet", rain_only=True),
+                                                     mk("pc-n", 51.5, None, "geomet", rain_only=True)]
+        g["windsmobi_stations"] = lambda http, days: ([mk("wm-w", 51.5, 14.0, "windsmobi")], 0)   # same site as pc-n
+        update(http=types.SimpleNamespace(requests=0), force=True)
+        res = json.loads(OUT.read_text())
+        ids = {"stations": [s["id"] for s in res["stations"]], "no_wind": [s["id"] for s in res["no_wind"]]}
+        with closing(sqlite3.connect(V.DB)) as c:
+            arch = {r[0] for r in c.execute("SELECT DISTINCT station FROM obs")} | {r[0] for r in c.execute("SELECT id FROM station")}
+        def down(http, start):
+            raise NotAvailable("down")
+        g["partner_stations"] = down   # the partner feed fails next pass: both lists keep what they had
+        update(http=types.SimpleNamespace(requests=0), force=True)
+        n2 = json.loads(OUT.read_text())
+        st2, nw2 = [s["id"] for s in n2["stations"]], [s["id"] for s in n2["no_wind"]]
+    finally:
+        V.DB, g["OUT"], g["STATE"], g["avcan_stations"], g["eccc_stations"], g["partner_stations"], g["windsmobi_stations"] = saved
+    return [
+        ("avcan precipitation: hourly amount, else the total's rise; a gap, a reset, a jump or no total is missing, SWE is a level",
+         ser["pcp"] == [None, 0.5, 0.2, None, None, 0.4, None] and ser["swe"][-1] == 129 and len({len(v) for v in ser.values()}) == 1),
+        ("impossible precipitation and SWE (negative, 'no reading' codes, absurd) are missing; wind is untouched",
+         bad == {"pcp": [None, 0.0, None, 2.4], "swe": [None, 130.0, None, None], "spd": [3.0]}),
+        ("MSC: the all-weather gauge is pcp; rainfall alone is pcp and marks the station rain-only; no gauge is null, not 0",
+         ec["eccc-T0"]["pcp"] == [0.6] and "rain_only" not in ec["eccc-T0"] and ec["eccc-T1"]["pcp"] == [0.3]
+         and ec["eccc-T1"].get("rain_only") and ec["eccc-T2"]["pcp"] == [None] and "rain_only" not in ec["eccc-T2"]),
+        ("partners: rainfall is pcp on a rain-only station; a station with no wind but a reading is kept; nothing at all is not",
+         pt["pc-P0"]["pcp"] == [0.0] and pt["pc-P0"].get("rain_only") and "pc-P1" in pt and not has_wind(pt["pc-P1"])
+         and pt["pc-P1"]["pcp"] == [1.2] and "pc-P2" not in pt),
+        ("a partner station with no wind is listed in no_wind only: not in stations, the archive or the stations count",
+         ids == {"stations": ["a1", "pc-w", "wm-w"], "no_wind": ["pc-n"]} and arch == {"a1", "pc-w", "wm-w"}),
+        ("a no-wind partner at the site of a paragliding station does not displace it",
+         "wm-w" in ids.get("stations", [])),
+        ("when the partner feed fails, stations and no_wind both keep their last entries, arrays still match times",
+         st2 == ["a1", "pc-w", "wm-w"] and nw2 == ["pc-n"]
+         and all(len(s[k]) == len(s["times"]) for s in n2.get("stations", []) for k in ("spd", "pcp", "swe"))),
+        ("published units name pcp and swe", {"pcp", "swe"} <= set(res.get("units", {}))),
+    ]
