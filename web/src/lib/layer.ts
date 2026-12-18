@@ -15,12 +15,17 @@
 // Snow-transport mode (comp 2): windA/windB hold where snow was blown over the last 24 h and the
 // week before (see lib/snow.ts); slopes are loading (lee), cross-loading or scouring (windward),
 // and reverse loading (loaded now, scoured the week before) is striped yellow.
+//
+// Wind stripes: terrain that passes the kite filter carries short dashes along the wind, dark and
+// pointed at the downwind end and fading upwind. They sit in a square lattice fixed to the map whose cells double or halve
+// with zoom (and with distance when tilted). Each cell has one direction, the wind at its centre, and
+// its dashes stay inside the cell's circle, so a turning wind never bends or cuts a dash at a cell edge.
 
 import type { CustomLayerInterface, CustomRenderMethodInput, Map as MapLibreMap, OverscaledTileID } from "maplibre-gl";
 import { mapShaderChain, type MapUniforms } from "./pipeline";
 import { EXTENT, MESH, gridMesh, hidden, meshRows, overlaps } from "./relief";
 import { LEE_COS, PRIOR_MIN, SNOW_FULL, SNOW_MIN_SLOPE } from "./snow";
-import { normBounds } from "./data";
+import { normBounds, toNorm } from "./data";
 import type { Field } from "./tiles";
 import type { NormBounds, Tile } from "./types";
 
@@ -32,9 +37,12 @@ uniform vec4 u_wbounds;     // wind grid, same units
 out vec2 v_tuv;
 out vec2 v_wuv;
 out vec2 v_pos;
+uniform vec4 u_cells;       // this quad in stripe cells: origin, cells per a_pos unit
+out vec2 v_cell;
 void main() {
   vec2 p = mix(u_bounds.xy, u_bounds.zw, a_pos);
   v_pos = p;
+  v_cell = u_cells.xy + a_pos * u_cells.zw;
   v_tuv = a_pos;
   v_wuv = (p - u_wbounds.xy) / (u_wbounds.zw - u_wbounds.xy);
   gl_Position = u_matrix * vec4(p, 0.0, 1.0);
@@ -56,6 +64,8 @@ uniform float u_dem_exag;
 out vec2 v_tuv;
 out vec2 v_wuv;
 out vec2 v_pos;
+uniform vec4 u_cells;       // as in the flat shader
+out vec2 v_cell;
 float ele(vec2 pos) {
   vec4 rgb = (texture(u_dem, pos) * 255.0) * u_dem_unpack;
   return rgb.r + rgb.g + rgb.b - u_dem_unpack.a;
@@ -74,6 +84,7 @@ float elevation(vec2 pos) {
 void main() {
   vec2 p = u_tile.xy + a_pos * u_tile.zw;
   v_pos = p;
+  v_cell = u_cells.xy + a_pos * u_cells.zw;
   v_tuv = (p - u_bounds.xy) / (u_bounds.zw - u_bounds.xy);
   v_wuv = (p - u_wbounds.xy) / (u_wbounds.zw - u_wbounds.xy);
   gl_Position = u_matrix * vec4(a_pos, elevation(a_pos), 1.0);
@@ -84,6 +95,7 @@ precision highp float;${clip ? "\n#define CLIP" : ""}
 in vec2 v_tuv;
 in vec2 v_wuv;
 in vec2 v_pos;
+in vec2 v_cell;               // position in the coarsest stripe cells, from an origin near the map centre
 out vec4 o;
 uniform vec4 u_holes[48];     // finer tiles drawn on top: skip them in the coarse pass
 uniform int u_nholes;
@@ -107,6 +119,11 @@ uniform int u_filter;         // 0 off, 1 on
 uniform float u_scale;        // km/h at full colour
 uniform float u_opacity;
 uniform float u_flat;
+uniform int u_stripes;        // 1 = wind stripes on terrain that passes the kite filter
+uniform vec4 u_lattice;       // stripe lattice in wind-grid uv: origin, size of a coarsest cell
+uniform float u_cellPx;       // a coarsest cell's size on screen (CSS px) times clip w
+uniform sampler2D u_elev0;    // the overview's elevation, so a cell gets one direction whichever tile draws it
+uniform vec4 u_bounds0;       // the overview's bounds in wind-grid uv
 
 // The wind corrections, generated from lib/pipeline.ts (one definition for the map, arrows, snow and the point view).
 ${mapShaderChain()}
@@ -139,7 +156,45 @@ vec3 diverge(float v, vec3 neg, vec3 pos) {
   return t >= 0.0 ? mix(NEUTRAL, pos, pow(t, 0.75)) : mix(NEUTRAL, neg, pow(-t, 0.75));
 }
 
+const float CELL = 38.0;      // stripe cell size on screen, CSS px (between CELL / 1.41 and CELL * 1.41)
+
+// Wind stripes of one lattice level (n cells per coarsest cell, each px wide on screen) at this pixel:
+// x = the dark dash, y = the dash with its light edge. dx, dy: v_cell's change per device pixel.
+vec2 dashes(float n, float px, vec2 dx, vec2 dy) {
+  vec2 g = v_cell * n;
+  vec2 c = floor(g) + 0.5;
+  vec2 q = g - c;
+  if (dot(q, q) > 0.25) return vec2(0.0);
+  vec2 uv = u_lattice.xy + c / n * u_lattice.zw;
+  if (textureLod(u_validA, uv, 0.0).r < 0.99) return vec2(0.0);
+  float elev = u_elevEnc.x + textureLod(u_elev0, (uv - u_bounds0.xy) / (u_bounds0.zw - u_bounds0.xy), 0.0).r * 255.0 * u_elevEnc.y;
+  St st = chain(textureLod(u_windA, uv, 0.0), elev);
+  vec2 w = st.k * mix(st.s, st.f, st.w) * 3.6;
+  float spd = length(w);
+  float on = smoothstep(4.0, 8.0, spd);       // direction means little in a near calm
+  if (on == 0.0) return vec2(0.0);
+  vec2 a = vec2(w.x, -w.y) / spd;             // downwind on the map (y runs south)
+  vec2 b = vec2(-a.y, a.x);
+  // two dashes side by side, staggered along the wind
+  float x = dot(q, a), y = dot(q, b);
+  float side = y < 0.0 ? -1.0 : 1.0;
+  float s = (x - side * 0.05) / 0.4;         // -1 at the upwind end, 1 at the downwind end
+  float r = (abs(y) - 0.2) * px;             // CSS px off the dash's axis
+  float tail = clamp(0.5 * s + 0.5, 0.0, 1.0);
+  // antialias by the pixel's footprint across and along the dash, in CSS px
+  float fr = max(1e-3, (abs(dot(dx, b)) + abs(dot(dy, b))) * n * px);
+  float fs = max(1e-3, (abs(dot(dx, a)) + abs(dot(dy, a))) * n * px);
+  float end = clamp((1.0 - abs(s)) * 0.4 * px / fs + 0.5, 0.0, 1.0);
+  // a thin shaft with a small pointed head (the last 6 px): a plain wedge reads as pointing upwind
+  float left = (1.0 - s) * 0.4 * px;
+  float hw = left < 6.0 ? 0.42 * max(left, 0.0) : 0.75;
+  vec2 hws = vec2(hw, hw + 1.0);
+  vec2 cov = clamp((hws + 0.5 * fr - abs(r)) / fr, 0.0, 1.0) * min(vec2(1.0), 2.0 * hws / fr);
+  return cov * end * on * smoothstep(0.0, 0.85, tail) * smoothstep(12.0, 22.0, px);
+}
+
 void main() {
+  vec2 cdx = dFdx(v_cell), cdy = dFdy(v_cell);
 #ifdef CLIP
   // 3D: the terrain grid spans more than this tile.
   if (v_tuv.x < 0.0 || v_tuv.y < 0.0 || v_tuv.x >= 1.0 || v_tuv.y >= 1.0) discard;
@@ -212,13 +267,26 @@ void main() {
     col = diverge(upA, DOWN, UP);
   }
   float alpha = u_opacity;
+  bool stripe = false;
   if (u_filter == 1 && u_mode == 0) {
     bool windOk = spd >= u_filt.x && spd <= u_filt.y;
     bool ok = isFlat ? windOk
             : windOk && slope >= u_filt.z && slope <= u_filt.w && spd > 0.0 && upA / spd >= u_cosOff;
     if (!ok) { col = mix(col, vec3(0.93), 0.82); alpha *= 0.55; }
+    stripe = ok && u_stripes == 1;
   }
   col *= shade;
+  if (stripe) {
+    // the lattice level for this pixel's scale; around a doubling the two levels cross-fade
+    float px0 = u_cellPx * gl_FragCoord.w;
+    float lod = max(0.0, log2(px0 / CELL));
+    float f = smoothstep(0.42, 0.58, fract(lod)), n = exp2(floor(lod));
+    vec2 m = vec2(0.0);
+    if (f < 1.0) m += (1.0 - f) * dashes(n, px0 / n, cdx, cdy);
+    if (f > 0.0) m += f * dashes(2.0 * n, 0.5 * px0 / n, cdx, cdy);
+    col = mix(col, vec3(1.0), 0.5 * (m.y - m.x));
+    col = mix(col, vec3(0.07), 0.88 * m.x);
+  }
   o = vec4(col * alpha, alpha);
 }`;
 
@@ -275,6 +343,8 @@ export interface LayerParams {
   opacity: number;
   flat: number;
   compare: Compare;
+  /** Wind stripes on terrain that passes the kite filter. */
+  stripes: boolean;
 }
 
 interface Prog {
@@ -457,6 +527,31 @@ export class SlopeWindLayer implements CustomLayerInterface {
     gl.uniform1i(L.u_validA, 5);
     gl.uniform1i(L.u_validB, 6);
 
+    // Wind stripes: a lattice of square cells, 2^level to the world's width. The coarsest level is five
+    // doublings below the one at the map centre (far ground when tilted); its origin is a cell corner near
+    // the centre, because 32-bit floats from the world's corner jitter when zoomed in.
+    const tr = this.map!.transform, centre = tr.center;
+    const o0 = this.tiles.find((t) => t.rank === 0);
+    const stripes = !!(P.stripes && P.filter && !snow && !diff && o0);
+    const level = Math.max(0, Math.round(tr.zoom) - 1), cells = 2 ** level;
+    const [cx, cy] = toNorm(centre.lng, centre.lat).map((v) => Math.floor(v * cells));
+    const cellsOf = (x: number, y: number, w: number, h: number) =>
+      gl.uniform4f(L.u_cells, x * cells - cx, y * cells - cy, w * cells, h * cells);
+    const toWind = ([x0, y0, x1, y1]: NormBounds): NormBounds => {
+      const [a, b, c, d] = this.wbounds!;
+      return [(x0 - a) / (c - a), (y0 - b) / (d - b), (x1 - a) / (c - a), (y1 - b) / (d - b)];
+    };
+    gl.uniform1i(L.u_stripes, stripes ? 1 : 0);
+    gl.uniform1i(L.u_elev0, 7);
+    if (o0 && stripes) {
+      const [u0, v0, u1, v1] = toWind([cx / cells, cy / cells, (cx + 1) / cells, (cy + 1) / cells]);
+      gl.uniform4f(L.u_lattice, u0, v0, u1 - u0, v1 - v0);
+      gl.uniform1f(L.u_cellPx, (tr.worldSize / cells) * tr.cameraToCenterDistance);
+      gl.uniform4fv(L.u_bounds0, toWind(o0.bounds));
+      gl.activeTexture(gl.TEXTURE7);
+      gl.bindTexture(gl.TEXTURE_2D, o0.etex);
+    }
+
     // finer tiles drawn later cut holes in coarser ones
     const holes = this.tiles.map((t) => holesOf(t, this.tiles));
     const useTile = (i: number) => {
@@ -474,6 +569,8 @@ export class SlopeWindLayer implements CustomLayerInterface {
     const drawFlat = () => {
       for (let i = 0; i < this.tiles.length; i++) {
         useTile(i);
+        const [x0, y0, x1, y1] = this.tiles[i].bounds;
+        cellsOf(x0, y0, x1 - x0, y1 - y0);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
     };
@@ -481,7 +578,6 @@ export class SlopeWindLayer implements CustomLayerInterface {
     // 3D: for each of MapLibre's terrain tiles, the rows of its grid under each of our tiles.
     const drawRelief = (terrain: TerrainLike) => {
       gl.uniform1i(L.u_dem, 4);
-      const tr = this.map!.transform;
       for (const tt of terrain.tileManager.getRenderableTiles()) {
         if (!tt) continue;
         const pd = tr.getProjectionData({ overscaledTileID: tt.tileID, applyTerrainMatrix: false, applyGlobeMatrix: true });
@@ -499,6 +595,7 @@ export class SlopeWindLayer implements CustomLayerInterface {
             const td = terrain.getTerrainData(tt.tileID);
             gl.uniformMatrix4fv(L.u_matrix, false, pd.mainMatrix as Float32Array);
             gl.uniform4f(L.u_tile, x0, y0, unit, unit);
+            cellsOf(x0, y0, unit, unit);
             gl.uniform1f(L.u_dem_dim, td.u_terrain_dim);
             gl.uniformMatrix4fv(L.u_dem_matrix, false, Float32Array.from(td.u_terrain_matrix));
             gl.uniform4fv(L.u_dem_unpack, Float32Array.from(td.u_terrain_unpack));

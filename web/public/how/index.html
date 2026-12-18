@@ -164,6 +164,7 @@ cross   = −u·dₙ + v·dₑ               + = from your left as you face uphi
   <li><b>Gold</b>: ground under 2° (lakes, meadows, valley flats). Direction doesn't matter there, so gold is lit by the total wind.</li>
   <li><b>Cross-slope view</b>: orange when the wind comes from your left facing uphill, teal from your right. Useful for traversing and for cross-loading.</li>
   <li><b>The kite filter</b> washes out everything except wind 15–70 km/h on slopes of 5–25° within 60° of straight upslope (the defaults; all adjustable).</li>
+  <li><b>Wind stripes</b> on terrain that passes the filter run along the wind. The dark, pointed end is downwind and the fading tail upwind.</li>
  </ul>
  <p>The server never computes a map of colours. It ships two small kinds of grid, 30 m terrain tiles and 2 km wind frames, and the browser's GPU does the dot product for every screen pixel in a shader. That is why the map responds instantly to the time slider and why the colours are sharp at 30 m even though the wind is only known every 2 km.</p>
  <p class="code-ref">In the code: <code>web/src/lib/layer.ts</code> (the fragment shader), <code>web/src/lib/data.ts</code> <code>slopeWind()</code>, defaults in <code>web/src/lib/settings.ts</code>.</p>
