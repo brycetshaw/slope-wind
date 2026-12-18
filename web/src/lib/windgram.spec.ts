@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { column, freezingAt, gramModel, indexAt, parseProfile, profileUrl, speedColor } from "./windgram";
+import { column, freezingAt, gramModel, indexAt, parseProfile, overRed, profileUrl, speedColor } from "./windgram";
 
 const t0 = Date.UTC(2026, 11, 10) / 1000;
 // Three hours over a 1400 m valley: 875 hPa is under the ground (filled), 750 crosses 0 °C.
@@ -57,4 +57,17 @@ describe("windgram", () => {
     expect(new Set([calm, kite, strong]).size).toBe(3);
     expect(speedColor(15, band)).toBe(speedColor(15.0, band));
   });
+});
+
+it("switches from orange to red 25 km/h above the band top, for tops of 35 and 70", () => {
+  const red = (c: string) => Number(c.match(/\d+/g)![0]);
+  for (const hi of [35, 70]) {
+    const band: [number, number] = [15, hi];
+    expect(overRed(hi)).toBe(hi + 25);
+    const [top, justBelow, atRed] = [hi + 1, overRed(hi) - 0.01, overRed(hi)].map((v) => speedColor(v, band));
+    expect(justBelow).not.toBe(atRed);
+    // orange (r ~226-239, g > 80) before the switch, deep red (r <= 204, g < 50) at it
+    expect(top).toMatch(/^rgb\(2[23]\d,/);
+    expect(red(atRed)).toBeLessThanOrEqual(204);
+  }
 });

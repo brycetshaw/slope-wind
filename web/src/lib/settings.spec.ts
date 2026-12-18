@@ -8,7 +8,7 @@ it("round-trips settings through the URL", () => {
 
 it("falls back to defaults on bad values", () => {
   expect(parseSettings("?cmp=bogus&lev=7&comp=3&cv=nope&smin=abc&smax=")).toMatchObject({
-    compare: "off", level: 0, comp: 0, chartView: "wind", smin: 15, smax: 35,
+    compare: "off", level: 0, comp: 0, chartView: "wind", smin: 15, smax: 70,
   });
 });
 
@@ -32,4 +32,10 @@ it("keeps the 3D terrain setting, auto by default", () => {
   expect(parseSettings("?3d=bogus").relief).toBe("auto");
   expect(settingsQuery(parseSettings(""))).not.toContain("3d=");
   expect(parseSettings("?" + settingsQuery(parseSettings("?3d=on"))).relief).toBe("on");
+});
+
+it("gives old smax=35 links and bare URLs the 15-70 default", () => {
+  expect(parseSettings("?smax=35")).toMatchObject({ smin: 15, smax: 70 });
+  expect(parseSettings("")).toMatchObject({ smin: 15, smax: 70 });
+  expect(parseSettings("?wmax=50").smax).toBe(50);
 });
