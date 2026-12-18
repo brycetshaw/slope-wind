@@ -144,3 +144,139 @@ export const inkOn = (v: number, band: [number, number]): string => (v >= band[0
 
 /** Cloud cell colour (the "cloud" shading): clear = dark, overcast = light grey. */
 export const cloudColor = (c: number): string => mix("#20242b", "#c8ccd2", c / 100);
+
+// ---------------------------------------------------------------- cloud icons
+
+/** Fixed wind steps for a cloud's shape (km/h, not the kite range): puffy under 15; stretched and
+ *  leaning downwind from 15; a low torn cloud with wisps trailing downwind from 30; a flat, shredded
+ *  one with long ragged wisps from 60. */
+export const CLOUD_STEPS = { stretched: 15, torn: 30, shredded: 60 } as const;
+export type CloudKind = "puffy" | "stretched" | "torn" | "shredded";
+export const cloudKind = (speed: number): CloudKind =>
+  speed >= CLOUD_STEPS.shredded ? "shredded" : speed >= CLOUD_STEPS.torn ? "torn" : speed >= CLOUD_STEPS.stretched ? "stretched" : "puffy";
+/** How far a stretched cloud leans, 0 at the step to 1 at the next one. */
+export const cloudLean = (speed: number): number =>
+  Math.min(1, Math.max(0, (speed - CLOUD_STEPS.stretched) / (CLOUD_STEPS.torn - CLOUD_STEPS.stretched)));
+/** Half width and half height (px at scale 1) of an icon, for placing it and keeping arrows clear of it. */
+export const cloudBox = (kind: CloudKind, lean = 0): { hw: number; hh: number } =>
+  kind === "puffy" ? { hw: 12.5, hh: 8.5 }
+    : kind === "stretched" ? { hw: 13 + 5 * lean, hh: 8.5 * (0.8 - 0.25 * lean) }
+      : kind === "torn" ? { hw: 13.5, hh: 5 } : { hw: 14, hh: 6.5 };
+
+/** Under this cover (%) a layer counts as clear and nothing is drawn. */
+export const CLEAR_UNDER = 10;
+/** How much cloud to draw for a cover: size 0.6..1 of the full icon, opacity 0.5..1. Null = nothing
+ *  to draw (clear, or no data: see `hasCloud` to tell them apart). */
+export function cloudLook(cover: number | null): { size: number; opacity: number } | null {
+  if (cover == null || cover < CLEAR_UNDER) return null;
+  const f = Math.min(1, cover / 100);
+  return { size: 0.6 + 0.4 * f, opacity: 0.5 + 0.5 * f };
+}
+
+/** Does the model give any cloud cover at all? (Missing data is not clear sky.) */
+export const hasCloud = (g: Windgram): boolean => g.levels.some((L) => L.cloud.some((v) => v != null));
+
+/** The cells of several hours as one: per level, cover is the mean plus 30 % of the way to the peak (so a
+ *  short cloudy spell still shows, but one hour in seven is not drawn as half cover), speed the mean, direction and heights from the middle hour. A level
+ *  with no cloud value in any hour stays null. */
+export function summarise(cols: Cell[][]): Cell[] {
+  const mid = cols[cols.length >> 1] ?? [];
+  return mid.map((m) => {
+    const same = cols.flatMap((c) => c.filter((x) => x.level.hpa === m.level.hpa));
+    const cl = same.flatMap((c) => (c.cloud == null ? [] : [c.cloud]));
+    const mean = cl.length ? cl.reduce((a, b) => a + b, 0) / cl.length : 0;
+    const cover = cl.length ? mean + 0.3 * (Math.max(...cl) - mean) : null;
+    return { ...m, cloud: cover, speed: same.reduce((a, c) => a + c.speed, 0) / same.length };
+  });
+}
+
+export interface CloudLayer {
+  /** Extent (m ASL) and drawn centre. */
+  lo: number; hi: number; z: number;
+  /** Cover % (null: no data), mean wind (km/h) and direction it comes from. */
+  cover: number | null; speed: number; from: number | null;
+}
+
+/** Cells bottom to top -> layers at least `minPx` tall (`pxPerM` pixels per metre), so thin levels merge
+ *  rather than give tiny icons. A layer takes the cloudiest member's cover, a cover-weighted wind and
+ *  centre. */
+export function cloudLayers(cells: Cell[], pxPerM: number, minPx = 18): CloudLayer[] {
+  const out: CloudLayer[] = [];
+  let grp: Cell[] = [];
+  const flush = () => {
+    if (!grp.length) return;
+    const cv = grp.flatMap((c) => (c.cloud == null ? [] : [c.cloud]));
+    const w = grp.map((c) => ((c.cloud ?? 0) >= CLEAR_UNDER ? c.cloud! : 0.01)); // centre on the cloud, not the clear levels
+    const sum = w.reduce((a, b) => a + b, 0);
+    const top = grp.reduce((a, c) => ((c.cloud ?? -1) > (a.cloud ?? -1) ? c : a));
+    out.push({
+      lo: grp[0].lo, hi: grp[grp.length - 1].hi,
+      z: grp.reduce((a, c, k) => a + ((c.lo + c.hi) / 2) * w[k], 0) / sum,
+      cover: cv.length ? Math.max(...cv) : null,
+      speed: grp.reduce((a, c, k) => a + c.speed * w[k], 0) / sum,
+      from: top.from,
+    });
+    grp = [];
+  };
+  for (const c of cells) {
+    grp.push(c);
+    if ((grp[grp.length - 1].hi - grp[0].lo) * pxPerM >= minPx) flush();
+  }
+  flush();
+  return out;
+}
+
+/** Arrow half-length (px) for a wind speed: 3 + v/10 up to 60 km/h (9 px, as before), then growing
+ *  to `max` px at 120 km/h. */
+export const arrowLen = (v: number, max = ARROW_HALF): number =>
+  v <= 60 ? 3 + v / 10 : Math.min(max, 9 + ((Math.min(v, 120) - 60) / 60) * (max - 9));
+
+export interface Pair {
+  /** The slice's x range and the columns in it. */
+  a: number; b: number; cols: number[];
+  /** Arrow centre x and its column (the hour the arrow shows), icon centre x and the most width it may have. */
+  arrowX: number; arrowCol: number; iconX: number; iconW: number;
+}
+/** Longest arrow, px each way from its centre (120 km/h). */
+export const ARROW_HALF = 13;
+
+/** Wind + cloud layout: the plot is cut into slices of about `pairW` px (whole columns; `edges[i]` is column
+ *  i's [x0, x1]); a wide column is a slice of its own. Each slice holds one arrow, in a zone the longest arrow
+ *  fits, and beside it one icon (in the rest of the slice) that stands for all the slice's hours. The arrow
+ *  shows the column nearest to it. Both lie inside the slice. A short tail joins the slice before it. */
+export function pairSlices(edges: [number, number][], pairW = 48): Pair[] {
+  const groups: number[][] = [];
+  let cur: number[] = [], w = 0;
+  edges.forEach((e, i) => {
+    cur.push(i); w += e[1] - e[0];
+    if (w >= pairW * 0.9) { groups.push(cur); cur = []; w = 0; }
+  });
+  if (cur.length) {
+    if (groups.length && w < pairW * 0.75) groups[groups.length - 1].push(...cur); else groups.push(cur);
+  }
+  return groups.map((cols) => {
+    const a = edges[cols[0]][0], b = edges[cols[cols.length - 1]][1], wd = b - a;
+    const arrowX = a + Math.max(ARROW_HALF, (wd * ARROW_HALF) / pairW);
+    const lo = Math.min(b - 1, arrowX + ARROW_HALF + 1);
+    const arrowCol = cols.reduce((best, i) => (Math.abs((edges[i][0] + edges[i][1]) / 2 - arrowX) < Math.abs((edges[best][0] + edges[best][1]) / 2 - arrowX) ? i : best), cols[0]);
+    return { a, b, cols, arrowX, arrowCol, iconX: (lo + b - 1) / 2, iconW: Math.max(0, b - 1 - lo), };
+  });
+}
+
+/** Which arrows of one column to draw when their vertical reach (`half` px each way, plus 1) would cross the
+ *  previous one drawn: thins levels out rather than shortening any arrow. `ys` are the arrows' centres, bottom
+ *  to top order does not matter. */
+export function thinArrows(items: { y: number; half: number }[]): number[] {
+  const order = items.map((_, i) => i).sort((p, q) => items[q].y - items[p].y);
+  const keep: number[] = [];
+  let top = Infinity; // the highest edge (smallest y) drawn so far
+  for (const i of order) {
+    const { y, half } = items[i];
+    if (y + half + 1 <= top) { keep.push(i); top = y - half - 1; }
+  }
+  return keep.sort((p, q) => p - q);
+}
+
+/** Icon centre in px: where the cloud is (`yz`), but clearly inside its band [top, bottom] (not on its edge). */
+export const iconY = (yz: number, top: number, bottom: number, hh: number, margin = 3): number =>
+  Math.min(Math.max(yz, top + hh + margin), Math.max(top + hh + margin, bottom - hh - margin));

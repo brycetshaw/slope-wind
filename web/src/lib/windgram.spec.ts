@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { column, freezingAt, gramModel, indexAt, parseProfile, overRed, profileUrl, speedColor } from "./windgram";
+import { arrowLen, cloudKind, cloudLayers, iconY, pairSlices, thinArrows, cloudLook, column, hasCloud, summarise, freezingAt, gramModel, indexAt, parseProfile, overRed, profileUrl, speedColor } from "./windgram";
 
 const t0 = Date.UTC(2026, 11, 10) / 1000;
 // Three hours over a 1400 m valley: 875 hPa is under the ground (filled), 750 crosses 0 °C.
@@ -70,4 +70,87 @@ it("switches from orange to red 25 km/h above the band top, for tops of 35 and 7
     expect(top).toMatch(/^rgb\(2[23]\d,/);
     expect(red(atRed)).toBeLessThanOrEqual(204);
   }
+});
+
+describe("cloud icons", () => {
+  const cell = (hpa: number, lo: number, hi: number, cloud: number | null, speed = 10) =>
+    ({ level: { hpa } as never, z: (lo + hi) / 2, lo, hi, speed, from: 270, temp: null, rh: null, cloud });
+
+  it("draws nothing when clear or missing, more cloud as cover grows", () => {
+    expect(cloudLook(0)).toBeNull();
+    expect(cloudLook(null)).toBeNull();
+    const [few, over] = [30, 100].map((c) => cloudLook(c)!);
+    expect(over.size).toBeGreaterThan(few.size);
+    expect(over.opacity).toBe(1);
+    expect(few.opacity).toBeLessThan(0.7);
+  });
+
+  it("tells missing cloud data from clear sky", () => {
+    const g = sample();
+    expect(hasCloud(g)).toBe(true);
+    const none = { ...g, levels: g.levels.map((l) => ({ ...l, cloud: l.cloud.map(() => null) })) };
+    expect(hasCloud(none)).toBe(false);
+    expect(cloudLayers([cell(850, 0, 100, null)], 1)[0].cover).toBeNull();
+    expect(cloudLayers([cell(850, 0, 100, 0)], 1)[0].cover).toBe(0);
+  });
+
+  it("picks puffy, stretched or streaks by fixed wind steps", () => {
+    expect([5, 14.9, 15, 29.9, 30, 59.9, 60, 90].map(cloudKind)).toEqual(["puffy", "puffy", "stretched", "stretched", "torn", "torn", "shredded", "shredded"]);
+    expect(cloudKind(40)).not.toBe(cloudKind(90));
+  });
+
+  it("keeps a short cloudy spell and merges thin levels", () => {
+    const sum = summarise([[cell(850, 0, 100, 0)], [cell(850, 0, 100, 100)], [cell(850, 0, 100, 0)]]);
+    expect(sum[0].cloud).toBeGreaterThanOrEqual(30);
+    expect(sum[0].cloud).toBeLessThan(60);
+    const layers = cloudLayers([cell(900, 0, 100, 20), cell(850, 100, 200, 80), cell(800, 200, 600, 5)], 0.1, 18);
+    expect(layers).toHaveLength(2);
+    expect(layers[0].cover).toBe(80);
+  });
+
+  it("puts an icon at the height of its cloud, clearly inside its band", () => {
+    // valley fog in the lower of two merged levels: the layer's centre is in the lower one
+    const [layer] = cloudLayers([cell(925, 0, 100, 100), cell(900, 100, 200, 0)], 0.1, 18);
+    expect(layer.z).toBeLessThan(60);
+    // pixel y grows downward: band 100..120, icon half-height 6 sits 3 px in from either edge
+    expect(iconY(101, 100, 120, 6)).toBe(109);
+    expect(iconY(119, 100, 120, 6)).toBe(111);
+    expect(iconY(150, 100, 200, 6)).toBe(150);
+    expect(iconY(101, 100, 200, 6)).toBe(109);
+  });
+
+  it("keeps each pair's arrow and icon inside the hours they stand for, side by side", () => {
+    const edgesFor = (n: number, w: number): [number, number][] => Array.from({ length: n }, (_, i) => [40 + w * i, 40 + w * (i + 1)]);
+    // hourly (4.4 px), 3-hourly on a phone (14 px), ECMWF wide (50 and 120 px per column)
+    for (const [n, w] of [[78, 4.4], [26, 14], [24, 50], [24, 120]] as const) {
+      const edges = edgesFor(n, w), pairs = pairSlices(edges);
+      expect(pairs.flatMap((p) => p.cols)).toEqual(edges.map((_, i) => i));
+      for (const p of pairs) {
+        const first = edges[p.cols[0]][0], last = edges[p.cols[p.cols.length - 1]][1];
+        expect(p.iconX).toBeGreaterThanOrEqual(first);
+        expect(p.iconX).toBeLessThanOrEqual(last);
+        expect(p.cols).toContain(p.arrowCol);
+        // the longest arrow (13 px each way) ends before the icon's slot starts
+        expect(p.arrowX - 13).toBeGreaterThanOrEqual(first);
+        expect(p.iconX - p.iconW / 2).toBeGreaterThan(p.arrowX + 13);
+      }
+      if (w >= 48) expect(pairs.every((p) => p.cols.length === 1)).toBe(true);
+    }
+  });
+
+  it("thins crowded arrow levels instead of shortening any arrow", () => {
+    // three vertical 13 px arrows 14 px apart cannot all fit: the middle one goes
+    expect(thinArrows([{ y: 100, half: 13 }, { y: 114, half: 13 }, { y: 128, half: 13 }])).toEqual([0, 2]);
+    // flat arrows fit side by side at any spacing
+    expect(thinArrows([{ y: 100, half: 0 }, { y: 104, half: 0 }])).toEqual([0, 1]);
+  });
+
+  it("grows arrows on to 120 km/h without changing 0-60", () => {
+    expect(arrowLen(60)).toBe(9);
+    expect(arrowLen(30)).toBe(6);
+    expect(arrowLen(90)).toBeGreaterThan(9);
+    expect(arrowLen(120)).toBeGreaterThan(arrowLen(90));
+    expect(arrowLen(200)).toBe(arrowLen(120));
+    expect(arrowLen(120)).toBe(13);
+  });
 });
