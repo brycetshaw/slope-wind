@@ -397,6 +397,13 @@ details#ptWx ul b { color: var(--text); font-weight: 600; margin-right: 4px; }
 /* windgram (point view): height against time, from Open-Meteo */
 .windgram .chart-lines { display: grid; grid-template-columns: 3fr 2fr; gap: 0 8px; }
 .windgram .seg label { padding: 4px 3px; }
+.windgram .gram-cloud { pointer-events: none; }
+.windgram .gram-cloud-o { fill: rgba(10, 12, 16, .8); stroke: rgba(10, 12, 16, .8); stroke-width: 2.6; vector-effect: non-scaling-stroke; }
+.windgram .gram-cloud-f { fill: #fff; stroke: #fff; stroke-width: 0; }
+.windgram g[stroke-dasharray].gram-cloud-f { stroke-width: 2.8; }
+.windgram g[stroke-dasharray].gram-cloud-o { stroke-width: 5.4; }
+.windgram .gram-key-cloud { display: inline-flex; align-items: center; gap: 4px; flex-basis: 100%; }
+.windgram .gram-key-cloud svg { background: #3f5f8c; border-radius: 2px; flex: none; }
 svg.chart .gram-ground { fill: #4a3b2c; }
 svg.chart .gram-grid { stroke: #000; stroke-opacity: .35; }
 svg.chart .gram-day { stroke: #000; stroke-opacity: .45; }

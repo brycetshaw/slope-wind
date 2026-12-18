@@ -1,6 +1,7 @@
 // Windgram: height against time above the spot for one model, from Open-Meteo (see lib/windgram.ts).
-// Cells are coloured by wind speed (gold = the kite range) or by cloud; arrows show where the wind
-// blows; the dashed line is 0 °C. Same time interactions as the chart: hover and click on desktop,
+// Cells are coloured by wind speed (gold = the kite range) or by cloud; cloud icons sit over the wind
+// colours at the height of each cloud layer (size and opacity from cover, shape from wind); arrows
+// show where the wind blows; the dashed line is 0 °C. Same time interactions as the chart: hover and click on desktop,
 // tap or drag on touch screens. The readout lists every level at the hovered or selected time.
 
 import { useQuery } from "@tanstack/react-query";
@@ -10,7 +11,8 @@ import { compass } from "../lib/data";
 import { dirVec } from "../lib/glyph";
 import { CIVIL_ALT, nights } from "../lib/sun";
 import {
-  OM_MODELS, TOP, cloudColor, column, freezingAt, gramModel, indexAt, inkOn, overRed, parseProfile, profileUrl, speedColor,
+  CLEAR_UNDER, CLOUD_STEPS, OM_MODELS, TOP, arrowLen, cloudColor, cloudKind, cloudLayers, cloudLean, cloudLook, column, freezingAt, gramModel,
+  hasCloud, indexAt, inkOn, overRed, parseProfile, profileUrl, speedColor, summarise,
   type Cell, type Windgram as Gram,
 } from "../lib/windgram";
 import { Seg } from "./Controls";
@@ -18,6 +20,27 @@ import { Seg } from "./Controls";
 const HOUR = 3600e3;
 const M = { l: 40, r: 8, t: 6, b: 20 };
 const H = 300;
+/** Pixels between wind arrows; cloud icons sit halfway between them. */
+const GAP = 28;
+
+/** One cloud: puffy when calm, squashed and leaning downwind (`dir` = +1 east, -1 west) as the wind
+ *  rises, flat torn streaks when strong. White with a dark outline so it reads on every cell colour. */
+function CloudIcon({ x, y, k, kind, lean, dir, opacity }: { x: number; y: number; k: number; kind: string; lean: number; dir: number; opacity: number }) {
+  const sy = kind === "puffy" ? 1 : 0.8 - 0.25 * lean;
+  const tf = `translate(${x.toFixed(1)},${y.toFixed(1)}) skewX(${kind === "stretched" ? (-dir * (8 + 27 * lean)).toFixed(0) : 0}) scale(${k.toFixed(2)},${(k * sy).toFixed(2)})`;
+  const lines: [number, number, number][] = [[-5.5, 11, 2 * dir], [0, 12, -1 * dir], [5.5, 8, 3 * dir]];
+  const draw = (pass: "o" | "f") => kind === "streaks" ? (
+    <g className={`gram-cloud-${pass}`} strokeDasharray="13 3 6 3" strokeLinecap="round">
+      {lines.map(([dy, half, sh], i) => <line key={i} x1={sh - half} x2={sh + half} y1={dy} y2={dy} />)}
+    </g>
+  ) : (
+    <g className={`gram-cloud-${pass}`}>
+      <circle cx={-7} cy={1} r={5.5} /><circle cx={-1} cy={-3} r={7.5} /><circle cx={7} cy={0} r={5.5} />
+      <rect x={-12} y={0} width={24} height={6.5} rx={3.2} />
+    </g>
+  );
+  return <g className="gram-cloud" transform={tf} opacity={opacity}>{draw("o")}{draw("f")}</g>;
+}
 
 interface Props {
   lat: number;
@@ -62,7 +85,7 @@ const fmtCellRow = (c: Cell): string =>
 export function Windgram({ lat, lng, elev, model, labels, band, now, current, onPick }: Props) {
   const [pickModel, setModel] = useState<string | null>(null);
   const m = pickModel ?? gramModel(model);
-  const [shade, setShade] = useState<"wind" | "cloud">("wind");
+  const [shade, setShade] = useState<"both" | "wind" | "cloud">("both");
   const [root, width] = useWidth<HTMLDivElement>();
   const svgRef = useRef<SVGSVGElement>(null);
   const lastPick = useRef<number | null>(null);
@@ -114,9 +137,24 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
   const zTicks = [1000, 2000, 3000, 4000, 5000].filter((z) => z > lo + 150 && z <= TOP);
   const fzPath = fz.map((v, i) => (typeof v === "number" && g ? `${i && typeof fz[i - 1] === "number" ? "L" : "M"}${x(g.times[i]).toFixed(1)},${y(v).toFixed(1)}` : "")).join("");
   const models = Object.keys(OM_MODELS).filter((k) => labels[k]);
-  // arrows on columns at least 22 px apart
-  const arrowAt = new Set<number>();
-  g?.times.reduce((last, t, i) => (x(t) - last >= 22 ? (arrowAt.add(i), x(t)) : last), M.l - 14);
+  // arrows on columns at least GAP px apart
+  const arrowList: number[] = [];
+  g?.times.reduce((last, t, i) => (x(t) - last >= GAP ? (arrowList.push(i), x(t)) : last), M.l - GAP / 2);
+  const arrowAt = new Set(arrowList);
+  const gotCloud = g ? hasCloud(g) : true;
+  // cloud icons halfway between arrows, each standing for the hours between them
+  const clouds = useMemo(() => {
+    if (!g || shade !== "both" || !gotCloud) return [];
+    const pxPerM = (H - M.t - M.b) / (TOP - lo);
+    const xs = g.times.map(x);
+    const out: { x: number; layers: ReturnType<typeof cloudLayers> }[] = [];
+    for (let a = 0; a + 1 < arrowList.length; a++) {
+      const from = arrowList[a], to = arrowList[a + 1];
+      out.push({ x: (xs[from] + xs[to]) / 2, layers: cloudLayers(summarise(cols.slice(from + 1, to + 1)), pxPerM) });
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [g, cols, shade, gotCloud, W, lo]);
 
   return (
     <div ref={root} className="chart-root windgram">
@@ -124,7 +162,7 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
         <Seg name="gramModel" className="seg small" value={m} onChange={setModel}
           options={models.map((k) => [k, labels[k].replace(/ \d.*$/, "")] as [string, string])} />
         <Seg name="gramShade" className="seg small" value={shade} onChange={setShade}
-          options={[["wind", "Colour: wind"], ["cloud", "Colour: cloud"]]} />
+          options={[["both", "Wind + cloud"], ["wind", "Wind"], ["cloud", "Cloud"]]} />
       </div>
       {model !== m && !pickModel && <p className="hint">{labels[model] ?? model} has no height profile; showing {labels[m] ?? m}.</p>}
       {q.isPending && <p className="hint">Loading the profile from Open-Meteo…</p>}
@@ -137,7 +175,7 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
               const x0 = edge(i, -1), x1 = edge(i, 1);
               return cs.map((c) => (
                 <rect key={`${i}-${c.level.hpa}`} x={x0} width={Math.max(0, x1 - x0) + 0.5} y={y(c.hi)} height={Math.max(0, y(c.lo) - y(c.hi)) + 0.5}
-                  fill={shade === "wind" ? speedColor(c.speed, band) : cloudColor(c.cloud ?? 0)} />
+                  fill={shade !== "cloud" ? speedColor(c.speed, band) : c.cloud == null ? "#2b2b2b" : cloudColor(c.cloud)} />
               ));
             })}
             {night?.map((ns, k) => ns.map(([a, b]) => (
@@ -152,16 +190,33 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
               </g>
             ))}
             <text x={M.l - 4} y={y(floor) + 3} className="tick" textAnchor="end">{floor}</text>
+            {clouds.map((cl) => cl.layers.map((L) => {
+              const look = cloudLook(L.cover);
+              if (!look) return null;
+              const py = y(L.lo) - y(L.hi);
+              const k = Math.min(((GAP - 4) / 26) * look.size, py / 19);
+              if (k < 0.3) return null;
+              // in the top of its layer, the arrows sit lower (below)
+              const cy = Math.min(y(L.z), y(L.hi) + 8.5 * k + 1);
+              const dir = L.from == null ? 1 : Math.sign(dirVec(L.from + 180)[0]) || 1;
+              return <CloudIcon key={`c${cl.x}-${L.lo}`} x={cl.x} y={cy} k={k} kind={cloudKind(L.speed)} lean={cloudLean(L.speed)} dir={dir} opacity={look.opacity} />;
+            }))}
             {cols.map((cs, i) => (!arrowAt.has(i) ? null : cs.map((c) => {
               if (c.from == null || y(c.lo) - y(c.hi) < 7) return null;
               const [dx, dy] = dirVec(c.from + 180);
-              const L = Math.min(9, 3 + c.speed / 10), cx = x(g.times[i]), cy = y(c.z > c.lo && c.z < c.hi ? c.z : (c.lo + c.hi) / 2);
-              const ink = shade === "wind" ? inkOn(c.speed, band) : "#efefef";
+              const cellPx = y(c.lo) - y(c.hi);
+              const L = Math.min(arrowLen(c.speed, GAP / 2 - 1), Math.max(9, cellPx / 2)), cx = x(g.times[i]), cy = y(shade === "both" ? c.lo + (c.hi - c.lo) * 0.3 : c.z > c.lo && c.z < c.hi ? c.z : (c.lo + c.hi) / 2);
+              const ink = shade !== "cloud" ? inkOn(c.speed, band) : "#efefef";
+              const halo = ink === "#efefef" ? "rgba(10,12,16,.55)" : "rgba(255,255,255,.45)";
               const hx = cx + dx * L, hy = cy + dy * L;
               return (
-                <g key={`a${i}-${c.level.hpa}`} stroke={ink} strokeWidth={1.3} fill="none">
-                  <line x1={cx - dx * L} y1={cy - dy * L} x2={hx} y2={hy} />
-                  <path d={`M${hx - dx * 4 + dy * 3},${hy - dy * 4 - dx * 3}L${hx},${hy}L${hx - dx * 4 - dy * 3},${hy - dy * 4 + dx * 3}`} />
+                <g key={`a${i}-${c.level.hpa}`} fill="none" strokeLinecap="round" strokeLinejoin="round">
+                  {[[halo, 3.2], [ink, 1.3]].map(([col, sw]) => (
+                    <g key={col as string} stroke={col as string} strokeWidth={sw as number}>
+                      <line x1={cx - dx * L} y1={cy - dy * L} x2={hx} y2={hy} />
+                      <path d={`M${hx - dx * 4 + dy * 3},${hy - dy * 4 - dx * 3}L${hx},${hy}L${hx - dx * 4 - dy * 3},${hy - dy * 4 + dx * 3}`} />
+                    </g>
+                  ))}
                 </g>
               );
             })))}
@@ -178,12 +233,19 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
             <rect x={M.l} y={0} width={W - M.l - M.r} height={H} fill="transparent" {...hit} />
           </svg>
           <div className="legend-row gram-key">
-            {shade === "wind" ? (
+            {shade !== "cloud" ? (
               <>
                 <span><i style={{ background: speedColor(band[0] / 2, band) }} />under {band[0]}</span>
                 <span><i style={{ background: speedColor((band[0] + band[1]) / 2, band) }} />kite range {band[0]}–{band[1]} km/h</span>
                 <span><i style={{ background: speedColor(band[1] + 12, band) }} />over {band[1]}</span>
                 <span><i style={{ background: speedColor(overRed(band[1]) + 10, band) }} />over {overRed(band[1])}</span>
+                {shade === "both" && (gotCloud ? (
+                  <span className="gram-key-cloud">
+                    <svg width={22} height={14} aria-hidden><CloudIcon x={11} y={8} k={0.6} kind="puffy" lean={0} dir={1} opacity={1} /></svg>
+                    cloud: bigger and more solid = more cover (none under {CLEAR_UNDER}%); puffy under {CLOUD_STEPS.stretched} km/h, leaning
+                    {" "}{CLOUD_STEPS.stretched}–{CLOUD_STEPS.streaks}, flat streaks over {CLOUD_STEPS.streaks} (wind at that height)
+                  </span>
+                ) : <span>no cloud data from this model: none drawn</span>)}
               </>
             ) : (
               <span><i style={{ background: "linear-gradient(90deg, #20242b, #c8ccd2)" }} />clear → overcast</span>

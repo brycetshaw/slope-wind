@@ -144,3 +144,82 @@ export const inkOn = (v: number, band: [number, number]): string => (v >= band[0
 
 /** Cloud cell colour (the "cloud" shading): clear = dark, overcast = light grey. */
 export const cloudColor = (c: number): string => mix("#20242b", "#c8ccd2", c / 100);
+
+// ---------------------------------------------------------------- cloud icons
+
+/** Fixed wind steps for a cloud's shape (km/h, not the kite range): puffy under 15, stretched and
+ *  leaning downwind from 15, flat torn streaks from 40. */
+export const CLOUD_STEPS = { stretched: 15, streaks: 40 } as const;
+export type CloudKind = "puffy" | "stretched" | "streaks";
+export const cloudKind = (speed: number): CloudKind =>
+  speed >= CLOUD_STEPS.streaks ? "streaks" : speed >= CLOUD_STEPS.stretched ? "stretched" : "puffy";
+/** How far a stretched cloud leans, 0 at the step to 1 at the next one. */
+export const cloudLean = (speed: number): number =>
+  Math.min(1, Math.max(0, (speed - CLOUD_STEPS.stretched) / (CLOUD_STEPS.streaks - CLOUD_STEPS.stretched)));
+
+/** Under this cover (%) a layer counts as clear and nothing is drawn. */
+export const CLEAR_UNDER = 10;
+/** How much cloud to draw for a cover: size 0.6..1 of the full icon, opacity 0.5..1. Null = nothing
+ *  to draw (clear, or no data: see `hasCloud` to tell them apart). */
+export function cloudLook(cover: number | null): { size: number; opacity: number } | null {
+  if (cover == null || cover < CLEAR_UNDER) return null;
+  const f = Math.min(1, cover / 100);
+  return { size: 0.6 + 0.4 * f, opacity: 0.5 + 0.5 * f };
+}
+
+/** Does the model give any cloud cover at all? (Missing data is not clear sky.) */
+export const hasCloud = (g: Windgram): boolean => g.levels.some((L) => L.cloud.some((v) => v != null));
+
+/** The cells of several hours as one: per level, cover is half the peak and half the mean (so a short
+ *  cloudy spell still shows), speed the mean, direction and heights from the middle hour. A level
+ *  with no cloud value in any hour stays null. */
+export function summarise(cols: Cell[][]): Cell[] {
+  const mid = cols[cols.length >> 1] ?? [];
+  return mid.map((m) => {
+    const same = cols.flatMap((c) => c.filter((x) => x.level.hpa === m.level.hpa));
+    const cl = same.flatMap((c) => (c.cloud == null ? [] : [c.cloud]));
+    const cover = cl.length ? 0.5 * Math.max(...cl) + 0.5 * (cl.reduce((a, b) => a + b, 0) / cl.length) : null;
+    return { ...m, cloud: cover, speed: same.reduce((a, c) => a + c.speed, 0) / same.length };
+  });
+}
+
+export interface CloudLayer {
+  /** Extent (m ASL) and drawn centre. */
+  lo: number; hi: number; z: number;
+  /** Cover % (null: no data), mean wind (km/h) and direction it comes from. */
+  cover: number | null; speed: number; from: number | null;
+}
+
+/** Cells bottom to top -> layers at least `minPx` tall (`pxPerM` pixels per metre), so thin levels merge
+ *  rather than give tiny icons. A layer takes the cloudiest member's cover, a cover-weighted wind and
+ *  centre. */
+export function cloudLayers(cells: Cell[], pxPerM: number, minPx = 18): CloudLayer[] {
+  const out: CloudLayer[] = [];
+  let grp: Cell[] = [];
+  const flush = () => {
+    if (!grp.length) return;
+    const cv = grp.flatMap((c) => (c.cloud == null ? [] : [c.cloud]));
+    const w = grp.map((c) => (c.cloud ?? 0) + 1);
+    const sum = w.reduce((a, b) => a + b, 0);
+    const top = grp.reduce((a, c) => ((c.cloud ?? -1) > (a.cloud ?? -1) ? c : a));
+    out.push({
+      lo: grp[0].lo, hi: grp[grp.length - 1].hi,
+      z: grp.reduce((a, c, k) => a + ((c.lo + c.hi) / 2) * w[k], 0) / sum,
+      cover: cv.length ? Math.max(...cv) : null,
+      speed: grp.reduce((a, c, k) => a + c.speed * w[k], 0) / sum,
+      from: top.from,
+    });
+    grp = [];
+  };
+  for (const c of cells) {
+    grp.push(c);
+    if ((grp[grp.length - 1].hi - grp[0].lo) * pxPerM >= minPx) flush();
+  }
+  flush();
+  return out;
+}
+
+/** Arrow half-length (px) for a wind speed: 3 + v/10 up to 60 km/h (9 px, as before), then growing
+ *  to `max` px at 120 km/h. */
+export const arrowLen = (v: number, max = 13): number =>
+  v <= 60 ? 3 + v / 10 : Math.min(max, 9 + ((Math.min(v, 120) - 60) / 60) * (max - 9));

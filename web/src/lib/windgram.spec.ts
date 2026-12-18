@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { column, freezingAt, gramModel, indexAt, parseProfile, overRed, profileUrl, speedColor } from "./windgram";
+import { arrowLen, cloudKind, cloudLayers, cloudLook, column, hasCloud, summarise, freezingAt, gramModel, indexAt, parseProfile, overRed, profileUrl, speedColor } from "./windgram";
 
 const t0 = Date.UTC(2026, 11, 10) / 1000;
 // Three hours over a 1400 m valley: 875 hPa is under the ground (filled), 750 crosses 0 °C.
@@ -70,4 +70,47 @@ it("switches from orange to red 25 km/h above the band top, for tops of 35 and 7
     expect(top).toMatch(/^rgb\(2[23]\d,/);
     expect(red(atRed)).toBeLessThanOrEqual(204);
   }
+});
+
+describe("cloud icons", () => {
+  const cell = (hpa: number, lo: number, hi: number, cloud: number | null, speed = 10) =>
+    ({ level: { hpa } as never, z: (lo + hi) / 2, lo, hi, speed, from: 270, temp: null, rh: null, cloud });
+
+  it("draws nothing when clear or missing, more cloud as cover grows", () => {
+    expect(cloudLook(0)).toBeNull();
+    expect(cloudLook(null)).toBeNull();
+    const [few, over] = [30, 100].map((c) => cloudLook(c)!);
+    expect(over.size).toBeGreaterThan(few.size);
+    expect(over.opacity).toBe(1);
+    expect(few.opacity).toBeLessThan(0.7);
+  });
+
+  it("tells missing cloud data from clear sky", () => {
+    const g = sample();
+    expect(hasCloud(g)).toBe(true);
+    const none = { ...g, levels: g.levels.map((l) => ({ ...l, cloud: l.cloud.map(() => null) })) };
+    expect(hasCloud(none)).toBe(false);
+    expect(cloudLayers([cell(850, 0, 100, null)], 1)[0].cover).toBeNull();
+    expect(cloudLayers([cell(850, 0, 100, 0)], 1)[0].cover).toBe(0);
+  });
+
+  it("picks puffy, stretched or streaks by fixed wind steps", () => {
+    expect([5, 14.9, 15, 39.9, 40, 90].map(cloudKind)).toEqual(["puffy", "puffy", "stretched", "stretched", "streaks", "streaks"]);
+  });
+
+  it("keeps a short cloudy spell and merges thin levels", () => {
+    const sum = summarise([[cell(850, 0, 100, 0)], [cell(850, 0, 100, 100)], [cell(850, 0, 100, 0)]]);
+    expect(sum[0].cloud).toBeGreaterThanOrEqual(50);
+    const layers = cloudLayers([cell(900, 0, 100, 20), cell(850, 100, 200, 80), cell(800, 200, 600, 5)], 0.1, 18);
+    expect(layers).toHaveLength(2);
+    expect(layers[0].cover).toBe(80);
+  });
+
+  it("grows arrows on to 120 km/h without changing 0-60", () => {
+    expect(arrowLen(60)).toBe(9);
+    expect(arrowLen(30)).toBe(6);
+    expect(arrowLen(90)).toBeGreaterThan(9);
+    expect(arrowLen(120)).toBeGreaterThan(arrowLen(90));
+    expect(arrowLen(200)).toBe(arrowLen(120));
+  });
 });
