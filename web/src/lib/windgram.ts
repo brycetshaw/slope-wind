@@ -147,15 +147,21 @@ export const cloudColor = (c: number): string => mix("#20242b", "#c8ccd2", c / 1
 
 // ---------------------------------------------------------------- cloud icons
 
-/** Fixed wind steps for a cloud's shape (km/h, not the kite range): puffy under 15, stretched and
- *  leaning downwind from 15, flat torn streaks from 40. */
-export const CLOUD_STEPS = { stretched: 15, streaks: 40 } as const;
-export type CloudKind = "puffy" | "stretched" | "streaks";
+/** Fixed wind steps for a cloud's shape (km/h, not the kite range): puffy under 15; stretched and
+ *  leaning downwind from 15; a low torn cloud with wisps trailing downwind from 30; a flat, shredded
+ *  one with long ragged wisps from 60. */
+export const CLOUD_STEPS = { stretched: 15, torn: 30, shredded: 60 } as const;
+export type CloudKind = "puffy" | "stretched" | "torn" | "shredded";
 export const cloudKind = (speed: number): CloudKind =>
-  speed >= CLOUD_STEPS.streaks ? "streaks" : speed >= CLOUD_STEPS.stretched ? "stretched" : "puffy";
+  speed >= CLOUD_STEPS.shredded ? "shredded" : speed >= CLOUD_STEPS.torn ? "torn" : speed >= CLOUD_STEPS.stretched ? "stretched" : "puffy";
 /** How far a stretched cloud leans, 0 at the step to 1 at the next one. */
 export const cloudLean = (speed: number): number =>
-  Math.min(1, Math.max(0, (speed - CLOUD_STEPS.stretched) / (CLOUD_STEPS.streaks - CLOUD_STEPS.stretched)));
+  Math.min(1, Math.max(0, (speed - CLOUD_STEPS.stretched) / (CLOUD_STEPS.torn - CLOUD_STEPS.stretched)));
+/** Half width and half height (px at scale 1) of an icon, for placing it and keeping arrows clear of it. */
+export const cloudBox = (kind: CloudKind, lean = 0): { hw: number; hh: number } =>
+  kind === "puffy" ? { hw: 12.5, hh: 8.5 }
+    : kind === "stretched" ? { hw: 13 + 5 * lean, hh: 8.5 * (0.8 - 0.25 * lean) }
+      : kind === "torn" ? { hw: 13.5, hh: 7 } : { hw: 14, hh: 6.5 };
 
 /** Under this cover (%) a layer counts as clear and nothing is drawn. */
 export const CLEAR_UNDER = 10;
@@ -170,15 +176,16 @@ export function cloudLook(cover: number | null): { size: number; opacity: number
 /** Does the model give any cloud cover at all? (Missing data is not clear sky.) */
 export const hasCloud = (g: Windgram): boolean => g.levels.some((L) => L.cloud.some((v) => v != null));
 
-/** The cells of several hours as one: per level, cover is half the peak and half the mean (so a short
- *  cloudy spell still shows), speed the mean, direction and heights from the middle hour. A level
+/** The cells of several hours as one: per level, cover is the mean plus 30 % of the way to the peak (so a
+ *  short cloudy spell still shows, but one hour in seven is not drawn as half cover), speed the mean, direction and heights from the middle hour. A level
  *  with no cloud value in any hour stays null. */
 export function summarise(cols: Cell[][]): Cell[] {
   const mid = cols[cols.length >> 1] ?? [];
   return mid.map((m) => {
     const same = cols.flatMap((c) => c.filter((x) => x.level.hpa === m.level.hpa));
     const cl = same.flatMap((c) => (c.cloud == null ? [] : [c.cloud]));
-    const cover = cl.length ? 0.5 * Math.max(...cl) + 0.5 * (cl.reduce((a, b) => a + b, 0) / cl.length) : null;
+    const mean = cl.length ? cl.reduce((a, b) => a + b, 0) / cl.length : 0;
+    const cover = cl.length ? mean + 0.3 * (Math.max(...cl) - mean) : null;
     return { ...m, cloud: cover, speed: same.reduce((a, c) => a + c.speed, 0) / same.length };
   });
 }
@@ -199,7 +206,7 @@ export function cloudLayers(cells: Cell[], pxPerM: number, minPx = 18): CloudLay
   const flush = () => {
     if (!grp.length) return;
     const cv = grp.flatMap((c) => (c.cloud == null ? [] : [c.cloud]));
-    const w = grp.map((c) => (c.cloud ?? 0) + 1);
+    const w = grp.map((c) => ((c.cloud ?? 0) >= CLEAR_UNDER ? c.cloud! : 0.01)); // centre on the cloud, not the clear levels
     const sum = w.reduce((a, b) => a + b, 0);
     const top = grp.reduce((a, c) => ((c.cloud ?? -1) > (a.cloud ?? -1) ? c : a));
     out.push({
@@ -223,3 +230,22 @@ export function cloudLayers(cells: Cell[], pxPerM: number, minPx = 18): CloudLay
  *  to `max` px at 120 km/h. */
 export const arrowLen = (v: number, max = 13): number =>
   v <= 60 ? 3 + v / 10 : Math.min(max, 9 + ((Math.min(v, 120) - 60) / 60) * (max - 9));
+
+/** Where the cloud icons go in time: the plot [left, right] is cut at the arrow columns (`arrowAt`, column
+ *  indices into `xs`, the columns' x in px); each slice gets one icon at its middle, standing for the columns
+ *  inside it. A short tail after the last arrow joins the slice before it. */
+export function cloudSlots(xs: number[], arrowAt: number[], left: number, right: number, minW = 22): { x: number; w: number; cols: number[] }[] {
+  const cuts = [left, ...arrowAt.map((i) => xs[i]), right];
+  if (cuts.length > 2 && right - cuts[cuts.length - 2] < minW) cuts.splice(cuts.length - 2, 1);
+  const out: { x: number; w: number; cols: number[] }[] = [];
+  for (let k = 0; k + 1 < cuts.length; k++) {
+    const a = cuts[k], b = cuts[k + 1], last = k + 2 === cuts.length;
+    const cols = xs.flatMap((x, i) => (x >= a && (x < b || (last && x <= b)) ? [i] : []));
+    if (cols.length) out.push({ x: (a + b) / 2, w: b - a, cols });
+  }
+  return out;
+}
+
+/** Icon centre in px: where the cloud is (`yz`), but clearly inside its band [top, bottom] (not on its edge). */
+export const iconY = (yz: number, top: number, bottom: number, hh: number, margin = 3): number =>
+  Math.min(Math.max(yz, top + hh + margin), Math.max(top + hh + margin, bottom - hh - margin));

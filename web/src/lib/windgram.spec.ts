@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arrowLen, cloudKind, cloudLayers, cloudLook, column, hasCloud, summarise, freezingAt, gramModel, indexAt, parseProfile, overRed, profileUrl, speedColor } from "./windgram";
+import { arrowLen, cloudKind, cloudLayers, cloudSlots, iconY, cloudLook, column, hasCloud, summarise, freezingAt, gramModel, indexAt, parseProfile, overRed, profileUrl, speedColor } from "./windgram";
 
 const t0 = Date.UTC(2026, 11, 10) / 1000;
 // Three hours over a 1400 m valley: 875 hPa is under the ground (filled), 750 crosses 0 °C.
@@ -95,15 +95,44 @@ describe("cloud icons", () => {
   });
 
   it("picks puffy, stretched or streaks by fixed wind steps", () => {
-    expect([5, 14.9, 15, 39.9, 40, 90].map(cloudKind)).toEqual(["puffy", "puffy", "stretched", "stretched", "streaks", "streaks"]);
+    expect([5, 14.9, 15, 29.9, 30, 59.9, 60, 90].map(cloudKind)).toEqual(["puffy", "puffy", "stretched", "stretched", "torn", "torn", "shredded", "shredded"]);
+    expect(cloudKind(40)).not.toBe(cloudKind(90));
   });
 
   it("keeps a short cloudy spell and merges thin levels", () => {
     const sum = summarise([[cell(850, 0, 100, 0)], [cell(850, 0, 100, 100)], [cell(850, 0, 100, 0)]]);
-    expect(sum[0].cloud).toBeGreaterThanOrEqual(50);
+    expect(sum[0].cloud).toBeGreaterThanOrEqual(30);
+    expect(sum[0].cloud).toBeLessThan(60);
     const layers = cloudLayers([cell(900, 0, 100, 20), cell(850, 100, 200, 80), cell(800, 200, 600, 5)], 0.1, 18);
     expect(layers).toHaveLength(2);
     expect(layers[0].cover).toBe(80);
+  });
+
+  it("puts an icon at the height of its cloud, clearly inside its band", () => {
+    // valley fog in the lower of two merged levels: the layer's centre is in the lower one
+    const [layer] = cloudLayers([cell(925, 0, 100, 100), cell(900, 100, 200, 0)], 0.1, 18);
+    expect(layer.z).toBeLessThan(60);
+    // pixel y grows downward: band 100..120, icon half-height 6 sits 3 px in from either edge
+    expect(iconY(101, 100, 120, 6)).toBe(109);
+    expect(iconY(119, 100, 120, 6)).toBe(111);
+    expect(iconY(150, 100, 200, 6)).toBe(150);
+    expect(iconY(101, 100, 200, 6)).toBe(109);
+  });
+
+  it("centres an icon on the hours it describes, first columns and tail included", () => {
+    const xs = [40, 44, 48, 52, 56, 60, 64, 68, 72, 76, 80, 84, 88, 92, 96, 100];
+    const slots = cloudSlots(xs, [7, 11], 40, 100, 14);
+    expect(slots.map((s) => s.cols[0])).toEqual([0, 7, 11]);
+    expect(slots[0].cols).toContain(0);
+    expect(slots[2].cols).toContain(15);
+    for (const sl of slots) {
+      const mean = sl.cols.reduce((a, i) => a + xs[i], 0) / sl.cols.length;
+      expect(Math.abs(mean - sl.x)).toBeLessThanOrEqual(2.1);
+    }
+    // a 3-hourly model: columns 14 px apart, still every column in exactly one slot
+    const x3 = Array.from({ length: 12 }, (_, i) => 40 + 14 * i);
+    const s3 = cloudSlots(x3, [2, 4, 6, 8], 40, 194, 14);
+    expect(s3.flatMap((s) => s.cols).sort((a, b) => a - b)).toEqual(x3.map((_, i) => i));
   });
 
   it("grows arrows on to 120 km/h without changing 0-60", () => {

@@ -566,10 +566,12 @@ The point view's fourth chart tab (URL `cv=gram`): one model's wind, temperature
 pressure levels (1000–500 hPa, those above the spot's elevation) against time, like canadarasp.com's
 windgrams. Cells are coloured by speed against the kite filter's range (or by cloud), arrows show where
 the wind blows (they keep growing to 120 km/h), dashed line = 0 °C. By default cloud icons sit over the wind
-colours at each cloud layer, halfway between arrow columns: none under 10 % cover, bigger and more solid with
-cover, puffy under 15 km/h, stretched and leaning downwind 15–40, flat torn streaks from 40 (fixed steps, wind at
-that height; thin levels merge, cover is half the peak plus half the mean of the hours an icon stands for). A
-model with no cloud data draws none. Switch to wind-only or cloud-only colours; tap or hover for every level at that hour. The data comes from
+colours at each cloud layer, centred on the hours they stand for (one per slice between arrow columns) and at the
+height of the cloud: none under 10 % cover, bigger and more solid with cover (mean plus 30 % of the way to the
+peak, so a short spell shows), puffy under 15 km/h, stretched and leaning downwind 15–30, a low torn cloud with
+wisps trailing downwind 30–60, a flat shredded one from 60 (fixed steps, wind at that height; thin levels merge;
+arrows move or shorten to stay clear of icons; spacing stays 28 px so 120 km/h arrows fit). Missing cloud data
+draws no icon (hatched in cloud-only view) and is called out in the legend, never shown as clear. Switch to wind-only or cloud-only colours; tap or hover for every level at that hour. The data comes from
 Open-Meteo's forecast API, fetched **by the browser** for the clicked point (`lib/windgram.ts`; CSP
 `connect-src` allows `api.open-meteo.com`), because the ingest keeps only 10 m and 700 hPa and a full
 profile for the whole domain would be tens of GB/day. Models: HRDPS, RDPS, GDPS, ECMWF (RRFS falls back
