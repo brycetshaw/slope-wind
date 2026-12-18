@@ -18,6 +18,7 @@ import { keyTimes, stepKey } from "../lib/keytimes";
 import { bracket, clampTime, hourlyTimes, terrainPoint, toNorm } from "../lib/data";
 import { prefetch } from "../lib/frames";
 import { sampleField } from "../lib/tiles";
+import { latestOnly } from "../hooks/latestOnly";
 import { useNeed } from "../hooks/useNeed";
 import { atLevel, classify } from "../lib/snow";
 import { thisHour } from "../lib/format";
@@ -61,6 +62,8 @@ interface PointState {
   stationId: string | null;
   /** The station as opened, should a later file drop it. */
   station: Station | null;
+  /** Back from this station's model view. */
+  returned?: boolean;
   placeholder: string;
 }
 
@@ -85,6 +88,8 @@ export function App() {
   const [point, setPoint] = useState<PointState | null>(null);
   const pointRef = useRef(point);
   pointRef.current = point;
+  // every open and close takes a number: a slower, older one's answer is dropped
+  const [opens] = useState(latestOnly);
   // everything from the models hangs on this: null while only a station's own readings are shown
   const modelPoint = point?.terrain ? point as ModelPoint : null;
 
@@ -220,31 +225,33 @@ export function App() {
 
   /** Open the point view; name (a provisional site's) is offered as the pin name. */
   const showPoint = useCallback(async (lng: number, lat: number, pin: Pin | null = null, station: Station | null = null, name: string | null = null) => {
+    const current = opens();
     const [nx, ny] = toNorm(lng, lat);
     let terrain: Terrain | null = null;
     if (!station) { // a station opens on its readings: no terrain or model data needed
       if (!manifest?.terrain) return;
       terrain = await terrainPoint(manifest.terrain, nx, ny);
-      if (!terrain) return; // outside the area
+      if (!terrain || !current()) return; // outside the area, or something else was opened or closed meanwhile
     }
     const placeholder = station?.name || name || (map ? nearbyName(map, [lng, lat]) : null) || "Name this place";
     if (!pointRef.current && PHONE.matches && !history.state?.detail) history.pushState({ detail: 1 }, "", location.href);
     setPoint({ id: ++pointIds, lng, lat, nx, ny, terrain, pinId: pin?.id ?? null, stationId: station?.id ?? null, station, placeholder });
-  }, [manifest, map]);
+  }, [manifest, map, opens]);
 
   /** The station view's "Model forecast here", and the way back. */
   const [opening, setOpening] = useState<number | null>(null);
   const openForecast = async () => {
     const at = pointRef.current;
     if (!at || !manifest?.terrain) return;
+    const current = opens();
     setOpening(at.id);
     const terrain = await terrainPoint(manifest.terrain, at.nx, at.ny).catch(() => null);
     setOpening((id) => (id === at.id ? null : id));
-    if (pointRef.current?.id !== at.id) return;
-    if (terrain) setPoint((p) => p && { ...p, terrain });
+    if (!current()) return;
+    if (terrain) setPoint((p) => (p?.id === at.id ? { ...p, terrain } : p));
     else toast("No model forecast could be loaded at this station.");
   };
-  const closeForecast = () => setPoint((p) => p && { ...p, terrain: null });
+  const closeForecast = () => { opens(); setPoint((p) => p && { ...p, terrain: null, returned: true }); };
 
   const showRef = useRef(showPoint);
   showRef.current = showPoint;
@@ -327,7 +334,7 @@ export function App() {
   }, [manifest, s.t]);
   const labels = useMemo(() => Object.fromEntries(Object.entries(manifest?.models ?? {}).map(([k, m]) => [k, m.label])), [manifest]);
 
-  const closeDetail = useCallback(() => setPoint(null), []);
+  const closeDetail = useCallback(() => { opens(); setPoint(null); }, [opens]);
   const requestClose = useCallback(() => {
     if (history.state?.detail) history.back(); // popstate closes it
     else closeDetail();
@@ -374,7 +381,7 @@ export function App() {
     if (!at) return false;
     try {
       const p = await pinsApi.add(name, at.lng, at.lat);
-      if (pointRef.current?.id === at.id) setPoint({ ...at, pinId: p.id });
+      setPoint((cur) => (cur?.id === at.id ? { ...cur, pinId: p.id } : cur));
       toast(`Pinned "${p.name}".`, 2500);
       return true;
     } catch (err) {
@@ -387,8 +394,7 @@ export function App() {
   const addProv = async (site: ProvSite): Promise<boolean> => {
     try {
       const p = await pinsApi.add(pinName(site), site.lng, site.lat);
-      const at = pointRef.current;
-      if (at && !at.pinId && at.lng === site.lng && at.lat === site.lat) setPoint({ ...at, pinId: p.id });
+      setPoint((cur) => (cur && !cur.pinId && cur.lng === site.lng && cur.lat === site.lat ? { ...cur, pinId: p.id } : cur));
       toast(`Pinned "${p.name}".`, 2500);
       return true;
     } catch (err) {
@@ -444,7 +450,7 @@ export function App() {
 
       {point && station && !modelPoint && (
         <StationDetail key={`st-${point.id}`} st={station} pin={pin} suspectAt={stationSuspect} s={s} t={now} setTime={setTime}
-          onForecast={manifest?.terrain ? openForecast : null} opening={opening === point.id} onClose={requestClose} onPin={addPin} />
+          onForecast={manifest?.terrain ? openForecast : null} opening={opening === point.id} returned={!!point.returned} onClose={requestClose} onPin={addPin} />
       )}
       {modelPoint && pointInfo && (
         <Detail key={modelPoint.id} point={modelPoint} onBack={station ? closeForecast : null} pin={pin} station={station} nowWhy={readingSt.why} suspect={suspect} decoupled={decoupled} snow={pointSnow} wnTables={wnAvail} fits={pointFits} wx={pointWxAll} runOf={runOf}

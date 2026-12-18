@@ -1,12 +1,12 @@
 // The station view: only what the station itself has reported. Nothing from the models is loaded or shown
 // here; "Model forecast here" opens the model view (Detail) for the same station.
 
-import { Fragment, memo, useEffect, useMemo, useRef } from "react";
+import { Component, Fragment, memo, useEffect, useMemo, useRef } from "react";
 import { STATION_GROUPS, gapHours, fmtReadoutTime, stationReadings, valuesOf } from "../lib/chart";
 import { compass } from "../lib/data";
 import { TZ, fmtTime } from "../lib/format";
 import type { Settings } from "../lib/settings";
-import { OBS_WINDOWS, depthChange, fmtSince, lastWith, notReported, precipWindow, reports, rowAt, type ObsField } from "../lib/stations";
+import { OBS_WINDOWS, depthChange, fmtSince, lastWith, notReported, precipWindow, reports, rowAt, windowEnd, type ObsField } from "../lib/stations";
 import type { Pin, Station } from "../lib/types";
 import { Chart } from "./Chart";
 import { PinForm } from "./Detail";
@@ -29,6 +29,8 @@ interface Props {
   onForecast: (() => void) | null;
   /** The model view is being opened. */
   opening: boolean;
+  /** Back from the model view: the keyboard goes on from the button that opened it. */
+  returned: boolean;
   onClose: () => void;
   onPin: (name: string) => Promise<boolean>;
 }
@@ -45,6 +47,26 @@ function sourceOf(st: Station): { href: string; label: string } | null {
   if (st.src === "geomet") return { href: "https://api.weather.gc.ca/collections/swob-realtime", label: "source: MSC GeoMet" };
   if (st.src === "windsmobi") return { href: "https://winds.mobi", label: "source: winds.mobi" };
   return null;
+}
+
+/**
+ * Keeps what is being read where it is when the view renders again: a refresh adds rows at the top of the
+ * table, and the header can gain a line. (Safari has no scroll anchoring of its own, so it is done here for all.)
+ */
+class KeepPlace extends Component<{ children: React.ReactNode }> {
+  getSnapshotBeforeUpdate(): { el: Element; top: number } | null {
+    const box = document.getElementById("detail"), head = box?.querySelector("header");
+    if (!box?.scrollTop || !head) return null;
+    const r = head.getBoundingClientRect(); // below the table's own sticky headings
+    const el = document.elementFromPoint(r.left + r.width / 2, r.bottom + 60)?.closest(".sd-table tbody tr, #detail > *");
+    return el && box.contains(el) && el !== head ? { el, top: el.getBoundingClientRect().top } : null;
+  }
+  componentDidUpdate(_p: unknown, _s: unknown, at: { el: Element; top: number } | null) {
+    if (!at?.el.isConnected) return;
+    const d = at.el.getBoundingClientRect().top - at.top;
+    if (Math.abs(d) >= 1) document.getElementById("detail")!.scrollTop += d;
+  }
+  render() { return this.props.children; }
 }
 
 /** One sensor's newest value; its own time too, when it is behind the station's newest row. */
@@ -103,14 +125,16 @@ function Totals({ st, now }: { st: Station; now: number }) {
   const pcp = reports(st, "pcp") === "yes", hs = reports(st, "hs") === "yes";
   if (!pcp && !hs) return null;
   const ws = OBS_WINDOWS.map((h) => precipWindow(st, h, now));
+  // the windows run up to the newest reading: say so when that isn't this hour's
+  const until = (f: ObsField) => { const end = windowEnd(st, f, now); return end < Math.floor(now / HOUR) * HOUR && <small>up to {clock.format(end)}</small>; };
   return (
     <section className="sd-totals">
-      <table>
+      <table aria-label="Measured precipitation and snow-depth change">
         <thead><tr><th>Measured</th>{OBS_WINDOWS.map((h) => <th key={h}>{h === 168 ? "7 days" : `${h} h`}</th>)}</tr></thead>
         <tbody>
           {pcp && (
             <tr>
-              <th>{st.rain_only ? "Rain" : "Precip"}</th>
+              <th>{st.rain_only ? "Rain" : "Precip"}{until("pcp")}</th>
               {ws.map((w) => (
                 <td key={w.hours}>
                   {w.mm == null ? <b className="sd-warn">no data</b> : w.complete ? <b>{num(w.mm)} mm</b> : <b className="sd-warn">incomplete</b>}
@@ -122,7 +146,7 @@ function Totals({ st, now }: { st: Station; now: number }) {
           )}
           {hs && (
             <tr>
-              <th>Snow depth</th>
+              <th>Snow depth{until("hs")}</th>
               {OBS_WINDOWS.map((h) => {
                 const d = depthChange(st, h, now);
                 return <td key={h}>{d == null ? <small>no data</small> : d === "jump" ? <small>sensor jump</small> : <b>{signedCm(d)}</b>}</td>;
@@ -131,6 +155,7 @@ function Totals({ st, now }: { st: Station; now: number }) {
           )}
         </tbody>
       </table>
+      {hs && <p className="hint">Snow depth: change between the medians of a few hours of readings at each end, so one wild reading doesn't count.</p>}
       {pcp && st.rain_only && <p className="hint warn">This gauge measures rain and under-reads snow. A 0 in freezing weather doesn't mean it was dry.</p>}
     </section>
   );
@@ -172,7 +197,7 @@ const Day = memo(function Day({ st, label, rows, sel, has, gapH, suspectAt }: {
         const why = st.spd[i] != null ? suspectAt(st.times[i]) : null;
         const gap = (st.times[i + 1] - st.times[i]) / HOUR; // to the next newer row
         return (
-          <Fragment key={i}>
+          <Fragment key={st.times[i]}>
           {gap > gapH && <tr className="sd-gap"><td colSpan={8}>nothing sent for {Math.round(gap)} h</td></tr>}
           <tr className={i === sel ? "sel" : undefined} aria-current={i === sel ? "time" : undefined}>
             <th scope="row">{clock.format(st.times[i])}</th>
@@ -190,7 +215,7 @@ const Day = memo(function Day({ st, label, rows, sel, has, gapH, suspectAt }: {
 });
 
 /** Every row the station sent, newest first. */
-const Readings = memo(function Readings({ st, sel, suspectAt }: { st: Station; sel: number; suspectAt: Props["suspectAt"] }) {
+const Readings = memo(function Readings({ st, t, sel, suspectAt }: { st: Station; t: number; sel: number; suspectAt: Props["suspectAt"] }) {
   const table = useRef<HTMLTableElement>(null);
   const days = useMemo(() => {
     const out: { label: string; rows: number[] }[] = [];
@@ -203,16 +228,17 @@ const Readings = memo(function Readings({ st, sel, suspectAt }: { st: Station; s
   }, [st]);
   const gapH = useMemo(() => gapHours(st), [st]);
   const has = useMemo(() => COLS.map(({ f }) => reports(st, f) === "yes"), [st]);
-  // while the table is being read, keep the selected time's row in view; leave the page alone further up
+  // while the table is being read, bring the row of a newly picked time into view; leave the page alone further
+  // up, and when only the data changed (so this depends on the time, never on the row)
   useEffect(() => {
     const el = table.current, box = el?.closest("#detail");
     if (!el || !box || el.getBoundingClientRect().top > box.getBoundingClientRect().top + box.clientHeight * 0.4) return;
     el.querySelector("tr.sel")?.scrollIntoView({ block: "center" });
-  }, [sel]);
+  }, [t]);
   return (
     <section className="sd-table">
-      <h3>Every reading <span>{st.times.length} rows, newest first · “–” = no value sent{has[4] ? "; precipitation is for the hour ending at the time, on the hour only" : ""}</span></h3>
-      <table ref={table}>
+      <h3 id="sdRows">Every reading <span>{st.times.length} rows, newest first · “–” = no value sent{has[4] ? "; precipitation is for the hour ending at the time, on the hour only" : ""}</span></h3>
+      <table ref={table} aria-labelledby="sdRows">
         <thead>
           <tr>
             <th scope="col">Time</th>
@@ -240,13 +266,16 @@ function Selected({ st, t, i, now }: { st: Station; t: number; i: number; now: n
   return <div className="sd-sel"><b>{fmtReadoutTime(st.times[i])}</b> <span>{bits.join(" · ")}</span></div>;
 }
 
-export function StationDetail({ st, pin, suspectAt, s, t, setTime, onForecast, opening, onClose, onPin }: Props) {
+export function StationDetail({ st, pin, suspectAt, s, t, setTime, onForecast, opening, returned, onClose, onPin }: Props) {
   const header = useHeightVar("--hd-h");
   const now = Date.now(), hour = Math.floor(now / HOUR) * HOUR;
   const sel = useMemo(() => rowAt(st, t), [st, t]);
   const src = sourceOf(st);
+  const forecast = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (returned) forecast.current?.focus({ preventScroll: true }); }, []);
   return (
     <section id="detail" className="station-view" aria-label="Station readings">
+      <KeepPlace>
       <header ref={header as React.RefObject<HTMLElement>}>
         <div className="pt-head">
           <b id="ptTitle">{st.name}</b>{" "}
@@ -258,11 +287,12 @@ export function StationDetail({ st, pin, suspectAt, s, t, setTime, onForecast, o
       <div className="sd-src">{st.network}{src && <> · <a href={src.href} target="_blank" rel="noopener">{src.label}</a></>}</div>
       <Latest st={st} now={now} suspectAt={suspectAt} />
       <Missing st={st} />
-      <button id="stForecast" className="text" disabled={!onForecast || opening} onClick={() => onForecast?.()}>{opening ? "Opening…" : "Model forecast here ›"}</button>
+      <button id="stForecast" ref={forecast} className="text" disabled={!onForecast} aria-busy={opening} onClick={() => { if (!opening) onForecast?.(); }}>{opening ? "Opening…" : "Model forecast here ›"}</button>
       <Totals st={st} now={now} />
       <Charts st={st} hour={hour} t={t} setTime={setTime} band={s.filter ? `${s.smin},${s.smax}` : null} />
       {pin ? <p className="hint">Pinned as “{pin.name}”.</p> : <PinForm placeholder={st.name} onPin={onPin} />}
-      <Readings st={st} sel={sel} suspectAt={suspectAt} />
+      <Readings st={st} t={t} sel={sel} suspectAt={suspectAt} />
+      </KeepPlace>
     </section>
   );
 }

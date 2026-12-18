@@ -92,15 +92,25 @@ export function precipWindow(st: Station, hours: number, now: number): PrecipWin
   return { hours, n, mm: n ? Math.max(0, sum) : null, complete: hours - n <= hours * 0.1 };
 }
 
-/** Snow-depth change (cm) over the last `hours`: null if either end has no reading near it, "jump" if too large to be snow. */
+const median = (v: number[]) => { const s = [...v].sort((a, b) => a - b), k = s.length >> 1; return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2; };
+
+/**
+ * Snow-depth change (cm) over the last `hours`. Depth sensors throw single wild readings, so each end is the
+ * median of the readings near it (the last 4 h; 6 h about the start), null with fewer than 3 of them.
+ * "jump" if still too large to be snow.
+ */
 export function depthChange(st: Station, hours: number, now: number): number | "jump" | null {
-  const last = lastWith(st, ["hs"]);
-  if (last < 0 || now - st.times[last] >= 3 * HOUR) return null;
-  const target = st.times[last] - hours * HOUR;
-  let best = -1, bd = 3 * HOUR;
-  st.times.forEach((t, i) => { const d = Math.abs(t - target); if (st.hs![i] != null && d <= bd) { bd = d; best = i; } });
-  if (best < 0 || best === last) return null;
-  const d = st.hs![last]! - st.hs![best]!, k = Math.sqrt(hours / 24);
+  const end = windowEnd(st, "hs", now), start = end - hours * HOUR;
+  const near = (a: number, b: number) => {
+    const v = st.times.flatMap((t, i) => (t >= a && t <= b && st.hs?.[i] != null ? [st.hs[i]!] : []));
+    return v.length < 3 ? null : median(v);
+  };
+  // the file keeps 7 days up to now, so a feed running late has no readings before a 7-day window: use its first 6 h
+  const from = Math.max(start - 3 * HOUR, st.times[0]);
+  if (from > start + 3 * HOUR) return null;
+  const was = near(from, from + 6 * HOUR), is = near(end - 4 * HOUR, end);
+  if (was == null || is == null) return null;
+  const d = is - was, k = Math.sqrt(hours / 24);
   return d > 80 * k || d < -40 * k ? "jump" : d;
 }
 

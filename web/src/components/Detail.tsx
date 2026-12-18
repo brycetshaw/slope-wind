@@ -3,7 +3,7 @@
 // has an "i" with what it does, its source and limits; each model's row opens to show, step by
 // step, how its number was made. The map's model is only highlighted here, never the only answer.
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ErrRange, FitUse } from "../lib/calib";
 import type { SetSettings } from "../hooks/useSettings";
 import { CLOUD_PANELS, WEATHER_PANELS, WIND_PANELS } from "../lib/chart";
@@ -325,6 +325,9 @@ function WxLine({ wx, labels }: { wx: Record<string, PointWx | null> | null; lab
 
 export function Detail({ point, pin, station, suspect = null, decoupled = false, nowWhy = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, labels, s, set, series, loading, setTime, onClose, onPin, onBack = null }: Props) {
   const header = useHeightVar("--hd-h", 6);
+  // opened from the station view's button, which is gone now: the keyboard goes on from the way back
+  const back = useRef<HTMLButtonElement>(null);
+  useEffect(() => back.current?.focus({ preventScroll: true }), []);
   const [open, setOpen] = useState<string | null>(null);
   const t = point.terrain;
   const title = pin ? pin.name : station ? `${station.name} station` : `${point.lat.toFixed(4)}, ${point.lng.toFixed(4)}`;
@@ -352,7 +355,7 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
     <section id="detail" aria-label="Point forecast">
       <header ref={header as React.RefObject<HTMLElement>}>
         <div className="pt-head">
-          {onBack && <button id="stBack" className="text" onClick={onBack}>‹ Station readings</button>}
+          {onBack && <button id="stBack" ref={back} className="text" onClick={onBack}>‹ Station readings</button>}
           <b id="ptTitle">{title}</b>{" "}
           <span id="ptInfo"> · {Math.round(t.elev)} m · {flat ? "flat ground" : `${t.slope.toFixed(0)}° ${facing(t)}`}</span>
         </div>

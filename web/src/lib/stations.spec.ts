@@ -76,11 +76,15 @@ describe("measured precipitation windows", () => {
     expect(precipWindow(gauge(Array(100).fill(1), 48), 24, now)).toMatchObject({ n: 0, mm: null });
     expect(precipWindow(gauge(Array(100).fill(1), 48), 72, now)).toMatchObject({ n: 24, complete: false });
   });
-  it("gives the snow-depth change from the reading nearest each window's start", () => {
+  it("takes snow-depth change from several readings at each end, so one wild reading doesn't count", () => {
     const st = { ...gauge(Array(100).fill(null)), hs: Array.from({ length: 100 }, (_, k) => (k === 75 ? null : 100 + k)) };
-    expect(depthChange(st, 24, now)).toBeCloseTo(24, -1);
-    expect(depthChange(st, 168, now)).toBeNull();
-    expect(depthChange({ ...st, hs: st.hs.map((v, k) => (k === 99 ? 400 : v)) }, 24, now)).toBe("jump");
+    const flat = (glitch: Record<number, number>) => ({ ...st, hs: st.hs.map((_, k) => glitch[k] ?? (k < 80 ? 50 : 53)) });
+    expect(depthChange(flat({ 99: 62 }), 24, now)).toBe(3); // the newest reading is wild
+    expect(depthChange(flat({ 27: 350, 99: 350 }), 72, now)).toBe(3); // one at each end
+    expect(depthChange(st, 168, now)).toBeNull(); // the readings start days later
+    expect(depthChange(st, 101, now)).not.toBeNull(); // they start 2 h into the window: a late feed's 7 days
+    expect(depthChange({ ...st, hs: st.hs.map((v, k) => (k > 93 && k < 98 ? null : v)) }, 24, now)).toBeNull(); // too few to judge
+    expect(depthChange({ ...st, hs: st.hs.map((v, k) => (k > 93 ? 400 : v)) }, 24, now)).toBe("jump");
   });
 });
 

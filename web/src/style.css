@@ -421,6 +421,7 @@ svg.chart .gram-fz { fill: none; stroke: #9fe0ff; stroke-width: 1.6; stroke-dash
 #stBack { display: block; height: 26px; margin-bottom: 4px; }
 #stForecast { margin: 2px 0 8px; }
 #stForecast:disabled { opacity: .55; cursor: default; }
+.station-view { overflow-anchor: none; } /* StationDetail keeps the place itself */
 .sd-warn { color: #f2a65a; }
 .sd-sel { font-size: 12.5px; margin-top: 2px; font-variant-numeric: tabular-nums; }
 .sd-sel span { color: var(--text-2); }
