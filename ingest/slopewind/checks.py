@@ -429,3 +429,286 @@ def pbl(days: float = 45) -> dict:
     out["test"] = {"cv_plain": round(a0, 2), "cv_pbl": round(a1, 2), "w_above_per_fold": picks,
                    "passes": bool(a1 < a0 - MARGIN)}
     return out
+
+
+# ---------------------------------------------------------------- precipitation at run starts (B10)
+
+class _Clock:
+    """Stands in for the time module: only sleeping and slow answers pass time."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def time(self):
+        return self.now
+
+    monotonic = time
+
+    def sleep(self, s):
+        self.now += s
+
+
+class _Upstream:
+    """Stands in for urllib's urlopen: ECCC files whose content is one number, with 1 mm/h of precipitation
+    in every run. Only the runs in `runs` are published. `mode` is what happens to the precipitation of the
+    runs in `bad`: "gone", "slow gone" (a 404 after 9 s), "hang", "429" or "cut"; `on_bad` is called first."""
+
+    def __init__(self, clock, runs=()):
+        self.clock, self.runs, self.bad, self.mode = clock, set(runs), set(), "gone"
+        self.asked, self.on_bad = [], lambda: None
+
+    def __call__(self, req, timeout):
+        import io
+        import re
+        import urllib.error
+        from email.message import Message
+        url, hdr = req.full_url, Message()
+        self.clock.now += 0.2
+
+        def fail(code):
+            raise urllib.error.HTTPError(url, code, "", hdr, None)
+
+        day, hh, name = re.search(r"/(\d{8})T(\d\d)Z_MSC_(.*)$", url).groups()
+        acc = re.search(r"Accum(\d)h", name)
+        if day + hh not in self.runs:
+            fail(404)
+        body = b"3000" if "0700" in name and ("HGT" in name or "Height" in name) else b"-5"
+        if acc:
+            self.asked.append(day + hh)
+            body = acc.group(1).encode() + b".0"
+        hdr["Content-Length"] = str(len(body))
+        if acc and day + hh in self.bad:
+            self.on_bad()
+            wait = {"hang": 1e9, "slow gone": 9.0}.get(self.mode, 0.0)
+            self.clock.now += min(wait, timeout)
+            if wait > timeout:
+                raise TimeoutError("timed out")
+            if self.mode == "429":
+                hdr["Retry-After"] = "300"
+                fail(429)
+            if self.mode == "cut":
+                body = body[:1]
+            else:
+                fail(404)
+        r = io.BytesIO(body)
+        r.headers = hdr
+        return r
+
+
+def precip_selfcheck() -> list[tuple[str, bool]]:
+    """Offline: whole ingest passes over steady rain, for hourly and 3-hourly models, summed as
+    web/src/lib/met.ts does (each rate covers the time since the frame before)."""
+    import contextlib
+    import json
+    import logging
+    import tempfile
+    import urllib.request
+    from dataclasses import replace
+    from datetime import datetime, timedelta, timezone
+    from pathlib import Path
+    from unittest import mock
+
+    from . import archive, calib, gap, grib, ingest, met, series, snow, sources, stations, tiles
+    from . import grid as G
+    from .sources import MODELS
+
+    g = G.Grid(0, 0, 1, 1, 10, 9)
+    day = datetime(2026, 12, 10, tzinfo=timezone.utc)
+    res, clock = [], _Clock()
+
+    def k(h):
+        return (day + timedelta(hours=h)).strftime(ingest.FMT)
+
+    def number(path):
+        try:
+            return float(path)
+        except ValueError:
+            return float(Path(path).read_text())
+
+    def warp(path, *_):
+        return np.full((g.ny, g.nx), number(path), np.float32), ""
+
+    def uv(*_):
+        return np.full((g.ny, g.nx), 12.0), np.zeros((g.ny, g.nx)), {}
+
+    @contextlib.contextmanager
+    def data(name, runs=()):
+        """An empty data directory and an upstream with these runs."""
+        up = _Upstream(clock, runs)
+        root = Path(tmp) / name
+        (root / "series").mkdir(parents=True)
+        with contextlib.ExitStack() as st:
+            for mod in (ingest, met, tiles, series, snow):
+                st.enter_context(mock.patch.object(mod, "DATA", root))
+            st.enter_context(mock.patch.object(urllib.request, "urlopen", up))
+            yield up
+
+    def one_pass(keys, h):
+        """(report, manifest, met rebuilds per model) of a whole ingest pass at hour h."""
+        with mock.patch.object(ingest, "utcnow", lambda: day + timedelta(hours=h)), \
+                mock.patch.object(series, "rebuild", wraps=series.rebuild) as rb:
+            rep = ingest.run_once(list(keys))
+        built = [c.args[0] for c in rb.call_args_list if c.kwargs.get("kind") == "met"]
+        return rep, ingest.load_manifest(), {x: built.count(x) for x in keys}
+
+    def total(m, key):
+        """(mm summed from the point series, hours from the first frame to the last, hours missing)."""
+        mh = m["models"][key]["met"]
+        ks = sorted(mh)
+        s = np.frombuffer((ingest.DATA / "series" / key / "m0_0.bin").read_bytes(), "<i2").reshape(len(ks), 8, 8, 4)
+        mm = gone = 0
+        for i in range(1, len(ks)):
+            dt = ingest._hours_between(ks[i - 1], ks[i])
+            mm += max(0, s[i, 4, 4, 3]) / met.SCALE_P * dt
+            gone += dt * met.precip_missing(mh[ks[i]])
+        return mm, ingest._hours_between(ks[0], ks[-1]), gone
+
+    def whole(m, key):
+        mm, hours, gone = total(m, key)
+        return abs(mm - hours) < 1e-6 and gone == 0 and hours > 48
+
+    def quiet(*_, **__):
+        return None
+
+    models = {"hrdps": replace(MODELS["hrdps"], cycles=(0, 6, 12, 18), leads=tuple(range(0, 25)), latency_h=3),
+              "rdps": replace(MODELS["rdps"], cycles=(0, 12), leads=tuple(range(0, 37, 3)), latency_h=3),
+              "gdps": replace(MODELS["gdps"], cycles=(0, 12), leads=tuple(range(0, 37, 3)), latency_h=3)}
+    level = logging.root.manager.disable
+    logging.disable(logging.CRITICAL)  # the failures here are meant
+    with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as st:
+        st.callback(logging.disable, level)
+        st.enter_context(mock.patch.dict(MODELS, models))
+        for obj, name, new in (
+                (G, "WIND", g), (grib, "warp", warp), (grib, "load_uv", uv), (sources, "time", clock), (ingest, "time", clock),
+                (sources, "ECCC_HOSTS", ["https://a.test", "https://b.test"]),
+                (ingest, "NO_GUST", set()), (ingest, "LOOKBACK_H", 72), (ingest, "HISTORY_DAYS", 7.0),
+                (met, "dem_height", lambda km: np.full((g.ny, g.nx), 1500.0)),
+                (verify.Sampler, "from_disk", classmethod(quiet)), (verify, "publish", quiet), (verify, "prune_fc", quiet),
+                (verify, "connect", lambda: __import__("sqlite3").connect(":memory:")),
+                (stations, "update", quiet), (archive, "update", quiet), (gap, "build", quiet), (calib, "publish", quiet)):
+            st.enter_context(mock.patch.object(obj, name, new))
+
+        for key in ("hrdps", "rdps"):
+            every = models[key].interval
+            runs = [k(every * j) for j in range(48 // every)]
+            starts = runs[1:]  # nothing is summed before the first frame
+
+            # Runs arriving one by one: each start hour keeps the rate of the run before it.
+            with data(f"{key}-live") as up:
+                asked = []
+                for j, r in enumerate(runs):
+                    up.runs.add(r)
+                    rep, m, _ = one_pass([key], every * j + 4)
+                    asked.append("precip" in rep)
+                mh = m["models"][key]["met"]
+                res.append((f"{key}: steady rain over {len(runs)} runs sums to 1 mm/h, nothing fetched twice",
+                            whole(m, key) and not any(asked)
+                            and all(mh[r] == [r, 0, runs[j]] for j, r in enumerate(starts))))
+                res.append((f"{key}: later leads are untouched", all(e == [runs[-1], e[1]] and e[1] > 0
+                            for q, e in mh.items() if q > runs[-1])))
+
+            # Everything at once, newest run first: no older frame to copy, so it is fetched.
+            with data(f"{key}-late", runs):
+                rep, m, b1 = one_pass([key], 48)
+                early = total(m, key)[2] > 0
+                _, m, b2 = one_pass([key], 48.25)
+                _, _, b3 = one_pass([key], 48.5)
+                st1 = rep["precip"][key]
+                res.append((f"{key}: after an outage the older runs fill in by the next pass, one request each, one rebuild a pass",
+                            early and whole(m, key) and st1["fetched"] == st1["requests"] == len(starts)
+                            and (b1[key], b2[key], b3[key]) == (1, 1, 0)))
+
+            # The older runs are gone: missing, never dry, and not asked for again at once.
+            with data(f"{key}-gone", runs) as up:
+                with mock.patch.object(ingest, "repair_pass", quiet):
+                    one_pass([key], 48)
+                up.bad = set(runs)
+                first = one_pass([key], 48.25)[0]["precip"][key]
+                rep, m, _ = one_pass([key], 48.5)
+                again, mh = rep["precip"][key], m["models"][key]["met"]
+                res.append((f"{key}: missing stays missing, with no retry the next pass",
+                            all(mh[r] == [r, 0] and (met.read(key, r)[..., 3] == met.MISSING_P).all() for r in starts)
+                            and first["missing"] == len(starts) and first["requests"] > 0 and again["requests"] == 0))
+
+                # Snow transport: missing snowfall is not a dry step.
+                def snow_at_end(prate, entry):
+                    for r in starts:
+                        a = met.read(key, r)
+                        a[..., 3] = prate
+                        met.store(key, r, a)
+                        mh[r] = [r, 0, *entry]
+                    snow.build(key, m["models"][key])
+                    return (ingest.DATA / "snow" / key / f"{k(24)}.bin").read_bytes()
+                missing, dry, real = snow_at_end(met.MISSING_P, []), snow_at_end(0, ["x"]), snow_at_end(met.SCALE_P, ["x"])
+                res.append((f"{key}: snow transport doesn't read missing precipitation as dry", missing == real != dry))
+
+            # A dry lead-0 file left under the older run's entry by an interrupted pass is no evidence.
+            with data(f"{key}-crash", runs[:1]) as up:
+                one_pass([key], 4)
+                a = met.read(key, runs[1])
+                a[..., 3] = 0
+                met.store(key, runs[1], a)
+                up.runs.add(runs[1])
+                up.bad.add(runs[0])
+                _, m, _ = one_pass([key], every + 4)
+                res.append((f"{key}: a dry file from an interrupted pass isn't taken as real",
+                            m["models"][key]["met"][runs[1]] == [runs[1], 0]))
+
+        # Upstream in trouble, all models missing every start hour. The forecasts are out before the first
+        # repair request, the stage keeps to its cap, no try is used up, and it recovers afterwards.
+        keys = list(models)
+        runs = [k(6 * j) for j in range(8)]
+        new = k(48)
+        for mode in ("hang", "429", "cut", "slow gone"):
+            with data(f"trouble-{mode}", runs) as up:
+                with mock.patch.object(ingest, "repair_pass", quiet):
+                    one_pass(keys, 47)
+                up.runs.add(new)
+                up.bad, up.mode, seen = set(runs), mode, []
+
+                def published():
+                    mods = json.loads((ingest.DATA / "manifest.json").read_text())["models"]
+                    seen.append((clock.now, all(mods[x]["hours"].get(new) == [new, 0] for x in keys)))
+
+                up.on_bad = published
+                stage = []
+                for j in range(6):
+                    one_pass(keys, 52 + j)
+                    stage.append(clock.now - seen[0][0] if seen else 0.0)
+                    ok_first = bool(seen) and all(o for _, o in seen) if j == 0 else ok_first and all(o for _, o in seen)
+                    seen.clear()
+                cap = {"hang": len(keys) * 31, "slow gone": ingest.REPAIR_BUDGET_S + 1}.get(mode, 5)
+                res.append((f"upstream {mode}: forecasts come first, the repair stage ends in time "
+                            f"({max(stage):.0f} s at most)", ok_first and max(stage) <= cap))
+                if mode != "slow gone":
+                    up.bad = set()
+                    for j in range(6):
+                        _, m, _ = one_pass(keys, 58 + j)
+                    res.append((f"upstream {mode}: no try is used up, all start hours are repaired afterwards",
+                                all(whole(m, x) for x in keys)))
+
+        # A model that fails halfway keeps what it fetched, and the others get their turn.
+        with data("halfway", runs) as up:
+            with mock.patch.object(ingest, "repair_pass", quiet):
+                one_pass(keys, 47)
+            up.bad, up.mode = {k(0)}, "cut"  # the oldest start hour, so the last one asked for
+            one_pass(keys, 47.25)
+            _, m, _ = one_pass(keys, 47.5)
+            left = [sum(map(met.precip_missing, list(dict(sorted(m["models"][x]["met"].items())).values())[1:])) for x in keys]
+            res.append(("a cut-off download loses nothing fetched before it, nor the next model", left == [1, 1, 1]))
+
+        # Coarser late leads: 1 h of precipitation at a 3 h spacing must not stand for all 3 hours.
+        key = "hrdps"
+        MODELS[key] = replace(models[key], cycles=(0, 12), leads=(*range(0, 7), *range(9, 25, 3)))
+        with data("coarse", [k(0)]) as up:
+            one_pass([key], 4)
+            up.runs.add(k(12))
+            rep, m, _ = one_pass([key], 16)
+            res.append(("a rate over other hours than the gap is left out, without a request",
+                        m["models"][key]["met"][k(12)] == [k(12), 0] and rep["precip"][key]["requests"] == 0))
+            # ... and one that stops matching (here the hour before appears) is taken back.
+            mm = m["models"][key]
+            mm["met"][k(12)] = [k(12), 0, k(0)]
+            res.append(("a stored rate that no longer matches the gap is taken back",
+                        ingest.apply_precip(key, mm) == 1 and mm["met"][k(12)] == [k(12), 0]))
+    return res

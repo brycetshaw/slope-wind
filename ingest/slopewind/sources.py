@@ -18,6 +18,7 @@ NOMADS sends a malformed HTTP/2 content-length; urllib speaks HTTP/1.1, which is
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import subprocess
@@ -45,6 +46,14 @@ LEVELS = ("10m", "700")
 
 class NotAvailable(Exception):
     pass
+
+
+class Outage(Exception):
+    """A QuickHttp request failed for any reason but a 404: upstream is in trouble, not out of data."""
+
+
+class OutOfTime(Outage):
+    """QuickHttp's deadline has passed; nothing was asked."""
 
 
 @dataclass
@@ -94,6 +103,49 @@ class Http:
             return False
 
 
+class QuickHttp:
+    """For requests that can wait for another day: one attempt with a short timeout, no waiting on a 429,
+    and nothing after the deadline (time.monotonic()), downloads under way included. Only a 404 means
+    NotAvailable. Counts into, and keeps the per-host pauses of, the Http it is made from."""
+    TIMEOUT_S = 30.0  # ECMWF often takes 10-25 s to start answering
+
+    def __init__(self, base: Http, deadline: float):
+        self.base, self.deadline = base, deadline
+
+    def _left(self, url: str) -> float:
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise OutOfTime(url)
+        return left
+
+    def get(self, url: str, rng: tuple[int, int | None] | None = None) -> bytes:
+        self._left(url)
+        self.base._wait(url)
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        if rng:
+            req.add_header("Range", f"bytes={rng[0]}-{'' if rng[1] is None else rng[1]}")
+        timeout = min(self.TIMEOUT_S, self._left(url))
+        self.base.requests += 1
+        data = bytearray()
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                while chunk := r.read1(1 << 16):  # at most one wait per turn, so a trickle can't outlast the deadline
+                    data += chunk
+                    self._left(url)
+                size = r.headers.get("Content-Length")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                raise NotAvailable(url) from None
+            raise Outage(f"{url}: {e}") from None
+        except (OSError, http.client.HTTPException) as e:  # URLError and timeouts are OSErrors
+            raise Outage(f"{url}: {e!r}") from None
+        finally:
+            self.base.bytes += len(data)
+        if size and size.isdigit() and len(data) < int(size):  # read1 doesn't complain about a cut-off body
+            raise Outage(f"{url}: {len(data)} of {size} bytes")
+        return bytes(data)
+
+
 @dataclass(frozen=True)
 class Model:
     key: str
@@ -137,6 +189,14 @@ class Model:
     has_hgt: ClassVar[bool] = False  # publishes a surface-height field
 
     def fetch_met(self, http: Http, run: datetime, lead: int, tmp: Path) -> dict:
+        raise NotImplementedError
+
+    def precip_step(self, lead: int) -> int | None:
+        """Hours ending at this lead that its precipitation covers, or None if it has none (lead 0)."""
+        raise NotImplementedError
+
+    def fetch_apcp(self, http: Http, run: datetime, lead: int, tmp: Path) -> tuple | None:
+        """Only the precipitation part of fetch_met (what met.rate takes), or None where precip_step is None."""
         raise NotImplementedError
 
     def fetch_hgt(self, http: Http, run: datetime, lead: int, tmp: Path) -> Path | None:
@@ -207,13 +267,20 @@ class _Eccc(Model):
             p = tmp / f"{self.key}_{k}.grib2"
             p.write_bytes(self._get_field(http, run, lead, self.met_names[k]))
             out[k] = p
-        field, hours = self.met_names["apcp"]
-        out["apcp"] = None
-        if lead >= hours:
-            p = tmp / f"{self.key}_apcp.grib2"
-            p.write_bytes(self._get_field(http, run, lead, field))
-            out["apcp"] = (p, hours)
+        out["apcp"] = self.fetch_apcp(http, run, lead, tmp)
         return out
+
+    def precip_step(self, lead):
+        hours = self.met_names["apcp"][1]  # the published accumulation, whatever leads we fetch
+        return hours if lead >= hours else None
+
+    def fetch_apcp(self, http, run, lead, tmp):
+        field, hours = self.met_names["apcp"]
+        if lead < hours:
+            return None
+        p = tmp / f"{self.key}_apcp.grib2"
+        p.write_bytes(self._get_field(http, run, lead, field))
+        return p, hours
 
     def fetch_hgt(self, http, run, lead, tmp):
         if not self.hgt_name:
@@ -409,13 +476,20 @@ class Rrfs(Model):
 
     def fetch_met(self, http, run, lead, tmp):
         out = self._met_get(http, run, lead, tmp, ["t2", "t700", "z700"])
-        out["apcp"] = None
-        step = self.leads[1] - self.leads[0] if len(self.leads) > 1 else 3
-        if lead >= step:
-            now = self._apcp_total(http, run, lead, tmp, "now")
-            prev = self._apcp_total(http, run, lead - step, tmp, "prev") if lead - step > 0 else None
-            out["apcp"] = (now, step, prev)  # accumulation = now - prev
+        out["apcp"] = self.fetch_apcp(http, run, lead, tmp)
         return out
+
+    def precip_step(self, lead):
+        step = self.leads[1] - self.leads[0] if len(self.leads) > 1 else 3
+        return step if lead >= step else None
+
+    def fetch_apcp(self, http, run, lead, tmp):
+        step = self.precip_step(lead)
+        if not step:
+            return None
+        now = self._apcp_total(http, run, lead, tmp, "now")
+        prev = self._apcp_total(http, run, lead - step, tmp, "prev") if lead - step > 0 else None
+        return now, step, prev  # accumulation = now - prev
 
     CLOUD = {("TCDC", "entire atmosphere (considered as a single layer)"): "total",
              ("LCDC", "low cloud layer"): "low", ("MCDC", "middle cloud layer"): "mid",
@@ -549,14 +623,21 @@ class Ecmwf(Model):
 
     def fetch_met(self, http, run, lead, tmp):
         out = self._get(http, run, lead, tmp, {"t2": ("2t", None), "t700": ("t", "700"), "z700": ("gh", "700")})
-        out["apcp"] = None
-        i = self.leads.index(lead) if lead in self.leads else -1
-        if i > 0:
-            prev = self.leads[i - 1]
-            now = self._get(http, run, lead, tmp, {"tp": ("tp", None)})["tp"]
-            before = self._get(http, run, prev, tmp, {"tp": ("tp", None)})["tp"] if prev > 0 else None
-            out["apcp"] = (now, lead - prev, before, 1000.0)  # total since start, metres of water
+        out["apcp"] = self.fetch_apcp(http, run, lead, tmp)
         return out
+
+    def precip_step(self, lead):
+        i = self.leads.index(lead) if lead in self.leads else -1
+        return lead - self.leads[i - 1] if i > 0 else None
+
+    def fetch_apcp(self, http, run, lead, tmp):
+        step = self.precip_step(lead)
+        if not step:
+            return None
+        prev = lead - step
+        now = self._get(http, run, lead, tmp, {"tp": ("tp", None)})["tp"]
+        before = self._get(http, run, prev, tmp, {"tp": ("tp", None)})["tp"] if prev > 0 else None
+        return now, step, before, 1000.0  # total since start, metres of water
 
     def fetch_cloud(self, http, run, lead, tmp):
         return self._get(http, run, lead, tmp, {"total": ("tcc", None)})
