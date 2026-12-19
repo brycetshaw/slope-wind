@@ -49,3 +49,35 @@ export function dayStops(keys: readonly number[], t: number): (number | null)[] 
     return same.find((k) => hourOf(k) === h || (hourOf(k) > h && hourOf(k) < next && hourOf(k - HOUR) < h)) ?? null;
   });
 }
+
+const dayName = new Intl.DateTimeFormat("en-CA", { timeZone: "UTC", weekday: "short" });
+const dayFull = new Intl.DateTimeFormat("en-CA", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric" });
+
+export interface DayJump {
+  /** "Sat" */
+  label: string;
+  /** "Saturday, December 19" */
+  full: string;
+  /** The time to go to: the same local hour on that day; null if the data has none. */
+  t: number | null;
+  /** Whether `t` (the selected time) falls on that day. */
+  pressed: boolean;
+}
+
+/**
+ * The next `count` local calendar days after the one holding `now`, each with the time that keeps
+ * the clock hour of `t`, whatever day `t` is on and whether or not it is a key time. If a clock
+ * change skips that hour on the day, the first hour after the gap stands in.
+ */
+export function dayJumps(times: readonly number[], t: number, now: number, count = 3): DayJump[] {
+  const [y, m, d] = day.format(now).split("-").map(Number);
+  const h = Number.isFinite(t) ? hourOf(t) : null;
+  const selected = Number.isFinite(t) ? day.format(t) : "";
+  return Array.from({ length: count }, (_, i) => {
+    const noon = Date.UTC(y, m - 1, d + i + 1, 12);
+    const iso = new Date(noon).toISOString().slice(0, 10);
+    const same = h == null ? [] : times.filter((x) => day.format(x) === iso);
+    const hit = same.find((x) => hourOf(x) === h) ?? same.find((x) => hourOf(x) > h!);
+    return { label: dayName.format(noon), full: dayFull.format(noon), t: hit ?? null, pressed: iso === selected };
+  });
+}

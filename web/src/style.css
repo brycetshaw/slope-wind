@@ -80,6 +80,9 @@ output { min-width: 56px; color: var(--text-2); font-size: 12px; }
   border-radius: 10px; padding: 6px 12px 4px; z-index: 3; box-shadow: 0 4px 18px #0007;
 }
 .tb-row { display: flex; align-items: center; gap: 6px; }
+.tb-days { display: contents; }
+.tb-days button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #000; font-weight: 600; }
+.tb-days button:disabled { opacity: .35; cursor: default; }
 .tb-label { margin-left: 6px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #status { color: var(--text-2); font-size: 12.5px; }
 #status.warn { color: #f2a600; }
@@ -178,7 +181,7 @@ svg.chart rect:focus { outline: none; }
   #chartView label { font-size: 12px; }
   #timebar { bottom: 22px; }
   .tb-row { flex-wrap: wrap; }
-  #stops button { height: 36px; }
+  #stops button, .tb-days button { height: 36px; }
   .tb-label { flex-basis: 100%; margin: 4px 0 0; white-space: normal; font-size: 13px; }
   .maplibregl-ctrl-top-right { top: 48px; }
 }

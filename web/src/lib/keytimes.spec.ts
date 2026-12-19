@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { hourOf } from "./format";
-import { dayStops, keyTimes, nearestKey, stepKey } from "./keytimes";
+import { dayJumps, dayStops, keyTimes, nearestKey, stepKey } from "./keytimes";
 
 const HOUR = 3600e3;
 const hours = (from: string, days: number) => {
@@ -57,5 +57,36 @@ describe("dayStops", () => {
     const ts = [10, 11].map((h) => Date.parse("2025-12-18T00:00:00Z") + (h - 10) * HOUR + 17 * HOUR); // 10:00, 11:00 local
     expect(keyTimes(ts)).toEqual(ts);
     expect(dayStops(keyTimes(ts), ts[0]).every((s) => s === null)).toBe(true);
+  });
+});
+
+describe("dayJumps", () => {
+  // hourly data from a local midnight, whatever the zone's offset is now
+  const start = (from: string) => { const t0 = Date.parse(from); return t0 - (hourOf(t0)) * HOUR; };
+  const times = hours(new Date(start("2026-12-18T12:00:00Z")).toISOString(), 6);
+  const at = (day: number, h: number) => times.find((x, i) => hourOf(x) === h && Math.floor(i / 24) === day)!;
+  const now = at(0, 13); // Fri 13:00
+  it("names the next three days and keeps the selected local hour, key time or not", () => {
+    const j = dayJumps(times, now, now);
+    expect(j.map((x) => x.label)).toEqual(["Sat", "Sun", "Mon"]);
+    expect(j.map((x) => x.t)).toEqual([at(1, 13), at(2, 13), at(3, 13)]);
+    expect(j.map((x) => x.pressed)).toEqual([false, false, false]);
+  });
+  it("counts days from today, not from the selected day, and marks the selected day", () => {
+    const j = dayJumps(times, at(2, 16), now);
+    expect(j.map((x) => x.label)).toEqual(["Sat", "Sun", "Mon"]);
+    expect(j.map((x) => x.t)).toEqual([at(1, 16), at(2, 16), at(3, 16)]);
+    expect(j.map((x) => x.pressed)).toEqual([false, true, false]);
+  });
+  it("uses the first hour after the gap when a clock change skips the hour", () => {
+    const spring = hours("2025-03-08T07:00:00Z", 4); // 2025-03-09 is spring-forward
+    const sat2 = spring.find((x) => hourOf(x) === 2)!;
+    const j = dayJumps(spring, sat2, sat2);
+    expect(hourOf(j[0].t!)).toBe(3);
+    expect(hourOf(j[1].t!)).toBe(2);
+  });
+  it("is null where the data has no such hour or day", () => {
+    expect(dayJumps(times, now, at(4, 13)).map((x) => x.t)).toEqual([at(5, 13), null, null]);
+    expect(dayJumps(times, now, at(5, 13)).map((x) => x.t)).toEqual([null, null, null]);
   });
 });

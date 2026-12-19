@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { HOUR } from "../lib/data";
-import { dayStops, keyTimes, nearestKey, stepKey } from "../lib/keytimes";
+import { dayJumps, dayStops, keyTimes, nearestKey, stepKey } from "../lib/keytimes";
 import { fmtTick, fmtTime, hourOf, thisHour } from "../lib/format";
 import { nights } from "../lib/sun";
 
@@ -69,6 +69,7 @@ export function TimeBar({ times, t, setTime, status, warn, sun = null }: Props) 
   const shown = new Set(midnights.filter((m, i) => i % every === 0 && (today == null || m === today || Math.abs(m - today) / HOUR / 24 * perDay >= 46)));
   if (today != null) shown.add(today);
   const stops = Number.isFinite(t) ? dayStops(keys, t) : [];
+  const jumps = dayJumps(times, t, now);
   const dark = useMemo(() => (lat != null && lng != null && t1 > t0 ? nights(t0, t1, lat, lng) : []), [lat, lng, t0, t1]);
   return (
     <div id="timebar" ref={ref as React.RefObject<HTMLDivElement>}>
@@ -77,6 +78,12 @@ export function TimeBar({ times, t, setTime, status, warn, sun = null }: Props) 
         <button id="play" className="icon" title="Play" onClick={() => setPlaying((p) => !p)}>{playing ? "❚❚" : "▶"}</button>
         <button id="next" className="icon" title="Next key time (→)" aria-label="Next key time" onClick={() => setTime(stepKey(keys, t, 1))}>›</button>
         <button id="nowBtn" className="text" title="Jump to now" onClick={() => setTime(now)}>Now</button>
+        <span className="tb-days" role="group" aria-label="Next days">
+          {jumps.map((j) => (
+            <button key={j.label} className="text" title={j.full} aria-label={j.full} disabled={j.t == null} aria-pressed={j.pressed}
+              onClick={() => j.t != null && setTime(j.t)}>{j.label}</button>
+          ))}
+        </span>
         <div className="tb-label"><b id="timeLabel">{Number.isFinite(t) && times.length ? fmtTime(t) : "–"}</b> <span id="status" className={warn ? "warn" : ""}>{status}</span></div>
       </div>
       <input type="range" id="time" min={t0} max={Math.max(t0 + HOUR, t1)} step={HOUR} aria-label="Forecast time"
