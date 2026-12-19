@@ -353,6 +353,9 @@ ol.steps li.off .st-detail, ol.steps li.off .st-src { opacity: .7; }
 .corrs .corr-scope { color: var(--text-2); font-size: 11px; }
 #mapCorr .corr-item label { white-space: nowrap; }
 #mapCorr { margin-top: 8px; }
+#mapCorr .corr-item { flex-wrap: wrap; }
+#mapCorr .info { display: contents; }
+#mapCorr .info-pop { position: static; flex: 1 0 100%; box-sizing: border-box; margin: 4px 0; }
 #mapCorr .corr-list { flex-direction: column; }
 
 details#ptWx summary { cursor: pointer; list-style: none; }

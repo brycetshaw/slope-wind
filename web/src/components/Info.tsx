@@ -9,6 +9,9 @@ export function Info({ info, children }: { info: CorrInfo; children?: ReactNode 
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
+    if (open) ref.current?.querySelector(".info-pop")?.scrollIntoView({ block: "nearest" });
+  }, [open]);
+  useEffect(() => {
     if (!open) return;
     const close = (e: Event) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setOpen(false); } };

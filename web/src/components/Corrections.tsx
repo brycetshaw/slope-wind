@@ -46,11 +46,12 @@ export function Corrections({ s, set, where, spot = { elev: 0, wn: null, fit: nu
   const spotOnly = <span className="corr-scope"> · pins &amp; stations only</span>;
   return (
     <div id={map ? "mapCorr" : "ptCorr"} className="corrs info-host" aria-label={map ? "Wind corrections" : "Corrections, applied to every model"}>
-      <div className="corr-head">Corrections <span>{map ? "none ticked: plain 10 m wind" : "applied to every model"}</span></div>
+      <div className="corr-head">Corrections <span>{map ? "map: 10 m unless blend, fitted or 700 hPa" : "applied to every model"}</span></div>
       <div className="corr-list">
         {box("height", s.level === 2, !map && !available("height", spot) ? "Height blend (no effect below 1,600 m)" : "Height blend", null,
           !map && s.level === 2 && spot.wn && s.wn ? "Here WindNinja replaces it while WindNinja is on; the map still uses it." : undefined)}
-        {box("fit", s.level === 3, "Fitted to stations", !map && fits && <p>{fitSummary(models, labels, fits)}.</p>)}
+        {box("fit", s.level === 3, "Fitted to stations",
+          map ? fit && <p><b>{modelLabel} on the map:</b> {fit.how}. <i>{fit.about}.</i></p> : fits && <p>{fitSummary(models, labels, fits)}.</p>)}
         {!map && nowNote !== undefined && (
           <div className="corr-item" key="now">
             <label title="Follows “Fitted to stations”: it corrects that wind"><input type="checkbox" checked={s.level === 3 && !!nowNote && !nowNote.startsWith("Not used")} disabled /> Latest reading</label>
@@ -59,8 +60,8 @@ export function Corrections({ s, set, where, spot = { elev: 0, wn: null, fit: nu
           </div>
         )}
         {map
-          ? <div className="corr-item" key="wn">
-              <label><input type="checkbox" checked={s.wn} onChange={(e) => set(toggle("wn", e.target.checked, s.level))} /> WindNinja terrain{spotOnly}</label>
+          ? <div className={`corr-item${free ? " disabled" : ""}`} key="wn">
+              <label title={free ? "The 700 hPa wind is shown as is: switch it off to correct the surface wind" : undefined}><input type="checkbox" checked={s.wn} disabled={free} onChange={(e) => set(toggle("wn", e.target.checked, s.level))} /> WindNinja terrain{spotOnly}</label>
               <Info info={INFO.wn} />
             </div>
           : spot.wn && box("wn", s.wn, "WindNinja terrain")}
@@ -83,8 +84,7 @@ export function Corrections({ s, set, where, spot = { elev: 0, wn: null, fit: nu
         </div>
       </div>
       {map && s.level === 3 && (
-        <p className="hint">Fitted to the open weather stations; still a model, not the wind at your spot.{" "}
-          {fit && <><b>{modelLabel} on the map:</b> {fit.how}. <i>{fit.about}.</i>{" "}</>}<a href="/skill">Model vs stations, tuning →</a></p>
+        <p className="hint">{fit && fit.source !== "default" ? `${modelLabel} has a fit: the map shows it.` : `${modelLabel} has no fit yet: the map shows plain 10 m.`} <a href="/skill">Model vs stations →</a></p>
       )}
       {map && s.level === 2 && (
         <p className="hint">10 m on valley floors, 700 hPa on ridges, mixed between {BLEND[0]}–{BLEND[1]} m. It ran 15–35 km/h high at high stations: an upper bound on exposed ridgetops. <a href="/skill">Model vs stations →</a></p>
