@@ -68,9 +68,12 @@ export const WEAK = table(WEAK_L), STRONG = table(STRONG_L);
 const mix = (a: Rgb, b: Rgb, t: number): Rgb => [0, 1, 2].map((i) => a[i] + (b[i] - a[i]) * t) as Rgb;
 export const css = (c: Rgb, alpha = 1): string => `rgba(${c.map((v) => Math.round(v * 255)).join(", ")}, ${+alpha.toFixed(2)})`;
 
-/** Angle (0..180°) between the wind and straight upslope, from its uphill part and total speed; calm counts as 0. */
-export const offUpslope = (up: number, speed: number): number =>
-  speed > 0.01 ? (Math.acos(Math.min(1, Math.max(-1, up / speed))) * 180) / Math.PI : 0;
+/**
+ * Angle (0..180°) between the wind and straight upslope, from its uphill part and total speed. Calm counts as 0, and
+ * so does ground of slope 0, which has no fall line (its stored direction is only rounding).
+ */
+export const offUpslope = (up: number, speed: number, slope: number): number =>
+  speed > 0.01 && slope > 0 ? (Math.acos(Math.min(1, Math.max(-1, up / speed))) * 180) / Math.PI : 0;
 
 /** The colour for an angle off upslope (either side) at a strength 0..1. */
 export function slopeColor(deg: number, strength: number): Rgb {

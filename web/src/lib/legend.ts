@@ -18,8 +18,8 @@ export interface LegendModel {
   ramp: string;
   /** Left, middle and right labels under the ramp. */
   labels: [string, string, string];
-  /** The wind-strength strip, over a light ground; `min` is where the minimum wind sits (share of its width). */
-  fade?: { ramp: string; min: number; labels: [string, string, string] };
+  /** The wind-strength strip, over a light ground. `min` marks the minimum wind (`at`: share of the width), where there is room. */
+  fade?: { ramp: string; full: string; min: { at: number; label: string } | null; text: string };
   notes: LegendNote[];
 }
 
@@ -59,8 +59,11 @@ export function legendModel(s: Pick<Settings, "compare" | "comp" | "scale" | "sm
   const fade: LegendModel["fade"] = angle
     ? {
         ramp: gradient(24, (x) => css(slopeColor(0, slopeStrength(x * full, s.smin, s.scale)), slopeAlpha(x * full, s.smin, s.scale))),
-        min: s.smin / full,
-        labels: ["0", `${s.smin}`, `${full}+ km/h`],
+        full: `${full}+ km/h`,
+        min: s.smin / full >= 0.1 && s.smin / full <= 0.7 ? { at: s.smin / full, label: `${s.smin}` } : null,
+        text: s.smin > 0
+          ? `Total wind: nearly clear below ${s.smin} km/h, then more solid and darker up to ${full}`
+          : `Total wind: more solid and darker up to ${full} km/h`,
       }
     : undefined;
   const notes: LegendNote[] = [];

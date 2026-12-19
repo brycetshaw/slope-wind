@@ -240,8 +240,10 @@ void main() {
   vec3 col;
   float spd = length(wa);
   // Flat ground (lakes, meadows, valley flats): direction doesn't matter, only total wind.
-  bool isFlat = slope < u_flat;
   bool byAngle = u_mode == 0 && u_comp == 0;    // the up/down slope view
+  // By angle, ground with no fall line (slope stored as 0, as in offUpslope) is flat whatever the threshold:
+  // there is nothing to measure the angle from.
+  bool isFlat = slope < u_flat || (byAngle && (dl <= 0.01 || t.b < 0.5 / 255.0));
   float cosUp = isFlat || spd < 0.01 ? 1.0 : upA / spd;
   float alpha = u_opacity;
   if (u_comp == 2) {

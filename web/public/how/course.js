@@ -49,6 +49,7 @@ const STRONG=[[0,0.48,0.182],[0.335,0.482,0],[0.533,0.518,0],[0.694,0.535,0],[0.
 const mix=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];
 const div=(v,neg,pos)=>{const t=clamp(v/40,-1,1);return t>=0?mix(NEU,pos,t**0.75):mix(NEU,neg,(-t)**0.75)};
 const smooth=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)};
+const FLATDEG=4; // flat ground below this slope, as the app's default
 const MINW=15,FULLW=40,strength=v=>clamp((v-MINW)/(FULLW-MINW),0,1),onset=v=>smooth(.8*MINW,MINW+.2*(FULLW-MINW),v);
 const solid=v=>{const faint=.08*clamp(v/MINW,0,1);return faint+(.55+.45*strength(v)-faint)*onset(v)};
 const hue=(deg,s)=>{const x=deg/180*(WEAK.length-1),i=Math.min(WEAK.length-2,Math.floor(x));return mix(mix(WEAK[i],WEAK[i+1],x-i),mix(STRONG[i],STRONG[i+1],x-i),s)};
@@ -59,7 +60,7 @@ const wuv=()=>{const r=H.dir*Math.PI/180;return[-H.spd*Math.sin(r),-H.spd*Math.c
 function hrender(){
  const[u,v]=wuv(),D=img.data;
  for(let k=0;k<GW*GH;k++){
-  const de=DE[k],dn=DN[k],up=-(u*de+v*dn),cr=-u*dn+v*de,flat=SL[k]<4,byAngle=H.mode!=='cross',ang=flat?0:offUp(up,H.spd);
+  const de=DE[k],dn=DN[k],up=-(u*de+v*dn),cr=-u*dn+v*de,flat=SL[k]<FLATDEG,byAngle=H.mode!=='cross',ang=flat?0:offUp(up,H.spd);
   let col=byAngle?hue(ang,strength(H.spd)):flat?mix(NEU,hue(0,.5),clamp(H.spd/40,0,1)**0.75):div(cr,RIGHT,LEFT);
   let a=byAngle?.9*solid(H.spd):1,light=byAngle?.72+.39*HS[k]:.45+.75*HS[k];
   if(H.filt){const windOk=H.spd>=15&&H.spd<=70;const ok=flat?windOk:windOk&&SL[k]>=5&&SL[k]<=25&&H.spd>0&&up/H.spd>=0.5;if(!ok&&!(byAngle&&H.spd<MINW)){col=mix(col,[.93,.93,.93],.82);a=.55*(byAngle?onset(H.spd):1);light=.45+.75*HS[k]}}
@@ -90,7 +91,7 @@ function hread(ev){
  if(x<0||y<0||x>=GW||y>=GH)return;
  const k=y*GW+x,[u,v]=wuv(),up=-(u*DE[k]+v*DN[k]),cr=-u*DN[k]+v*DE[k],asp=(Math.atan2(DE[k],DN[k])*180/Math.PI+360)%360;
  const z=Math.round(Z[k]/10)*10;
- if(SL[k]<2){$('hread').textContent=`${z.toLocaleString()} m, flat: total wind ${Math.round(H.spd)} km/h from ${compass(H.dir)} (gold).`;return}
+ if(SL[k]<FLATDEG){$('hread').textContent=`${z.toLocaleString()} m, flat: total wind ${Math.round(H.spd)} km/h from ${compass(H.dir)} (green).`;return}
  $('hread').textContent=`${z.toLocaleString()} m, ${Math.round(SL[k])}° ${compass(asp)}-facing. Wind ${Math.round(H.spd)} km/h from ${compass(H.dir)}: ${Math.abs(Math.round(up))} km/h ${up>=0?'upslope':'downslope'}, ${Math.abs(Math.round(cr))} km/h across from the ${cr>=0?'left':'right'}.`;
 }
 cv.addEventListener('pointermove',hread);cv.addEventListener('pointerdown',hread);

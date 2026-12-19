@@ -210,7 +210,7 @@ function Models({ series, t, s, set, spot, wnTables, fits, gap, terrain, flat, b
                 <td className="m-glyph"><MiniGlyph v={v} terrain={terrain} flat={flat} bearing={bearing} range={[s.smin, s.scale]} /></td>
                 <td className="m-val"><b>{kmh(v.speed)}</b> {v.speed >= 2 ? compass(v.from) : ""}</td>
                 <td className="m-gust">{v.gust != null ? kmh(v.gust) : "–"}{gf != null && gf >= 1.5 && <span className="gusty" title={`${gustiness(gf)}: gust ÷ mean ${gf.toFixed(1)}`}>!</span>}</td>
-                {!flat && <td style={v.up == null ? undefined : { color: slopeText(offUpslope(v.up, v.speed)) }}>{v.up == null ? "–" : signed(v.up)}</td>}
+                {!flat && <td style={v.up == null ? undefined : { color: slopeText(offUpslope(v.up, v.speed, terrain.slope)) }}>{v.up == null ? "–" : signed(v.up)}</td>}
                 {!flat && <td>{v.cross == null ? "–" : signed(v.cross)}</td>}
                 {showGap && <td className="m-gap">{g ? kmh(g.est) : "–"}</td>}
               </tr>,

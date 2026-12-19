@@ -17,10 +17,14 @@ describe("wind against the slope: hue", () => {
     }
   });
   it("comes from the angle, not the speed", () => {
-    expect(offUpslope(10, 20)).toBeCloseTo(60);
-    expect(offUpslope(30, 60)).toBeCloseTo(60);
-    expect(offUpslope(-50, 50)).toBeCloseTo(180);
-    expect(offUpslope(0, 0)).toBe(0);
+    expect(offUpslope(10, 20, 8)).toBeCloseTo(60);
+    expect(offUpslope(30, 60, 30)).toBeCloseTo(60);
+    expect(offUpslope(-50, 50, 8)).toBeCloseTo(180);
+    expect(offUpslope(0, 0, 8)).toBe(0);
+  });
+  it("is the flat green where there is no fall line", () => {
+    expect(offUpslope(0, 30, 0)).toBe(0);
+    expect(offUpslope(-21, 30, 0)).toBe(0);
   });
 });
 

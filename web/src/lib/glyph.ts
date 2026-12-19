@@ -54,7 +54,7 @@ export function glyphShapes(info: GlyphInfo, mapBearing = 0, range: WindRange = 
   if (w && w.speed > 0.5) {
     const [dx, dy] = dirVec((w.from + 180) % 360 - mapBearing);
     const len = arrowLen(w.speed);
-    const color = arrowColor(info.flat ? 0 : offUpslope(w.up, w.speed), w.speed, ...range);
+    const color = arrowColor(info.flat ? 0 : offUpslope(w.up, w.speed, info.slope), w.speed, ...range);
     const hx = C + (dx * len) / 2 + dx * 4, hy = C + (dy * len) / 2 + dy * 4;
     const px = -dy, py = dx;
     arrow = {

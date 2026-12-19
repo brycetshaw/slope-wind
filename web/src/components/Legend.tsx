@@ -11,8 +11,8 @@ export function Legend({ s, manifest }: { s: Settings; manifest: Manifest | null
       {L.fade && (
         <>
           <div className="ramp fade"><i style={{ background: L.fade.ramp }} /></div>
-          <div className="ramp-labels fade"><span>{L.fade.labels[0]}</span><span style={{ left: `${L.fade.min * 100}%` }}>{L.fade.labels[1]}</span><span>{L.fade.labels[2]}</span></div>
-          <div className="ramp-what">Total wind: nearly clear below {L.fade.labels[1]} km/h, then more solid and darker</div>
+          <div className="ramp-labels fade"><span>0</span>{L.fade.min && <span className="min" style={{ left: `${L.fade.min.at * 100}%` }}>{L.fade.min.label}</span>}<span>{L.fade.full}</span></div>
+          <div className="ramp-what">{L.fade.text}</div>
         </>
       )}
       <div className="legend-note">

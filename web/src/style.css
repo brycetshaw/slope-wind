@@ -71,7 +71,7 @@ output { min-width: 56px; color: var(--text-2); font-size: 12px; }
 .ramp.fade { margin-top: 8px; overflow: hidden; background: repeating-linear-gradient(115deg, #efeade 0 7px, #b9b09c 7px 8px); }
 .ramp.fade i { display: block; height: 100%; }
 .ramp-labels.fade { position: relative; }
-.ramp-labels.fade span:nth-child(2) { position: absolute; transform: translateX(-50%); }
+.ramp-labels.fade .min { position: absolute; transform: translateX(-50%); }
 .ramp-what { color: var(--text-2); font-size: 11.5px; }
 .legend-note { display: flex; gap: 2px 12px; flex-wrap: wrap; color: var(--text-2); font-size: 11.5px; margin-top: 4px; }
 .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }

@@ -40,7 +40,7 @@ function PinRow({ p, view, bearing, range, onOpen, onRename, onDelete }: {
       <div className="pin-sub">
         {w && !info!.flat && (
           <>
-            <span style={{ color: slopeText(offUpslope(w.up, w.speed)) }}>{w.up >= 0 ? "↑" : "↓"} {signed(w.up)} {w.up >= 0 ? "uphill" : "downhill"}</span>
+            <span style={{ color: slopeText(offUpslope(w.up, w.speed, info!.slope)) }}>{w.up >= 0 ? "↑" : "↓"} {signed(w.up)} {w.up >= 0 ? "uphill" : "downhill"}</span>
             <span>cross {Math.abs(Math.round(w.cross))} from {w.cross >= 0 ? "left" : "right"}</span>
           </>
         )}
