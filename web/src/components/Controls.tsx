@@ -2,10 +2,10 @@ import type { FitUse } from "../lib/calib";
 import { useState } from "react";
 import type { SetSettings } from "../hooks/useSettings";
 import { fmtTime } from "../lib/format";
-import { BLEND } from "../lib/pipeline";
 import { SNOW_MIN_SLOPE } from "../lib/snow";
 import type { Settings } from "../lib/settings";
 import type { Manifest } from "../lib/types";
+import { Corrections } from "./Corrections";
 import { Legend } from "./Legend";
 
 /** A segmented radio group. */
@@ -55,6 +55,7 @@ export function Controls({ s, set, manifest, hidden, fit = null }: { s: Settings
       <fieldset>
         <legend>Model</legend>
         <ModelSelect id="modelA" label="Model" value={s.a} manifest={manifest} onChange={(a) => set({ a })} />
+        <Corrections where="map" s={s} set={set} fit={fit} modelLabel={manifest?.models[s.a]?.label ?? s.a} />
       </fieldset>
 
       <fieldset>
@@ -76,17 +77,6 @@ export function Controls({ s, set, manifest, hidden, fit = null }: { s: Settings
         <legend>Compare</legend>
         <Seg name="compare" value={s.compare} disabled={s.comp === 2} onChange={(compare) => set({ compare })} options={[["off", "Off"], ["swipe", "Swipe"], ["diff", "A − B"]]} />
         <ModelSelect id="modelB" label="Compare with model" value={s.b} manifest={manifest} disabled={s.compare === "off"} onChange={(b) => set({ b })} />
-      </fieldset>
-
-      <fieldset>
-        <legend>Wind level</legend>
-        <Seg name="level" value={s.level} onChange={(level) => set({ level })} options={[[0, "10 m"], [1, "700 hPa"], [2, "Blend"], [3, "Fitted"]]} />
-        <p className="hint">The model above is what the map draws. A clicked spot shows every model, with these corrections applied to all of them (plus WindNinja and gap flow at pins and stations).</p>
-        {s.level === 3
-          ? <p className="hint">Fitted: the 10 m wind blended toward 700 hPa and scaled, as fitted to the open weather stations (at a station, its own fit).
-              Still a model, not the wind at your spot. <a href="/skill">Model vs stations, and tuning →</a>
-              {fit && <><br /><b>{manifest?.models[s.a]?.label ?? s.a} on the map:</b> {fit.how}. <i>{fit.about}.</i></>}</p>
-          : <p className="hint">10 m is closest at the stations, sheltered or not. Blend: 10 m on valley floors, 700 hPa (~3000 m) on ridges, mixed between {BLEND[0]}–{BLEND[1]} m; it ran 15–35 km/h high at high stations, so read it as an upper bound on exposed ridgetops. <a href="/skill">Model vs stations →</a></p>}
       </fieldset>
 
       <fieldset>

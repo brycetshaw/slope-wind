@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { correctionSeries } from "./corrections";
+import { correctionSeries, short } from "./corrections";
+import { toggle } from "./pipeline";
 import type { ChartSeries } from "./types";
 
 const v = (x: number) => ({ speed: [x], from: [270], up: [0], cross: [0] });
@@ -20,4 +21,14 @@ describe("corrections view", () => {
     expect(correctionSeries([{ ...model, variants: rest }], "hrdps", 1000, null)!.map((s) => s.key)).toEqual(["v-10m", "v-700"]);
     expect(correctionSeries([model], "hrdps", 2700, null)!.map((s) => s.key)).toEqual(["v-10m", "v-wn", "v-700"]);
   });
+});
+
+describe("corrections list shared by the map panel and the point view", () => {
+  it("one switch, one setting: ticking in either place gives the same level, and unticking returns to plain 10 m", () => {
+    expect(toggle("fit", true, 0)).toEqual({ level: 3 });
+    expect(toggle("fit", false, 3)).toEqual({ level: 0 });
+    expect(toggle("height", false, 3)).toEqual({ level: 3 }); // unticking another level leaves this one
+    expect(toggle("free", true, 2)).toEqual({ level: 1 });
+  });
+  it("labels drop the resolution", () => { expect(short("HRDPS 2.5 km")).toBe("HRDPS"); });
 });

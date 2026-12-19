@@ -5,11 +5,26 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { CorrInfo } from "../lib/pipeline";
 
-export function Info({ info, children }: { info: CorrInfo; children?: ReactNode }) {
+/** Inline popovers sit in the page flow, so an outside press must not close them (the rows below would
+ *  jump up before the release and the tap would land on another control). They close with their "i",
+ *  with Esc, or when another inline one opens. */
+const OPENED = "info-inline-open";
+
+export function Info({ info, children, inline = false }: { info: CorrInfo; children?: ReactNode; inline?: boolean }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
+    if (open) ref.current?.querySelector(".info-pop")?.scrollIntoView({ block: "nearest" });
+  }, [open]);
+  useEffect(() => {
     if (!open) return;
+    if (inline) {
+      const other = (e: Event) => { if (e.target !== ref.current) setOpen(false); };
+      const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setOpen(false); } };
+      document.addEventListener(OPENED, other);
+      document.addEventListener("keydown", esc, true);
+      return () => { document.removeEventListener(OPENED, other); document.removeEventListener("keydown", esc, true); };
+    }
     const close = (e: Event) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setOpen(false); } };
     document.addEventListener("pointerdown", close);
@@ -19,7 +34,7 @@ export function Info({ info, children }: { info: CorrInfo; children?: ReactNode 
   return (
     <span className="info" ref={ref}>
       <button type="button" className="info-btn" aria-label={`About: ${info.title}`} aria-expanded={open}
-        onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen((o) => !o); }}>i</button>
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); if (inline && !open) ref.current?.dispatchEvent(new Event(OPENED, { bubbles: true })); setOpen((o) => !o); }}>i</button>
       {open && (
         <div className="info-pop" role="note">
           <b>{info.title}</b>

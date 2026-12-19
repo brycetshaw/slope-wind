@@ -29,3 +29,6 @@ export function correctionSeries(series: ChartSeries[], model: string, elev: num
   if (gap) out.push(gap);
   return out;
 }
+
+/** A model label without its resolution: "HRDPS 2.5 km" becomes "HRDPS". */
+export const short = (label: string) => label.replace(/ \d.*$/, "");
