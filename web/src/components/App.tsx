@@ -432,7 +432,7 @@ export function App() {
             onClick={() => setCollapsed((c) => !c)}>{collapsed ? "▸" : "▾"}</button>
         </header>
         <Controls s={s} set={set} manifest={manifest} hidden={tab !== "map"} fit={globalFit} />
-        <PinsTab hidden={tab !== "pins"} api={pinsApi} views={pinViews} bearing={bearing} onOpen={openPin} toast={toast} />
+        <PinsTab hidden={tab !== "pins"} api={pinsApi} views={pinViews} bearing={bearing} range={[s.smin, s.scale]} onOpen={openPin} toast={toast} />
         <StationsTab hidden={tab !== "stations"} data={stationData} t={now} center={center} onOpen={(st) => openStation(st, true)} />
         <ProvisionalTab hidden={tab !== "prov"} s={s} set={set} pins={pins} dismissed={dismissed} setDismissed={setDismissed}
           onAdd={addProv} onOpen={openProv} />
@@ -458,13 +458,13 @@ export function App() {
         return (
           <MapMarker key={p.id} map={map} lng={p.lng} lat={p.lat} className="glyph-marker pin" toggles={{ "no-card": !pinsDrawn.cards.has(p.id) }}
             onClick={() => openPin(p)}>
-            {v && <GlyphMarkerBody info={v.info} bearing={bearing} name={p.name} />}
+            {v && <GlyphMarkerBody info={v.info} bearing={bearing} range={[s.smin, s.scale]} name={p.name} />}
           </MapMarker>
         );
       })}
       {map && modelPoint && pointInfo && !pin && (
         <MapMarker key={`cursor-${modelPoint.id}`} map={map} lng={modelPoint.lng} lat={modelPoint.lat} className="glyph-marker cursor">
-          <GlyphMarkerBody info={{ ...pointInfo, wx: pointWx }} bearing={bearing} />
+          <GlyphMarkerBody info={{ ...pointInfo, wx: pointWx }} bearing={bearing} range={[s.smin, s.scale]} />
         </MapMarker>
       )}
       {map && provOnMap.map((site) => <ProvMarker key={site.id} map={map} site={site} onClick={(x) => openProv(x, null)} />)}

@@ -7,8 +7,6 @@
   --text: #efefef;
   --text-2: #9c9c9c;
   --accent: #338ced;
-  --up: #d73027;
-  --down: #2166c4;
   --gap-line: #efefef;
   font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color: var(--text);
@@ -40,7 +38,6 @@ button, input, select { font: inherit; color: inherit; }
 #controls { padding: 0 12px 12px; }
 #panel.collapsed #controls { display: none; }
 .lede { margin: 0 0 8px; color: var(--text-2); }
-.up { color: #f26d63; } .down { color: #6aabf1; } .xl { color: #f2a65a; } .fl { color: #fac200; }
 .check { cursor: pointer; }
 fieldset { border: 0; border-top: 1px solid var(--line); margin: 0; padding: 8px 0; }
 legend { color: var(--text-2); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; padding: 0; }
@@ -70,7 +67,13 @@ output { min-width: 56px; color: var(--text-2); font-size: 12px; }
 #legend { border-top: 1px solid var(--line); padding-top: 8px; }
 .ramp { height: 10px; border-radius: 3px; }
 .ramp-labels { display: flex; justify-content: space-between; color: var(--text-2); font-size: 11.5px; margin-top: 3px; }
-.legend-note { display: flex; gap: 12px; color: var(--text-2); font-size: 11.5px; margin-top: 4px; }
+/* the strength strip lies on a light, map-like ground, so see-through reads as see-through */
+.ramp.fade { margin-top: 8px; overflow: hidden; background: repeating-linear-gradient(115deg, #efeade 0 7px, #b9b09c 7px 8px); }
+.ramp.fade i { display: block; height: 100%; }
+.ramp-labels.fade { position: relative; }
+.ramp-labels.fade .min { position: absolute; transform: translateX(-50%); }
+.ramp-what { color: var(--text-2); font-size: 11.5px; }
+.legend-note { display: flex; gap: 2px 12px; flex-wrap: wrap; color: var(--text-2); font-size: 11.5px; margin-top: 4px; }
 .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
 
 /* ---------- time bar */
@@ -83,7 +86,7 @@ output { min-width: 56px; color: var(--text-2); font-size: 12px; }
 .tb-days { display: contents; }
 .tb-days button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #000; font-weight: 600; }
 .tb-days button:disabled { opacity: .35; cursor: default; }
-.tb-label { margin-left: 6px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tb-label { margin-left: 6px; min-width: 0; line-height: 1.25; }
 #status { color: var(--text-2); font-size: 12.5px; }
 #status.warn { color: #f2a600; }
 #time { width: 100%; margin: 4px 0 0; accent-color: var(--accent); }
@@ -181,8 +184,8 @@ svg.chart rect:focus { outline: none; }
   #chartView label { font-size: 12px; }
   #timebar { bottom: 22px; }
   .tb-row { flex-wrap: wrap; }
-  #stops button, .tb-days button { height: 36px; }
-  .tb-label { flex-basis: 100%; margin: 4px 0 0; white-space: normal; font-size: 13px; }
+  #stops button, .tb-row button { height: 36px; }
+  .tb-label { flex-basis: 100%; margin: 4px 0 0; font-size: 13px; }
   .maplibregl-ctrl-top-right { top: 48px; }
 }
 
@@ -195,7 +198,6 @@ svg.chart rect:focus { outline: none; }
 .pin-wind { display: flex; align-items: center; gap: 6px; justify-self: end; white-space: nowrap; }
 .pin-wind b { font-size: 15px; }
 .pin-sub { grid-column: 1 / -1; color: var(--text-2); font-size: 12px; display: flex; gap: 10px; flex-wrap: wrap; }
-.pin-sub .up { color: #f26d63; } .pin-sub .down { color: #6aabf1; }
 .pin-tools { display: flex; gap: 4px; }
 .pin-tools button { background: none; border: 0; color: var(--text-2); cursor: pointer; padding: 0 3px; font-size: 13px; }
 .pin-tools button:hover { color: var(--text); }
@@ -227,7 +229,6 @@ svg.chart rect:focus { outline: none; }
 #ptNow .pw-big span { color: var(--text); font-size: 17px; font-weight: 600; }
 #ptNow .pw-gust { font-size: 13px; color: var(--text-2); }
 #ptNow .pw-slope { font-size: 13.5px; display: flex; gap: 12px; flex-wrap: wrap; }
-#ptNow .up { color: #f26d63; } #ptNow .down { color: #6aabf1; } #ptNow .flat { color: #fac200; }
 #ptSteps { list-style: none; counter-reset: st; margin: 0 0 8px; padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 #ptSteps li { counter-increment: st; padding: 6px 10px 6px 30px; position: relative; border-top: 1px solid var(--line); font-size: 13px; }
 #ptSteps li:first-child { border-top: 0; }
@@ -241,7 +242,6 @@ svg.chart rect:focus { outline: none; }
 #ptSteps .st-val { white-space: nowrap; font-variant-numeric: tabular-nums; }
 #ptSteps .st-val b { font-size: 14.5px; }
 #ptSteps .st-from { color: var(--text-2); }
-#ptSteps .st-d.up { color: #f26d63; } #ptSteps .st-d.down { color: #6aabf1; }
 #ptSteps .st-detail { color: var(--text-2); font-size: 12px; margin-top: 1px; }
 #ptSteps .st-flag { color: #ff9a8c; font-size: 12px; margin-top: 2px; }
 #ptSteps .st-flag::before { content: "▲ "; font-size: 9px; }
@@ -329,7 +329,6 @@ table.models td.m-glyph svg { display: block; margin: 0 auto; }
 table.models td.m-val b { font-size: 15px; }
 table.models td.m-gust { color: var(--text-2); }
 table.models .gusty { color: #e9a23b; font-weight: 700; margin-left: 2px; }
-table.models td.up { color: #f26d63; } table.models td.down { color: #6aabf1; }
 table.models td.m-gap { color: var(--text-2); }
 table.models tr.m-steps > td { text-align: left; white-space: normal; padding: 4px 0 8px 14px; }
 table.models button.small { margin-top: 6px; height: 24px; font-size: 12px; }
@@ -340,7 +339,6 @@ ol.steps .st-row { display: flex; justify-content: space-between; gap: 8px; alig
 ol.steps .st-label { font-weight: 600; }
 ol.steps .st-val { white-space: nowrap; }
 ol.steps .st-from { color: var(--text-2); }
-ol.steps .st-d.up { color: #f26d63; } ol.steps .st-d.down { color: #6aabf1; }
 ol.steps .st-detail, .st-detail { color: var(--text-2); font-size: 12px; margin-top: 1px; }
 ol.steps li.off .st-label, ol.steps li.off .st-val { opacity: .55; }
 ol.steps li.off .st-detail, ol.steps li.off .st-src { opacity: .7; }

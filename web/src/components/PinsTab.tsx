@@ -1,7 +1,9 @@
 import type { PinsApi } from "../hooks/usePins";
 import { compass, facing } from "../lib/data";
 import { signed } from "../lib/format";
+import type { WindRange } from "../lib/glyph";
 import { weatherText } from "../lib/met";
+import { offUpslope, slopeText } from "../lib/slopecolor";
 import type { GlyphInfo, Pin, Terrain } from "../lib/types";
 import { Glyph } from "./Glyph";
 
@@ -15,12 +17,13 @@ interface Props {
   api: PinsApi;
   views: Map<string, PinView>;
   bearing: number;
+  range: WindRange;
   onOpen: (p: Pin) => void;
   toast: (msg: string) => void;
 }
 
-function PinRow({ p, view, bearing, onOpen, onRename, onDelete }: {
-  p: Pin; view: PinView | undefined; bearing: number; onOpen: () => void; onRename: () => void; onDelete: () => void;
+function PinRow({ p, view, bearing, range, onOpen, onRename, onDelete }: {
+  p: Pin; view: PinView | undefined; bearing: number; range: WindRange; onOpen: () => void; onRename: () => void; onDelete: () => void;
 }) {
   const t = view?.terrain ?? null;
   const info = view?.info;
@@ -31,13 +34,13 @@ function PinRow({ p, view, bearing, onOpen, onRename, onDelete }: {
       <span className="pin-name">{p.name}</span>
       <span className="pin-wind">
         {!view ? "–" : !w ? (t ? "no data" : "outside area") : (
-          <><Glyph info={info!} bearing={bearing} size={34} /><b>{Math.round(w.speed)}</b> km/h {compass(w.from)}</>
+          <><Glyph info={info!} bearing={bearing} range={range} size={34} /><b>{Math.round(w.speed)}</b> km/h {compass(w.from)}</>
         )}
       </span>
       <div className="pin-sub">
         {w && !info!.flat && (
           <>
-            <span className={w.up >= 0 ? "up" : "down"}>{w.up >= 0 ? "↑" : "↓"} {signed(w.up)} {w.up >= 0 ? "uphill" : "downhill"}</span>
+            <span style={{ color: slopeText(offUpslope(w.up, w.speed, info!.slope)) }}>{w.up >= 0 ? "↑" : "↓"} {signed(w.up)} {w.up >= 0 ? "uphill" : "downhill"}</span>
             <span>cross {Math.abs(Math.round(w.cross))} from {w.cross >= 0 ? "left" : "right"}</span>
           </>
         )}
@@ -52,7 +55,7 @@ function PinRow({ p, view, bearing, onOpen, onRename, onDelete }: {
   );
 }
 
-export function PinsTab({ hidden, api, views, bearing, onOpen, toast }: Props) {
+export function PinsTab({ hidden, api, views, bearing, range, onOpen, toast }: Props) {
   const { pins, ok, local, uploading } = api;
   const rename = async (p: Pin) => {
     const n = prompt("Rename this pin for everyone", p.name);
@@ -69,7 +72,7 @@ export function PinsTab({ hidden, api, views, bearing, onOpen, toast }: Props) {
       <p className="hint warn" id="pinError" hidden={ok}>Couldn't reach the pin server; showing the last list.</p>
       <ul id="pinList">
         {pins.map((p) => (
-          <PinRow key={p.id} p={p} view={views.get(p.id)} bearing={bearing}
+          <PinRow key={p.id} p={p} view={views.get(p.id)} bearing={bearing} range={range}
             onOpen={() => onOpen(p)} onRename={() => rename(p)} onDelete={() => remove(p)} />
         ))}
       </ul>

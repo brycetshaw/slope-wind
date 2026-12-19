@@ -19,6 +19,8 @@ import { gapAt, gapSeries, gapText, type GapFile } from "../lib/gap";
 import type { WnTable } from "../lib/windninja";
 import type { Settings } from "../lib/settings";
 import { fmtObsWind, fmtStale, obsAt } from "../lib/stations";
+import type { WindRange } from "../lib/glyph";
+import { offUpslope, slopeText } from "../lib/slopecolor";
 import type { ChartSeries, GlyphInfo, Pin, PointWx, Station, Terrain } from "../lib/types";
 import { Chart } from "./Chart";
 import { Corrections } from "./Corrections";
@@ -135,7 +137,7 @@ function Steps({ steps }: { steps: Step[] }) {
               <span className="st-val">
                 {st.off ? <span className="st-from">would give </span> : before && <span className="st-from">{kmh(before.speed)} → </span>}
                 <b>{kmh(st.speed)}</b> {compass(st.from)}
-                {before && Math.abs(d) >= 1 && <span className={d > 0 ? "st-d up" : "st-d down"}> {d > 0 ? "+" : "−"}{Math.abs(d)}</span>}
+                {before && Math.abs(d) >= 1 && <span className="st-d"> {d > 0 ? "+" : "−"}{Math.abs(d)}</span>}
               </span>
             </div>
             <div className="st-detail">{st.off && st.off !== "off" ? `Not used: ${st.off}. ` : st.off ? "Off. " : ""}{st.detail}</div>
@@ -148,13 +150,13 @@ function Steps({ steps }: { steps: Step[] }) {
 }
 
 /** A small slope glyph for one model's wind. */
-function MiniGlyph({ v, terrain, flat, bearing }: { v: ModelValue; terrain: Terrain; flat: boolean; bearing: number }) {
+function MiniGlyph({ v, terrain, flat, bearing, range }: { v: ModelValue; terrain: Terrain; flat: boolean; bearing: number; range: WindRange }) {
   const r = (v.from * Math.PI) / 180, u = -v.speed * Math.sin(r), w = -v.speed * Math.cos(r);
   const info: GlyphInfo = {
     slope: terrain.slope, elev: terrain.elev, flat, aspect: (Math.atan2(terrain.de, terrain.dn) * 180) / Math.PI,
     wind: { u, v: w, speed: v.speed, from: v.from, up: v.up ?? 0, cross: v.cross ?? 0 },
   };
-  return <Glyph info={info} bearing={bearing} size={34} />;
+  return <Glyph info={info} bearing={bearing} range={range} size={34} />;
 }
 
 /** Every model at time t, corrected the same way; a row opens to show how its number was made. */
@@ -205,10 +207,10 @@ function Models({ series, t, s, set, spot, wnTables, fits, gap, terrain, flat, b
                   <svg width="12" height="6" aria-hidden><line x1="1" x2="11" y1="3" y2="3" stroke={v.color} strokeWidth="2.5" strokeLinecap="round" /></svg>
                   {" "}{short(v.label)}<span className="m-grid">{v.label.slice(short(v.label).length)}</span>{v.key === s.a && <span className="m-map" title="The model on the map">map</span>}
                 </td>
-                <td className="m-glyph"><MiniGlyph v={v} terrain={terrain} flat={flat} bearing={bearing} /></td>
+                <td className="m-glyph"><MiniGlyph v={v} terrain={terrain} flat={flat} bearing={bearing} range={[s.smin, s.scale]} /></td>
                 <td className="m-val"><b>{kmh(v.speed)}</b> {v.speed >= 2 ? compass(v.from) : ""}</td>
                 <td className="m-gust">{v.gust != null ? kmh(v.gust) : "–"}{gf != null && gf >= 1.5 && <span className="gusty" title={`${gustiness(gf)}: gust ÷ mean ${gf.toFixed(1)}`}>!</span>}</td>
-                {!flat && <td className={v.up == null ? "" : v.up >= 0 ? "up" : "down"}>{v.up == null ? "–" : signed(v.up)}</td>}
+                {!flat && <td style={v.up == null ? undefined : { color: slopeText(offUpslope(v.up, v.speed, terrain.slope)) }}>{v.up == null ? "–" : signed(v.up)}</td>}
                 {!flat && <td>{v.cross == null ? "–" : signed(v.cross)}</td>}
                 {showGap && <td className="m-gap">{g ? kmh(g.est) : "–"}</td>}
               </tr>,
