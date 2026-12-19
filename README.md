@@ -88,10 +88,13 @@ grid is 949 × 657 cells and the terrain 63,240 × 43,785 px. What 0.29 changed 
   thinned to one per 30 px (stations reporting at the selected time first); the Stations tab lists the
   nearest 50 with "Show all". Pins (0.30.1) the same way: only those in view, glyphs thinned to one per
   50 px, cards (name, wind, slope, weather) from zoom 8 and only where they don't overlap another card or
-  glyph (hover shows it). A pin's terrain is sampled from the level the map already loads around it
-  (`web/src/lib/levels.ts`), so pins fetch no terrain tiles of their own and sharpen to 30 m from zoom 11
-  (0.30.0 loaded the 30 m tile under every pin, ~13 MB a visit); with the pin list open, at least 810 m
-  (one tile). Pin weather is read only for the pins drawn (or all of them with the list open). A coarse tile's "holes" (finer tiles drawn over it) leave out tiles
+  glyph (hover shows it). A pin's terrain is always the 30 m the point view shows, at any zoom: the ingest writes
+  each pin's 30 m terrain (read from the same encoded tile pixel) to `data/pinterrain.json` with the terrain's
+  version (`built` in the terrain's meta); the browser keeps it in localStorage (`sw.pinterrain`, by coordinates
+  and version, pins that are gone dropped), else reads the file, else that pin's own 30 m tile (a pin just added,
+  or a server without the file; only for pins in the list or drawn). While unknown the list shows "…" and the
+  card and arrow wait (0.30.0 loaded the 30 m tile under every pin, ~13 MB a visit; sampling the map's level
+  showed sloped pins as flat ground when zoomed out). Pin weather is read only for the pins drawn (or all of them with the list open). A coarse tile's "holes" (finer tiles drawn over it) leave out tiles
   inside another hole, so a five-level pyramid stays within the shader's 48.
 - **Archive.** Open-Meteo answers 414 to a URL with ~400 positions: requests go in batches of 100 stations.
   It also counts every position against its per-minute limit, so the fourth model got 429: on a 429 the

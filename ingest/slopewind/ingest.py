@@ -555,6 +555,11 @@ def run_once(models=None, max_hours: int | None = None) -> dict:
                 log.exception("decoupling failed")
     except Exception:
         log.exception("calibration failed")
+    try:  # each pin's 30 m terrain for the browser; a bonus, and the last good file stays if it fails
+        from . import pinterrain
+        report["pinterrain"] = pinterrain.publish(stability.pins())
+    except Exception:
+        log.exception("pin terrain failed")
     report["seconds"] = round(time.time() - t0, 1)
     report["download_mb"] = round(http.bytes / 1e6, 1)
     report["requests"] = http.requests
