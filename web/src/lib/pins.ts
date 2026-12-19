@@ -67,11 +67,6 @@ export function mergeShareLink(raw: string, local: Pin[], now = Date.now()): Pin
 export const PIN_CARD_ZOOM = 8;
 /** Glyphs closer than this on screen (px) are thinned to one (the ring is 44 px across, plus the fall-line pointer). */
 export const PIN_GAP_PX = 50;
-/**
- * With the pin list open, pins' terrain is at least the level the map loads at this zoom (lib/levels): 810 m,
- * one ~1 MB tile for all of today's pins, for a fair elevation; slope and aspect sharpen as the map zooms in.
- */
-export const PIN_LIST_ZOOM = 5;
 /** A card on screen (px): its size, and how far below the pin it starts (style.css .glyph-label). */
 const CARD = { w: 240, h: 64, top: 28 };
 /** The glyph's ring radius (px). */

@@ -283,6 +283,47 @@ def selftest() -> int:
         check("empty terrain tiles skipped", len(files) == 15 and have == [c >= 2 for r in range(5) for c in range(5)], f"{len(files)} files")
         check("no-data pixels marked", (planes[0, :, 5] == 0).all() and (planes[1, :, 5] == 0).all()
               and (np.hypot(planes[0, :, 4] / 127.5 - 1, planes[1, :, 4] / 127.5 - 1) < 1.01).all())
+    # Pin terrain (pinterrain.py): the pixel the browser reads. A tile with three no-data columns; a pin in a
+    # valid column reads the encoded values, one in a no-data column or outside the grid is null (no DEM); one whose
+    # tile can't be read is left out (not computed yet), and the file written before is not wiped.
+    from . import pinterrain as PT
+    with tempfile.TemporaryDirectory() as d:
+        dd = Path(d)
+        enc = {"elev_offset": terrain.ELEV_OFFSET, "elev_step": terrain.ELEV_STEP}
+        tg = G.Grid(0.0, 1000.0, 1000.0, 2000.0, 10, 10)  # a 1000 m square of 10 px, one tile
+        slope_b, de_b, dn_b, el_b = 64, 200, 100, 20
+        rgba = np.zeros((10, 10, 4), np.uint8)
+        rgba[..., 0], rgba[..., 1], rgba[..., 2] = de_b, dn_b, slope_b
+        rgba[:, :3, :2] = 0  # no DEM in the first three columns
+        elev = np.full((10, 10), el_b, np.uint8)
+        elev[:, :3] = 0
+        planes = np.concatenate([np.moveaxis(rgba, -1, 0), elev[None]], axis=0)
+        (dd / "10").mkdir()
+        (dd / "10" / "0_0.bin").write_bytes(np.ascontiguousarray(np.diff(planes.astype(np.int16), axis=2, prepend=0).astype(np.uint8)).tobytes())
+        pm = {"grid": tg.as_dict(), "encoding": enc, "order": ["10"], "built": "v1",
+              "levels": {"10": {"nx": 10, "ny": 10, "tile": 10, "cols": 1, "rows": 1, "minzoom": 0}}}
+        lnglat = lambda x, y: (math.degrees(x / G.R), math.degrees(2 * math.atan(math.exp(y / G.R)) - math.pi / 2))  # noqa: E731
+        lg, lt = lnglat(550.0, 1550.0)
+        at = PT.sample(pm, lg, lt, dd)
+        de, dn = de_b / 127.5 - 1, dn_b / 127.5 - 1
+        check("pin terrain: the encoded pixel, as the browser decodes it",
+              at and abs(at["slope"] - slope_b / 255 * 90) < 1e-4 and abs(at["elev"] - (terrain.ELEV_OFFSET + el_b * terrain.ELEV_STEP)) < 1e-9
+              and abs(at["de"] - de / math.hypot(de, dn)) < 1e-5, f"{at}")
+        check("pin terrain: no DEM and outside the grid are none",
+              PT.sample(pm, *lnglat(150.0, 1550.0), dd) is None and PT.sample(pm, *lnglat(5000.0, 1550.0), dd) is None)
+        out = dd / "pinterrain.json"
+        pins = [{"id": "pin:a", "lng": lg, "lat": lt}, {"id": "pin:b", "lng": lnglat(150.0, 1550.0)[0], "lat": lnglat(150.0, 1550.0)[1]}]
+        PT.publish(pins, pm, out, dd)
+        got = json.loads(out.read_text())
+        check("pin terrain: file has a version, and null for a pin with no DEM",
+              got["version"] == "v1" and got["pins"]["b"] is None and got["pins"]["a"]["lng"] == lg, str(got))
+        (dd / "10" / "0_0.bin").unlink()  # the tile is gone
+        rep = PT.publish([*pins, {"id": "pin:c", "lng": lnglat(900.0, 1900.0)[0], "lat": lnglat(900.0, 1900.0)[1]}], pm, out, dd)
+        check("pin terrain: unmoved pins reused, an unreadable one left out",
+              json.loads(out.read_text())["pins"] == got["pins"] and rep["failed"] == 1, f"{rep}")
+        check("pin terrain: nothing readable (new version, no pins) keeps the file",
+              PT.publish(pins, {**pm, "built": "v2"}, out, dd)["failed"] == 2 and PT.publish([], pm, out, dd) == {"skipped": 1}
+              and json.loads(out.read_text())["version"] == "v1")
     # Stability (stability.py): an inversion is stable, a deep mixed layer under strong shear isn't,
     # a warm moist parcel under a cold 500 hPa is unstable, and the Haines index spans 2..6.
     from . import stability as S

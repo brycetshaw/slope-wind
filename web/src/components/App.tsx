@@ -24,8 +24,7 @@ import { atLevel, classify } from "../lib/snow";
 import { thisHour } from "../lib/format";
 import { applyBase, arrowFeatures, nearbyName, setArrows, setDataBounds, syncRelief } from "../lib/map";
 import { describeRun, glyphInfo, type WindCtx } from "../lib/point";
-import { levelAt, levelBoxes, rankAtZoom } from "../lib/levels";
-import { PIN_LIST_ZOOM, pinsOnMap } from "../lib/pins";
+import { pinsOnMap } from "../lib/pins";
 import { PROV_GAP_PX, SITES, mapSites, pinName, type ProvSite } from "../lib/provisional";
 import type { Pin, Station, Terrain } from "../lib/types";
 import { Controls } from "./Controls";
@@ -195,21 +194,14 @@ export function App() {
   const windCtx = useMemo<WindCtx>(() => ({ manifest, frame: wind?.A ?? null, choice, flatDeg: s.flatDeg, fit: globalFit }),
     [manifest, wind, choice, s.flatDeg, globalFit]);
   // The pins drawn: in view and thinned like the stations; cards only when zoomed in and apart.
-  // They sample the terrain the map has loaded around them (lib/levels): no tiles of their own, sharper as the
-  // map zooms in; weather only for those drawn. With their list open: all of them, at least at the level the
-  // map loads at PIN_LIST_ZOOM.
+  // Their terrain is the 30 m the point view shows, at any zoom (hooks/queries usePinTerrain, lib/pinterrain): kept
+  // from earlier visits, else one small file, else that pin's own tile for those drawn (or listed); a pin's card
+  // and arrow wait for it. Weather only for those drawn, or all with the list open.
   const mapView = useMemo(() => (map ? terrainView(map) : null), [map, view]);
   const pinsDrawn = useMemo(() => (mapView ? pinsOnMap(pins, mapView.box, mapView.zoom, point?.pinId ?? null) : { shown: [], cards: new Set<string>() }),
     [pins, mapView, point?.pinId]);
-  const terrainMeta = manifest?.terrain;
-  const pinLevels = useMemo(() => {
-    if (!terrainMeta || !mapView) return null;
-    const boxes = levelBoxes(terrainMeta, mapView);
-    const min = pinsShown ? rankAtZoom(terrainMeta, PIN_LIST_ZOOM) : 0;
-    return new Map(pins.map((p) => [p.id, levelAt(terrainMeta, boxes, p.lng, p.lat, min)]));
-  }, [terrainMeta, mapView, pins, pinsShown]);
   const pinsActive = useMemo(() => new Set((pinsShown ? pins : pinsDrawn.shown).map((p) => p.id)), [pins, pinsShown, pinsDrawn]);
-  const pinData = usePinData(manifest, pins, s.a, s.t, pinLevels, pinsActive);
+  const pinData = usePinData(manifest, pins, s.a, s.t, pinsActive);
   const wnFile = useWindNinja();
   const pinViews = useMemo(() => {
     const out = new Map<string, PinView>();

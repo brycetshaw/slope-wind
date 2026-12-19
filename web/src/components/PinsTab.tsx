@@ -41,7 +41,7 @@ function PinRow({ p, view, bearing, onOpen, onRename, onDelete }: {
             <span>cross {Math.abs(Math.round(w.cross))} from {w.cross >= 0 ? "left" : "right"}</span>
           </>
         )}
-        {t && <span>{Math.round(t.elev)} m · {info!.flat ? "flat ground" : `${Math.round(t.slope)}° ${facing(t)}`}</span>}
+        {!view ? <span>… m · …°</span> : t && <span>{Math.round(t.elev)} m · {info!.flat ? "flat ground" : `${Math.round(t.slope)}° ${facing(t)}`}</span>}
         {wxt && <span className="pin-wx">{wxt.join(" · ")}</span>}
         <span className="pin-tools">
           <button title="Rename (for everyone)" onClick={(e) => { e.stopPropagation(); onRename(); }}>✎</button>

@@ -38,6 +38,8 @@ export interface TerrainMeta {
   levels: Record<string, TerrainLevel>;
   /** Level names, coarsest first. */
   order: string[];
+  /** When the terrain was built (UTC): its version, for what is kept per pin (lib/pinterrain). */
+  built?: string;
 }
 
 /**

@@ -138,17 +138,18 @@ export function tilesInBox(meta: TerrainMeta, level: string, west: number, south
 
 const tileCache = new Map<string, Promise<Tile>>(); // LRU-ish; the overview (always drawn, pins sample it) stays
 export function loadTile(meta: TerrainMeta, info: TileInfo): Promise<Tile> {
-  let p = tileCache.get(info.key);
+  const ck = `${meta.built ?? ""}|${info.key}`; // a rebuilt terrain is not the tile cached before it
+  let p = tileCache.get(ck);
   if (!p) {
     p = bin(`terrain/${info.key}.bin`).then((bytes) => ({ ...info, ...decodeTile(bytes, info.w, info.h) }));
-    p.catch(() => tileCache.delete(info.key));
+    p.catch(() => tileCache.delete(ck));
   } else {
-    tileCache.delete(info.key);
+    tileCache.delete(ck);
   }
-  tileCache.set(info.key, p);
+  tileCache.set(ck, p);
   for (const k of tileCache.keys()) {
     if (tileCache.size <= 48) break;
-    if (!k.startsWith(`${meta.order[0]}/`)) tileCache.delete(k);
+    if (!k.startsWith(`${meta.built ?? ""}|${meta.order[0]}/`)) tileCache.delete(k);
   }
   return p;
 }
