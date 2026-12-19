@@ -9,11 +9,11 @@
 <style>
 /* VOICE everyday learning, technical but plain: a field course for one curious kite skier
    IDEA a mountain-weather course workbook: each lesson a chapter with a working figure and a self-check
-   PICTURE the app's own maths running live: a massif coloured red (upslope) and blue (downslope) under a wind you steer
-   COLOUR white ground, deep glacier navy bands, the app's red/blue/gold as the working colours, model colours from the app
+   PICTURE the app's own maths running live: a massif coloured by the wind's angle to each slope (green up, red across, blue down) under a wind you steer
+   COLOUR white ground, deep glacier navy bands, the app's green/red/blue as the working colours, model colours from the app
    TYPE Red Hat Display 800 + Red Hat Text, Red Hat Mono for formulas
    LAYOUT navy hero: title across the top, live map full width under it, controls beneath; then a lesson row and 17 lessons in one 1100px column; phones stack */
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1620);--ink:light-dark(#13202a,#e6edf2);--mut:light-dark(#4f606d,#9db0be);--line:light-dark(#dae2e8,#243747);--panel:light-dark(#f1f5f8,#112230);--navy:#0f2536;--up:light-dark(#c8261f,#ff6b5e);--down:light-dark(#1a5fc4,#64a6ff);--gold:light-dark(#b88600,#f2c230);--acc:light-dark(#0f6d8c,#55c3e3);--hrdps:#338ced;--rrfs:#e76624;--gdps:#00a888;--rdps:#d28e05;--ecmwf:#e24d8b}
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1620);--ink:light-dark(#13202a,#e6edf2);--mut:light-dark(#4f606d,#9db0be);--line:light-dark(#dae2e8,#243747);--panel:light-dark(#f1f5f8,#112230);--navy:#0f2536;--up:light-dark(#007a2e,#2fd364);--down:light-dark(#1a5fc4,#64a6ff);--across:light-dark(#c20014,#ff7a70);--acc:light-dark(#0f6d8c,#55c3e3);--hrdps:#338ced;--rrfs:#e76624;--gdps:#00a888;--rdps:#d28e05;--ecmwf:#e24d8b}
 :root[data-theme=light]{color-scheme:light}
 :root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
@@ -48,7 +48,8 @@ button.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-colo
 .hero button.chip[aria-pressed=true]{background:#eef4f8;color:#0f2536}
 button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 .legend{display:flex;flex-wrap:wrap;gap:8px 22px;font-size:14px;color:#c9d7e2;margin-top:12px;align-items:center}
-.ramp{width:220px;height:12px;border-radius:6px;background:linear-gradient(90deg,#1a63cc,#cccccc,#db2b26)}
+.legend .scale{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
+.ramp{width:220px;height:12px;border-radius:6px;}
 .sw{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:6px}
 nav.toc{border-bottom:1px solid var(--line);background:var(--bg);z-index:5}
 nav.toc .scroll{display:flex;gap:6px;padding:10px max(5vw,16px);max-width:1200px;margin:0 auto}
@@ -115,7 +116,7 @@ footer a{color:#8fd6ee}
    <h1>How the slope-wind map works, and where it can be wrong</h1>
    <p>A course in twenty-three short lessons on everything behind the map: the weather models, the ingest, the terrain maths, the corrections, katabatic flow, verification, and what would make it better. Steer the wind below: this is the app's own formula, running on a made-up massif.</p>
   </div>
-  <div class="map" id="hmap"><canvas id="hcv" role="img" aria-label="Shaded terrain coloured red where the wind blows uphill, blue where it blows downhill, gold on flat valley floors"></canvas></div>
+  <div class="map" id="hmap"><canvas id="hcv" role="img" aria-label="Shaded terrain coloured green where the wind blows uphill and on flat valley floors, red where it blows across the slope, blue where it blows downhill"></canvas></div>
   <p class="readout" id="hread" aria-live="polite">Move over the terrain to read a slope.</p>
   <div class="ctrl">
    <label>Wind from <input type="range" id="hdir" min="0" max="355" step="5" value="250"><output id="hdirO"></output></label>
@@ -138,7 +139,7 @@ footer a{color:#8fd6ee}
  <p class="key">A forecast gives wind as a speed and direction. A kite skier needs something else: how much of that wind blows straight up (or down) the particular slope under their skis. The whole app is built around one dot product.</p>
  <p>Weather models store wind as two numbers per point: <b>u</b>, the speed toward the east, and <b>v</b>, the speed toward the north (m/s). Meteorologists then say where wind comes <i>from</i>: "a westerly" blows from the west toward the east, so it has a positive u. Keep the two conventions apart; most direction bugs in weather code come from mixing them.</p>
  <p>The terrain gives a second vector at every 30 m pixel: the <b>downslope unit vector</b> (d<sub>e</sub>, d<sub>n</sub>), the direction a ball would roll. The part of the wind along the slope is the projection of the wind onto that vector:</p>
- <div class="formula">upslope = −(u·dₑ + v·dₙ) × 3.6        km/h, + = blowing uphill (red), − = downhill (blue)
+ <div class="formula">upslope = −(u·dₑ + v·dₙ) × 3.6        km/h, + = blowing uphill, − = downhill
 cross   = −u·dₙ + v·dₑ               + = from your left as you face uphill</div>
  <figure class="static">
   <svg viewBox="0 0 640 230" style="max-width:640px" role="img" aria-label="A wind vector split into an upslope part along the fall line and a cross-slope part across it">
@@ -150,27 +151,30 @@ cross   = −u·dₙ + v·dₑ               + = from your left as you face uphi
    <text x="298" y="22" text-anchor="end">wind (u, v)</text>
    <line x1="250" y1="150" x2="346" y2="102" stroke="var(--up)" stroke-width="3" stroke-dasharray="6 4" marker-end="url(#ah)"/>
    <text x="356" y="124" fill="var(--up)">upslope part</text>
-   <line x1="346" y1="102" x2="310" y2="30" stroke="var(--gold)" stroke-width="3" stroke-dasharray="6 4"/>
-   <text x="340" y="56" fill="var(--gold)">cross-slope part</text>
+   <line x1="346" y1="102" x2="310" y2="30" stroke="var(--across)" stroke-width="3" stroke-dasharray="6 4"/>
+   <text x="340" y="56" fill="var(--across)">cross-slope part</text>
    <text x="455" y="170">upslope = wind · (−d)</text>
    <text x="455" y="192">cross = what is left over</text>
   </svg>
-  <figcaption>The wind splits into a part along the fall line (red if uphill) and a part across it. A 30 km/h wind 45° off the fall line still gives 21 km/h of upslope push.</figcaption>
+  <figcaption>The wind splits into a part along the fall line and a part across it. A 30 km/h wind 45° off the fall line still gives 21 km/h of upslope push.</figcaption>
  </figure>
  <h3>What the colours mean</h3>
  <ul>
-  <li><b>Red</b>: the wind pushes uphill along the fall line. For kite skiing uphill this is what you want.</li>
-  <li><b>Blue</b>: downslope. Fine for skiing down with a kite, but also the sign of katabatic or lee flow.</li>
-  <li><b>Gold</b>: ground under 2° (lakes, meadows, valley flats). Direction doesn't matter there, so gold is lit by the total wind.</li>
+  <li><b>The hue is the angle</b> between the wind and the fall line, nothing else. It runs smoothly from green through yellow and orange to red, then through magenta and purple to blue. A crosswind from the left looks the same as one from the right.</li>
+  <li><b>Green</b>: the wind blows straight up the slope. For kite skiing uphill this is what you want.</li>
+  <li><b>Red</b>: the wind blows straight across the slope, neither up nor down.</li>
+  <li><b>Blue</b>: straight down the slope. Fine for skiing down with a kite, but also the sign of katabatic or lee flow.</li>
+  <li><b>Flat ground</b>, under 4° (lakes, meadows, valley flats), is the same green: direction doesn't matter there, and it is easy to travel.</li>
+  <li><b>Strength is the total wind speed</b>. Below the kite filter's minimum (15 km/h) the colour is nearly transparent and the base map shows through; above it the colour turns more solid and darker, up to the "Full colour at" speed (40 km/h).</li>
   <li><b>Cross-slope view</b>: orange when the wind comes from your left facing uphill, teal from your right. Useful for traversing and for cross-loading.</li>
-  <li><b>The kite filter</b> washes out everything except wind 15–70 km/h on slopes of 5–25° within 60° of straight upslope (the defaults; all adjustable).</li>
+  <li><b>The kite filter</b> keeps wind of 15–70 km/h on slopes of 5–25° within 60° of straight upslope (the defaults; all adjustable) and washes out the rest of the windy terrain in pale grey. Flat ground only needs the wind range.</li>
   <li><b>Wind stripes</b> on terrain that passes the filter run along the wind. The dark, pointed end is downwind and the fading tail upwind.</li>
  </ul>
  <p>The server never computes a map of colours. It ships two small kinds of grid, 30 m terrain tiles and 2 km wind frames, and the browser's GPU does the dot product for every screen pixel in a shader. That is why the map responds instantly to the time slider and why the colours are sharp at 30 m even though the wind is only known every 2 km.</p>
  <p class="code-ref">In the code: <code>web/src/lib/layer.ts</code> (the fragment shader), <code>web/src/lib/data.ts</code> <code>slopeWind()</code>, defaults in <code>web/src/lib/settings.ts</code>.</p>
  <div class="check"><h3>Check yourself</h3>
-  <details class="q"><summary>A 20 km/h wind from the south hits a north-facing slope. Red or blue?</summary><p>Blue. A north-facing slope falls toward the north, so its downslope vector points north. A south wind also blows toward the north, i.e. down the slope: upslope = −(0 + v·1) with v &gt; 0, so negative. On the opposite, south-facing slope the same wind is red.</p></details>
-  <details class="q"><summary>Why can two neighbouring 30 m pixels be bright red and deep blue when the wind is identical over both?</summary><p>Because the wind is the same but the slope direction flips, e.g. either side of a ridge crest or gully. The colour is geometry multiplied by a smooth wind. That is also its main weakness: real wind is not the same on both sides of a ridge (Lessons 13 and 18).</p></details>
+  <details class="q"><summary>A 20 km/h wind from the south hits a north-facing slope. Green or blue?</summary><p>Blue. A north-facing slope falls toward the north, so its downslope vector points north. A south wind also blows toward the north, i.e. down the slope: upslope = −(0 + v·1) with v &gt; 0, so negative. On the opposite, south-facing slope the same wind is green. On an east- or west-facing one it blows straight across: red.</p></details>
+  <details class="q"><summary>Why can two neighbouring 30 m pixels be bright green and deep blue when the wind is identical over both?</summary><p>Because the wind is the same but the slope direction flips, e.g. either side of a ridge crest or gully. The hue is pure geometry under a smooth wind. That is also its main weakness: real wind is not the same on both sides of a ridge (Lessons 13 and 18).</p></details>
  </div>
 </div>
 </section>
@@ -323,7 +327,7 @@ v_true = u·sin θ + v·cos θ</div>
  <p>The same care applies at the other end: the browser's terrain is on Web Mercator, which is conformal, so north is "up" in every pixel and the downslope vector needs no rotation. Slopes are computed with the true ground size of a pixel, <code>res × cos(latitude)</code>, row by row.</p>
  <p class="code-ref">In the code: <code>ingest/slopewind/grib.py</code> (<code>grid_relative()</code>, <code>axis_bearing()</code>, <code>rotate()</code>), <code>python -m slopewind check</code>.</p>
  <div class="check"><h3>Check yourself</h3>
-  <details class="q"><summary>Why does a 4° direction error matter for a slope map, when forecasters shrug at 20°?</summary><p>It's systematic, not random: every arrow and every slope colour shifts the same way, and slopes near 90° off the wind flip between red and blue. A random error averages out in your head; a bias in the code doesn't.</p></details>
+  <details class="q"><summary>Why does a 4° direction error matter for a slope map, when forecasters shrug at 20°?</summary><p>It's systematic, not random: every arrow and every slope colour shifts the same way, and slopes at the edge of the kite filter's angle flip in or out. A random error averages out in your head; a bias in the code doesn't.</p></details>
  </div>
 </div>
 </section>
@@ -340,12 +344,12 @@ v_true = u·sin θ + v·cos θ</div>
   <li><b>Pyramid.</b> 270 m (one tile, first load), 90 m tiles from zoom 9, 30 m tiles from zoom 11. Each tile is built with a one-pixel halo so slopes are seamless at tile edges. The levels follow the area's size (0.29): the first load is always one tile of at most about a thousand pixels a side, so all of BC and Alberta starts from a 2,430 m tile and adds 810 m tiles from zoom 5 and 270 m from zoom 7; each finer level starts where a screen pixel covers about two of its pixels. The DEM is Canada's, so the sea, the US and Alaska have no data: those pixels are drawn see-through, and squares with nothing in them aren't stored at all (the browser is told which exist, so it never asks for them).</li>
  </ul>
  <h3>What 30 m does and doesn't capture</h3>
- <p>30 m resolves gullies, rolls and the sides of moraines, so you can see which face of a bowl is lit red. It doesn't resolve wind lips, cornices, small rolls or individual trees, and a 30 m pixel straddling a ridge crest has an average slope that belongs to neither side. More importantly, the wind feeding every pixel in a 2 km cell is the same; the terrain only decides how that one wind projects. The terrain's real effect on the wind itself (speed-up over crests, sheltering in lees, channelling up valleys) is not in the colours. That is the job of WindNinja (Lesson 13) and, for drainage flow, of a future katabatic term (Lesson 17).</p>
+ <p>30 m resolves gullies, rolls and the sides of moraines, so you can see which face of a bowl is lit green. It doesn't resolve wind lips, cornices, small rolls or individual trees, and a 30 m pixel straddling a ridge crest has an average slope that belongs to neither side. More importantly, the wind feeding every pixel in a 2 km cell is the same; the terrain only decides how that one wind projects. The terrain's real effect on the wind itself (speed-up over crests, sheltering in lees, channelling up valleys) is not in the colours. That is the job of WindNinja (Lesson 13) and, for drainage flow, of a future katabatic term (Lesson 17).</p>
  <h3>The 3D view (0.27)</h3>
  <p>Tilt the map (two fingers up or down on a phone, right-drag or Ctrl-drag on a computer, or the <b>3D</b> button) and the mountains stand up. The relief, the shape you see, comes from a public DEM, Mapzen's Terrain Tiles on AWS (Canada's CDEM, SRTM elsewhere), exaggerated 1.2 times; the colours on it are still computed from the app's own 30 m MRDEM, exactly as on the flat map. The two DEMs don't agree to the metre, but that can't change a colour: the relief only carries the colours, it doesn't compute them. The slope-wind layer draws MapLibre's terrain grid itself, lifted by the same elevation tiles, so the colours lie on the surface rather than floating flat under it. The tip: look up a slope toward the wind, the way you'd stand at its foot, and the red faces are what you would ride.</p>
  <p class="code-ref">In the code: <code>ingest/slopewind/terrain.py</code>, browser tile loading in <code>web/src/lib/data.ts</code> and <code>hooks/useTerrain.ts</code>; the 3D view in <code>web/src/lib/relief.ts</code> and <code>lib/layer.ts</code>.</p>
  <div class="check"><h3>Check yourself</h3>
-  <details class="q"><summary>The map shows a lee slope bright red in a strong westerly. Is that plausible?</summary><p>Only if the wind really blows uphill there, which in a lee often happens: a rotor or lee eddy can blow up the lee face. But the map can't know that. A red lee face means "the model's wind projected on this face is uphill"; with a westerly over a ridge, an east-facing slope will instead be blue on the map. Lee eddies are one of the things no part of the app models (Lesson 13).</p></details>
+  <details class="q"><summary>The map shows a lee slope bright green in a strong westerly. Is that plausible?</summary><p>Only if the wind really blows uphill there, which in a lee often happens: a rotor or lee eddy can blow up the lee face. But the map can't know that. A green lee face means "the model's wind projected on this face is uphill"; with a westerly over a ridge, an east-facing slope will instead be blue on the map. Lee eddies are one of the things no part of the app models (Lesson 13).</p></details>
  </div>
 </div>
 </section>
@@ -1056,7 +1060,7 @@ transport = Σ rate · available · hours  (as a vector, downwind)</div>
    <tr><td><b>Resolution</b></td><td>Terrain smaller than 5–7 grid cells is invisible; ridges too low, valleys too shallow</td><td>Ridge wind too low, valley wind too high</td><td>Blend by elevation; WindNinja; station elevation mismatch tracked</td></tr>
    <tr><td><b>Boundary layer</b></td><td>Turbulence and drag are parameterised; poor in stable, cold, calm air</td><td>Night and inversion winds wrong</td><td>Score by day/night and cloud; katabatic term (planned)</td></tr>
    <tr><td><b>Gap flow</b></td><td>Valleys and passes narrower than the grid channel and accelerate wind down the pressure difference; lakes add a smooth fetch</td><td>Lac des Arcs, Chester, Burstall far windier than forecast</td><td>Gap-flow estimate from the models' pressure (Lesson 18), refitted per station</td></tr>
-   <tr><td><b>Thermal flows</b></td><td>Katabatic, glacier, anabatic and valley winds absent or too weak</td><td>Downslope wind where the map shows red, or calm</td><td>Lesson 17 plan; user wind readings</td></tr>
+   <tr><td><b>Thermal flows</b></td><td>Katabatic, glacier, anabatic and valley winds absent or too weak</td><td>Downslope wind where the map shows green, or calm</td><td>Lesson 17 plan; user wind readings</td></tr>
    <tr><td><b>Gust diagnostic</b></td><td>Each centre estimates gusts differently</td><td>Gust biases of opposite sign</td><td>Gust scores per model; trust the best one</td></tr>
    <tr><td><b>Interpolation</b></td><td>Bilinear in space onto 2 km; linear in time up to 6 h</td><td>Peaks between steps clipped</td><td>Prefer hourly HRDPS for timing</td></tr>
    <tr><td><b>Level choice</b></td><td>10 m is too slow on ridges; 700 hPa too fast almost everywhere; blend band is a guess</td><td>Blend +9 km/h bias at stations</td><td>Tune blend per site type from scores</td></tr>

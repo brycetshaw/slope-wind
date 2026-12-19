@@ -42,22 +42,32 @@ for(let y=0;y<GH;y++)for(let x=0;x<GW;x++){
 const off=document.createElement('canvas');off.width=GW;off.height=GH;
 const octx=off.getContext('2d'),img=octx.createImageData(GW,GH);
 const cv=$('hcv'),ctx=cv.getContext('2d');
-const NEU=[.8,.8,.8],UP=[.86,.17,.15],DOWN=[.10,.39,.80],LEFT=[.93,.47,.08],RIGHT=[0,.58,.55],FLAT=[.98,.76,0];
+const NEU=[.8,.8,.8],LEFT=[.93,.47,.08],RIGHT=[0,.58,.55];
+// the app's colours from straight upslope to straight downslope, at the minimum wind and at full strength: a copy of web/src/lib/slopecolor.ts (its spec compares them)
+const WEAK=[[0,0.752,0.302],[0.511,0.726,0],[0.737,0.717,0],[0.901,0.699,0],[0.985,0.612,0],[1,0.496,0.201],[1,0.413,0.37],[1,0.36,0.546],[0.956,0.36,0.733],[0.862,0.404,0.9],[0.725,0.477,1],[0.571,0.557,1],[0.404,0.61,1]];
+const STRONG=[[0,0.48,0.182],[0.335,0.482,0],[0.533,0.518,0],[0.694,0.535,0],[0.737,0.453,0],[0.716,0.309,0],[0.761,0,0.077],[0.719,0,0.32],[0.68,0.019,0.491],[0.601,0.127,0.641],[0.495,0.198,0.759],[0.353,0.265,0.831],[0.072,0.336,0.847]];
 const mix=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];
 const div=(v,neg,pos)=>{const t=clamp(v/40,-1,1);return t>=0?mix(NEU,pos,t**0.75):mix(NEU,neg,(-t)**0.75)};
+const smooth=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)};
+const MINW=15,FULLW=40,strength=v=>clamp((v-MINW)/(FULLW-MINW),0,1),onset=v=>smooth(.8*MINW,MINW+.2*(FULLW-MINW),v);
+const solid=v=>{const faint=.08*clamp(v/MINW,0,1);return faint+(.55+.45*strength(v)-faint)*onset(v)};
+const hue=(deg,s)=>{const x=deg/180*(WEAK.length-1),i=Math.min(WEAK.length-2,Math.floor(x));return mix(mix(WEAK[i],WEAK[i+1],x-i),mix(STRONG[i],STRONG[i+1],x-i),s)};
+const offUp=(up,v)=>v>.01?Math.acos(clamp(up/v,-1,1))*180/Math.PI:0;
+const rgb=(c,a=1)=>`rgba(${c.map(v=>Math.round(v*255)).join()},${a.toFixed(2)})`;
 const H={dir:250,spd:28,mode:'up',filt:false};
 const wuv=()=>{const r=H.dir*Math.PI/180;return[-H.spd*Math.sin(r),-H.spd*Math.cos(r)]};
 function hrender(){
  const[u,v]=wuv(),D=img.data;
  for(let k=0;k<GW*GH;k++){
-  const de=DE[k],dn=DN[k],up=-(u*de+v*dn),cr=-u*dn+v*de,flat=SL[k]<2;
-  let col=flat?mix(NEU,FLAT,clamp(H.spd/40,0,1)**0.75):H.mode==='cross'?div(cr,RIGHT,LEFT):div(up,DOWN,UP);
-  let a=1;
-  if(H.filt){const windOk=H.spd>=15&&H.spd<=70;const ok=flat?windOk:windOk&&SL[k]>=5&&SL[k]<=25&&H.spd>0&&up/H.spd>=0.5;if(!ok){col=mix(col,[.93,.93,.93],.82);a=.55}}
+  const de=DE[k],dn=DN[k],up=-(u*de+v*dn),cr=-u*dn+v*de,flat=SL[k]<4,byAngle=H.mode!=='cross',ang=flat?0:offUp(up,H.spd);
+  let col=byAngle?hue(ang,strength(H.spd)):flat?mix(NEU,hue(0,.5),clamp(H.spd/40,0,1)**0.75):div(cr,RIGHT,LEFT);
+  let a=byAngle?.9*solid(H.spd):1,light=byAngle?.72+.39*HS[k]:.45+.75*HS[k];
+  if(H.filt){const windOk=H.spd>=15&&H.spd<=70;const ok=flat?windOk:windOk&&SL[k]>=5&&SL[k]<=25&&H.spd>0&&up/H.spd>=0.5;if(!ok&&!(byAngle&&H.spd<MINW)){col=mix(col,[.93,.93,.93],.82);a=.55*(byAngle?onset(H.spd):1);light=.45+.75*HS[k]}}
   const x=k%GW,y=(k/GW)|0,band=Math.floor(Z[k]/200);
   const cont=(x+1<GW&&Math.floor(Z[k+1]/200)!==band)||(y+1<GH&&Math.floor(Z[k+GW]/200)!==band);
-  const sh=(0.45+0.75*HS[k])*(cont?0.78:1)*a+(1-a)*0.95;
-  D[4*k]=clamp(col[0]*sh*255,0,255);D[4*k+1]=clamp(col[1]*sh*255,0,255);D[4*k+2]=clamp(col[2]*sh*255,0,255);D[4*k+3]=255;
+  const paper=.95*(.8+.25*HS[k])*(1-a),line=(cont?.78:1)*255; // the colour lies over a pale relief map
+  for(let c=0;c<3;c++)D[4*k+c]=clamp((Math.min(1,col[c]*light)*a+paper)*line,0,255);
+  D[4*k+3]=255;
  }
  octx.putImageData(img,0,0);hdraw();
 }
@@ -85,8 +95,8 @@ function hread(ev){
 }
 cv.addEventListener('pointermove',hread);cv.addEventListener('pointerdown',hread);
 const hleg=()=>{$('hleg').innerHTML=H.mode==='up'
- ?`<span>downslope</span><span class="ramp"></span><span>upslope (±40 km/h)</span><span><span class="sw" style="background:#f9c200"></span>flat, by total wind</span>`
- :`<span>from the right</span><span class="ramp" style="background:linear-gradient(90deg,#00948c,#cccccc,#ed7814)"></span><span>from the left</span><span><span class="sw" style="background:#f9c200"></span>flat, by total wind</span>`};
+ ?`<span class="scale">up the slope, or flat <i class="ramp" style="background:linear-gradient(90deg,${STRONG.map((_,i)=>rgb(hue(i*15,.5))).join()})"></i> down the slope (red = across)</span><span class="scale">0 <i class="ramp" style="background:linear-gradient(90deg,${[...Array(21)].map((_,i)=>rgb(hue(0,strength(i*2)),solid(i*2))).join()}),#efeade"></i> 40+ km/h total wind (nearly clear below 15)</span>`
+ :`<span>from the right</span><span class="ramp" style="background:linear-gradient(90deg,#00948c,#cccccc,#ed7814)"></span><span>from the left</span><span><span class="sw" style="background:${rgb(hue(0,.5))}"></span>flat, by total wind</span>`};
 const hsync=()=>{$('hdirO').textContent=`${H.dir}° ${compass(H.dir)}`;$('hspdO').textContent=`${H.spd} km/h`;hleg();hrender()};
 $('hdir').addEventListener('input',e=>{H.dir=+e.target.value;hsync()});
 $('hspd').addEventListener('input',e=>{H.spd=+e.target.value;hsync()});
