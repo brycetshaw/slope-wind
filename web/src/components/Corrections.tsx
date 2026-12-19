@@ -40,7 +40,7 @@ export function Corrections({ s, set, where, spot = { elev: 0, wn: null, fit: nu
       <label title={free ? "The 700 hPa wind is shown as is: switch it off to correct the surface wind" : undefined}>
         <input type="checkbox" checked={checked} disabled={free} onChange={(e) => set(toggle(id, e.target.checked, s.level))} /> {label}
       </label>
-      <Info info={INFO[id]}>{extra}{note && <p className="info-note">{note}</p>}</Info>
+      <Info inline={map} info={INFO[id]}>{extra}{note && <p className="info-note">{note}</p>}</Info>
     </div>
   );
   const spotOnly = <span className="corr-scope"> · pins &amp; stations only</span>;
@@ -55,32 +55,32 @@ export function Corrections({ s, set, where, spot = { elev: 0, wn: null, fit: nu
         {!map && nowNote !== undefined && (
           <div className="corr-item" key="now">
             <label title="Follows “Fitted to stations”: it corrects that wind"><input type="checkbox" checked={s.level === 3 && !!nowNote && !nowNote.startsWith("Not used")} disabled /> Latest reading</label>
-            <Info info={INFO.now}>{nowNote && <p className="info-note">{nowNote}</p>}</Info>
+            <Info inline={map} info={INFO.now}>{nowNote && <p className="info-note">{nowNote}</p>}</Info>
             {nowNote && <div className="st-src">{nowNote}</div>}
           </div>
         )}
         {map
           ? <div className={`corr-item${free ? " disabled" : ""}`} key="wn">
               <label title={free ? "The 700 hPa wind is shown as is: switch it off to correct the surface wind" : undefined}><input type="checkbox" checked={s.wn} disabled={free} onChange={(e) => set(toggle("wn", e.target.checked, s.level))} /> WindNinja terrain{spotOnly}</label>
-              <Info info={INFO.wn} />
+              <Info inline={map} info={INFO.wn} />
             </div>
           : spot.wn && box("wn", s.wn, "WindNinja terrain")}
         {map
           ? <div className="corr-item" key="gap">
               <label><input type="checkbox" checked={s.gap} onChange={(e) => set({ gap: e.target.checked })} /> Gap flow{spotOnly}</label>
-              <Info info={INFO.gap} />
+              <Info inline={map} info={INFO.gap} />
             </div>
           : gap && (
             <div className="corr-item" key="gap">
               {gapModels(gap).length
                 ? <label><input type="checkbox" checked={s.gap} onChange={(e) => set({ gap: e.target.checked })} /> Gap flow ({gapPlace(gap.site)}: {gapModels(gap).map((m) => short(labels[m] ?? m)).join(", ")})</label>
                 : <label className="muted"><input type="checkbox" disabled /> Gap flow ({gapPlace(gap.site)}): no model's estimate has passed verification yet</label>}
-              <Info info={INFO.gap} />
+              <Info inline={map} info={INFO.gap} />
             </div>
           )}
         <div className="corr-item" key="free">
           <label><input type="checkbox" checked={free} onChange={(e) => set(toggle("free", e.target.checked, s.level))} /> 700 hPa instead</label>
-          <Info info={INFO.free} />
+          <Info inline={map} info={INFO.free} />
         </div>
       </div>
       {map && s.level === 3 && (

@@ -23,6 +23,7 @@ button, input, select { font: inherit; color: inherit; }
 
 /* ---------- panel */
 #panel {
+  scroll-padding-top: 90px;
   position: absolute; top: 10px; left: 10px; width: 300px; max-height: calc(100% - var(--tb-h, 119px) - 43px);
   overflow: auto; background: color-mix(in srgb, var(--surface) 94%, transparent);
   border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 4px 18px #0007; z-index: 3;
@@ -99,6 +100,7 @@ output { min-width: 56px; color: var(--text-2); font-size: 12px; }
 
 /* ---------- point detail */
 #detail {
+  scroll-padding-bottom: calc(var(--tb-h, 110px) + 12px);
   position: absolute; right: 10px; top: 10px; width: min(460px, calc(100% - 20px)); z-index: 4;
   background: color-mix(in srgb, var(--surface) 96%, transparent); border: 1px solid var(--line);
   border-radius: 10px; padding: 8px 12px 10px; box-shadow: 0 4px 18px #0007;
@@ -355,7 +357,7 @@ ol.steps li.off .st-detail, ol.steps li.off .st-src { opacity: .7; }
 #mapCorr { margin-top: 8px; }
 #mapCorr .corr-item { flex-wrap: wrap; }
 #mapCorr .info { display: contents; }
-#mapCorr .info-pop { position: static; flex: 1 0 100%; box-sizing: border-box; margin: 4px 0; }
+#mapCorr .info-pop { position: static; flex: 1 0 100%; box-sizing: border-box; margin: 4px 0; z-index: auto; }
 #mapCorr .corr-list { flex-direction: column; }
 
 details#ptWx summary { cursor: pointer; list-style: none; }
