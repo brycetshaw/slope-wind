@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { fromFile, readKept, STORE_KEY, terrainVersion, writeKept, type PinFile } from "./pinterrain";
+import { QueryClient } from "@tanstack/react-query";
+import { fromFile, pinQuery, readKept, STORE_KEY, terrainVersion, writeKept, type PinFile } from "./pinterrain";
 import type { Pin, TerrainMeta } from "./types";
 
 const pin = (id: string, lng = -115.5, lat = 51.1): Pin => ({ id, name: id, lng, lat });
@@ -44,5 +45,19 @@ describe("terrainVersion", () => {
     expect(terrainVersion({ ...meta, built: "2026-12-01T00:00:00Z" })).toBe("2026-12-01T00:00:00Z");
     expect(terrainVersion(meta)).toBe(terrainVersion({ ...meta }));
     expect(terrainVersion(meta)).not.toBe(terrainVersion({ ...meta, encoding: { elev_offset: 0, elev_step: 1 } }));
+  });
+});
+
+describe("a pin's own tile", () => {
+  it("is tried again after a failed read until the pin resolves, and one pin's failure leaves the others alone", async () => {
+    const client = new QueryClient();
+    let calls = 0;
+    const flaky = async () => { if (++calls < 3) throw new Error("HTTP 503"); return t; };
+    const run = (p: Pin, load: () => Promise<typeof t | null>) =>
+      client.fetchQuery({ ...pinQuery("v1", meta, p, load as never), retryDelay: 0 });
+    const [a, b] = await Promise.all([run(pin("a"), flaky), run(pin("b", -116, 52), async () => null)]);
+    expect(a).toEqual(t);
+    expect(b).toBeNull(); // no DEM is a result, not a failure
+    expect(calls).toBe(3);
   });
 });

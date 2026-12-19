@@ -64,13 +64,23 @@ export interface PinFile {
   pins: Record<string, (Terrain & { lng: number; lat: number }) | null>;
 }
 
-/** The ingest's file, or null if it is missing, unreadable or of another terrain version. Never throws. */
+/**
+ * The ingest's file, or null if there is none (a 404, or a 200 that isn't JSON) or it is of another terrain version.
+ * Any other failure (offline, a 5xx) throws, so the caller retries before falling back to the pins' own tiles.
+ */
 export async function loadPinFile(version: string): Promise<PinFile | null> {
+  let bytes: Uint8Array;
   try {
-    const f = JSON.parse(new TextDecoder().decode(await bin("pinterrain.json"))) as PinFile;
+    bytes = await bin("pinterrain.json");
+  } catch (e) {
+    if (/HTTP 404\b/.test((e as Error).message)) return null; // an older server
+    throw e;
+  }
+  try {
+    const f = JSON.parse(new TextDecoder().decode(bytes)) as PinFile;
     return f?.version === version && f.pins && typeof f.pins === "object" ? f : null;
   } catch {
-    return null; // a 404 (older server), offline, or not JSON: the 30 m fallback
+    return null;
   }
 }
 
@@ -82,15 +92,19 @@ export function fromFile(file: PinFile | null, p: Pick<Pin, "id" | "lng" | "lat"
   return { de: e.de, dn: e.dn, slope: e.slope, elev: e.elev };
 }
 
-/** The 30 m terrain of each pin by its own tile read; one that fails is left out (not blanked, not kept: tried again later). */
-export async function fetchPins(meta: TerrainMeta, pins: readonly Pin[]): Promise<Map<string, PinTerrain>> {
-  const got = await Promise.all(pins.map(async (p) => {
-    try {
+/**
+ * The query for one pin's own 30 m tile. A failed read is retried without end (1 s, doubling to 1 min) for as long as
+ * the pin is wanted, and each pin is its own query, so one that fails or is slow holds back none of the others.
+ */
+export function pinQuery(version: string | null, meta: TerrainMeta, p: Pick<Pin, "lng" | "lat">, load: typeof terrainPoint = terrainPoint) {
+  return {
+    queryKey: ["pinTerrain30", version, pinKey(p)],
+    queryFn: (): Promise<PinTerrain> => {
       const [nx, ny] = toNorm(p.lng, p.lat);
-      return [pinKey(p), await terrainPoint(meta, nx, ny)] as const;
-    } catch {
-      return null;
-    }
-  }));
-  return new Map(got.filter((g) => g !== null));
+      return load(meta, nx, ny);
+    },
+    retry: Infinity as number,
+    retryDelay: (n: number) => Math.min(60e3, 1000 * 2 ** n),
+    staleTime: Infinity,
+  };
 }

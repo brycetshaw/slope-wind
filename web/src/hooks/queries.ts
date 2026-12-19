@@ -2,10 +2,10 @@
 // Model data is keyed by the manifest's `updated` stamp, so it is fetched again only when the ingest
 // writes something new; binary files are also cached by lib/data.
 
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { loadManifest, toNorm } from "../lib/data";
-import { fetchPins, fromFile, loadPinFile, pinKey, readKept, terrainVersion, writeKept, type PinTerrain } from "../lib/pinterrain";
+import { fromFile, loadPinFile, pinKey, pinQuery, readKept, terrainVersion, writeKept, type PinTerrain } from "../lib/pinterrain";
 import { needKey, snowAt, windAt, type Need, type SnowFrame } from "../lib/frames";
 import { choiceKey, type Choice, type Reading } from "../lib/pipeline";
 import { loadWindNinja, type WnFile, type WnTable } from "../lib/windninja";
@@ -163,13 +163,16 @@ export function usePinTerrain(meta: TerrainMeta | null, pins: Pin[], active: Rea
     return out;
   }, [missing.map(pinKey).join("|"), file.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const own = missing.filter((p) => active.has(p.id) && !fromFiles.has(pinKey(p)));
-  const fetched = useQuery({
-    queryKey: ["pinTerrain30", version, own.map(pinKey).join("|")],
-    queryFn: () => fetchPins(meta!, own),
-    enabled: ready && file.isFetched && own.length > 0,
-    staleTime: Infinity,
-  }).data;
-  const found = useMemo(() => new Map([...fromFiles, ...(fetched ?? [])]), [fromFiles, fetched]);
+  const fetched = useQueries({
+    queries: own.map((p) => ({ ...pinQuery(version, meta!, p), enabled: ready && file.isFetched })),
+    combine: (rs) => rs.map((r, i) => [i, r.status === "success" ? r.data : undefined] as const),
+  });
+  const fetchedKey = own.map((p, i) => (fetched[i][1] === undefined ? "" : pinKey(p))).join("|");
+  const found = useMemo(() => {
+    const out = new Map(fromFiles);
+    own.forEach((p, i) => { if (fetched[i][1] !== undefined) out.set(pinKey(p), fetched[i][1]!); });
+    return out;
+  }, [fromFiles, fetchedKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const pinKeys = pins.map(pinKey).join("|");
   useEffect(() => {
     if (!ready || version === null) return;
