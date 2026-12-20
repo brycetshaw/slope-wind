@@ -3,6 +3,7 @@
 import type { Level } from "./data";
 import type { Compare } from "./layer";
 import { RELIEFS, type Relief } from "./relief";
+import { UPWIND_DEG, UPWIND_KMH } from "./upwind";
 
 export type ChartView = "wind" | "weather" | "cloud" | "gram";
 
@@ -32,6 +33,9 @@ export interface Settings {
   slmin: number;
   slmax: number;
   maxOff: number;
+  /** Kite filter: the slope you can kite straight up against this wind (lib/upwind.ts); 0 degrees = rule off. */
+  upDeg: number;
+  upKmh: number;
   flatDeg: number;
   opacity: number;
   scale: number;
@@ -74,6 +78,7 @@ export function parseSettings(search: string): Settings {
     smin: num("smin", 15), smax: num("wmax", 70),
     slmin: num("slmin", 5), slmax: num("slmax", 25),
     maxOff: num("off", 60),
+    upDeg: num("updeg", UPWIND_DEG), upKmh: num("upkmh", UPWIND_KMH),
     flatDeg: num("flat", 4),
     opacity: num("op", 0.75),
     scale: num("sc", 40),
@@ -90,6 +95,7 @@ export function settingsQuery(s: Settings): string {
     m: s.a, cmp: s.compare, lev: String(s.level), comp: String(s.comp), arr: s.arrows ? "1" : "0",
     st: s.stations ? "1" : "0", cv: s.chartView, base: s.base, lbl: s.labels ? "1" : "0", f: s.filter ? "1" : "0",
     smin: String(s.smin), wmax: String(s.smax), slmin: String(s.slmin), slmax: String(s.slmax), off: String(s.maxOff),
+    updeg: String(s.upDeg), upkmh: String(s.upKmh),
     flat: String(s.flatDeg), op: String(s.opacity), sc: String(s.scale),
   });
   if (s.relief !== "auto") p.set("3d", s.relief);

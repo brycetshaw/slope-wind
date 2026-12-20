@@ -106,7 +106,15 @@ export function Controls({ s, set, manifest, hidden, fit = null }: { s: Settings
           <NumField id="maxoff" min={0} max={180} step={5} aria-label="Maximum angle off straight upslope" value={s.maxOff} onChange={(maxOff) => set({ maxOff })} />
           <span>°</span>
         </div>
+        <div className="range2 tight">
+          <span>Upwind: up to</span>
+          <NumField id="updeg" min={0} max={90} step={1} aria-label="Upwind: steepest slope degrees, 0 turns it off" value={s.upDeg} onChange={(upDeg) => set({ upDeg })} />
+          <span>° against</span>
+          <NumField id="upkmh" min={0} max={150} step={1} aria-label="Upwind: against this wind km/h" value={s.upKmh} onChange={(upKmh) => set({ upKmh })} />
+          <span>km/h</span>
+        </div>
         <p className="hint">Terrain outside these limits is washed out in pale grey. In the up/down view, wind below the minimum just fades to nearly clear, with the filter on or off. Flat ground (lakes, meadows) kites in any direction, so it only needs the wind range.</p>
+        <p className="hint">Upwind adds slopes you can kite with the wind blowing down them: steeper in light wind, only flats at the maximum wind. 0° turns it off. While it's on, up-slope and cross winds pass on any slope up to the maximum, so the minimum slope and “Off upslope” change little.</p>
       </fieldset>
 
       <fieldset>
