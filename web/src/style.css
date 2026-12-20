@@ -57,7 +57,12 @@ select:disabled { opacity: .45; }
 .range2 { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
 .range2 > span:first-child { flex: 1; }
 .range2 input { width: 54px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; }
-@media (min-width: 701px) { .range2.tight { gap: 3px; } .range2.tight input { width: 38px; appearance: textfield; } }
+/* a row of two fields and more words: one line in the desktop panel, without the steppers, which would cover a third digit */
+@media (min-width: 701px) {
+  .range2.tight { gap: 3px; }
+  .range2.tight input { width: 38px; padding: 3px 4px; appearance: textfield; }
+  .range2.tight input::-webkit-inner-spin-button { appearance: none; margin: 0; }
+}
 .row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .row input[type=range] { flex: 1; }
 output { min-width: 56px; color: var(--text-2); font-size: 12px; }
