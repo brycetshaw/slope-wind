@@ -27,6 +27,7 @@ import { describeRun, glyphInfo, type WindCtx } from "../lib/point";
 import { pinsOnMap } from "../lib/pins";
 import { PROV_GAP_PX, SITES, mapSites, pinName, type ProvSite } from "../lib/provisional";
 import type { Pin, Station, Terrain } from "../lib/types";
+import { upwindLimits } from "../lib/upwind";
 import { Controls } from "./Controls";
 import { Detail } from "./Detail";
 import { StationDetail } from "./StationDetail";
@@ -163,10 +164,11 @@ export function App() {
       chain, comp: s.comp,
       elevEnc: meta ? [meta.encoding.elev_offset, meta.encoding.elev_step] : [0, 1],
       filt: [s.smin, s.smax, s.slmin, s.slmax], maxOff: s.maxOff,
+      upwind: upwindLimits(s.upDeg, s.upKmh, s.smax, s.slmax),
       filter: s.filter, scale: s.scale, diffScale: s.scale / 2, opacity: s.opacity,
       flat: s.flatDeg, compare: s.compare, stripes: s.stripes,
     });
-  }, [layer, manifest, chain, s.comp, s.smin, s.smax, s.slmin, s.slmax, s.maxOff, s.filter, s.scale, s.opacity, s.flatDeg, s.compare, s.stripes]);
+  }, [layer, manifest, chain, s.comp, s.smin, s.smax, s.slmin, s.slmax, s.maxOff, s.upDeg, s.upKmh, s.filter, s.scale, s.opacity, s.flatDeg, s.compare, s.stripes]);
 
   useEffect(() => { if (map && ready) applyBase(map, s.base, s.labels, s.arrows); }, [map, ready, s.base, s.labels, s.arrows]);
 

@@ -55,6 +55,8 @@ const solid=v=>{const faint=.08*clamp(v/MINW,0,1);return faint+(.55+.45*strength
 const hue=(deg,s)=>{const x=deg/180*(WEAK.length-1),i=Math.min(WEAK.length-2,Math.floor(x));return mix(mix(WEAK[i],WEAK[i+1],x-i),mix(STRONG[i],STRONG[i+1],x-i),s)};
 const offUp=(up,v)=>v>.01?Math.acos(clamp(up/v,-1,1))*180/Math.PI:0;
 const rgb=(c,a=1)=>`rgba(${c.map(v=>Math.round(v*255)).join()},${a.toFixed(2)})`;
+// the kite filter against the wind: sine of the steepest slope for v km/h blowing down it (a copy of web/src/lib/upwind.ts at the defaults; its spec compares them)
+const upSin=v=>{const s=d=>Math.sin(d*Math.PI/180);return v>=70?0:v>=25?s(15)*(70*70-v*v)/(70*70-25*25):s(25)-(s(25)-s(15))*(v/25)**2};
 const H={dir:250,spd:28,mode:'up',filt:false};
 const wuv=()=>{const r=H.dir*Math.PI/180;return[-H.spd*Math.sin(r),-H.spd*Math.cos(r)]};
 function hrender(){
@@ -63,7 +65,7 @@ function hrender(){
   const de=DE[k],dn=DN[k],up=-(u*de+v*dn),cr=-u*dn+v*de,flat=SL[k]<FLATDEG,byAngle=H.mode!=='cross',ang=flat?0:offUp(up,H.spd);
   let col=byAngle?hue(ang,strength(H.spd)):flat?mix(NEU,hue(0,.5),clamp(H.spd/40,0,1)**0.75):div(cr,RIGHT,LEFT);
   let a=byAngle?.9*solid(H.spd):1,light=byAngle?.72+.39*HS[k]:.45+.75*HS[k];
-  if(H.filt){const windOk=H.spd>=15&&H.spd<=70;const ok=flat?windOk:windOk&&SL[k]>=5&&SL[k]<=25&&H.spd>0&&up/H.spd>=0.5;if(!ok&&!(byAngle&&H.spd<MINW)){col=mix(col,[.93,.93,.93],.82);a=.55*(byAngle?onset(H.spd):1);light=.45+.75*HS[k]}}
+  if(H.filt){const windOk=H.spd>=15&&H.spd<=70;const ok=flat?windOk:windOk&&((SL[k]>=5&&SL[k]<=25&&H.spd>0&&up/H.spd>=0.5)||Math.sin(SL[k]*Math.PI/180)<=upSin(Math.max(0,-up)));if(!ok&&!(byAngle&&H.spd<MINW)){col=mix(col,[.93,.93,.93],.82);a=.55*(byAngle?onset(H.spd):1);light=.45+.75*HS[k]}}
   const x=k%GW,y=(k/GW)|0,band=Math.floor(Z[k]/200);
   const cont=(x+1<GW&&Math.floor(Z[k+1]/200)!==band)||(y+1<GH&&Math.floor(Z[k+GW]/200)!==band);
   const paper=.95*(.8+.25*HS[k])*(1-a),line=(cont?.78:1)*255; // the colour lies over a pale relief map

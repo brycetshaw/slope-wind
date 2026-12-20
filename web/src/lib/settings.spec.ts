@@ -45,3 +45,8 @@ it("gives old smax=35 links and bare URLs the 15-70 default", () => {
   expect(parseSettings("")).toMatchObject({ smin: 15, smax: 70 });
   expect(parseSettings("?wmax=50").smax).toBe(50);
 });
+
+it("keeps the upwind limit through the URL, 15 degrees against 25 km/h for links without it", () => {
+  expect(parseSettings("?slmax=25&off=60")).toMatchObject({ upDeg: 15, upKmh: 25 });
+  expect(parseSettings("?" + settingsQuery(parseSettings("?updeg=0&upkmh=30")))).toMatchObject({ upDeg: 0, upKmh: 30 });
+});

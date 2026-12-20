@@ -12,6 +12,8 @@
 // orange = from the left, teal = from the right.
 // Flat ground (below the flat threshold) is green, scaled by total wind: lakes and
 // meadows kite in any direction, so the kite filter only checks wind speed there.
+// On slopes it passes wind near enough to upslope, and slopes shallow enough to kite up against the wind
+// blowing down them (lib/upwind.ts).
 //
 // Snow-transport mode (comp 2): windA/windB hold where snow was blown over the last 24 h and the
 // week before (see lib/snow.ts); slopes are loading (lee), cross-loading or scouring (windward),
@@ -26,6 +28,7 @@ import type { CustomLayerInterface, CustomRenderMethodInput, Map as MapLibreMap,
 import { mapShaderChain, type MapUniforms } from "./pipeline";
 import { EXTENT, MESH, gridMesh, hidden, meshRows, overlaps } from "./relief";
 import { slopeColorGlsl } from "./slopecolor";
+import { upwindGlsl, type UpwindLimits } from "./upwind";
 import { LEE_COS, PRIOR_MIN, SNOW_FULL, SNOW_MIN_SLOPE } from "./snow";
 import { normBounds, toNorm } from "./data";
 import type { Field } from "./tiles";
@@ -117,6 +120,7 @@ uniform float u_priorMin;
 uniform vec2 u_elevEnc;       // offset, step
 uniform vec4 u_filt;          // wind min, max (km/h), slope min, max (deg)
 uniform float u_cosOff;       // cos(max angle off straight upslope)
+uniform vec4 u_upwind;        // the kite filter's limits against the wind (upwindLimits)
 uniform int u_filter;         // 0 off, 1 on
 uniform float u_scale;        // km/h at full colour
 uniform float u_opacity;
@@ -148,6 +152,9 @@ const vec3 REVERSE = vec3(1.0, 0.86, 0.10);     // yellow stripes: reverse loadi
 
 // Hue by angle off upslope, darkness and opacity by total wind, generated from lib/slopecolor.ts.
 ${slopeColorGlsl()}
+
+// Sine of the steepest slope to kite against v km/h blowing down it, generated from lib/upwind.ts.
+${upwindGlsl()}
 
 float comp(vec2 w, vec2 d) {
   return u_comp == 1 ? -w.x * d.y + w.y * d.x : -dot(w, d);
@@ -277,10 +284,12 @@ void main() {
   }
   bool stripe = false;
   if (u_filter == 1 && u_mode == 0) {
-    // the kite filter: flat ground only needs the wind range
+    // the kite filter: flat ground only needs the wind range; a slope passes in wind near enough to upslope,
+    // or when it is shallow enough to kite against the part of the wind blowing down it
     bool windOk = spd >= u_filt.x && spd <= u_filt.y;
     bool ok = isFlat ? windOk
-            : windOk && slope >= u_filt.z && slope <= u_filt.w && spd > 0.0 && cosUp >= u_cosOff;
+            : windOk && ((slope >= u_filt.z && slope <= u_filt.w && spd > 0.0 && cosUp >= u_cosOff)
+                || sin(radians(slope)) <= upwindSin(max(0.0, -upA), u_upwind));
     // By angle, only terrain with enough wind turns grey: below the minimum the colour has already faded out.
     if (!ok && !(byAngle && spd < u_filt.x)) {
       col = mix(col, vec3(0.93), 0.82);
@@ -355,6 +364,8 @@ export interface LayerParams {
   elevEnc: [number, number];
   filt: [number, number, number, number];
   maxOff: number;
+  /** The kite filter's limits against the wind. */
+  upwind: UpwindLimits;
   filter: boolean;
   scale: number;
   diffScale: number;
@@ -528,6 +539,7 @@ export class SlopeWindLayer implements CustomLayerInterface {
     gl.uniform2fv(L.u_elevEnc, P.elevEnc);
     gl.uniform4fv(L.u_filt, P.filt);
     gl.uniform1f(L.u_cosOff, Math.cos((P.maxOff * Math.PI) / 180));
+    gl.uniform4fv(L.u_upwind, P.upwind);
     gl.uniform1i(L.u_filter, P.filter ? 1 : 0);
     gl.uniform1f(L.u_scale, diff ? P.diffScale : P.scale);
     gl.uniform1f(L.u_opacity, P.opacity);

@@ -15,7 +15,9 @@ yellow and orange to red 90°, through magenta to blue 180°; left and right loo
 (< 4°) is the 0° green. Strength is the total wind speed: nearly transparent below the kite filter's minimum,
 then more solid and darker up to "Full colour at". `web/src/lib/slopecolor.ts` is the one definition, for the
 shader, the arrows, the text and the legend. The kite filter (default wind 15–70 km/h, slope 5–25°, ≤ 60° off
-straight upslope) washes out in pale grey whatever else has enough wind.
+straight upslope) washes out in pale grey whatever else has enough wind. It also passes slopes shallow enough to
+kite upwind: up to 15° against 25 km/h blowing down the slope, less in more wind, only flats at the maximum
+(`web/src/lib/upwind.ts`, a curve fitted to two points; 0° in the panel or `updeg=0` turns it off).
 
 ## Layout
 
