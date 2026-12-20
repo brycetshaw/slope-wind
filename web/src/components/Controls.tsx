@@ -6,6 +6,7 @@ import { SNOW_MIN_SLOPE } from "../lib/snow";
 import type { Settings } from "../lib/settings";
 import type { Manifest } from "../lib/types";
 import { Corrections } from "./Corrections";
+import { slopeText } from "../lib/slopecolor";
 import { Legend } from "./Legend";
 
 /** A segmented radio group. */
@@ -50,7 +51,7 @@ function ModelSelect({ id, label, value, manifest, disabled, onChange }: {
 export function Controls({ s, set, manifest, hidden, fit = null }: { s: Settings; set: SetSettings; manifest: Manifest | null; hidden: boolean; fit?: FitUse | null }) {
   return (
     <div id="controls" role="tabpanel" aria-labelledby="tabMap" hidden={hidden}>
-      <p className="lede">Model wind blowing <b className="up">up</b> or <b className="down">down</b> each slope, or <b className="xl">across</b> it; <b className="fl">flat ground</b> by total wind. Click the map for a forecast at that spot.</p>
+      <p className="lede">Model wind against each slope{s.comp === 0 && s.compare !== "diff" && <>: <b style={{ color: slopeText(0) }}>green</b> blows up it (or over flat ground), <b style={{ color: slopeText(90) }}>red</b> across it, <b style={{ color: slopeText(180) }}>blue</b> down it. The stronger the wind, the more solid and darker the colour</>}. Click the map for a forecast at that spot.</p>
 
       <fieldset>
         <legend>Model</legend>
@@ -105,7 +106,7 @@ export function Controls({ s, set, manifest, hidden, fit = null }: { s: Settings
           <NumField id="maxoff" min={0} max={180} step={5} aria-label="Maximum angle off straight upslope" value={s.maxOff} onChange={(maxOff) => set({ maxOff })} />
           <span>°</span>
         </div>
-        <p className="hint">Slopes outside these limits are washed out. Flat ground (lakes, meadows) kites in any direction, so it only needs the wind range.</p>
+        <p className="hint">Terrain outside these limits is washed out in pale grey. In the up/down view, wind below the minimum just fades to nearly clear, with the filter on or off. Flat ground (lakes, meadows) kites in any direction, so it only needs the wind range.</p>
       </fieldset>
 
       <fieldset>
@@ -116,7 +117,7 @@ export function Controls({ s, set, manifest, hidden, fit = null }: { s: Settings
           options={[["auto", "When tilted"], ["on", "Always"], ["off", "Off"]]} />
         <label className="row check"><input type="checkbox" id="labels" checked={s.labels} onChange={(e) => set({ labels: e.target.checked })} /> Peaks, huts &amp; trails on top</label>
         <label className="row">Opacity <input type="range" id="opacity" min={0.2} max={1} step={0.05} value={s.opacity} onChange={(e) => set({ opacity: +e.target.value })} /></label>
-        <label className="row">Full colour at <input type="range" id="scale" min={10} max={80} step={5} value={s.scale} onChange={(e) => set({ scale: +e.target.value })} /> <output id="scaleOut">±{s.scale} km/h</output></label>
+        <label className="row">Full colour at <input type="range" id="scale" min={10} max={80} step={5} value={s.scale} onChange={(e) => set({ scale: +e.target.value })} /> <output id="scaleOut">{s.comp === 0 && s.compare !== "diff" ? "" : "±"}{s.scale} km/h</output></label>
       </fieldset>
 
       <Legend s={s} manifest={manifest} />

@@ -1,7 +1,7 @@
 # slope-wind
 
-v1 of the slope-wind map: how hard the wind blows **up** (red) or **down** (blue) each
-slope, or **across** it, hour by hour, for kite skiing and wind loading. Area: 50.45–53.0°N,
+v1 of the slope-wind map: whether the wind blows **up** (green), **across** (red) or **down** (blue) each
+slope, and how hard, hour by hour, for kite skiing and wind loading. Area: 50.45–53.0°N,
 118.75–114.6°W (Revelstoke and the Monashees, Golden, Jasper, Banff, Kananaskis).
 Plan: "Slope-Wind Map & Backcountry Maps — Implementation Plan" (Claude Doc).
 
@@ -10,8 +10,12 @@ upslope = -(u·dₑ + v·dₙ) × 3.6  km/h
 ```
 `(u, v)` is true-north model wind, `(dₑ, dₙ)` the 30 m downslope unit vector.
 Cross-slope mode shows `cross = −u·dₙ + v·dₑ` (+ = from your left as you face uphill).
-Grey = flat (< 2°). The kite filter (default wind 15–70 km/h, slope 5–25°, ≤ 60° off
-straight upslope) washes out everything else.
+In the up/down view the hue is only the angle between the wind and straight upslope (green 0°, through
+yellow and orange to red 90°, through magenta to blue 180°; left and right look the same) and flat ground
+(< 4°) is the 0° green. Strength is the total wind speed: nearly transparent below the kite filter's minimum,
+then more solid and darker up to "Full colour at". `web/src/lib/slopecolor.ts` is the one definition, for the
+shader, the arrows, the text and the legend. The kite filter (default wind 15–70 km/h, slope 5–25°, ≤ 60° off
+straight upslope) washes out in pale grey whatever else has enough wind.
 
 ## Layout
 

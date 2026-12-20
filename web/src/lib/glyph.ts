@@ -2,13 +2,15 @@
 //
 //   brown pointer on the rim = fall line: points downhill (the aspect), bigger = steeper
 //   arrow        = where the wind is blowing, longer = stronger;
-//                  red if it blows up the slope, blue if down, gold on flat ground
+//                  coloured like the map (lib/slopecolor.ts): green up the slope or on flat ground,
+//                  red across it, blue down it, darker = stronger
 //
 // Drawn north-up, then turned by the map's bearing so it stays true when the map rotates.
 // Geometry here; components/Glyph.tsx draws it.
 
 import { compass } from "./data";
 import { weatherText } from "./met";
+import { arrowColor, offUpslope } from "./slopecolor";
 import type { GlyphInfo } from "./types";
 
 export const GLYPH_SIZE = 72;
@@ -30,11 +32,11 @@ export interface GlyphShapes {
   arrow: { line: { x1: number; y1: number; x2: number; y2: number }; head: string; color: string } | null;
 }
 
-export const UP_COLOR = "#d73027";
-export const DOWN_COLOR = "#2166c4";
-export const FLAT_COLOR = "#e0a400";
+/** The wind speeds where the map's colour starts and is full: the kite filter's minimum and "Full colour at". */
+export type WindRange = readonly [min: number, full: number];
 
-export function glyphShapes(info: GlyphInfo, mapBearing = 0): GlyphShapes {
+/** `range` defaults to the app's default settings. */
+export function glyphShapes(info: GlyphInfo, mapBearing = 0, range: WindRange = [15, 40]): GlyphShapes {
   const [nx, ny] = dirVec(-mapBearing);
   const north = { x1: C + nx * (RING - 4), y1: C + ny * (RING - 4), x2: C + nx * RING, y2: C + ny * RING };
   let fall: string | null = null;
@@ -52,7 +54,7 @@ export function glyphShapes(info: GlyphInfo, mapBearing = 0): GlyphShapes {
   if (w && w.speed > 0.5) {
     const [dx, dy] = dirVec((w.from + 180) % 360 - mapBearing);
     const len = arrowLen(w.speed);
-    const color = info.flat ? FLAT_COLOR : w.up >= 0 ? UP_COLOR : DOWN_COLOR;
+    const color = arrowColor(info.flat ? 0 : offUpslope(w.up, w.speed, info.slope), w.speed, ...range);
     const hx = C + (dx * len) / 2 + dx * 4, hy = C + (dy * len) / 2 + dy * 4;
     const px = -dy, py = dx;
     arrow = {

@@ -3,13 +3,14 @@
 //   upslope = -(u * de + v * dn) * 3.6   km/h
 //
 // (u, v) is true-north wind (m/s) sampled bilinearly from the 2 km wind grid,
-// (de, dn) the 30 m downslope unit vector. Red = wind blowing uphill,
-// blue = downhill (lee, where snow loads), grey = flat (< 2°).
+// (de, dn) the 30 m downslope unit vector. The hue is the angle between the wind and
+// straight upslope (green = up the slope, red = across it, blue = down it, where snow loads);
+// transparency and darkness show the total wind speed. See lib/slopecolor.ts.
 //
 // Cross-slope mode shows the component along the contour instead:
 //   cross = -u * dn + v * de   (+ = crossing from your left as you face uphill)
 // orange = from the left, teal = from the right.
-// Flat ground (below the flat threshold) is gold, scaled by total wind: lakes and
+// Flat ground (below the flat threshold) is green, scaled by total wind: lakes and
 // meadows kite in any direction, so the kite filter only checks wind speed there.
 //
 // Snow-transport mode (comp 2): windA/windB hold where snow was blown over the last 24 h and the
@@ -24,6 +25,7 @@
 import type { CustomLayerInterface, CustomRenderMethodInput, Map as MapLibreMap, OverscaledTileID } from "maplibre-gl";
 import { mapShaderChain, type MapUniforms } from "./pipeline";
 import { EXTENT, MESH, gridMesh, hidden, meshRows, overlaps } from "./relief";
+import { slopeColorGlsl } from "./slopecolor";
 import { LEE_COS, PRIOR_MIN, SNOW_FULL, SNOW_MIN_SLOPE } from "./snow";
 import { normBounds, toNorm } from "./data";
 import type { Field } from "./tiles";
@@ -135,17 +137,17 @@ vec2 windAt(sampler2D t, float elev) {
 }
 
 const vec3 NEUTRAL = vec3(0.80);
-const vec3 UP = vec3(0.86, 0.17, 0.15);     // red
-const vec3 DOWN = vec3(0.10, 0.39, 0.80);   // blue
 const vec3 MORE = vec3(0.45, 0.22, 0.78);   // violet: A more upslope than B
 const vec3 LESS = vec3(0.05, 0.55, 0.30);   // green: A less upslope than B
 const vec3 FROM_LEFT = vec3(0.93, 0.47, 0.08);  // orange
 const vec3 FROM_RIGHT = vec3(0.0, 0.58, 0.55);  // teal
-const vec3 FLAT = vec3(0.98, 0.76, 0.0);        // gold: flat ground, by total wind
 const vec3 LOAD = vec3(0.62, 0.10, 0.52);       // magenta-purple: loading (lee)
 const vec3 XLOAD = vec3(0.93, 0.60, 0.10);      // amber: cross-loading
 const vec3 SCOUR = vec3(0.45, 0.62, 0.80);      // pale steel blue: scouring (windward)
 const vec3 REVERSE = vec3(1.0, 0.86, 0.10);     // yellow stripes: reverse loading
+
+// Hue by angle off upslope, darkness and opacity by total wind, generated from lib/slopecolor.ts.
+${slopeColorGlsl()}
 
 float comp(vec2 w, vec2 d) {
   return u_comp == 1 ? -w.x * d.y + w.y * d.x : -dot(w, d);
@@ -230,7 +232,7 @@ void main() {
   float dl = length(d);
   d = dl > 0.01 ? d / dl : vec2(0.0);
   float slope = t.b * 90.0;
-  float shade = 0.45 + 0.75 * t.a;
+  float relief = 0.45 + 0.75 * t.a, shade = relief;
   float elev = u_elevEnc.x + eb * 255.0 * u_elevEnc.y;
 
   vec2 wa = windAt(u_windA, elev) * 3.6;
@@ -238,7 +240,12 @@ void main() {
   vec3 col;
   float spd = length(wa);
   // Flat ground (lakes, meadows, valley flats): direction doesn't matter, only total wind.
-  bool isFlat = slope < u_flat;
+  bool byAngle = u_mode == 0 && u_comp == 0;    // the up/down slope view
+  // By angle, ground with no fall line (slope stored as 0, as in offUpslope) is flat whatever the threshold:
+  // there is nothing to measure the angle from.
+  bool isFlat = slope < u_flat || (byAngle && (dl <= 0.01 || t.b < 0.5 / 255.0));
+  float cosUp = isFlat || spd < 0.01 ? 1.0 : upA / spd;
+  float alpha = u_opacity;
   if (u_comp == 2) {
     vec2 q = windAt(u_windA, elev);             // transport units, not m/s
     float m = length(q);
@@ -259,23 +266,32 @@ void main() {
   if (u_mode == 1) {
     vec2 wb = windAt(u_windB, elev) * 3.6;
     col = isFlat ? diverge(spd - length(wb), LESS, MORE) : diverge(comp(wa, d) - comp(wb, d), LESS, MORE);
+  } else if (byAngle) {
+    col = slopeColor(cosUp, slopeStrength(spd, u_filt.x, u_scale));
+    alpha *= slopeAlpha(spd, u_filt.x, u_scale);
+    shade = 0.72 + 0.39 * t.a;                  // gentler relief: here darkness means wind
   } else if (isFlat) {
-    col = mix(NEUTRAL, FLAT, pow(clamp(spd / u_scale, 0.0, 1.0), 0.75));
-  } else if (u_comp == 1) {
-    col = diverge(comp(wa, d), FROM_RIGHT, FROM_LEFT);
+    col = mix(NEUTRAL, slopeColor(1.0, 0.5), pow(clamp(spd / u_scale, 0.0, 1.0), 0.75));
   } else {
-    col = diverge(upA, DOWN, UP);
+    col = diverge(comp(wa, d), FROM_RIGHT, FROM_LEFT);
   }
-  float alpha = u_opacity;
   bool stripe = false;
   if (u_filter == 1 && u_mode == 0) {
+    // the kite filter: flat ground only needs the wind range
     bool windOk = spd >= u_filt.x && spd <= u_filt.y;
     bool ok = isFlat ? windOk
-            : windOk && slope >= u_filt.z && slope <= u_filt.w && spd > 0.0 && upA / spd >= u_cosOff;
-    if (!ok) { col = mix(col, vec3(0.93), 0.82); alpha *= 0.55; }
+            : windOk && slope >= u_filt.z && slope <= u_filt.w && spd > 0.0 && cosUp >= u_cosOff;
+    // By angle, only terrain with enough wind turns grey: below the minimum the colour has already faded out.
+    if (!ok && !(byAngle && spd < u_filt.x)) {
+      col = mix(col, vec3(0.93), 0.82);
+      alpha = 0.55 * u_opacity * (byAngle ? slopeOnset(spd, u_filt.x, u_scale) : 1.0);
+      shade = relief;
+    }
     stripe = ok && u_stripes == 1;
   }
   col *= shade;
+  if (byAngle) col = min(col, 1.0);
+  vec4 px = vec4(col * alpha, alpha);           // premultiplied
   if (stripe) {
     // the lattice level for this pixel's scale; around a doubling the two levels cross-fade
     float px0 = u_cellPx * gl_FragCoord.w;
@@ -284,10 +300,12 @@ void main() {
     vec2 m = vec2(0.0);
     if (f < 1.0) m += (1.0 - f) * dashes(n, px0 / n, cdx, cdy);
     if (f > 0.0) m += f * dashes(2.0 * n, 0.5 * px0 / n, cdx, cdy);
-    col = mix(col, vec3(1.0), 0.5 * (m.y - m.x));
-    col = mix(col, vec3(0.07), 0.88 * m.x);
+    // the dashes keep the full opacity where the colour under them is nearly transparent
+    float edge = byAngle ? 0.5 + 0.25 * slopeStrength(spd, u_filt.x, u_scale) : 0.5;   // brighter on dark colours
+    px = mix(px, vec4(vec3(1.0), 1.0) * u_opacity, edge * (m.y - m.x));
+    px = mix(px, vec4(vec3(0.07), 1.0) * u_opacity, 0.88 * m.x);
   }
-  o = vec4(col * alpha, alpha);
+  o = px;
 }`;
 
 function compile(gl: WebGL2RenderingContext, type: GLenum, src: string): WebGLShader {
