@@ -637,7 +637,7 @@ Exposed ridgetops (Nakiska, Bosworth Upper, Tangle, Lookout): 10 m × WindNinja 
 The point chart's wind view has two line sets (URL `ln=corr`): **All models** at the chosen level, or
 **every correction** of the selected model: 10 m, 10 m × WindNinja, the blend (left out where it
 equals 10 m or 700 hPa), 700 hPa and the gap-flow estimate, with the station's observations, on the
-total, up/down and cross panels. The reader judges which fits the spot.
+total-wind panel. The reader judges which fits the spot.
 
 ## Point view and the correction pipeline (0.18)
 

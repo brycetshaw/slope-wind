@@ -1,7 +1,7 @@
 // Point detail chart: small multiples sharing one time axis, one line per model.
-//   Total wind (km/h) · Up (+) / down (−) slope · Cross-slope (+ from your left facing uphill)
+//   Total wind (km/h) · temperature, precipitation and freezing level · cloud cover
 // One y-axis per panel, thin lines, one crosshair across all panels, a tooltip with
-// every model's values, and a table view. On flat ground only the total is shown.
+// every model's values, and a table view.
 
 import { TZ, hourOf } from "./format";
 import type { ChartSeries, Station } from "./types";
@@ -12,9 +12,8 @@ const fmtFull = new Intl.DateTimeFormat("en-CA", {
 });
 const fmtShort = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, weekday: "short", hour: "numeric", minute: "2-digit" });
 const compass = (deg: number): string => ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(((deg % 360) + 360) % 360 / 45) % 8];
-const sg = (v: number): string => `${v > 0 ? "+" : ""}${Math.round(v)}`;
 
-export type Field = "speed" | "up" | "cross" | "temp" | "precip" | "fzl" | "cloud" | "clow" | "cmid" | "chigh" | StationField;
+export type Field = "speed" | "temp" | "precip" | "fzl" | "cloud" | "clow" | "cmid" | "chigh" | StationField;
 /** Station panels: direction (deg from), mm in each hour, its running total, snow depth (cm), SWE (mm). */
 export type StationField = "wdir" | "pcph" | "pcpt" | "snowd" | "swe";
 export type TimesKey = "times" | "wtimes" | "ptimes" | "ctimes" | "dtimes" | "htimes" | "qtimes";
@@ -41,9 +40,6 @@ export interface Panel {
   /** Which time array of a series this field uses (default "times"). */
   times?: TimesKey;
   band?: boolean;
-  slope?: boolean;
-  top?: string;
-  bottom?: string;
   zero?: boolean;
   refKey?: "elev";
   refLabel?: string;
@@ -63,8 +59,6 @@ export function fmtVal(field: Field, v: number, s: ChartSeries, i: number): stri
       const g = s.gust?.[i], gf = s.gf?.[i];
       return `${Math.round(v)} km/h${s.from?.[i] != null ? ` ${compass(s.from[i])}` : ""}${g != null ? `, gust ${Math.round(g)}` : ""}${gf != null && gf >= 1.5 ? ` (×${gf.toFixed(1)})` : ""}`;
     }
-    case "up": return `up ${sg(v)}`;
-    case "cross": return `cross ${sg(v)}`;
     case "temp": return `${v.toFixed(1)} °C`;
     case "precip": {
       if (v < 0.05) return "total 0";
@@ -95,7 +89,6 @@ export function fmtCell(field: Field, v: number, s: ChartSeries, i: number): str
       const g = s.gust?.[i];
       return `${Math.round(v)}${s.from?.[i] != null ? ` ${compass(s.from[i])}` : ""}${g != null ? ` g${Math.round(g)}` : ""}`;
     }
-    case "up": case "cross": return sg(v);
     case "temp": return `${v.toFixed(1)}°`;
     case "precip": return v < 0.05 ? "dry" : fmtVal(field, v, s, i).replace(/^total /, "");
     case "fzl": return `${Math.round(v / 10) * 10} m`;
@@ -113,8 +106,6 @@ export const TOUCH_QUERY = "(max-width: 700px), (hover: none)";
 // range: "zero" = 0..max, "sym" = -lim..lim, "auto" = min..max (padded). times: which time array.
 export const WIND_PANELS: Panel[] = [
   { field: "speed", short: "Wind km/h", title: "Total wind, km/h (dashed: gusts, grey: model range)", range: "zero", band: true },
-  { field: "up", short: "Up/down", title: "Up / down slope, km/h", range: "sym", top: "uphill", bottom: "downhill", slope: true },
-  { field: "cross", short: "Cross", title: "Cross-slope (facing uphill), km/h", range: "sym", top: "from left", bottom: "from right", slope: true },
 ];
 export const WEATHER_PANELS: Panel[] = [
   { field: "temp", short: "Temp", times: "wtimes", title: "Temperature at this elevation, °C", range: "auto", zero: true },
@@ -190,11 +181,11 @@ export const fmtTipTime = (t: number): string => fmtFull.format(t);
 export const fmtReadoutTime = (t: number): string => fmtShort.format(t).replace(/:00/, "");
 export const fmtDayTick = (t: number): string => fmtDay.format(t);
 
-/** The panels worth drawing: those with data, minus the slope panels on flat ground. */
-export function visiblePanels(which: Panel[], series: ChartSeries[], flat: boolean): Panel[] {
+/** The panels worth drawing: those with data, and none otherwise. */
+export function visiblePanels(which: Panel[], series: ChartSeries[]): Panel[] {
   // the precipitation panel stays (saying "not enough data") while any model has weather but no usable total
   const noTotal = (P: Panel) => P.field === "precip" && series.some((s) => s.key !== "obs" && !s.extra && s.wtimes?.length);
-  return which.filter((P) => !(flat && P.slope) && (series.some((s) => has(s, P)) || noTotal(P)));
+  return which.filter((P) => (series.some((s) => has(s, P)) || noTotal(P)));
 }
 
 /** Every time with a value in any shown panel. */
