@@ -46,7 +46,7 @@ sensor glitch (below). ECCC SWOB gives depth only. Nothing in our feeds is a man
 
 All run on the cleaned series (spike test, then a centred 3 h median), except (d).
 
-- **(a) Ratchet, 1 cm floor.** A base follows the series down at once, and up only when the series is ≥1 cm above
+- **(a) Ratchet, 1 cm floor** (shipped with 1.5 cm, rises counted only when *more* than that above the base, to kill whole-cm flicker). A base follows the series down at once, and up only when the series is ≥1 cm above
   it. Each such rise counts. Slow snow (0.3 cm/h) still adds up, jitter below the floor does not. Settling between
   pulses is credited, because the base follows it down. Wind: a scour-then-refill cycle is counted again.
   The floor hardly matters after smoothing: Bosworth 7 d is 39.6 / 39.9 / 39.2 / 38.0 cm at 0.5 / 1 / 1.5 / 2 cm.

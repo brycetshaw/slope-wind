@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { STATION_MIN_ZOOM, depthChange, depthChange24, fmtObsWind, latestReportLabel, mergeNoWind, notReported, obsAt, precipWindow, reports, rowAt, stationSeries, stationsInView } from "./stations";
+import { STATION_MIN_ZOOM, depthChange, depthChange24, fmtObsWind, latestReportLabel, mergeNoWind, newSnow, notReported, obsAt, precipWindow, reports, rowAt, stationSeries, stationsInView } from "./stations";
 import type { Station } from "./types";
 
 const H = 3600e3;
@@ -145,4 +145,19 @@ describe("latestReportLabel", () => {
     expect(latestReportLabel(st, { i: 3, stale: 5 * H }, Date.now() + 48 * H)).toMatch(/^latest report: .+/);
     expect(latestReportLabel(st, { i: 3, stale: 0 }, Date.now() + 48 * H)).toBeNull();
   });
+});
+
+it("counts new snow that has since settled, and ignores sensor glitches", () => {
+  const times = Array.from({ length: 100 }, (_, k) => t0 + k * H), now = times[99];
+  // 97.3 peak, settles to 88.2, then rises to 94.2: net about +4, new snow about 6
+  const depth = (k: number) => (k < 78 ? 90.3 : k < 88 ? 90.3 - ((k - 77) * 2.1) / 10 : k < 90 ? 88.2 : k < 95 ? 88.2 + (k - 89) * 1.2 : 94.2);
+  const st = station({ times, spd: times.map(() => null), hs: times.map((_, k) => (k === 80 ? -253.5 : k === 92 ? 220.9 : depth(k))) });
+  expect(newSnow(st, 24, now)).toBeGreaterThan(5); // the ratchet leaves under 1 cm of the last rise uncounted
+  expect(newSnow(st, 24, now)).toBeLessThan(6.5);
+  expect(depthChange(st, 24, now)).toBeCloseTo(4, 0);
+  expect(newSnow({ ...st, hs: times.map((_, k) => 50 + (k % 2) * 0.6) }, 24, now)).toBe(0); // jitter is not snow
+  expect(newSnow({ ...st, hs: times.map(() => null) }, 24, now)).toBeNull();
+  expect(newSnow({ ...st, hs: times.map((_, k) => 50 + (k % 2)) }, 24, now)).toBe(0); // whole-cm 50/51 flicker
+  expect(newSnow({ ...st, hs: times.map((_, k) => (k < 90 ? 50 : 400)) }, 24, now)).toBeNull(); // a sensor reset is not snow
+  expect(newSnow({ ...st, hs: times.map((_, k) => (k > 79 && k < 93 ? null : depth(k))) }, 24, now)).toBeNull(); // over a third of the window missing
 });

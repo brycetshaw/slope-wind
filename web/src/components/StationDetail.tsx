@@ -6,7 +6,7 @@ import { STATION_GROUPS, gapHours, fmtReadoutTime, stationReadings, valuesOf } f
 import { compass } from "../lib/data";
 import { TZ, fmtTime } from "../lib/format";
 import type { Settings } from "../lib/settings";
-import { OBS_WINDOWS, depthChange, fmtSince, lastWith, notReported, precipWindow, reports, rowAt, windowEnd, type ObsField } from "../lib/stations";
+import { OBS_WINDOWS, depthChange, fmtSince, lastWith, newSnow, notReported, precipWindow, reports, rowAt, windowEnd, type ObsField } from "../lib/stations";
 import type { Pin, Station } from "../lib/types";
 import { Chart } from "./Chart";
 import { PinForm } from "./Detail";
@@ -146,16 +146,25 @@ function Totals({ st, now }: { st: Station; now: number }) {
           )}
           {hs && (
             <tr>
-              <th>Snow depth{until("hs")}</th>
+              <th>Net change{until("hs")}<small>snow depth</small></th>
               {OBS_WINDOWS.map((h) => {
                 const d = depthChange(st, h, now);
                 return <td key={h}>{d == null ? <small>no data</small> : d === "jump" ? <small>sensor jump</small> : <b>{signedCm(d)}</b>}</td>;
               })}
             </tr>
           )}
+          {hs && (
+            <tr>
+              <th>New snow<small>settling allowed for</small></th>
+              {OBS_WINDOWS.map((h) => {
+                const n = newSnow(st, h, now);
+                return <td key={h}>{n == null ? <small>no data</small> : <b>{n < 0.5 ? "0 cm" : `+${num(n, 0)} cm`}</b>}</td>;
+              })}
+            </tr>
+          )}
         </tbody>
       </table>
-      {hs && <p className="hint">Snow depth: change between the medians of the three or more readings nearest each end, so one wild reading doesn't count.</p>}
+      {hs && <p className="hint">Net change: between the medians of the three or more readings nearest each end, so one wild reading doesn't count. New snow: the rises in the depth, wild readings dropped and 1 cm of jitter ignored, so snow that has since settled still counts.</p>}
       {pcp && st.rain_only && <p className="hint warn">This gauge measures rain and under-reads snow. A 0 in freezing weather doesn't mean it was dry.</p>}
     </section>
   );
