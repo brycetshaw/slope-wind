@@ -1,11 +1,11 @@
 // Point detail chart: small multiples sharing one time axis, one line per series (see lib/chart.ts).
-// Desktop: hover crosshair + tooltip, click to pick a time. Touch screens: no tooltip (it jumps
+// Desktop: hover crosshair + tooltip, click to pick a time (mouse). Touch screens: no tooltip (it jumps
 // around under a finger); a fixed table shows every series at the selected time instead, and
-// tapping / dragging sideways on the chart moves the time.
+// dragging sideways on the chart scrubs the time (a plain tap does nothing).
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import {
-  TOUCH_QUERY, WIND_PANELS, allTimes, areaPath, axisTicks, dayTicks, fmtCell, fmtDayTick, fmtReadoutTime, fmtTipTime, fmtVal,
+  TOUCH_QUERY, WIND_PANELS, allTimes, areaPath, axisTicks, dayTicks, spacedTicks, SCRUB_PX, fmtCell, fmtDayTick, fmtReadoutTime, fmtTipTime, fmtVal,
   dotLone, linePath, nearestIndex, noReadings, panelAxis, tolOf, tableRows, tickLabel, valueAt, valuesOf, visiblePanels, timesOf, type Panel, type StationSeries,
 } from "../lib/chart";
 import { spreadBand } from "../lib/spread";
@@ -60,6 +60,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
   const svgRef = useRef<SVGSVGElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
   const lastPick = useRef<number | null>(null);
+  const start = useRef<{ x: number; y: number } | null>(null);
 
   const panels = visiblePanels(which, series, flat);
   const all = allTimes(panels, series);
@@ -97,17 +98,32 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
     const t = tAt(e.clientX);
     if (t !== lastPick.current) { lastPick.current = t; onPick?.(t); }
   };
-  const hitHandlers = touch ? {
-    // tap, or drag sideways, to move the selected time; vertical drags still scroll the panel
-    onPointerDown: (e: PointerEvent<SVGRectElement>) => { lastPick.current = null; e.currentTarget.setPointerCapture(e.pointerId); pick(e); },
-    onPointerMove: (e: PointerEvent<SVGRectElement>) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) pick(e); },
-  } : {
-    onPointerMove: (e: PointerEvent) => setHover(tAt(e.clientX)),
-    onPointerLeave: () => setHover(null),
-    onClick: (e: React.MouseEvent) => onPick?.(tAt(e.clientX)),
+  const hitHandlers = {
+    // mouse: pick on press (and hover on wide windows). Touch / pen: only a deliberate sideways drag
+    // (> SCRUB_PX, more horizontal than vertical) moves the time; taps and vertical scrolls do nothing.
+    onPointerDown: (e: PointerEvent<SVGRectElement>) => {
+      lastPick.current = null;
+      if (e.pointerType === "mouse") { if (e.button === 0) onPick?.(tAt(e.clientX)); return; }
+      start.current = { x: e.clientX, y: e.clientY };
+    },
+    onPointerMove: (e: PointerEvent<SVGRectElement>) => {
+      if (e.pointerType === "mouse") { if (!touch) setHover(tAt(e.clientX)); return; }
+      const s = start.current;
+      if (!s) return;
+      if (!e.currentTarget.hasPointerCapture(e.pointerId)) {
+        const dx = Math.abs(e.clientX - s.x), dy = Math.abs(e.clientY - s.y);
+        if (dx <= SCRUB_PX || dx <= dy) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }
+      pick(e);
+    },
+    onPointerUp: () => { start.current = null; },
+    onPointerCancel: () => { start.current = null; },
+    onPointerLeave: () => { start.current = null; setHover(null); },
     onFocus: () => setHover(current),
     onBlur: () => setHover(null),
   };
+
 
   const table = tableOpen ? tableRows(series, panels, all) : null;
   const curIn = current >= t0 && current <= t1;
@@ -216,7 +232,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
         {band && panels.some((P) => P.band) && <text x={W - M.r - 2} y={M.t + 8} className="tick" textAnchor="end">shaded: kite range</text>}
 
         {/* shared time axis */}
-        {dayTicks(t0, t1).map((t) => (
+        {spacedTicks(dayTicks(t0, t1), x).map((t) => (
           <g key={t}>
             <line x1={x(t)} x2={x(t)} y1={M.t + 12} y2={yb} className="grid" />
             <text x={x(t) + 3} y={H - 6} className="tick">{fmtDayTick(t)}</text>

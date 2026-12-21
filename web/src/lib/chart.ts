@@ -308,6 +308,17 @@ export function dayTicks(t0: number, t1: number): number[] {
   return out;
 }
 
+/** Thin out axis labels so neighbours stay at least `minPx` apart: keeps every n-th tick (n from the pixel gap). */
+export function spacedTicks(ticks: number[], x: (t: number) => number, minPx = 48): number[] {
+  if (ticks.length < 2) return ticks;
+  const gap = Math.abs(x(ticks[1]) - x(ticks[0])) || 1;
+  const n = Math.max(1, Math.ceil(minPx / gap));
+  return ticks.filter((_, i) => i % n === 0);
+}
+
+/** Horizontal travel (px) before a touch counts as a scrub rather than a tap. */
+export const SCRUB_PX = 8;
+
 /** Rows of the "Table" view: one per time, one column per series × panel with data. */
 export function tableRows(series: ChartSeries[], panels: Panel[], all: number[]): { head: string[]; rows: string[][] } {
   const shown = series.flatMap((s) => panels.filter((P) => has(s, P)).map((P) => [s, P] as const));
