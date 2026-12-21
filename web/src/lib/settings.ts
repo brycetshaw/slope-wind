@@ -57,7 +57,7 @@ export function parseSettings(search: string): Settings {
     return v != null && v !== "" && !Number.isNaN(+v) ? +v : d;
   };
   const oneOf = <T extends string>(k: string, opts: readonly T[], d: T): T => (opts as readonly string[]).includes(q.get(k) ?? "") ? q.get(k) as T : d;
-  // Fitted by default (0.38): out of sample against stations it beat plain 10 m and the blend for every
+  // Fitted by default (0.44): out of sample against stations it beat plain 10 m and the blend for every
   // model that has a fit, and a model without one shows plain 10 m. Every link carries lev, so old links keep theirs.
   // The key changed from "lv" when the blend (lv=2) was retired as the default, which ran +20 to +35 km/h high above 2,200 m.
   // "wmax" (was "smax") so old links, which always carry smax=35, get the 15–70 default; same trick as "lev" for "lv".

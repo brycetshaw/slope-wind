@@ -2,6 +2,7 @@
 // switch. The default is the best stack (lib/corrections BEST); "Reset to best" returns to it.
 
 import { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import type { SetSettings } from "../hooks/useSettings";
 import type { CalibFile, FitUse } from "../lib/calib";
 import { BEST, notBest } from "../lib/corrections";
@@ -18,10 +19,10 @@ export function scoreLines(calib: CalibFile | null, model: string): Record<"10m"
   const none = "no score yet";
   return {
     "10m": m("10m") ? `Plain 10 m wind: typical miss ${m("10m")}.` : `Plain 10 m wind: ${none}.`,
-    blend: m("blend") ? `Typical miss ${m("blend")}, worse than plain 10 m (${m("10m")}).` : `Height blend: ${none}.`,
-    fit: m("fit") ? `Typical miss ${m("fit")}, against ${m("10m")} for plain 10 m and ${m("blend")} for the blend.` : `${none} for this model: it shows plain 10 m wind.`,
+    blend: m("blend") ? `Typical miss ${m("blend")}, ${(sc!.blend.all ?? 0) > (sc!["10m"].all ?? 0) ? "worse" : "better"} than plain 10 m (${m("10m")}).` : `Height blend: ${none}.`,
+    fit: m("fit") ? `Typical miss ${m("fit")}, against ${m("10m")} for plain 10 m and ${m("blend")} for the blend.` : `${none} for this model.`,
     gap: g?.["10m"] != null && g.cv_mslp != null ? `At valley and pass stations: ${km(g["10m"])} for plain 10 m, ${km(g.cv_mslp)} with gap flow.` : `Gap flow: ${none}.`,
-    wn: "A small gain: about 0.1 km/h better than plain 10 m at the stations (HRDPS, Dec 2026), and it can add direction detail the score doesn't show.",
+    wn: "No score of its own here; /skill has a 10 m × WindNinja column per station.",
   };
 }
 
@@ -36,9 +37,9 @@ export function CorrectionsModal({ s, set, calib, fit, modelLabel, onClose }: {
   const rows: Row[] = [
     { id: "fit", name: "Fitted to stations", on: s.level === 3,
       what: "Mixes in some 700 hPa wind by elevation and scales the speed, fitted to weather-station observations.",
-      score: sc.fit, note: hasFit ? undefined : `${modelLabel} has no fit yet, so the map shows plain 10 m.` },
+      score: sc.fit, note: hasFit ? undefined : `${modelLabel}: ${fit?.how ?? "no fit yet"}.` },
     { id: "wn", name: "WindNinja terrain", on: s.wn, scope: "pins and stations only",
-      what: "Reshapes the wind with the real terrain around a spot: speed-up over crests, shelter in hollows.", score: sc.wn },
+      what: "Reshapes the 10 m wind with the real terrain around a spot: speed-up over crests, shelter in hollows. Used where there is no station fit (e.g. RRFS); where a fit exists the fit takes priority, except at stations whose own fit includes it.", score: sc.wn },
     { id: "gap", name: "Gap flow", on: s.gap, scope: "pins and stations in valleys only",
       what: "A separate dashed estimate for valleys, basins and passes that channel wind along them.", score: sc.gap },
     { id: "height", name: "Height blend", on: s.level === 2,
@@ -48,14 +49,28 @@ export function CorrectionsModal({ s, set, calib, fit, modelLabel, onClose }: {
   ];
   const change = (r: Row) => (v: boolean) => set(r.id === "gap" ? { gap: v } : toggle(r.id, v, s.level));
   const ref = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } };
-    document.addEventListener("keydown", esc, true);
-    ref.current?.querySelector<HTMLElement>("input,button")?.focus();
-    return () => document.removeEventListener("keydown", esc, true);
-  }, [onClose]);
-  return (
-    <div id="corrModal" style={{ position: "fixed", inset: 0, zIndex: 50, background: "#000a", display: "flex", alignItems: "center", justifyContent: "center", padding: 12 }}
+    const opener = document.activeElement as HTMLElement | null;
+    const box = ref.current;
+    const items = () => [...(box?.querySelectorAll<HTMLElement>("input,button,a[href]") ?? [])].filter((e) => !(e as HTMLInputElement).disabled);
+    items()[0]?.focus();
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.stopPropagation(); closeRef.current(); return; }
+      if (e.key !== "Tab") return;
+      const f = items();
+      if (!f.length) return;
+      const first = f[0], last = f[f.length - 1], at = document.activeElement;
+      if (!box?.contains(at)) { e.preventDefault(); first.focus(); }
+      else if (e.shiftKey && at === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
+    };
+    document.addEventListener("keydown", key, true);
+    return () => { document.removeEventListener("keydown", key, true); opener?.focus(); };
+  }, []);
+  return createPortal(
+    <div id="corrModal" style={{ position: "fixed", inset: 0, zIndex: 1000, background: "#000a", display: "flex", alignItems: "center", justifyContent: "center", padding: 12 }}
       onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div ref={ref} role="dialog" aria-modal="true" aria-label="Wind corrections"
         style={{ background: "var(--surface-2)", border: "1px solid var(--line)", borderRadius: 10, padding: "14px 16px", maxWidth: 440, width: "100%", maxHeight: "90vh", overflow: "auto", boxShadow: "0 8px 30px #000c" }}>
@@ -85,7 +100,8 @@ export function CorrectionsModal({ s, set, calib, fit, modelLabel, onClose }: {
           <button type="button" disabled={!notBest(s)} onClick={() => set({ level: BEST.level, wn: BEST.wn, gap: BEST.gap })}>Reset to best</button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
