@@ -10,7 +10,6 @@ import type { Settings } from "../lib/settings";
 import { OBS_WINDOWS, agoLabel, dailyNewSnow, fmtObsWind, depthChange, fmtSince, lastWith, newSnow, notReported, precipWindow, reports, rowAt, windowEnd, type ObsField } from "../lib/stations";
 import type { Pin, Station } from "../lib/types";
 import { Chart } from "./Chart";
-import { PinForm } from "./Detail";
 import { useHeightVar } from "./TimeBar";
 
 const HOUR = 3600e3;
@@ -33,7 +32,6 @@ interface Props {
   /** Back from the model view: the keyboard goes on from the button that opened it. */
   returned: boolean;
   onClose: () => void;
-  onPin: (name: string) => Promise<boolean>;
 }
 
 const day = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, weekday: "long", month: "short", day: "numeric" });
@@ -294,7 +292,7 @@ function Selected({ st, t, i, now }: { st: Station; t: number; i: number; now: n
   return <div className="sd-sel"><b>{fmtReadoutTime(st.times[i])} · {ago(st.times[i])}</b> <span>{bits.join(" · ")}</span></div>;
 }
 
-export function StationDetail({ st, pin, suspectAt, s, t, setTime, onForecast, opening, returned, onClose, onPin }: Props) {
+export function StationDetail({ st, pin, suspectAt, s, t, setTime, onForecast, opening, returned, onClose }: Props) {
   const header = useHeightVar("--hd-h");
   const now = Date.now(), hour = Math.floor(now / HOUR) * HOUR;
   const sel = useMemo(() => rowAt(st, t), [st, t]);
@@ -319,7 +317,7 @@ export function StationDetail({ st, pin, suspectAt, s, t, setTime, onForecast, o
       <Totals st={st} now={now} />
       <Charts u={s.units} st={st} hour={hour} t={t} setTime={setTime} band={s.filter ? `${s.smin},${s.smax}` : null} />
       <NewSnowBars st={st} now={now} />
-      {pin ? <p className="hint">Pinned as “{pin.name}”.</p> : <PinForm placeholder={st.name} onPin={onPin} />}
+      {pin && <p className="hint">Pinned as “{pin.name}”.</p>}
       <Readings u={s.units} st={st} t={t} sel={sel} suspectAt={suspectAt} />
       </KeepPlace>
     </section>

@@ -74,30 +74,8 @@ interface Props {
   loading: boolean;
   setTime: (t: number) => void;
   onClose: () => void;
-  onPin: (name: string) => Promise<boolean>;
   /** At a station: back to its own readings. */
   onBack?: (() => void) | null;
-}
-
-/** Names this place as a shared pin. */
-export function PinForm({ placeholder, onPin }: { placeholder: string; onPin: (name: string) => Promise<boolean> }) {
-  const [name, setName] = useState("");
-  const [busy, setBusy] = useState(false);
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const n = name.trim() || (placeholder !== "Name this place" ? placeholder : "");
-    if (!n) { (e.currentTarget as HTMLFormElement).querySelector("input")?.focus(); return; }
-    setBusy(true);
-    const ok = await onPin(n);
-    setBusy(false);
-    if (ok) setName("");
-  };
-  return (
-    <form id="pinForm" className="pin-form" onSubmit={submit}>
-      <input id="pinName" maxLength={60} placeholder={placeholder} aria-label="Pin name" value={name} onChange={(e) => setName(e.target.value)} />
-      <button className="text" type="submit" id="pinBtn" disabled={busy}>📍 Pin</button>
-    </form>
-  );
 }
 
 const PANELS = { wind: WIND_PANELS, weather: WEATHER_PANELS, cloud: CLOUD_PANELS, gram: WIND_PANELS };
@@ -286,7 +264,7 @@ function WxLine({ wx, labels }: { wx: Record<string, PointWx | null> | null; lab
   );
 }
 
-export function Detail({ point, pin, station, suspect = null, decoupled = false, nowWhy = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, lookAlong, labels, s, set, series, loading, setTime, onClose, onPin, onBack = null }: Props) {
+export function Detail({ point, pin, station, suspect = null, decoupled = false, nowWhy = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, lookAlong, labels, s, set, series, loading, setTime, onClose, onBack = null }: Props) {
   const header = useHeightVar("--hd-h", 6);
   // opened from the station view's button, which is gone now: the keyboard goes on from the way back
   const back = useRef<HTMLButtonElement>(null);
@@ -339,7 +317,6 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
       <WxLine wx={wx} labels={labels} />
       <PastPrecip series={series} labels={labels} />
       {snow && <div id="ptSnow" className={snow.reverse ? "reverse" : snow.kind}>{short(labels[s.a] ?? s.a)}: {snowText(snow)}</div>}
-      {!pin && <PinForm placeholder={point.placeholder} onPin={onPin} />}
       <Seg name="chartView" className="seg small" value={s.chartView} onChange={(chartView) => set({ chartView })}
         options={[["wind", "Wind"], ["weather", "Temp, precip & FZL"], ["cloud", "Cloud"], ["gram", "Windgram"]]} />
       {s.chartView === "wind" && focus && (

@@ -54,7 +54,7 @@ function ModelSelect({ id, label, value, manifest, disabled, onChange }: {
   );
 }
 
-export function Controls({ s, set, manifest, hidden, fit = null }: { s: Settings; set: SetSettings; manifest: Manifest | null; hidden: boolean; fit?: FitUse | null }) {
+export function Controls({ s, set, manifest, hidden, fit = null, onAddPin }: { s: Settings; set: SetSettings; manifest: Manifest | null; hidden: boolean; fit?: FitUse | null; onAddPin: () => void }) {
   const [corr, setCorr] = useState(false);
   const calib = useCalib();
   const modelLabel = manifest?.models[s.a]?.label ?? s.a;
@@ -160,6 +160,7 @@ export function Controls({ s, set, manifest, hidden, fit = null }: { s: Settings
         <a href="/how/">How it all works</a>
         <Seg name="units" className="seg small" value={s.units} onChange={(units) => set({ units })} options={UNITS.map((u) => [u, UNIT_LABEL[u]] as [Unit, string])} />
       </div>
+      <button type="button" id="addPinBtn" className="addpin-btn" onClick={onAddPin}>Add pin</button>
       <p className="updated" id="updated">{manifest ? `Data updated ${fmtTime(Date.parse(manifest.updated))}` : ""}</p>
     </div>
   );
