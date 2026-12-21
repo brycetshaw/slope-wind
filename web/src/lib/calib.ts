@@ -8,7 +8,7 @@
 
 import { blendWeight } from "./data";
 import type { WnTable } from "./windninja";
-import { convert, fmtSpeed, unitLabel } from "./units";
+import { TOK_UNIT, tokDec, tokNum } from "./units";
 
 export interface Fit { lo: number; hi: number; wmax: number; scale: number }
 export interface StationFit {
@@ -357,8 +357,9 @@ export function errorRange(calib: CalibFile | null, model: string, elev: number,
 }
 
 const day = (iso: string | undefined) => (iso ? iso.slice(0, 10) : "?");
-const km = (v: number | undefined | null) => (v == null ? "?" : convert(v).toFixed(1));
-const U = () => unitLabel();
+const km = (v: number | undefined | null) => (v == null ? "?" : tokDec(v));  // markers: see renderUnits()
+const U = () => TOK_UNIT;
+const fmtSpeed = tokNum;
 const pc = (x: number) => `${Math.round(x * 100)}%`;
 const rule = (f: Fit) => f.wmax <= 0 ? `no 700 hPa wind, ×${f.scale.toFixed(2)}`
   : `share of 700 hPa wind rising 0 → ${pc(f.wmax)} from ${Math.round(f.lo)} to ${Math.round(f.hi)} m, then ×${f.scale.toFixed(2)}`;

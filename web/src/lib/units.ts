@@ -26,8 +26,22 @@ export function fmtSpeed(kmh: number, u: Unit = current): string {
 export const speedText = (kmh: number, u: Unit = current): string => `${fmtSpeed(kmh, u)} ${UNIT_LABEL[u]}`;
 /** Swaps the "km/h" in a fixed piece of text (a chart title, a column head) for the chosen unit. */
 export const uText = (text: string, u: Unit = current): string => text.replace(/km\/h/g, UNIT_LABEL[u]);
-/** A signed difference, "+3" / "−3" (a unicode minus), rounded like speeds. */
-export function fmtDelta(kmh: number, u: Unit = current): string {
-  const s = fmtSpeed(Math.abs(kmh), u);
-  return `${kmh < 0 ? "−" : "+"}${s}`;
+// Text that is cached or memoised (fit descriptions, why a reading was refused) must not carry a unit: it holds the
+// raw km/h in a marker instead, and renderUnits() turns the markers into the chosen unit where the text is shown.
+/** A speed with its label, "12 kt". */
+export const tokSpeed = (kmh: number): string => `⟦v${kmh}⟧`;
+/** A speed's number only, rounded like speeds. */
+export const tokNum = (kmh: number): string => `⟦n${kmh}⟧`;
+/** A speed with one decimal (error scores). */
+export const tokDec = (kmh: number): string => `⟦d${kmh}⟧`;
+/** The unit label. */
+export const TOK_UNIT = "⟦u⟧";
+export function renderUnits(text: string, u: Unit = current): string {
+  return text.replace(/⟦([vnd])(-?[\d.e+-]+)⟧/g, (_, k: string, n: string) =>
+    k === "v" ? speedText(+n, u) : k === "n" ? fmtSpeed(+n, u) : convert(+n, u).toFixed(1)).replace(/⟦u⟧/g, UNIT_LABEL[u]);
 }
+
+/** A speed field's text for the chosen unit (two decimals at most, no trailing zeros), from the stored km/h. */
+export const toInput = (kmh: number, u: Unit = current): string => String(+convert(kmh, u).toFixed(2));
+/** The km/h to store for a number typed in the chosen unit (two decimals, so the box shows what was typed). */
+export const fromInput = (v: number, u: Unit = current): number => +(v / PER_KMH[u]).toFixed(2);

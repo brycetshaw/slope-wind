@@ -169,7 +169,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
           const isSpeed = P.field === "speed";
           // speeds are km/h inside; the speed axis is laid out (and ticked) in the chosen unit, f converts a value onto it
           const f = isSpeed ? unitFactor() : 1;
-          const axis = panelAxis(P, series.flatMap((s) => [...(valuesOf(s, P.field) || []), ...(isSpeed ? s.gust || [] : [])].map((v) => v == null ? v : v * f)), refV);
+          const axis = panelAxis(P, series.flatMap((s) => [...(valuesOf(s, P.field) || []), ...(isSpeed ? s.gust || [] : [])].map((v) => v == null ? v : v * f)), refV, 10 * f);
           const spread = isSpeed ? spreadBand(series) : null;
           const { lo, hi } = axis;
           const y = (v: number) => top + 12 + ((hi - v * f) / (hi - lo)) * (PH - 12);

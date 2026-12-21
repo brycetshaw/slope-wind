@@ -10,7 +10,7 @@ import { useCalib } from "../hooks/queries";
 import { notBest } from "../lib/corrections";
 import { slopeText } from "../lib/slopecolor";
 import { Legend } from "./Legend";
-import { UNITS, UNIT_LABEL } from "../lib/units";
+import { UNITS, UNIT_LABEL, type Unit, fmtSpeed, fromInput, toInput, unitFactor, unitLabel } from "../lib/units";
 
 /** A segmented radio group. */
 function Seg<T extends string | number>({ name, value, options, onChange, className = "seg", disabled }: {
@@ -29,13 +29,16 @@ function Seg<T extends string | number>({ name, value, options, onChange, classN
 export { Seg };
 
 /** Number input that keeps what's typed and only reports numbers (an empty box is ignored). */
-function NumField({ id, value, onChange, ...rest }: {
+function NumField({ id, value, onChange, speed, ...rest }: {
   id: string; value: number; onChange: (v: number) => void; min: number; max: number; step: number; "aria-label": string;
+  /** A wind speed: stored in km/h, shown and typed in the chosen unit. Key it by the unit so it reads the new one. */
+  speed?: boolean;
 }) {
-  const [text, setText] = useState(String(value));
+  const [text, setText] = useState(speed ? toInput(value) : String(value));
+  const f = speed ? unitFactor() : 1;
   return (
-    <input type="number" id={id} value={text} {...rest}
-      onChange={(e) => { setText(e.target.value); if (e.target.value !== "") onChange(+e.target.value); }} />
+    <input type="number" id={id} value={text} {...rest} min={rest.min * f} max={speed ? +(rest.max * f).toFixed(1) : rest.max} step={speed && f < 0.5 ? 0.1 : rest.step}
+      onChange={(e) => { setText(e.target.value); if (e.target.value !== "") onChange(speed ? fromInput(+e.target.value) : +e.target.value); }} />
   );
 }
 
@@ -93,10 +96,10 @@ export function Controls({ s, set, manifest, hidden, fit = null }: { s: Settings
         <legend><label><input type="checkbox" id="filter" checked={s.filter} disabled={s.compare === "diff"} onChange={(e) => set({ filter: e.target.checked })} /> Kite filter</label></legend>
         <div className="range2">
           <span>Wind</span>
-          <NumField id="smin" min={0} max={150} step={1} aria-label="Minimum wind km/h" value={s.smin} onChange={(smin) => set({ smin })} />
+          <NumField key={`smin${s.units}`} speed id="smin" min={0} max={150} step={1} aria-label={`Minimum wind ${unitLabel()}`} value={s.smin} onChange={(smin) => set({ smin })} />
           <span>–</span>
-          <NumField id="smax" min={0} max={150} step={1} aria-label="Maximum wind km/h" value={s.smax} onChange={(smax) => set({ smax })} />
-          <span>km/h</span>
+          <NumField key={`smax${s.units}`} speed id="smax" min={0} max={150} step={1} aria-label={`Maximum wind ${unitLabel()}`} value={s.smax} onChange={(smax) => set({ smax })} />
+          <span>{unitLabel()}</span>
         </div>
         <div className="range2">
           <span>Slope</span>
@@ -119,8 +122,8 @@ export function Controls({ s, set, manifest, hidden, fit = null }: { s: Settings
           <span>Upwind: up to</span>
           <NumField id="updeg" min={0} max={90} step={1} aria-label="Upwind: steepest slope degrees, 0 turns it off" value={s.upDeg} onChange={(upDeg) => set({ upDeg })} />
           <span>° against</span>
-          <NumField id="upkmh" min={0} max={150} step={1} aria-label="Upwind: against this wind km/h" value={s.upKmh} onChange={(upKmh) => set({ upKmh })} />
-          <span>km/h</span>
+          <NumField key={`upkmh${s.units}`} speed id="upkmh" min={0} max={150} step={1} aria-label={`Upwind: against this wind ${unitLabel()}`} value={s.upKmh} onChange={(upKmh) => set({ upKmh })} />
+          <span>{unitLabel()}</span>
         </div>
         <p className="hint">Terrain outside these limits is washed out in pale grey. In the up/down view, wind below the minimum just fades to nearly clear, with the filter on or off. Flat ground (lakes, meadows) kites in any direction, so it only needs the wind range.</p>
         <p className="hint">Upwind adds slopes you can kite with the wind blowing down them: steeper in light wind, only flats at the maximum wind. 0° turns it off. While it's on, up-slope and cross winds pass on any slope up to the maximum, so the minimum slope and “Off upslope” change little.</p>
@@ -134,7 +137,7 @@ export function Controls({ s, set, manifest, hidden, fit = null }: { s: Settings
           options={[["auto", "When tilted"], ["on", "Always"], ["off", "Off"]]} />
         <label className="row check"><input type="checkbox" id="labels" checked={s.labels} onChange={(e) => set({ labels: e.target.checked })} /> Peaks, huts &amp; trails on top</label>
         <label className="row">Opacity <input type="range" id="opacity" min={0.2} max={1} step={0.05} value={s.opacity} onChange={(e) => set({ opacity: +e.target.value })} /></label>
-        <label className="row">Full colour at <input type="range" id="scale" min={10} max={80} step={5} value={s.scale} onChange={(e) => set({ scale: +e.target.value })} /> <output id="scaleOut">{s.comp === 0 && s.compare !== "diff" ? "" : "±"}{s.scale} km/h</output></label>
+        <label className="row">Full colour at <input type="range" id="scale" min={10} max={80} step={5} value={s.scale} onChange={(e) => set({ scale: +e.target.value })} /> <output id="scaleOut">{s.comp === 0 && s.compare !== "diff" ? "" : "±"}{fmtSpeed(s.scale)} {unitLabel()}</output></label>
       </fieldset>
 
       <Legend s={s} manifest={manifest} />
@@ -153,20 +156,10 @@ export function Controls({ s, set, manifest, hidden, fit = null }: { s: Settings
         <br /><b>Model output, not observations, and not an avalanche forecast.</b>{" "}
         Check <a href="https://avalanche.ca/forecasts" target="_blank" rel="noopener">avalanche.ca</a> before you go.
       </p>
-      <p className="how">
+      <div className="how">
         <a href="/how/">How it all works</a>
-        <span role="radiogroup" aria-label="Wind speed unit" style={{ float: "right" }}>
-          {UNITS.map((u, k) => (
-            <span key={u}>
-              {k > 0 && " · "}
-              <button type="button" role="radio" aria-checked={s.units === u} onClick={() => set({ units: u })}
-                style={{ all: "unset", cursor: "pointer", color: s.units === u ? "inherit" : "#84b9f3", fontWeight: s.units === u ? 600 : 400, textDecoration: s.units === u ? "none" : "underline" }}>
-                {UNIT_LABEL[u]}
-              </button>
-            </span>
-          ))}
-        </span>
-      </p>
+        <Seg name="units" className="seg small" value={s.units} onChange={(units) => set({ units })} options={UNITS.map((u) => [u, UNIT_LABEL[u]] as [Unit, string])} />
+      </div>
       <p className="updated" id="updated">{manifest ? `Data updated ${fmtTime(Date.parse(manifest.updated))}` : ""}</p>
     </div>
   );

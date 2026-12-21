@@ -31,7 +31,7 @@ import { Info } from "./Info";
 import { useHeightVar } from "./TimeBar";
 import { Windgram } from "./Windgram";
 import { DayChips } from "./DayChips";
-import { fmtDelta, fmtSpeed, speedText, unitLabel } from "../lib/units";
+import { renderUnits, fmtSpeed, speedText, unitLabel } from "../lib/units";
 
 export interface DetailPoint {
   lng: number;
@@ -140,7 +140,8 @@ function Steps({ steps }: { steps: Step[] }) {
       {steps.map((st) => {
         const before = st.off ? null : prev;
         if (!st.off) prev = st;
-        const d = before ? st.speed - before.speed : 0, dTxt = fmtDelta(d), moved = !/^[+−]0(\.0)?$/.test(dTxt);
+        // the step is the difference of the two numbers shown, so the three always add up
+        const d = before ? +(+fmtSpeed(st.speed) - +fmtSpeed(before.speed)).toFixed(1) : 0, dTxt = `${d > 0 ? "+" : "−"}${Math.abs(d)}`, moved = d !== 0;
         return (
           <li key={st.key} className={st.off ? "off" : ""}>
             <div className="st-row">
@@ -151,8 +152,8 @@ function Steps({ steps }: { steps: Step[] }) {
                 {before && moved && <span className="st-d"> {dTxt}</span>}
               </span>
             </div>
-            <div className="st-detail">{st.off && st.off !== "off" ? `Not used: ${st.off}. ` : st.off ? "Off. " : ""}{st.detail}</div>
-            {st.source && <div className="st-src">Source: {st.source}</div>}
+            <div className="st-detail">{st.off && st.off !== "off" ? `Not used: ${renderUnits(st.off)}. ` : st.off ? "Off. " : ""}{renderUnits(st.detail)}</div>
+            {st.source && <div className="st-src">Source: {renderUnits(st.source)}</div>}
           </li>
         );
       })}
@@ -295,7 +296,7 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
   const spot: Spot = { elev: t.elev, wn: wnTables?.[s.a] ?? null, fit: null };
   const models = (series ?? []).filter((x) => x.key !== "obs" && !x.extra).map((x) => x.key);
   // the latest-reading correction, in the corrections list: used (which reading) or why not
-  const nowUsed = (series ?? []).find((x) => x.now)?.now?.reading, nowRefused = nowWhy ?? (series ?? []).find((x) => x.nowWhy)?.nowWhy ?? null;
+  const nowUsed = (series ?? []).find((x) => x.now)?.now?.reading, nowRefused = renderUnits(nowWhy ?? (series ?? []).find((x) => x.nowWhy)?.nowWhy ?? "") || null;
   const nowNote = !station || s.level !== 3 || !fits || !Object.values(fits).some((f) => f.nowcast) ? undefined
     : nowRefused ? `Not used now: ${nowRefused}.`
     : nowUsed ? `Used now: ${nowUsed.name} read ${speedText(nowUsed.spd)} at ${new Date(nowUsed.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.` : "";

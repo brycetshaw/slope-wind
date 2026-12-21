@@ -9,7 +9,7 @@ import { BEST, notBest } from "../lib/corrections";
 import { MODEL_LABEL } from "../lib/models";
 import { toggle, type CorrId } from "../lib/pipeline";
 import type { Settings } from "../lib/settings";
-import { fmtSpeed, unitLabel } from "../lib/units";
+import { fmtSpeed, renderUnits, unitLabel } from "../lib/units";
 
 const km = (v: number | null | undefined) => (v == null ? null : `${fmtSpeed(v)} ${unitLabel()}`);
 
@@ -39,7 +39,7 @@ export function CorrectionsModal({ s, set, calib, fit, modelLabel, onClose }: {
   const rows: Row[] = [
     { id: "fit", name: "Fitted to stations", on: s.level === 3,
       what: "Mixes in some 700 hPa wind by elevation and scales the speed, fitted to weather-station observations.",
-      score: sc.fit, note: hasFit ? undefined : `${modelLabel}: ${fit?.how ?? "no fit yet"}.` },
+      score: sc.fit, note: hasFit ? undefined : `${modelLabel}: ${renderUnits(fit?.how ?? "no fit yet")}.` },
     { id: "wn", name: "WindNinja terrain", on: s.wn, scope: "pins and stations only",
       what: `Reshapes the 10 m wind with the real terrain around a spot: speed-up over crests, shelter in hollows. Used where there is no station fit (e.g. ${MODEL_LABEL.rrfs}); where a fit exists the fit takes priority, except at stations whose own fit includes it.`, score: sc.wn },
     { id: "gap", name: "Gap flow", on: s.gap, scope: "pins and stations in valleys only",

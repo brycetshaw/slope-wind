@@ -88,6 +88,10 @@ grid is 949 × 657 cells and the terrain 63,240 × 43,785 px. What 0.29 changed 
   requests them. MRDEM stores some coastal sea as ~0 m in rectangular patches, so |z| ≤ 0.15 m counts as
   no data too (`SEA_M`). No-data pixels are encoded de = dn = 0 (impossible for a real unit vector) and the
   shader discards them (next to them it samples the nearest pixel instead of blending with the mark).
+- **Wind units (0.49).** Everything inside the app is km/h; `web/src/lib/units.ts` converts and labels every shown
+  speed. URL `u=kt` or `u=ms` picks knots or m/s (km/h is the default and is left out of the URL). The kite-filter
+  inputs show and accept the chosen unit but store km/h to two decimals. Cached text (fit descriptions, why a
+  reading was refused) carries raw km/h markers that `renderUnits()` turns into the unit where it is shown.
 - **Browser.** The map opens on today's area (Rogers Pass – Banff – Canmore) unless the URL has a view;
   it may pan over the data plus a quarter of its size (never less than the pin area), and a ⤢ button
   fits the whole area. The wind overview is used above 24 tiles *in view* (was 16 counting the margin,

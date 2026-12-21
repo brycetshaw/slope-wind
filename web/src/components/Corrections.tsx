@@ -11,6 +11,7 @@ import { gapModels, gapPlace, type GapFile } from "../lib/gap";
 import { BLEND, INFO, available, toggle, type CorrId, type Spot } from "../lib/pipeline";
 import type { Settings } from "../lib/settings";
 import { Info } from "./Info";
+import { renderUnits } from "../lib/units";
 
 /** On the fitted level, which correction each model gets here: "HRDPS, GDPS: the fitted station correction; RRFS: plain 10 m wind (no fit yet)". */
 export function fitSummary(models: string[], labels: Record<string, string>, fits: Record<string, FitUse>): string {
@@ -51,7 +52,7 @@ export function Corrections({ s, set, where, spot = { elev: 0, wn: null, fit: nu
         {box("height", s.level === 2, !map && !available("height", spot) ? "Height blend (no effect below 1,600 m)" : "Height blend", null,
           !map && s.level === 2 && spot.wn && s.wn ? "Here WindNinja replaces it while WindNinja is on; the map still uses it." : undefined)}
         {box("fit", s.level === 3, "Fitted to stations",
-          map ? fit && <p><b>{modelLabel} on the map:</b> {fit.how}. <i>{fit.about}.</i></p> : fits && <p>{fitSummary(models, labels, fits)}.</p>)}
+          map ? fit && <p><b>{modelLabel} on the map:</b> {renderUnits(fit.how)}. <i>{renderUnits(fit.about)}.</i></p> : fits && <p>{fitSummary(models, labels, fits)}.</p>)}
         {!map && nowNote !== undefined && (
           <div className="corr-item" key="now">
             <label title="Follows “Fitted to stations”: it corrects that wind"><input type="checkbox" checked={s.level === 3 && !!nowNote && !nowNote.startsWith("Not used")} disabled /> Latest reading</label>

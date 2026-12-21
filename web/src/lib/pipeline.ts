@@ -19,7 +19,7 @@ import { blendWeight, compass, type Level } from "./data";
 import { arrowC, fitW, POW_S0, suspectAt, type FitUse, type NowcastFit, type QcFile } from "./calib";
 import type { Station } from "./types";
 import { wnAdjust, wnLookup, type WnTable } from "./windninja";
-import { convert, fmtSpeed, speedText, unitLabel } from "./units";
+import { convert, fmtSpeed, speedText, tokNum, tokSpeed, unitLabel } from "./units";
 
 /** Elevations (m) where the fixed height blend goes from 10 m to 700 hPa. */
 export const BLEND = [1600, 2600] as const;
@@ -91,7 +91,7 @@ export const latestReading = (st: Station, qc: QcFile | null, maxAgeH: number, n
 
 /** Why a model's plain fit refuses an iced-looking reading, in words. */
 export const iceWhy = (r: Reading, fitted: number, model: string): string =>
-  `${r.name} reads ${speedText(r.spd)} while ${model} shows ${fmtSpeed(fitted)}: the sensor may be iced`;
+  `${r.name} reads ${tokSpeed(r.spd)} while ${model} shows ${tokNum(fitted)}: the sensor may be iced`;
 
 /**
  * An iced or dead sensor reads like a calm in a storm (QC's stuck-at-zero rule misses long rime-like runs):
