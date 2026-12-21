@@ -1,7 +1,21 @@
 import type { Map as MapLibreMap } from "maplibre-gl";
+import { fmtTime, thisHour } from "../lib/format";
 import { fmtObsWind, fmtStale, obsAt, reports } from "../lib/stations";
 import type { Station } from "../lib/types";
 import { MapMarker } from "./MapMarker";
+
+/** A gap this long between the selected time and the report is worth saying when browsing the past. */
+const UNUSUAL_GAP = 3 * 3600e3;
+
+/**
+ * Which report is shown when none is at the selected time. Ahead of now no report can exist, so
+ * it only says when the latest one is; in the past it says how far off it is, if that is unusual.
+ */
+export function latestReportLabel(st: Station, o: { i: number; stale: number }, t: number): string | null {
+  if (o.stale <= 0) return null;
+  if (t > thisHour()) return `latest report: ${fmtTime(st.times[o.i])}`;
+  return o.stale >= UNUSUAL_GAP ? `latest report, ${fmtStale(o.stale)} before this time` : null;
+}
 
 /** Square marker (square = measured, round = model) with an arrow where the wind blows to, or the temperature where there is no wind reading. */
 export function StationIcon({ st, i, bearing }: { st: Station; i: number | null; bearing: number }) {
@@ -48,6 +62,7 @@ interface Props {
 export function StationMarker({ map, st, t, bearing, open = false, onClick }: Props) {
   const o = obsAt(st, t);
   const temp = o ? st.temp?.[o.i] : null;
+  const latest = o && latestReportLabel(st, o, t);
   return (
     <MapMarker map={map} lng={st.lng} lat={st.lat} className="station-marker"
       toggles={{ stale: !!o?.stale, none: !o, open }}
@@ -62,7 +77,7 @@ export function StationMarker({ map, st, t, bearing, open = false, onClick }: Pr
                 st.spd[o.i] == null && temp == null && st.pcp?.[o.i] != null ? `${st.pcp[o.i]!.toFixed(1)} mm in the hour` : null]
                 .filter(Boolean).join(" · ") || "no wind or temperature"}{reports(st, "spd") === "no" && " · no wind sensor"}
             </div>
-            {o.stale > 0 && <div className="age">latest report, {fmtStale(o.stale)} before this time</div>}
+            {latest && <div className="age">{latest}</div>}
           </>
         ) : <div>no report at this time</div>}
       </div>

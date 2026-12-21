@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { compass } from "../lib/data";
-import { fmtAgo, fmtTime } from "../lib/format";
+import { fmtTime } from "../lib/format";
 import { depthChange24, obsAt } from "../lib/stations";
 import type { Station, StationsFile } from "../lib/types";
+import { latestReportLabel } from "./StationMarker";
 
 interface Props {
   hidden: boolean;
@@ -23,6 +24,7 @@ const distKm = (st: Station, c: { lng: number; lat: number }) =>
 function StationRow({ st, t, onOpen }: { st: Station; t: number; onOpen: () => void }) {
   const o = obsAt(st, t);
   const i = o?.i ?? -1;
+  const latest = o && latestReportLabel(st, o, t);
   const bits: string[] = [];
   if (o) {
     const temp = st.temp?.[i], hs = st.hs?.[i];
@@ -45,7 +47,7 @@ function StationRow({ st, t, onOpen }: { st: Station; t: number; onOpen: () => v
           : <span className="pin-wind muted">no valid wind reading</span>}
       <div className="pin-sub">
         {o && <span>{bits.join(" · ")}</span>}
-        {o && o.stale > 0 && <span className="age">latest report, {fmtAgo(o.stale)}</span>}
+        {latest && <span className="age">{latest}</span>}
         <span>
           {st.elev} m · {st.network}
           {st.url && <> · <a href={st.url} target="_blank" rel="noopener" onClick={(e) => e.stopPropagation()}>source</a></>}

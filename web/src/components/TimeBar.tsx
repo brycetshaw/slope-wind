@@ -10,6 +10,8 @@ interface Props {
   setTime: (t: number) => void;
   status: string;
   warn: boolean;
+  /** The stations tab is open: observations stop at now, so the days ahead are off. */
+  observed?: boolean;
   /** Where to reckon sunrise and sunset (the map's centre). */
   sun?: { lat: number; lng: number } | null;
 }
@@ -29,7 +31,7 @@ export function useHeightVar(name: string, extra = 0) {
 
 const STOP_LABELS = ["2am", "9am", "12pm", "4pm", "8pm"];
 
-export function TimeBar({ times, t, setTime, status, warn, sun = null }: Props) {
+export function TimeBar({ times, t, setTime, status, warn, observed = false, sun = null }: Props) {
   const [playing, setPlaying] = useState(false);
   const ref = useHeightVar("--tb-h");
   const keys = useMemo(() => keyTimes(times), [times]);
@@ -80,8 +82,8 @@ export function TimeBar({ times, t, setTime, status, warn, sun = null }: Props) 
         <button id="nowBtn" className="text" title="Jump to now" onClick={() => setTime(now)}>Now</button>
         <span className="tb-days" role="group" aria-label="Next days">
           {jumps.map((j) => (
-            <button key={j.label} className="text" title={j.full} aria-label={j.full} disabled={j.t == null} aria-pressed={j.pressed}
-              onClick={() => j.t != null && setTime(j.t)}>{j.label}</button>
+            <button key={j.label} className="text" title={j.full} aria-label={j.full} disabled={j.t == null || observed} aria-pressed={j.pressed}
+              onClick={() => j.t != null && !observed && setTime(j.t)}>{j.label}</button>
           ))}
         </span>
         <div className="tb-label"><b id="timeLabel">{Number.isFinite(t) && times.length ? fmtTime(t) : "–"}</b> <span id="status" className={warn ? "warn" : ""}>{status}</span></div>
