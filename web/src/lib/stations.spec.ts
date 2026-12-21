@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { STATION_MIN_ZOOM, depthChange, depthChange24, fmtObsWind, latestReportLabel, mergeNoWind, newSnow, notReported, obsAt, precipWindow, reports, rowAt, stationSeries, stationsInView } from "./stations";
+import { STATION_MIN_ZOOM, depthChange, dailyNewSnow, depthChange24, fmtObsWind, latestReportLabel, mergeNoWind, newSnow, notReported, obsAt, precipWindow, reports, rowAt, stationSeries, stationsInView, valuesLabel } from "./stations";
 import type { Station } from "./types";
 
 const H = 3600e3;
@@ -160,4 +160,22 @@ it("counts new snow that has since settled, and ignores sensor glitches", () => 
   expect(newSnow({ ...st, hs: times.map((_, k) => 50 + (k % 2)) }, 24, now)).toBe(0); // whole-cm 50/51 flicker
   expect(newSnow({ ...st, hs: times.map((_, k) => (k < 90 ? 50 : 400)) }, 24, now)).toBeNull(); // a sensor reset is not snow
   expect(newSnow({ ...st, hs: times.map((_, k) => (k > 79 && k < 93 ? null : depth(k))) }, 24, now)).toBeNull(); // over a third of the window missing
+});
+
+describe("valuesLabel", () => {
+  const now = Date.UTC(2026, 11, 21, 18, 30);
+  it("says how old the report is, and that the latest one is shown for a future time", () => {
+    expect(valuesLabel(now - 2 * 24 * H, now - 2 * 24 * H, now)).toMatch(/^Values for .+ · 2 d ago$/);
+    expect(valuesLabel(now - 60e3, now, now)).toMatch(/· now$/);
+    expect(valuesLabel(now - 3 * H, now + 24 * H, now)).toMatch(/^Latest report: .+ · 3 h ago$/);
+  });
+});
+
+it("gives one new-snow figure per 24 h, oldest first", () => {
+  const times = Array.from({ length: 169 }, (_, k) => t0 + k * H), now = times[168];
+  const st = station({ times, spd: times.map(() => null), hs: times.map((_, k) => 50 + (k >= 100 ? 10 : 0)) });
+  const d = dailyNewSnow(st, now);
+  expect(d).toHaveLength(7);
+  expect(d[6].end).toBe(now);
+  expect(d.reduce((a, x) => a + (x.cm ?? 0), 0)).toBeGreaterThan(8);
 });

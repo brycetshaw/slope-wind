@@ -306,3 +306,17 @@ export function latestReportLabel(st: Station, o: { i: number; stale: number }, 
   if (o.stale <= 0) return null;
   return t > thisHour() ? `latest report: ${fmtTime(st.times[o.i])}` : `latest report, ${fmtStale(o.stale)} before this time`;
 }
+
+/**
+ * Which report the shown numbers are from and how old it is: "Values for Sat 14:00 · 2 d ago" ("· now" within 5 min).
+ * A selected time ahead of now has no report, so it says "Latest report: ...".
+ */
+export function valuesLabel(reportAt: number, t: number, now: number): string {
+  const age = now - reportAt, since = age < 5 * 60e3 ? "now" : fmtSince(age);
+  return `${t > thisHour(now) ? "Latest report" : "Values for"}${t > thisHour(now) ? ": " : " "}${fmtTime(reportAt)} · ${since}`;
+}
+
+/** New snow (cm) for each of the last `days` 24 h periods up to now, oldest first; null where there is no trustworthy figure. */
+export function dailyNewSnow(st: Station, now: number, days = 7): { end: number; cm: number | null }[] {
+  return Array.from({ length: days }, (_, k) => { const end = now - (days - 1 - k) * 24 * HOUR; return { end, cm: newSnow(st, 24, end) }; });
+}
