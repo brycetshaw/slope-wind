@@ -1,19 +1,19 @@
 import { GLYPH_SIZE, RING, glyphShapes, glyphText, type WindRange } from "../lib/glyph";
-import { BEAUFORT_COLOR, beaufort } from "../lib/beaufort";
-import { RAIL_DOTS, railDots } from "../lib/rail";
+import { beaufort } from "../lib/beaufort";
+import { RAIL_DOTS, railColor, railDots } from "../lib/rail";
 import { css, slopeColor } from "../lib/slopecolor";
 import type { GlyphInfo } from "../lib/types";
 
 const C = GLYPH_SIZE / 2;
 const FLAT_RING = css(slopeColor(0, 0.5));
 
-const RAIL_R = 33;
+const RAIL_R = 32;
 
 /** Beaufort dot rail on an arc under the ring: a dark track keeps every force colour (the reds too) apart from
  *  the red cross-slope arrow, and each dot has a thin dark outline. Sits under the glyph so it never hides it. */
 function Rail({ speed }: { speed: number }) {
   const dots = railDots(beaufort(speed), C, C, RAIL_R);
-  const col = BEAUFORT_COLOR[Math.min(beaufort(speed), 12)]!;
+  const col = railColor(speed);
   const a = (i: number) => `${dots[i]!.x.toFixed(1)},${dots[i]!.y.toFixed(1)}`;
   return (
     <g className="rail">
