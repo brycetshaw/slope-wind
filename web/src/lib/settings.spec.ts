@@ -56,3 +56,10 @@ it("keeps lev=0 from a link as 10 m; no lev gives the best default", () => {
   expect(parseSettings("?lev=0").level).toBe(0);
   expect(parseSettings("?m=hrdps").level).toBe(BEST.level);
 });
+
+it("keeps the wind unit through the URL, km/h by default and out of the URL", () => {
+  expect(parseSettings("").units).toBe("kmh");
+  expect(parseSettings("?u=bogus").units).toBe("kmh");
+  expect(settingsQuery(parseSettings(""))).not.toContain("u=");
+  expect(parseSettings("?" + settingsQuery(parseSettings("?u=kt"))).units).toBe("kt");
+});

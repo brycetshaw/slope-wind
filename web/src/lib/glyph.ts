@@ -13,6 +13,7 @@ import { beaufort, beaufortName } from "./beaufort";
 import { weatherText } from "./met";
 import { arrowColor, offUpslope } from "./slopecolor";
 import type { GlyphInfo } from "./types";
+import { speedText } from "./units";
 
 export const GLYPH_SIZE = 72;
 const C = GLYPH_SIZE / 2;
@@ -72,7 +73,7 @@ export function glyphText(info: GlyphInfo): string[] {
   const lines: string[] = [];
   const w = info.wind;
   const from = w ? `from ${compass(w.from)} · ` : "";
-  lines.push(w ? `${Math.round(w.speed)} km/h · ${beaufortName(w.speed)} (${beaufort(w.speed)})` : "no wind data");
+  lines.push(w ? `${speedText(w.speed)} · ${beaufortName(w.speed)} (${beaufort(w.speed)})` : "no wind data");
   if (info.flat) {
     lines.push(`${from}flat · ${Math.round(info.elev)} m`);
   } else {

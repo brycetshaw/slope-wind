@@ -11,6 +11,7 @@ import { short } from "../lib/corrections";
 import { dirVec } from "../lib/glyph";
 import { barbPath } from "../lib/barbs";
 import { BEAUFORT_COLOR, beaufort } from "../lib/beaufort";
+import { fmtSpeed, speedText, unitLabel } from "../lib/units";
 import { CIVIL_ALT, SUNSET_ALT, nights, sunAltitude } from "../lib/sun";
 import {
   OM_MODELS, TOP, cloudColor, column, freezingAt, gramModel, indexAt, overRed, parseProfile, profileUrl, speedColor,
@@ -83,7 +84,7 @@ function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] 
 }
 
 const fmtCellRow = (c: Cell): string =>
-  [`${Math.round(c.speed)} km/h${c.from != null ? ` ${compass(c.from)}` : ""}`,
+  [`${speedText(c.speed)}${c.from != null ? ` ${compass(c.from)}` : ""}`,
     c.temp != null ? `${c.temp.toFixed(0)} °C` : null,
     c.rh != null ? `RH ${Math.round(c.rh)}%` : null,
     c.cloud != null ? `cloud ${Math.round(c.cloud)}%` : null].filter(Boolean).join(" · ");
@@ -236,10 +237,10 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
           <div className="legend-row gram-key">
             {shade === "wind" ? (
               <>
-                <span><i style={{ background: speedColor(band[0] / 2, band) }} />under {band[0]}</span>
-                <span><i style={{ background: speedColor((band[0] + band[1]) / 2, band) }} />kite range {band[0]}–{band[1]} km/h</span>
-                <span><i style={{ background: speedColor(band[1] + 12, band) }} />over {band[1]}</span>
-                <span><i style={{ background: speedColor(overRed(band[1]) + 10, band) }} />over {overRed(band[1])}</span>
+                <span><i style={{ background: speedColor(band[0] / 2, band) }} />under {fmtSpeed(band[0])}</span>
+                <span><i style={{ background: speedColor((band[0] + band[1]) / 2, band) }} />kite range {fmtSpeed(band[0])}–{fmtSpeed(band[1])} {unitLabel()}</span>
+                <span><i style={{ background: speedColor(band[1] + 12, band) }} />over {fmtSpeed(band[1])}</span>
+                <span><i style={{ background: speedColor(overRed(band[1]) + 10, band) }} />over {fmtSpeed(overRed(band[1]))}</span>
               </>
             ) : (
               <span><i style={{ background: "linear-gradient(90deg, #20242b, #c8ccd2)" }} />clear → overcast</span>

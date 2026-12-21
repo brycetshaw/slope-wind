@@ -3,6 +3,7 @@
 
 import maplibregl from "maplibre-gl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { setUnit } from "../lib/units";
 import { useMap } from "../hooks/useMap";
 import { usePins } from "../hooks/usePins";
 import { useAxis, useCalib, useDecouple, useGap, useQc, useManifest, usePinData, usePointSeries, useSnow, useStations, useTune, useWeather, useWeatherAll, useWind, useWindNinja } from "../hooks/queries";
@@ -78,6 +79,7 @@ export function App() {
   const mapEl = useRef<HTMLDivElement>(null);
   const { map, layer, ready, bearing, view } = useMap(mapEl, wide);
   const [s, set] = useSettings();
+  setUnit(s.units);  // before anything below formats a speed: lib/units.ts holds the unit for the display text
   const manifest = useManifest(toastStay);
   const stationData = useStations();
   const pinsApi = usePins(toast);

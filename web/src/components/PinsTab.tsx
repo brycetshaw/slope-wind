@@ -12,6 +12,7 @@ import type { Settings } from "../lib/settings";
 import { DIR_DEG, matchOf, rankSpots, type Spot } from "../lib/spots";
 import type { GlyphInfo, Terrain } from "../lib/types";
 import { Glyph } from "./Glyph";
+import { fmtSpeed, unitLabel } from "../lib/units";
 
 export interface PinView {
   terrain: Terrain | null;
@@ -130,7 +131,7 @@ function SpotRow({ spot, view, tier, bearing, range, busy, onOpen, onAdd, onDism
       <span className="pin-wind">
         {tier < 2 && <span className="chip on">{best ? "Great" : "Good"}</span>}
         {!view ? "–" : !w ? (t ? "no data" : "outside area") : (
-          <><Glyph info={info!} bearing={bearing} range={range} size={34} /><b>{Math.round(w.speed)}</b> km/h {compass(w.from)} <span className="bft">· {bftLabel(w.speed)}</span></>
+          <><Glyph info={info!} bearing={bearing} range={range} size={34} /><b>{fmtSpeed(w.speed)}</b> {unitLabel()} {compass(w.from)} <span className="bft">· {bftLabel(w.speed)}</span></>
         )}
       </span>
       <div className="pin-sub">

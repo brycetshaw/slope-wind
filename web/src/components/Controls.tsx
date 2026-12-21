@@ -10,6 +10,7 @@ import { useCalib } from "../hooks/queries";
 import { notBest } from "../lib/corrections";
 import { slopeText } from "../lib/slopecolor";
 import { Legend } from "./Legend";
+import { UNITS, UNIT_LABEL } from "../lib/units";
 
 /** A segmented radio group. */
 function Seg<T extends string | number>({ name, value, options, onChange, className = "seg", disabled }: {
@@ -152,7 +153,20 @@ export function Controls({ s, set, manifest, hidden, fit = null }: { s: Settings
         <br /><b>Model output, not observations, and not an avalanche forecast.</b>{" "}
         Check <a href="https://avalanche.ca/forecasts" target="_blank" rel="noopener">avalanche.ca</a> before you go.
       </p>
-      <p className="how"><a href="/how/">How it all works</a></p>
+      <p className="how">
+        <a href="/how/">How it all works</a>
+        <span role="radiogroup" aria-label="Wind speed unit" style={{ float: "right" }}>
+          {UNITS.map((u, k) => (
+            <span key={u}>
+              {k > 0 && " · "}
+              <button type="button" role="radio" aria-checked={s.units === u} onClick={() => set({ units: u })}
+                style={{ all: "unset", cursor: "pointer", color: s.units === u ? "inherit" : "#84b9f3", fontWeight: s.units === u ? 600 : 400, textDecoration: s.units === u ? "none" : "underline" }}>
+                {UNIT_LABEL[u]}
+              </button>
+            </span>
+          ))}
+        </span>
+      </p>
       <p className="updated" id="updated">{manifest ? `Data updated ${fmtTime(Date.parse(manifest.updated))}` : ""}</p>
     </div>
   );

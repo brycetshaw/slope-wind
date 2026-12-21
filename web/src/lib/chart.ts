@@ -5,6 +5,7 @@
 
 import { TZ, hourOf } from "./format";
 import type { ChartSeries, Station } from "./types";
+import { fmtSpeed, unitLabel } from "./units";
 
 const fmtDay = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, weekday: "short", day: "numeric" });
 const fmtFull = new Intl.DateTimeFormat("en-CA", {
@@ -57,7 +58,7 @@ export function fmtVal(field: Field, v: number, s: ChartSeries, i: number): stri
   switch (field) {
     case "speed": {
       const g = s.gust?.[i], gf = s.gf?.[i];
-      return `${Math.round(v)} km/h${s.from?.[i] != null ? ` ${compass(s.from[i])}` : ""}${g != null ? `, gust ${Math.round(g)}` : ""}${gf != null && gf >= 1.5 ? ` (×${gf.toFixed(1)})` : ""}`;
+      return `${fmtSpeed(v)} ${unitLabel()}${s.from?.[i] != null ? ` ${compass(s.from[i])}` : ""}${g != null ? `, gust ${fmtSpeed(g)}` : ""}${gf != null && gf >= 1.5 ? ` (×${gf.toFixed(1)})` : ""}`;
     }
     case "temp": return `${v.toFixed(1)} °C`;
     case "precip": {
@@ -87,7 +88,7 @@ export function fmtCell(field: Field, v: number, s: ChartSeries, i: number): str
   switch (field) {
     case "speed": {
       const g = s.gust?.[i];
-      return `${Math.round(v)}${s.from?.[i] != null ? ` ${compass(s.from[i])}` : ""}${g != null ? ` g${Math.round(g)}` : ""}`;
+      return `${fmtSpeed(v)}${s.from?.[i] != null ? ` ${compass(s.from[i])}` : ""}${g != null ? ` g${fmtSpeed(g)}` : ""}`;
     }
     case "temp": return `${v.toFixed(1)}°`;
     case "precip": return v < 0.05 ? "dry" : fmtVal(field, v, s, i).replace(/^total /, "");

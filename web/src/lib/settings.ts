@@ -5,6 +5,7 @@ import type { Compare } from "./layer";
 import { RELIEFS, type Relief } from "./relief";
 import { BEST } from "./corrections";
 import { UPWIND_DEG, UPWIND_KMH } from "./upwind";
+import { UNITS, type Unit } from "./units";
 
 export type ChartView = "wind" | "weather" | "cloud" | "gram";
 
@@ -46,6 +47,8 @@ export interface Settings {
   lines: "models" | "corr";
   /** Show the gap-flow estimate at pins and stations in valleys and basins. */
   gap: boolean;
+  /** Wind speed shown as km/h, knots or m/s; everything inside stays km/h. */
+  units: Unit;
   /** Selected time (ms), NaN until the data says what's available. */
   t: number;
 }
@@ -87,6 +90,7 @@ export function parseSettings(search: string): Settings {
     wn: q.get("wn") !== "0",
     gap: q.get("gap") !== "0",
     lines: q.get("ln") === "corr" ? "corr" : "models",
+    units: oneOf("u", UNITS, "kmh"),
     t: q.has("t") ? Date.parse(q.get("t")!) : NaN,
   };
 }
@@ -105,6 +109,7 @@ export function settingsQuery(s: Settings): string {
   if (!s.gap) p.set("gap", "0");
   if (!s.stripes) p.set("str", "0");
   if (!s.prov) p.set("prov", "0");
+  if (s.units !== "kmh") p.set("u", s.units);
   if (s.lines === "corr") p.set("ln", "corr");
   if (s.compare !== "off") p.set("b", s.b);
   if (Number.isFinite(s.t)) p.set("t", new Date(s.t).toISOString().slice(0, 13) + ":00Z");

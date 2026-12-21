@@ -9,8 +9,9 @@ import { BEST, notBest } from "../lib/corrections";
 import { MODEL_LABEL } from "../lib/models";
 import { toggle, type CorrId } from "../lib/pipeline";
 import type { Settings } from "../lib/settings";
+import { fmtSpeed, unitLabel } from "../lib/units";
 
-const km = (v: number | null | undefined) => (v == null ? null : `${v.toFixed(1)} km/h`);
+const km = (v: number | null | undefined) => (v == null ? null : `${fmtSpeed(v)} ${unitLabel()}`);
 
 /** Out-of-sample typical miss (mean absolute error, whole weeks the fit never saw) of each stack for one model. */
 export function scoreLines(calib: CalibFile | null, model: string): Record<"10m" | "blend" | "fit" | "gap" | "wn", string> {

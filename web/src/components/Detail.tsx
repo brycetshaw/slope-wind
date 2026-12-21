@@ -31,6 +31,7 @@ import { Info } from "./Info";
 import { useHeightVar } from "./TimeBar";
 import { Windgram } from "./Windgram";
 import { DayChips } from "./DayChips";
+import { fmtDelta, fmtSpeed, speedText, unitLabel } from "../lib/units";
 
 export interface DetailPoint {
   lng: number;
@@ -97,7 +98,7 @@ export function PinForm({ placeholder, onPin }: { placeholder: string; onPin: (n
 }
 
 const PANELS = { wind: WIND_PANELS, weather: WEATHER_PANELS, cloud: CLOUD_PANELS, gram: WIND_PANELS };
-const kmh = (x: number) => Math.round(x);
+const kmh = (x: number) => fmtSpeed(x);
 /** One Beaufort name when the models agree on it, "Gentle–Strong breeze" when they do not. */
 function bftRange(speeds: number[]) {
   const lo = beaufortName(Math.min(...speeds)), hi = beaufortName(Math.max(...speeds));
@@ -125,8 +126,8 @@ function Observed({ st, t, suspect, decoupled }: { st: Station; t: number; suspe
 function ErrLine({ err, label }: { err: ErrRange; label: string }) {
   return (
     <div id="ptErr" title={`From ${err.basis}.`}>
-      {label} fitted wind, typical miss on windy hours ±{Math.round(err.p50)} km/h
-      {err.p80 != null && <span> (8 in 10 within ±{Math.round(err.p80)})</span>} · confidence {err.label}
+      {label} fitted wind, typical miss on windy hours ±{fmtSpeed(err.p50)} {unitLabel()}
+      {err.p80 != null && <span> (8 in 10 within ±{fmtSpeed(err.p80)})</span>} · confidence {err.label}
     </div>
   );
 }
@@ -139,7 +140,7 @@ function Steps({ steps }: { steps: Step[] }) {
       {steps.map((st) => {
         const before = st.off ? null : prev;
         if (!st.off) prev = st;
-        const d = before ? kmh(st.speed) - kmh(before.speed) : 0;
+        const d = before ? st.speed - before.speed : 0, dTxt = fmtDelta(d), moved = !/^[+−]0(\.0)?$/.test(dTxt);
         return (
           <li key={st.key} className={st.off ? "off" : ""}>
             <div className="st-row">
@@ -147,7 +148,7 @@ function Steps({ steps }: { steps: Step[] }) {
               <span className="st-val">
                 {st.off ? <span className="st-from">would give </span> : before && <span className="st-from">{kmh(before.speed)} → </span>}
                 <b>{kmh(st.speed)}</b> {compass(st.from)}
-                {before && Math.abs(d) >= 1 && <span className="st-d"> {d > 0 ? "+" : "−"}{Math.abs(d)}</span>}
+                {before && moved && <span className="st-d"> {dTxt}</span>}
               </span>
             </div>
             <div className="st-detail">{st.off && st.off !== "off" ? `Not used: ${st.off}. ` : st.off ? "Off. " : ""}{st.detail}</div>
@@ -184,7 +185,7 @@ function Models({ series, t, s, set, spot, wnTables, fits, gap, terrain, flat, b
   return (
     <div id="ptModels" className="info-host">
       <div className={`pt-agree ${a ? (a.agree ? "agree" : "disagree") : ""}`}>
-        <span className="pa-range"><b>{kmh(Math.min(...vals.map((v) => v.speed)))}{vals.length > 1 && `–${kmh(Math.max(...vals.map((v) => v.speed)))}`}</b> km/h · {bftRange(vals.map((v) => v.speed))}</span>
+        <span className="pa-range"><b>{kmh(Math.min(...vals.map((v) => v.speed)))}{vals.length > 1 && `–${kmh(Math.max(...vals.map((v) => v.speed)))}`}</b> {unitLabel()} · {bftRange(vals.map((v) => v.speed))}</span>
         <span className="pa-text">{agreementText(a) ?? `${vals.length} model`}{!flat && ` · ${Math.min(...ups) >= 0 ? "uphill" : Math.max(...ups) <= 0 ? "downhill" : "up or down"} on this slope`}</span>
       </div>
       {!flat && (() => {
@@ -198,7 +199,7 @@ function Models({ series, t, s, set, spot, wnTables, fits, gap, terrain, flat, b
           <tr>
             <th className="m-name">Model <Info info={INFO.model} /></th>
             <th />
-            <th>km/h</th>
+            <th>{unitLabel()}</th>
             <th>gust</th>
             {showGap && <th title="Gap-flow estimate, a separate number">gap ≈</th>}
           </tr>
@@ -297,7 +298,7 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
   const nowUsed = (series ?? []).find((x) => x.now)?.now?.reading, nowRefused = nowWhy ?? (series ?? []).find((x) => x.nowWhy)?.nowWhy ?? null;
   const nowNote = !station || s.level !== 3 || !fits || !Object.values(fits).some((f) => f.nowcast) ? undefined
     : nowRefused ? `Not used now: ${nowRefused}.`
-    : nowUsed ? `Used now: ${nowUsed.name} read ${Math.round(nowUsed.spd)} km/h at ${new Date(nowUsed.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.` : "";
+    : nowUsed ? `Used now: ${nowUsed.name} read ${speedText(nowUsed.spd)} at ${new Date(nowUsed.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.` : "";
   // the chart's "every correction" view: the opened model, else the map's
   const focus = open && models.includes(open) ? open : models.includes(s.a) ? s.a : models[0];
   const sun = useMemo(() => ({ lat: point.lat, lng: point.lng }), [point.lat, point.lng]);

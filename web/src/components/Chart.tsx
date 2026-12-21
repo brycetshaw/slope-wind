@@ -11,6 +11,7 @@ import {
 import { spreadBand } from "../lib/spread";
 import { CIVIL_ALT, nights } from "../lib/sun";
 import type { ChartSeries } from "../lib/types";
+import { uText, unitFactor } from "../lib/units";
 
 const HOUR = 3600e3;
 const M = { l: 34, r: 10, t: 4, b: 20 };
@@ -138,7 +139,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
         <thead>
           <tr>
             <th className="ro-time">{fmtReadoutTime(current)}</th>
-            {panels.map((P) => <th key={P.field}>{P.short || P.title.split(",")[0]}</th>)}
+            {panels.map((P) => <th key={P.field}>{uText(P.short || P.title.split(",")[0])}</th>)}
           </tr>
         </thead>
         <tbody>
@@ -152,7 +153,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
       </table>}
 
       <svg ref={svgRef} width={W} height={H} className="chart" role="img"
-        aria-label={`${panels.map((P) => P.title).join("; ")}, over time${span ? "" : " by model"}`}>
+        aria-label={`${panels.map((P) => uText(P.title)).join("; ")}, over time${span ? "" : " by model"}`}>
         {span && (
           <defs>
             <pattern id="nodata" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#191919" /><line x1="0" x2="0" y1="0" y2="6" stroke="#555" strokeWidth="2" /></pattern>
@@ -166,19 +167,21 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
           const PH = heights[pi], top = M.t + heights.slice(0, pi).reduce((a, b) => a + b + GAP, 0);
           const refV = P.refKey === "elev" ? elev ?? null : null;
           const isSpeed = P.field === "speed";
-          const axis = panelAxis(P, series.flatMap((s) => [...(valuesOf(s, P.field) || []), ...(isSpeed ? s.gust || [] : [])]), refV);
+          // speeds are km/h inside; the speed axis is laid out (and ticked) in the chosen unit, f converts a value onto it
+          const f = isSpeed ? unitFactor() : 1;
+          const axis = panelAxis(P, series.flatMap((s) => [...(valuesOf(s, P.field) || []), ...(isSpeed ? s.gust || [] : [])].map((v) => v == null ? v : v * f)), refV);
           const spread = isSpeed ? spreadBand(series) : null;
           const { lo, hi } = axis;
-          const y = (v: number) => top + 12 + ((hi - v) / (hi - lo)) * (PH - 12);
-          const bandY = P.band && band ? [y(Math.min(band[1], hi)), y(Math.max(band[0], 0))] : null;
+          const y = (v: number) => top + 12 + ((hi - v * f) / (hi - lo)) * (PH - 12);
+          const bandY = P.band && band ? [y(Math.min(band[1], hi / f)), y(Math.max(band[0], 0))] : null;
           return (
             <g key={P.field}>
-              <text x={M.l} y={top + 8} className="ptitle">{P.title}</text>
+              <text x={M.l} y={top + 8} className="ptitle">{uText(P.title)}</text>
               {bandY && bandY[1] > bandY[0] && <rect x={M.l} y={bandY[0]} width={W - M.l - M.r} height={bandY[1] - bandY[0]} className="band" />}
               {axisTicks(axis).map((v) => (
                 <g key={v}>
-                  <line x1={M.l} x2={W - M.r} y1={y(v)} y2={y(v)} className={v === 0 && (P.range === "sym" || P.zero) ? "zero" : "grid"} />
-                  <text x={M.l - 5} y={y(v) + 3} className="tick" textAnchor="end">{tickLabel(P, v)}</text>
+                  <line x1={M.l} x2={W - M.r} y1={y(v / f)} y2={y(v / f)} className={v === 0 && (P.range === "sym" || P.zero) ? "zero" : "grid"} />
+                  <text x={M.l - 5} y={y(v / f) + 3} className="tick" textAnchor="end">{tickLabel(P, v)}</text>
                 </g>
               ))}
               {span && series.flatMap((s) => noReadings(timesOf(s, P), t0, t1, (s as StationSeries).gapH, P.mark === "bars" ? 1 : 0)).map(([a, b]) => (
@@ -211,7 +214,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
                 if (!vs?.length) return null;
                 const ts = timesOf(s, P);
                 const at = span ? nearestIndex(ts, current, tolOf(s)) : -1;
-                const sel = at >= 0 && vs[at] != null && <circle cx={x(ts[at])} cy={y(Math.max(lo, vs[at]!))} r={4} className="picked" />;
+                const sel = at >= 0 && vs[at] != null && <circle cx={x(ts[at])} cy={y(Math.max(lo / f, vs[at]!))} r={4} className="picked" />;
                 if (P.mark) return (
                   <g key={s.key} fill={s.color}>
                     {ts.map((t, i) => vs[i] == null || t <= t0 ? null : P.mark === "dots" ? <circle key={t} cx={x(t)} cy={y(vs[i]!)} r={1.6} />
