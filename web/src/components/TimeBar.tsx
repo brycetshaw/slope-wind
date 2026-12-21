@@ -3,6 +3,7 @@ import { HOUR } from "../lib/data";
 import { dayJumps, dayStops, keyTimes, nearestKey, stepKey } from "../lib/keytimes";
 import { fmtTick, fmtTime, hourOf, thisHour } from "../lib/format";
 import { nights } from "../lib/sun";
+import { MAX_PINNED, pinLabel, pinLetter, pinTime } from "../lib/settings";
 
 interface Props {
   times: number[];
@@ -14,6 +15,9 @@ interface Props {
   observed?: boolean;
   /** Where to reckon sunrise and sunset (the map's centre). */
   sun?: { lat: number; lng: number } | null;
+  /** Pinned times to compare spots across (Settings.pt), and how to change them. */
+  pinned?: number[];
+  setPinned?: (pt: number[]) => void;
 }
 
 /** Sets a CSS variable on <html> to an element's height, so other panels can stay clear of it. */
@@ -31,7 +35,7 @@ export function useHeightVar(name: string, extra = 0) {
 
 const STOP_LABELS = ["2am", "9am", "12pm", "4pm", "8pm"];
 
-export function TimeBar({ times, t, setTime, status, warn, observed = false, sun = null }: Props) {
+export function TimeBar({ times, t, setTime, status, warn, observed = false, sun = null, pinned = [], setPinned }: Props) {
   const [playing, setPlaying] = useState(false);
   const ref = useHeightVar("--tb-h");
   const keys = useMemo(() => keyTimes(times), [times]);
@@ -56,6 +60,11 @@ export function TimeBar({ times, t, setTime, status, warn, observed = false, sun
     }, 1600);
     return () => clearInterval(id);
   }, [playing]);
+
+  // pinned times older than the first available time have expired: drop them
+  useEffect(() => {
+    if (setPinned && times.length && pinned.some((p) => p < times[0])) setPinned(pinned.filter((p) => p >= times[0]));
+  }, [times, pinned, setPinned]);
 
   const t0 = times[0] ?? 0, t1 = times[times.length - 1] ?? 0;
   const span = t1 - t0 || 1;
@@ -86,6 +95,11 @@ export function TimeBar({ times, t, setTime, status, warn, observed = false, sun
               onClick={() => j.t != null && !observed && setTime(j.t)}>{j.label}</button>
           ))}
         </span>
+        {setPinned && (
+          <button id="pinTime" className="text" disabled={!Number.isFinite(t) || !times.length || pinned.includes(t) || observed}
+            title={pinned.includes(t) ? "This time is pinned" : pinned.length >= MAX_PINNED ? `Pin this time (replaces ${pinLetter(0)}, the oldest)` : "Pin this time to compare spots across pinned times"}
+            onClick={() => setPinned(pinTime(pinned, t))}>📌 Pin</button>
+        )}
         <div className="tb-label"><b id="timeLabel">{Number.isFinite(t) && times.length ? fmtTime(t) : "–"}</b> <span id="status" className={warn ? "warn" : ""}>{status}</span></div>
       </div>
       <input type="range" id="time" min={t0} max={Math.max(t0 + HOUR, t1)} step={HOUR} aria-label="Forecast time"
@@ -104,8 +118,21 @@ export function TimeBar({ times, t, setTime, status, warn, observed = false, sun
         {width > 0 && midnights.map((x) => shown.has(x) && (
           <span key={x} style={{ left: `${((x - t0) / span) * 100}%` }}>{fmtTick(x)}</span>
         ))}
+        {times.length > 0 && pinned.map((p, i) => p >= t0 && p <= t1 && (
+          <span key={p} className={`pt-flag${p === t ? " on" : ""}`} style={{ left: `${((p - t0) / span) * 100}%` }}>{pinLetter(i)}</span>
+        ))}
         {times.length > 0 && now >= t0 && now <= t1 && <span className="now" style={{ left: `${((now - t0) / span) * 100}%` }}>▲</span>}
       </div>
+      {setPinned && pinned.length > 0 && (
+        <div id="pinnedTimes" role="group" aria-label="Pinned times">
+          {pinned.map((p, i) => (
+            <span key={p} className="pt-chip" aria-current={p === t ? "true" : undefined}>
+              <button className="pt-go" title={`Go to ${fmtTime(p)}`} onClick={() => setTime(p)}><b>{pinLetter(i)}</b> {pinLabel(p)}</button>
+              <button className="pt-x" title={`Unpin ${pinLabel(p)}`} aria-label={`Unpin ${pinLabel(p)}`} onClick={() => setPinned(pinned.filter((x) => x !== p))}>✗</button>
+            </span>
+          ))}
+        </div>
+      )}
       {stops.some((k) => k != null) && (
         <div id="stops" role="group" aria-label="Times of day">
           {stops.map((k, i) => (

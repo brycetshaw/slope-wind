@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import { usePinnedWinds } from "../hooks/usePinnedWinds";
+import type { WindCtx } from "../lib/point";
 import type { PinsApi } from "../hooks/usePins";
 import type { SetSettings } from "../hooks/useSettings";
 import { bftLabel } from "../lib/slopediagram";
@@ -8,11 +10,12 @@ import type { WindRange } from "../lib/glyph";
 import { weatherText } from "../lib/met";
 import type { PinExtras } from "../lib/pins";
 import { DIRS, SITES, type Dir, type ProvSite } from "../lib/provisional";
-import type { Settings } from "../lib/settings";
-import { DIR_DEG, matchOf, rankSpots, type Spot } from "../lib/spots";
+import { pinLabel, pinLetter, type Settings } from "../lib/settings";
+import { DIR_DEG, matchOf, rankAcross, rankSpots, tierOf, type Spot, type Tier } from "../lib/spots";
 import type { GlyphInfo, Terrain } from "../lib/types";
 import { Glyph } from "./Glyph";
 import { fmtSpeed, unitLabel } from "../lib/units";
+import { fmtTime } from "../lib/format";
 
 export interface PinView {
   terrain: Terrain | null;
@@ -35,6 +38,10 @@ interface Props {
   /** Add the site to the shared pins; resolves false if that failed (the caller says why). */
   onAdd: (site: ProvSite) => Promise<boolean>;
   toast: (msg: string) => void;
+  /** How the list reads the wind (App's), so the pinned times read it the same way. */
+  ctx?: WindCtx | null;
+  /** The panel is open (not collapsed): pinned-time winds are only fetched then. */
+  shown?: boolean;
 }
 
 const host = (url: string) => {
@@ -111,8 +118,29 @@ function DirEditor({ spot, onSave, onClose }: { spot: Spot; onSave: (patch: PinE
   );
 }
 
-function SpotRow({ spot, view, tier, bearing, range, busy, onOpen, onAdd, onDismiss, onRename, onDelete, onSaveDirs }: {
+const MARK = ["★", "✓", "–"] as const;
+const WORD = ["great", "good", "not kiteable"] as const;
+
+/** What a pinned-time cell shows: a tier, null (no data for the model then) or undefined (loading). */
+type Cell = Tier | null | undefined;
+
+/** One cell per pinned time: ★ great, ✓ good, – not, ? no data; … while loading. */
+function PinnedCols({ times, at, model, loading }: { times: number[]; at: (t: number) => Cell; model: string; loading: boolean }) {
+  return (
+    <span className={`pt-cols${loading ? " loading" : ""}`}>
+      {times.map((t, i) => {
+        const k = at(t);
+        const what = k === undefined ? `${pinLabel(t)}: loading` : k === null ? `no data for ${model} at ${fmtTime(t)}` : `${pinLabel(t)}: ${WORD[k]}`;
+        return <span key={t} className={`pt-c${k == null ? (k === null ? " nd" : " ld") : ` g${k}`}`} title={what} aria-label={what}>
+          {pinLetter(i)}{k === undefined ? "…" : k === null ? "?" : MARK[k]}</span>;
+      })}
+    </span>
+  );
+}
+
+function SpotRow({ spot, view, tier, bearing, range, busy, pinned, onOpen, onAdd, onDismiss, onRename, onDelete, onSaveDirs }: {
   spot: Spot; view: PinView | undefined; tier: 0 | 1 | 2; bearing: number; range: WindRange; busy: boolean;
+  pinned: { times: number[]; at: (t: number) => Cell; model: string; loading: boolean } | null;
   onOpen: () => void; onAdd: () => void; onDismiss: () => void; onRename: () => void; onDelete: () => void;
   onSaveDirs: (patch: PinExtras) => Promise<void>;
 }) {
@@ -127,6 +155,7 @@ function SpotRow({ spot, view, tier, bearing, range, busy, onOpen, onAdd, onDism
       <span className="pin-name"><Rosette spot={spot} from={w ? w.from : null} good={tier < 2} />
         <span className="nm" title={spot.name}>{spot.name}</span>
         {!spot.pin && <span className="tag">provisional</span>}
+        {pinned && <PinnedCols {...pinned} />}
       </span>
       <span className="pin-wind">
         {tier < 2 && <span className="chip on">{best ? "Great" : "Good"}</span>}
@@ -161,7 +190,7 @@ function SpotRow({ spot, view, tier, bearing, range, busy, onOpen, onAdd, onDism
   );
 }
 
-export function PinsTab({ hidden, api, spots, views, bearing, range, s, set, dismissed, setDismissed, onOpen, onAdd, toast }: Props) {
+export function PinsTab({ hidden, api, spots, views, bearing, range, s, set, dismissed, setDismissed, onOpen, onAdd, toast, ctx = null, shown = true }: Props) {
   const { ok, local, uploading } = api;
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const [showDismissed, setShowDismissed] = useState(false);
@@ -183,14 +212,40 @@ export function PinsTab({ hidden, api, spots, views, bearing, range, s, set, dis
     setBusy((b) => { const n = new Set(b); n.delete(site.id); return n; });
   };
 
-  const ranked = rankSpots(spots, (id) => views.get(id)?.info.wind);
-  const good = ranked.filter((r) => r.tier < 2);
-  const others = ranked.filter((r) => r.tier === 2);
+  // pinned times: wind at each spot then (hooks/usePinnedWinds), ranked by how many of them are kiteable
+  const pt = s.pt;
+  const terrainOf = useCallback((id: string) => views.get(id)?.terrain, [views]);
+  const { winds: pinnedWind, loading } = usePinnedWinds(ctx, s.a, pt, spots, terrainOf, !hidden && shown && pt.length > 0);
+  const windNow = (id: string) => views.get(id)?.info.wind;
+  const across = pt.length > 0;
+  let ranked = across ? rankAcross(spots, pt, (id, t) => pinnedWind.get(id)?.get(t), windNow)
+    : rankSpots(spots, windNow).map((r) => ({ ...r, good: r.tier < 2 ? 1 : 0 }));
+  // while pinned winds load, rows keep their last place and group (no jumping); new spots go last
+  const last = useRef<{ ids: string[]; good: ReadonlySet<string> } | null>(null);
+  if (across && loading && last.current) {
+    const { ids, good: was } = last.current;
+    const at = (id: string) => { const i = ids.indexOf(id); return i < 0 ? ids.length : i; };
+    ranked = ranked.map((r) => ({ ...r, good: was.has(r.spot.id) ? 1 : 0 })).sort((a, b) => at(a.spot.id) - at(b.spot.id));
+  } else {
+    last.current = { ids: ranked.map((r) => r.spot.id), good: new Set(ranked.filter((r) => r.good > 0).map((r) => r.spot.id)) };
+  }
+  const good = ranked.filter((r) => r.good > 0);
+  const others = ranked.filter((r) => r.good === 0);
+  const model = ctx?.manifest?.models[s.a]?.label || s.a;
+  const pinnedOf = (spot: Spot) => (across ? {
+    times: pt, model, loading,
+    at: (t: number): Cell => {
+      const row = pinnedWind.get(spot.id);
+      if (!row?.has(t)) return undefined;
+      const w = row.get(t);
+      return w ? tierOf(spot, w) : null;
+    },
+  } : null);
   const gone = SITES.filter((x) => dismissed.has(x.id));
   const list = (rs: typeof ranked) => (
     <ul className="spot-list">
       {rs.map(({ spot, tier }) => (
-        <SpotRow key={spot.id} spot={spot} tier={tier} view={views.get(spot.id)} bearing={bearing} range={range} busy={busy.has(spot.id)}
+        <SpotRow key={spot.id} spot={spot} tier={tier} view={views.get(spot.id)} bearing={bearing} range={range} busy={busy.has(spot.id)} pinned={pinnedOf(spot)}
           onOpen={() => onOpen(spot)} onAdd={() => add(spot.site!)} onDismiss={() => setDismissed(spot.id, true)}
           onRename={() => rename(spot)} onDelete={() => remove(spot)} onSaveDirs={(patch) => saveDirs(spot, patch)} />
       ))}
@@ -201,7 +256,13 @@ export function PinsTab({ hidden, api, spots, views, bearing, range, s, set, dis
       <p className="hint" id="pinHint" hidden={spots.length > 0}>No spots yet. Click the map, then <b>Pin</b> in the forecast panel to add a place. Wind is for the time and model selected below.</p>
       <p className="hint warn" id="pinError" hidden={ok}>Couldn't reach the pin server; showing the last list.</p>
       <label className="row check"><input type="checkbox" id="provShow" checked={s.prov} onChange={(e) => set({ prov: e.target.checked })} /> Show provisional sites on the map (dashed circles)</label>
-      {good.length > 0 && <><h3 className="grp g">Good now · {good.length}</h3>{list(good)}</>}
+      {across && (
+        <p className="pt-head">
+          <span>{pt.map((t, i) => <span key={t}>{i > 0 && " · "}<b className="pt-l">{pinLetter(i)}</b> {pinLabel(t)}</span>)}</span>
+          <span>★ great · ✓ good</span>
+        </p>
+      )}
+      {good.length > 0 && <><h3 className="grp g">{across ? "Good at a pinned time" : "Good now"} · {good.length}</h3>{list(good)}</>}
       {others.length > 0 && <>{good.length > 0 && <h3 className="grp">Others</h3>}{list(others)}</>}
       {gone.length > 0 && (
         <div className="prov-dismissed">

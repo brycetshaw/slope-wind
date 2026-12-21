@@ -63,3 +63,13 @@ it("keeps the wind unit through the URL, km/h by default and out of the URL", ()
   expect(settingsQuery(parseSettings(""))).not.toContain("u=");
   expect(parseSettings("?" + settingsQuery(parseSettings("?u=kt"))).units).toBe("kt");
 });
+
+it("keeps up to three pinned times through the URL, none by default", () => {
+  expect(parseSettings("").pt).toEqual([]);
+  expect(settingsQuery(parseSettings(""))).not.toContain("pt=");
+  const h = (d: number) => Date.UTC(2026, 11, d, 21);
+  const s = { ...parseSettings(""), pt: [h(26), h(27)] };
+  expect(parseSettings(`?${settingsQuery(s)}`).pt).toEqual([h(26), h(27)]);
+  // a fourth replaces the oldest
+  expect(parseSettings(`?pt=${[25, 26, 27, 28].map((d) => new Date(h(d)).toISOString()).join(",")}`).pt).toEqual([h(26), h(27), h(28)]);
+});
