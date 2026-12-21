@@ -319,6 +319,23 @@ export function spacedTicks(ticks: number[], x: (t: number) => number, minPx = 4
 /** Horizontal travel (px) before a touch counts as a scrub rather than a tap. */
 export const SCRUB_PX = 8;
 
+const HOUR_MS = 3600e3;
+/** Start (local midnight, as an hour boundary) of the day containing t. */
+export const dayStart = (t: number): number => Math.floor(t / HOUR_MS) * HOUR_MS - hourOf(t) * HOUR_MS;
+/** Move t into the day containing `ref`: touch picks can scrub within a day but never jump to another. */
+export function clampToDay(t: number, ref: number): number {
+  const lo = dayStart(ref);
+  let hi = lo;
+  while (hi - lo < 24 * HOUR_MS && hourOf(hi + HOUR_MS) !== 0) hi += HOUR_MS;
+  return Math.min(hi, Math.max(lo, t));
+}
+/** Start of every day touched by [t0, t1]. */
+export function daysIn(t0: number, t1: number): number[] {
+  const out: number[] = [];
+  for (let d = dayStart(t0); d <= t1; d = dayStart(d + 25 * HOUR_MS)) out.push(d);
+  return out;
+}
+
 /** Rows of the "Table" view: one per time, one column per series × panel with data. */
 export function tableRows(series: ChartSeries[], panels: Panel[], all: number[]): { head: string[]; rows: string[][] } {
   const shown = series.flatMap((s) => panels.filter((P) => has(s, P)).map((P) => [s, P] as const));

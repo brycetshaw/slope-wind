@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { noReadings, spacedTicks, stationReadings } from "./chart";
+import { clampToDay, dayStart, noReadings, spacedTicks, stationReadings } from "./chart";
 import type { Station } from "./types";
 
 const H = 3600e3;
@@ -20,4 +20,12 @@ it("spacedTicks keeps labels at least minPx apart, thinning by whole steps", () 
     const out = spacedTicks(days, x, 48);
     expect(out).toEqual([days[0], days[2], days[4], days[6]]);
     expect(spacedTicks(days, (t) => (t / 86400e3) * 60, 48)).toEqual(days);
+});
+
+it("clampToDay keeps a pick inside the day of the reference time", () => {
+  const ref = dayStart(Date.UTC(2026, 11, 21, 18)) + 10 * H; // 10:00 local on the day of ref
+  const lo = dayStart(ref);
+  expect(clampToDay(ref + 3 * H, ref)).toBe(ref + 3 * H);
+  expect(clampToDay(ref - 4 * 24 * H, ref)).toBe(lo);
+  expect(clampToDay(ref + 3 * 24 * H, ref)).toBe(lo + 23 * H);
 });

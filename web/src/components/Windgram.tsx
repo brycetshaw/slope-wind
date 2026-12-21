@@ -5,7 +5,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { TOUCH_QUERY, dayTicks, spacedTicks, SCRUB_PX, fmtDayTick, fmtReadoutTime } from "../lib/chart";
+import { TOUCH_QUERY, dayTicks, spacedTicks, SCRUB_PX, clampToDay, fmtDayTick, fmtReadoutTime } from "../lib/chart";
 import { compass } from "../lib/data";
 import { short } from "../lib/corrections";
 import { dirVec } from "../lib/glyph";
@@ -124,7 +124,8 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
     return Math.round(Math.min(t1, Math.max(t0, t)) / HOUR) * HOUR;
   };
   const pick = (e: PointerEvent) => {
-    const t = tAt(e.clientX);
+    // touch / pen: stay inside the chosen day (change day with the chips)
+    const t = clampToDay(tAt(e.clientX), current);
     if (t !== lastPick.current) { lastPick.current = t; onPick?.(t); }
   };
   const hit = {

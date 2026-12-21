@@ -497,3 +497,8 @@ svg.chart .picked { fill: var(--accent); stroke: #fff; stroke-width: 1.5; }
 .pin-sub .slope-diagram { vertical-align: middle; }
 .windgram .gram-key2 { margin-top: -2px; align-items: center; }
 .windgram .gram-key-ico { vertical-align: middle; margin-right: 4px; background: #20242b; border-radius: 3px; }
+
+/* day chips above the point charts */
+.day-chips { display: flex; gap: 6px; overflow-x: auto; margin: 6px 0 2px; padding-bottom: 2px; }
+.day-chips button { flex: none; font: inherit; font-size: 12px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 12px; background: none; color: var(--text-2); cursor: pointer; }
+.day-chips button.on { color: var(--text); border-color: var(--text-2); font-weight: 600; }

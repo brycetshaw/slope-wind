@@ -30,6 +30,7 @@ import { Glyph } from "./Glyph";
 import { Info } from "./Info";
 import { useHeightVar } from "./TimeBar";
 import { Windgram } from "./Windgram";
+import { DayChips } from "./DayChips";
 
 export interface DetailPoint {
   lng: number;
@@ -338,6 +339,7 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
           )}
         </div>
       )}
+      {s.chartView !== "wind" || lines ? <DayChips times={lines?.flatMap((l) => l.times) ?? []} current={now} onPick={setTime} /> : null}
       {s.chartView === "gram" && (
         <Windgram lat={point.lat} lng={point.lng} elev={t.elev} model={s.a} labels={labels} band={[s.smin, s.smax]}
           now={Date.now()} current={now} onPick={setTime} />
