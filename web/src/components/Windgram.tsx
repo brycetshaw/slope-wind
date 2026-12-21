@@ -1,6 +1,6 @@
 // Windgram: height against time above the spot for one model, from Open-Meteo (see lib/windgram.ts).
 // Cells are coloured by wind speed (gold = the kite range) or by cloud; arrows show where the wind
-// blows; the dashed line is 0 °C. Same time interactions as the chart: hover and click on desktop,
+// blows (wind barbs, Beaufort-coloured; the sky row shows total cloud, cells are shaded by their own cloud); the dashed line is 0 °C. Same time interactions as the chart: hover and click on desktop,
 // drag sideways to scrub on touch screens (a plain tap does nothing). The readout lists every level at the hovered or selected time.
 
 import { useQuery } from "@tanstack/react-query";
@@ -9,15 +9,17 @@ import { TOUCH_QUERY, dayTicks, spacedTicks, SCRUB_PX, fmtDayTick, fmtReadoutTim
 import { compass } from "../lib/data";
 import { short } from "../lib/corrections";
 import { dirVec } from "../lib/glyph";
-import { CIVIL_ALT, nights } from "../lib/sun";
+import { barbPath } from "../lib/barbs";
+import { BEAUFORT_COLOR, beaufort } from "../lib/beaufort";
+import { CIVIL_ALT, SUNSET_ALT, nights, sunAltitude } from "../lib/sun";
 import {
-  OM_MODELS, TOP, cloudColor, column, freezingAt, gramModel, indexAt, inkOn, overRed, parseProfile, profileUrl, speedColor,
+  OM_MODELS, TOP, cloudColor, column, freezingAt, gramModel, indexAt, overRed, parseProfile, profileUrl, speedColor,
   type Cell, type Windgram as Gram,
 } from "../lib/windgram";
 import { Seg } from "./Controls";
 
 const HOUR = 3600e3;
-const M = { l: 40, r: 8, t: 6, b: 20 };
+const M = { l: 40, r: 8, t: 28, b: 20 };
 const H = 300;
 
 interface Props {
@@ -38,6 +40,30 @@ async function fetchProfile(model: string, lat: number, lng: number): Promise<Gr
   const r = await fetch(profileUrl(model, lat, lng));
   if (!r.ok) throw new Error(`Open-Meteo ${r.status}`);
   return parseProfile(await r.json());
+}
+
+type SkyKind = "sun" | "moon" | "part" | "cloud" | "over";
+const skyKind = (c: number): SkyKind => (c < 15 ? "sun" : c < 45 ? "part" : c < 85 ? "cloud" : "over");
+const SKY_LABEL: Record<SkyKind, string> = { sun: "clear", moon: "clear night", part: "part cloud", cloud: "cloudy", over: "overcast" };
+const CLOUD = "M-6,3.5a3,3 0 0 1 1.2,-5.7a4,4 0 0 1 7.6,-0.8a3,3 0 0 1 1.7,6.5Z";
+const MOON = "M2,-5.2A5.2,5.2 0 1 0 5.2,2A4.2,4.2 0 0 1 2,-5.2Z";
+
+function SkyIcon({ kind, x, y, night }: { kind: SkyKind; x: number; y: number; night?: boolean }) {
+  const sun = (r: number) => (
+    <g stroke="#f5c542" strokeWidth={1.2}>
+      <circle r={r} fill="#f5c542" />
+      {[0, 45, 90, 135, 180, 225, 270, 315].map((a) => <line key={a} x1={0} y1={-r - 1.6} x2={0} y2={-r - 3.2} transform={`rotate(${a})`} />)}
+    </g>
+  );
+  return (
+    <g transform={`translate(${x},${y})`} className="sky-icon">
+      {kind === "sun" && sun(3.2)}
+      {kind === "moon" && <path d={MOON} fill="#dfe6f2" stroke="#9aa6bd" strokeWidth={0.8} />}
+      {kind === "part" && <><g transform="translate(-2.5,-2.5) scale(.8)">{night ? <path d={MOON} transform="scale(.7)" fill="#dfe6f2" stroke="#9aa6bd" strokeWidth={0.8} /> : sun(3)}</g><path d={CLOUD} transform="translate(2,2.5) scale(.85)" fill="#d6dae0" stroke="#7d8591" strokeWidth={0.8} /></>}
+      {kind === "cloud" && <path d={CLOUD} transform="scale(1.1)" fill="#d6dae0" stroke="#7d8591" strokeWidth={0.8} />}
+      {kind === "over" && <><path d={CLOUD} transform="translate(1.5,-2) scale(.9)" fill="#8d95a0" stroke="#5d6570" strokeWidth={0.8} /><path d={CLOUD} transform="translate(-1,2.5) scale(1)" fill="#aab1ba" stroke="#5d6570" strokeWidth={0.8} /></>}
+    </g>
+  );
 }
 
 function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
@@ -63,7 +89,7 @@ const fmtCellRow = (c: Cell): string =>
 export function Windgram({ lat, lng, elev, model, labels, band, now, current, onPick }: Props) {
   const [pickModel, setModel] = useState<string | null>(null);
   const m = pickModel ?? gramModel(model);
-  const [shade, setShade] = useState<"wind" | "cloud">("wind");
+  const [shade, setShade] = useState<"wind" | "cloud">("cloud");
   const [root, width] = useWidth<HTMLDivElement>();
   const svgRef = useRef<SVGSVGElement>(null);
   const lastPick = useRef<number | null>(null);
@@ -77,7 +103,6 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
     retry: 1,
   });
   const g = q.data;
-
   const floor = Math.max(0, Math.floor(elev));
   const W = width || 360;
   const t0 = g?.times[0] ?? 0, t1 = g?.times[g.times.length - 1] ?? 1;
@@ -141,7 +166,7 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
         <Seg name="gramModel" className="seg small" value={m} onChange={setModel}
           options={models.map((k) => [k, short(labels[k])] as [string, string])} />
         <Seg name="gramShade" className="seg small" value={shade} onChange={setShade}
-          options={[["wind", "Colour: wind"], ["cloud", "Colour: cloud"]]} />
+          options={[["cloud", "Colour: cloud"], ["wind", "Colour: wind"]]} />
       </div>
       {model !== m && !pickModel && <p className="hint">{labels[model] ?? model} has no height profile; showing {labels[m] ?? m}.</p>}
       {q.isPending && <p className="hint">Loading the profile from Open-Meteo…</p>}
@@ -157,6 +182,15 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
                   fill={shade === "wind" ? speedColor(c.speed, band) : cloudColor(c.cloud ?? 0)} />
               ));
             })}
+            {g.times.map((t, i) => {
+              const c = g.total[i];
+              if (!arrowAt.has(i) || c == null) return null;
+              const dark = sunAltitude(t, lat, lng) < SUNSET_ALT;
+              const kind = dark && c < 15 ? "moon" : skyKind(c);
+              return (
+                <g key={`k${i}`}><title>{`Total cover ${Math.round(c)}% (${SKY_LABEL[kind]})`}</title><SkyIcon kind={kind} night={dark} x={x(t)} y={M.t / 2 - 1} /></g>
+              );
+            })}
             {night?.map((ns, k) => ns.map(([a, b]) => (
               <rect key={`n${k}-${a}`} x={x(a)} width={Math.max(0, x(b) - x(a))} y={M.t} height={y(lo) - M.t} className={k ? "night dark" : "night"} />
             )))}
@@ -171,14 +205,15 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
             <text x={M.l - 4} y={y(floor) + 3} className="tick" textAnchor="end">{floor}</text>
             {cols.map((cs, i) => (!arrowAt.has(i) ? null : cs.map((c) => {
               if (c.from == null || y(c.lo) - y(c.hi) < 7) return null;
-              const [dx, dy] = dirVec(c.from + 180);
-              const L = Math.min(9, 3 + c.speed / 10), cx = x(g.times[i]), cy = y(c.z > c.lo && c.z < c.hi ? c.z : (c.lo + c.hi) / 2);
-              const ink = shade === "wind" ? inkOn(c.speed, band) : "#efefef";
-              const hx = cx + dx * L, hy = cy + dy * L;
+              const [dx, dy] = dirVec(c.from); // the staff points to where the wind comes from
+              const cx = x(g.times[i]), cy = y(c.z > c.lo && c.z < c.hi ? c.z : (c.lo + c.hi) / 2);
+              // keep the staff within this level's own band (vertical part of the staff, plus its feathers)
+              const room = Math.abs(dy) > 0.3 ? (Math.min(cy - y(c.hi), y(c.lo) - cy) - 1) / Math.abs(dy) : 13;
+              const d = barbPath(c.speed, dx, dy, Math.max(5, Math.min(13, room)));
               return (
-                <g key={`a${i}-${c.level.hpa}`} stroke={ink} strokeWidth={1.3} fill="none">
-                  <line x1={cx - dx * L} y1={cy - dy * L} x2={hx} y2={hy} />
-                  <path d={`M${hx - dx * 4 + dy * 3},${hy - dy * 4 - dx * 3}L${hx},${hy}L${hx - dx * 4 - dy * 3},${hy - dy * 4 + dx * 3}`} />
+                <g key={`a${i}-${c.level.hpa}`} transform={`translate(${cx.toFixed(1)},${cy.toFixed(1)})`} strokeLinejoin="round" strokeLinecap="round">
+                  <path d={d} fill="none" stroke="#000" strokeOpacity={0.55} strokeWidth={3.2} />
+                  <path d={d} fill={BEAUFORT_COLOR[beaufort(c.speed)]} stroke={BEAUFORT_COLOR[beaufort(c.speed)]} strokeWidth={1.4} />
                 </g>
               );
             })))}
@@ -206,6 +241,19 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
               <span><i style={{ background: "linear-gradient(90deg, #20242b, #c8ccd2)" }} />clear → overcast</span>
             )}
             <span><i className="gram-fz-key" />0 °C</span>
+          </div>
+          <div className="legend-row gram-key gram-key2">
+            <span>Sky row, total cover:</span>
+            {(["sun", "moon", "part", "cloud", "over"] as const).map((k) => (
+              <span key={k}><svg width={18} height={14} viewBox="-9 -7 18 14" className="gram-key-ico"><SkyIcon kind={k} x={0} y={0} /></svg>{SKY_LABEL[k]}</span>
+            ))}
+            <span>
+              <svg width={22} height={14} viewBox="-3 -7 22 14" className="gram-key-ico">
+                <path d={barbPath(15 * 1.852, 1, 0, 13)} fill="none" stroke="#000" strokeOpacity={0.55} strokeWidth={3.2} transform="translate(2,0)" />
+                <path d={barbPath(15 * 1.852, 1, 0, 13)} fill="none" stroke={BEAUFORT_COLOR[4]} strokeWidth={1.4} transform="translate(2,0)" />
+              </svg>
+              barb: wind from this side; half 5 kt, full 10, pennant 50; colour = Beaufort
+            </span>
           </div>
           {ri >= 0 && (
             <table className="gram-readout">

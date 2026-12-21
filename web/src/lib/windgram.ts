@@ -26,7 +26,7 @@ export const TOP = 5000;
 const HOUR = 3600e3;
 
 export function profileUrl(model: string, lat: number, lng: number): string {
-  const hourly = VARS.flatMap((v) => LEVELS.map((l) => `${v}_${l}hPa`)).join(",");
+  const hourly = [...VARS.flatMap((v) => LEVELS.map((l) => `${v}_${l}hPa`)), "cloud_cover"].join(",");
   const q = new URLSearchParams({
     latitude: lat.toFixed(4), longitude: lng.toFixed(4), hourly, models: OM_MODELS[gramModel(model)],
     wind_speed_unit: "kmh", timeformat: "unixtime", past_hours: "6", forecast_hours: "72",
@@ -45,6 +45,8 @@ export interface Windgram {
   times: number[];
   /** Levels bottom to top, only those the model has. */
   levels: GramLevel[];
+  /** Total cloud cover (%) per kept hour; null where the model has none. */
+  total: Col;
 }
 
 interface OmResponse { hourly?: Record<string, Col | undefined> & { time?: number[] }; error?: boolean; reason?: string }
@@ -63,7 +65,7 @@ export function parseProfile(json: OmResponse): Windgram {
   const idx = keep.flatMap((k, i) => (k ? [i] : []));
   const sub = (c: Col) => idx.map((i) => c[i] ?? null);
   levels = levels.map((L) => ({ ...L, z: sub(L.z), speed: sub(L.speed), from: sub(L.from), temp: sub(L.temp), rh: sub(L.rh), cloud: sub(L.cloud) }));
-  return { times: idx.map((i) => time[i] * 1000), levels };
+  return { times: idx.map((i) => time[i] * 1000), levels, total: sub(h.cloud_cover ?? []) };
 }
 
 export interface Cell {
