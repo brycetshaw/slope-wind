@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { clampToDay, dayStart, noReadings, spacedTicks, stationReadings } from "./chart";
+import { clampToDay, dayStart, hoursOfDay, noReadings, spacedTicks, stationReadings } from "./chart";
 import type { Station } from "./types";
 
 const H = 3600e3;
@@ -23,9 +23,20 @@ it("spacedTicks keeps labels at least minPx apart, thinning by whole steps", () 
 });
 
 it("clampToDay keeps a pick inside the day of the reference time", () => {
-  const ref = dayStart(Date.UTC(2026, 11, 21, 18)) + 10 * H; // 10:00 local on the day of ref
-  const lo = dayStart(ref);
+  const ref = dayStart(Date.UTC(2026, 11, 21, 18)) + 10 * H;
+  const lo = dayStart(ref), n = hoursOfDay(lo).length;
   expect(clampToDay(ref + 3 * H, ref)).toBe(ref + 3 * H);
   expect(clampToDay(ref - 4 * 24 * H, ref)).toBe(lo);
-  expect(clampToDay(ref + 3 * 24 * H, ref)).toBe(lo + 23 * H);
+  expect(clampToDay(ref + 3 * 24 * H, ref)).toBe(lo + (n - 1) * H);
+});
+
+it("day boundaries follow the real local day length (found by search, not hard-coded)", () => {
+  let d = dayStart(Date.UTC(2025, 0, 10, 12)), short: number | null = null;
+  for (let i = 0; i < 400 && short == null; i++) { const hs = hoursOfDay(d); if (hs.length !== 24) short = d; d = hs.at(-1)! + H; }
+  if (short == null) return; // this machine's tzdata has no clock change in range
+  const hs = hoursOfDay(short);
+  expect([23, 25]).toContain(hs.length);
+  expect(clampToDay(short + 40 * H, short + H)).toBe(hs.at(-1));
+  expect(dayStart(hs.at(-1)!)).toBe(short);
+  expect(dayStart(hs.at(-1)! + H)).toBe(hs.at(-1)! + H);
 });

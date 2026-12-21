@@ -95,8 +95,8 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
     return Math.round(Math.min(t1, Math.max(t0, t)) / HOUR) * HOUR;
   };
   const pick = (e: PointerEvent) => {
-    // touch / pen: stay inside the chosen day (change day with the chips)
-    const t = clampToDay(tAt(e.clientX), current);
+    // touch / pen: stay inside the chosen day (change day with the chips); station charts have no chips
+    const t = span ? tAt(e.clientX) : clampToDay(tAt(e.clientX), current);
     if (t !== lastPick.current) { lastPick.current = t; onPick?.(t); }
   };
   const hitHandlers = {

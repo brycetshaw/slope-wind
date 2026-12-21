@@ -320,19 +320,27 @@ export function spacedTicks(ticks: number[], x: (t: number) => number, minPx = 4
 export const SCRUB_PX = 8;
 
 const HOUR_MS = 3600e3;
-/** Start (local midnight, as an hour boundary) of the day containing t. */
-export const dayStart = (t: number): number => Math.floor(t / HOUR_MS) * HOUR_MS - hourOf(t) * HOUR_MS;
+/** Start (local midnight) of the day containing t: walk back whole hours, so 23 and 25 h days are right. */
+export function dayStart(t: number): number {
+  let d = Math.floor(t / HOUR_MS) * HOUR_MS;
+  for (let i = 0; i < 25 && hourOf(d) !== 0; i++) d -= HOUR_MS;
+  return d;
+}
+/** The hours (ms) of the local day starting at midnight `d`. */
+export function hoursOfDay(d: number): number[] {
+  const out = [d];
+  while (out.length < 25 && hourOf(out[out.length - 1] + HOUR_MS) !== 0) out.push(out[out.length - 1] + HOUR_MS);
+  return out;
+}
 /** Move t into the day containing `ref`: touch picks can scrub within a day but never jump to another. */
 export function clampToDay(t: number, ref: number): number {
-  const lo = dayStart(ref);
-  let hi = lo;
-  while (hi - lo < 24 * HOUR_MS && hourOf(hi + HOUR_MS) !== 0) hi += HOUR_MS;
-  return Math.min(hi, Math.max(lo, t));
+  const hs = hoursOfDay(dayStart(ref));
+  return Math.min(hs[hs.length - 1], Math.max(hs[0], t));
 }
 /** Start of every day touched by [t0, t1]. */
 export function daysIn(t0: number, t1: number): number[] {
   const out: number[] = [];
-  for (let d = dayStart(t0); d <= t1; d = dayStart(d + 25 * HOUR_MS)) out.push(d);
+  for (let d = dayStart(t0); d <= t1; d = hoursOfDay(d).at(-1)! + HOUR_MS) out.push(d);
   return out;
 }
 
