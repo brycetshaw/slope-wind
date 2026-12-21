@@ -550,3 +550,23 @@ svg.chart .picked { fill: var(--accent); stroke: #fff; stroke-width: 1.5; }
 }
 @media (min-width: 701px) and (max-width: 1100px) { body.detail-open #heading small { display: none; } }
 @media (min-width: 701px) and (max-width: 840px) { body.detail-open #heading { display: none; } }
+
+/* ---------- add pin (components/AddPin.tsx) */
+.addpin-btn { margin: 6px 0 0; padding: 0; border: 0; background: none; color: var(--text-2); font: inherit; font-size: 12.5px; text-decoration: underline; cursor: pointer; }
+.addpin-cross { position: fixed; left: 50%; top: 50%; width: 0; height: 0; z-index: 5; pointer-events: none; }
+.addpin-cross span { position: absolute; left: -14px; top: -34px; font-size: 28px; line-height: 1; filter: drop-shadow(0 1px 2px #000a); }
+.addpin-cross i { position: absolute; left: -4px; top: -4px; width: 8px; height: 8px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #000a; box-sizing: border-box; }
+.addpin-bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--tb-h, 110px) + 16px + env(safe-area-inset-bottom)); z-index: 6; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 20px); box-sizing: border-box; padding: 6px 8px 6px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 22px; box-shadow: 0 2px 8px #0008; font-size: 13px; }
+.addpin-bar button { min-width: 44px; height: 40px; border-radius: 20px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text); font-size: 20px; cursor: pointer; }
+.addpin-bar button.ok { background: #3ecf72; border-color: #3ecf72; color: #06150c; font-weight: 700; }
+.addpin-back { position: fixed; inset: 0; z-index: 1000; background: #000a; display: flex; align-items: center; justify-content: center; padding: 12px; }
+.addpin-modal { width: 100%; max-width: 380px; max-height: 100%; overflow: auto; box-sizing: border-box; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.addpin-modal h2 { margin: 0; font-size: 16px; }
+.addpin-modal .hint { margin: 0; }
+.addpin-modal input, .addpin-modal textarea { width: 100%; box-sizing: border-box; background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; color: var(--text); padding: 6px 8px; font: inherit; font-size: 14px; }
+.addpin-row > span { display: block; font-size: 12px; color: var(--text-2); margin-bottom: 3px; }
+.addpin-row .chips8 { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 3px; }
+.addpin-row .chips8 button { border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); color: var(--text-2); font-size: 12px; padding: 8px 0; cursor: pointer; }
+.addpin-row .chips8 button.a { border-color: #6b8a76; background: #2a3a30; color: var(--text); }
+.addpin-row .chips8 button.p { border-color: #3ecf72; background: #3ecf72; color: #06150c; font-weight: 700; }
+.addpin-actions { display: flex; gap: 8px; justify-content: flex-end; }

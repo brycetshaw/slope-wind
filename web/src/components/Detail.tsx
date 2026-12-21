@@ -74,7 +74,6 @@ interface Props {
   loading: boolean;
   setTime: (t: number) => void;
   onClose: () => void;
-  onPin: (name: string) => Promise<boolean>;
   /** At a station: back to its own readings. */
   onBack?: (() => void) | null;
 }
@@ -286,7 +285,7 @@ function WxLine({ wx, labels }: { wx: Record<string, PointWx | null> | null; lab
   );
 }
 
-export function Detail({ point, pin, station, suspect = null, decoupled = false, nowWhy = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, lookAlong, labels, s, set, series, loading, setTime, onClose, onPin, onBack = null }: Props) {
+export function Detail({ point, pin, station, suspect = null, decoupled = false, nowWhy = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, lookAlong, labels, s, set, series, loading, setTime, onClose, onBack = null }: Props) {
   const header = useHeightVar("--hd-h", 6);
   // opened from the station view's button, which is gone now: the keyboard goes on from the way back
   const back = useRef<HTMLButtonElement>(null);
@@ -339,7 +338,6 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
       <WxLine wx={wx} labels={labels} />
       <PastPrecip series={series} labels={labels} />
       {snow && <div id="ptSnow" className={snow.reverse ? "reverse" : snow.kind}>{short(labels[s.a] ?? s.a)}: {snowText(snow)}</div>}
-      {!pin && <PinForm placeholder={point.placeholder} onPin={onPin} />}
       <Seg name="chartView" className="seg small" value={s.chartView} onChange={(chartView) => set({ chartView })}
         options={[["wind", "Wind"], ["weather", "Temp, precip & FZL"], ["cloud", "Cloud"], ["gram", "Windgram"]]} />
       {s.chartView === "wind" && focus && (

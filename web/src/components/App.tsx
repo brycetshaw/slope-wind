@@ -37,6 +37,7 @@ import { GlyphMarkerBody } from "./Glyph";
 import { Heading } from "./Heading";
 import { MapMarker } from "./MapMarker";
 import { PinsTab } from "./PinsTab";
+import { AddPinCrosshair, AddPinModal, type AddPinValues } from "./AddPin";
 import { ProvMarker } from "./ProvMarker";
 import { StationMarker } from "./StationMarker";
 import { nearView, obsAt, stationsInView, thinOnScreen } from "../lib/stations";
@@ -89,6 +90,8 @@ export function App() {
   const [collapsed, setCollapsed] = useState(!wide);
   const [tab, setTab] = useState<Tab>("map");
   const [point, setPoint] = useState<PointState | null>(null);
+  // add-pin flow: pan under the centre pin ("pick"), then the details modal at the chosen spot
+  const [adding, setAdding] = useState<null | "pick" | { lng: number; lat: number }>(null);
   const pointRef = useRef(point);
   pointRef.current = point;
   // every open and close takes a number: a slower, older one's answer is dropped
@@ -407,6 +410,21 @@ export function App() {
     ? thinOnScreen(mapSites(SITES, dismissed, pins).filter((x) => nearView(mapView.box, x.lng, x.lat)), mapView.zoom, PROV_GAP_PX)
     : []), [s.prov, dismissed, pins, mapView]);
 
+  const startAdd = () => { requestClose(); setCollapsed(true); setAdding("pick"); };
+  const pickAdd = () => { if (map) { const c = map.getCenter(); setAdding({ lng: c.lng, lat: c.lat }); } };
+  const saveAdd = async (v: AddPinValues): Promise<boolean> => {
+    if (typeof adding !== "object" || !adding) return false;
+    try {
+      const p = await pinsApi.add(v.name, adding.lng, adding.lat, { acceptable: v.acceptable, preferred: v.preferred, description: v.description });
+      setAdding(null);
+      selectTab("pins");
+      toast(`Pinned "${p.name}".`, 2500);
+      return true;
+    } catch (err) {
+      toast((err as Error).message);
+      return false;
+    }
+  };
   const selectTab = (which: Tab) => { setTab(which); setCollapsed(false); };
   const now = Number.isFinite(s.t) ? s.t : Date.now();
   const center = useMemo(() => (map ? map.getCenter() : null), [map, view]);
@@ -438,11 +456,14 @@ export function App() {
           <button id="collapse" className="icon" aria-expanded={!collapsed} title={collapsed ? "Show panel" : "Hide panel"}
             onClick={() => setCollapsed((c) => !c)}>{collapsed ? "▸" : "▾"}</button>
         </header>
-        <Controls s={s} set={set} manifest={manifest} hidden={tab !== "map"} fit={globalFit} />
+        <Controls s={s} set={set} manifest={manifest} hidden={tab !== "map"} fit={globalFit} onAddPin={startAdd} />
         <PinsTab hidden={tab !== "pins"} api={pinsApi} spots={spots} views={pinViews} bearing={bearing} range={[s.smin, s.scale]} s={s} set={set}
           dismissed={dismissed} setDismissed={setDismissed} onOpen={openSpot} onAdd={addProv} toast={toast} />
         <StationsTab hidden={tab !== "stations"} data={stationData} t={now} center={center} onOpen={(st) => openStation(st, true)} />
       </aside>
+
+      {adding === "pick" && <AddPinCrosshair onPick={pickAdd} onCancel={() => setAdding(null)} />}
+      {adding && adding !== "pick" && <AddPinModal at={adding} onSave={saveAdd} onCancel={() => setAdding(null)} />}
 
       <TimeBar times={times} t={s.t} setTime={setTime} status={status} warn={statusWarn} observed={tab === "stations"} sun={center && { lat: center.lat, lng: center.lng }} />
 
@@ -453,7 +474,7 @@ export function App() {
       {modelPoint && pointInfo && (
         <Detail key={modelPoint.id} point={modelPoint} onBack={station ? closeForecast : null} pin={pin} station={station} nowWhy={readingSt.why} suspect={suspect} decoupled={decoupled} snow={pointSnow} wnTables={wnAvail} fits={pointFits} wx={pointWxAll} runOf={runOf}
           gap={gapFile} bearing={bearing} lookAlong={(b) => map?.easeTo({ bearing: b, duration: 600 })} labels={labels} s={s} set={set} series={baseSeries} loading={loading} setTime={setTime}
-          onClose={requestClose} onPin={addPin} />
+          onClose={requestClose} />
       )}
 
       <Toast {...toastState} />
