@@ -5,7 +5,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import {
-  TOUCH_QUERY, WIND_PANELS, allTimes, areaPath, axisTicks, dayTicks, fmtCell, fmtDayTick, fmtReadoutTime, fmtTipTime, fmtVal,
+  TOUCH_QUERY, WIND_PANELS, allTimes, areaPath, axisTicks, dayTicks, spacedTicks, SCRUB_PX, fmtCell, fmtDayTick, fmtReadoutTime, fmtTipTime, fmtVal,
   dotLone, linePath, nearestIndex, noReadings, panelAxis, tolOf, tableRows, tickLabel, valueAt, valuesOf, visiblePanels, timesOf, type Panel, type StationSeries,
 } from "../lib/chart";
 import { spreadBand } from "../lib/spread";
@@ -60,6 +60,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
   const svgRef = useRef<SVGSVGElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
   const lastPick = useRef<number | null>(null);
+  const startX = useRef<number | null>(null);
 
   const panels = visiblePanels(which, series, flat);
   const all = allTimes(panels, series);
@@ -99,12 +100,22 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
   };
   const hitHandlers = touch ? {
     // tap, or drag sideways, to move the selected time; vertical drags still scroll the panel
-    onPointerDown: (e: PointerEvent<SVGRectElement>) => { lastPick.current = null; e.currentTarget.setPointerCapture(e.pointerId); pick(e); },
-    onPointerMove: (e: PointerEvent<SVGRectElement>) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) pick(e); },
+    // a deliberate sideways drag (> SCRUB_PX) moves the time; taps and vertical scrolls do nothing
+    onPointerDown: (e: PointerEvent<SVGRectElement>) => { lastPick.current = null; startX.current = e.clientX; },
+    onPointerMove: (e: PointerEvent<SVGRectElement>) => {
+      if (startX.current == null) return;
+      if (!e.currentTarget.hasPointerCapture(e.pointerId)) {
+        if (Math.abs(e.clientX - startX.current) <= SCRUB_PX) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }
+      pick(e);
+    },
+    onPointerUp: () => { startX.current = null; },
+    onPointerCancel: () => { startX.current = null; },
   } : {
     onPointerMove: (e: PointerEvent) => setHover(tAt(e.clientX)),
     onPointerLeave: () => setHover(null),
-    onClick: (e: React.MouseEvent) => onPick?.(tAt(e.clientX)),
+    onClick: (e: React.MouseEvent) => { if ((e.nativeEvent as globalThis.PointerEvent).pointerType !== "touch") onPick?.(tAt(e.clientX)); },
     onFocus: () => setHover(current),
     onBlur: () => setHover(null),
   };
@@ -216,7 +227,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
         {band && panels.some((P) => P.band) && <text x={W - M.r - 2} y={M.t + 8} className="tick" textAnchor="end">shaded: kite range</text>}
 
         {/* shared time axis */}
-        {dayTicks(t0, t1).map((t) => (
+        {spacedTicks(dayTicks(t0, t1), x).map((t) => (
           <g key={t}>
             <line x1={x(t)} x2={x(t)} y1={M.t + 12} y2={yb} className="grid" />
             <text x={x(t) + 3} y={H - 6} className="tick">{fmtDayTick(t)}</text>

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { noReadings, stationReadings } from "./chart";
+import { noReadings, spacedTicks, stationReadings } from "./chart";
 import type { Station } from "./types";
 
 const H = 3600e3;
@@ -12,4 +12,12 @@ it("marks a station's gaps, and keeps the precipitation total to the hours read"
   expect(s.pcpt!.map((v) => +v.toFixed(1))).toEqual([1, 0.8, 1.8, 3.8, 3.8]);
   expect(noReadings(s.ptimes!, 0, 6 * H, s.gapH, 1)).toEqual([[2 * H, 4 * H]]);
   expect(noReadings(s.ptimes!, 0, 54 * H, s.gapH)).toEqual([[2 * H, 5 * H], [6 * H, 54 * H]]);
+});
+
+it("spacedTicks keeps labels at least minPx apart, thinning by whole steps", () => {
+    const days = Array.from({ length: 8 }, (_, i) => i * 86400e3);
+    const x = (t: number) => (t / 86400e3) * 35; // 35 px per day, as on a phone
+    const out = spacedTicks(days, x, 48);
+    expect(out).toEqual([days[0], days[2], days[4], days[6]]);
+    expect(spacedTicks(days, (t) => (t / 86400e3) * 60, 48)).toEqual(days);
 });
