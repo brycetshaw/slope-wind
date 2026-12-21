@@ -78,27 +78,6 @@ interface Props {
   onBack?: (() => void) | null;
 }
 
-/** Names this place as a shared pin. */
-export function PinForm({ placeholder, onPin }: { placeholder: string; onPin: (name: string) => Promise<boolean> }) {
-  const [name, setName] = useState("");
-  const [busy, setBusy] = useState(false);
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const n = name.trim() || (placeholder !== "Name this place" ? placeholder : "");
-    if (!n) { (e.currentTarget as HTMLFormElement).querySelector("input")?.focus(); return; }
-    setBusy(true);
-    const ok = await onPin(n);
-    setBusy(false);
-    if (ok) setName("");
-  };
-  return (
-    <form id="pinForm" className="pin-form" onSubmit={submit}>
-      <input id="pinName" maxLength={60} placeholder={placeholder} aria-label="Pin name" value={name} onChange={(e) => setName(e.target.value)} />
-      <button className="text" type="submit" id="pinBtn" disabled={busy}>📍 Pin</button>
-    </form>
-  );
-}
-
 const PANELS = { wind: WIND_PANELS, weather: WEATHER_PANELS, cloud: CLOUD_PANELS, gram: WIND_PANELS };
 const kmh = (x: number) => fmtSpeed(x);
 /** One Beaufort name when the models agree on it, "Gentle–Strong breeze" when they do not. */

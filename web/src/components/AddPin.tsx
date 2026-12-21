@@ -34,14 +34,15 @@ export function AddPinCrosshair({ onPick, onCancel }: { onPick: () => void; onCa
 
 export type AddPinValues = { name: string; description: string } & ReturnType<typeof toExtras>;
 
-/** The details step. onSave rejects (or returns false) to keep the modal open. */
+/** The details step. onSave returns an error message to keep the modal open, or null when saved. */
 export function AddPinModal({ at, onSave, onCancel }: {
-  at: { lng: number; lat: number }; onSave: (v: AddPinValues) => Promise<boolean>; onCancel: () => void;
+  at: { lng: number; lat: number }; onSave: (v: AddPinValues) => Promise<string | null>; onCancel: () => void;
 }) {
   const [name, setName] = useState("");
   const [desc, setDesc] = useState("");
   const [dirs, setDirs] = useState<PinDirs>({ works: [], best: [] });
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const cancel = useRef(onCancel);
   cancel.current = onCancel;
@@ -53,17 +54,24 @@ export function AddPinModal({ at, onSave, onCancel }: {
   }, []);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) { nameRef.current?.focus(); return; }
+    const n = name.trim();
+    if (!n) { nameRef.current?.focus(); return; }
     setBusy(true);
-    const ok = await onSave({ name, description: desc.trim(), ...toExtras(dirs) });
-    if (!ok) setBusy(false);
+    setError(null);
+    try {
+      setError(await onSave({ name: n, description: desc.trim(), ...toExtras(dirs) }));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
   };
   const chips = (row: Row, label: string) => (
     <div className="addpin-row" role="group" aria-label={label}>
       <span>{label}</span>
       <div className="chips8">
         {DIRS.map((d) => <button type="button" key={d} aria-pressed={dirs[row].includes(d)} className={dirs[row].includes(d) ? (row === "best" ? "p" : "a") : ""}
-          onClick={() => setDirs(toggleDir(dirs, row, d))}>{d}</button>)}
+          onClick={() => setDirs((cur) => toggleDir(cur, row, d))}>{d}</button>)}
       </div>
     </div>
   );
@@ -77,6 +85,7 @@ export function AddPinModal({ at, onSave, onCancel }: {
         {chips("best", "Best on")}
         <p className="hint">Wind directions it kites in. A direction is in one row; best on also works.</p>
         <textarea rows={3} maxLength={500} placeholder="A few words about the spot (optional)" aria-label="Description" value={desc} onChange={(e) => setDesc(e.target.value)} />
+        {error && <p className="addpin-error" role="alert">{error}</p>}
         <div className="addpin-actions">
           <button type="submit" className="text" disabled={busy || !name.trim()}>Save</button>
           <button type="button" className="text" onClick={onCancel}>Cancel</button>

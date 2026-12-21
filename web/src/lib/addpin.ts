@@ -13,7 +13,11 @@ export function toggleDir(d: PinDirs, row: Row, dir: Dir): PinDirs {
   return { [row]: has ? d[row].filter((x) => x !== dir) : [...d[row], dir], [other]: d[other].filter((x) => x !== dir) } as unknown as PinDirs;
 }
 
-/** What the pins API takes: acceptable is both rows together, preferred the best row, each in compass order. */
-export function toExtras(d: PinDirs): { acceptable: Dir[]; preferred: Dir[] } {
+/**
+ * What the pins API takes: acceptable is both rows together, preferred the best row, each in compass order.
+ * Both rows empty gives nothing at all: the directions stay "never set" and the pin borrows the nearest site's.
+ */
+export function toExtras(d: PinDirs): { acceptable?: Dir[]; preferred?: Dir[] } {
+  if (!d.works.length && !d.best.length) return {};
   return { acceptable: DIRS.filter((x) => d.works.includes(x) || d.best.includes(x)), preferred: DIRS.filter((x) => d.best.includes(x)) };
 }

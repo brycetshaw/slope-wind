@@ -255,11 +255,19 @@ export function App() {
   };
   const closeForecast = () => { opens(); setPoint((p) => p && { ...p, terrain: null, returned: true }); };
 
+  const addingRef = useRef(adding);
+  addingRef.current = adding;
+  // when the add-pin flow ends, focus goes back to its button (if the panel still shows it)
+  const wasAdding = useRef(false);
+  useEffect(() => {
+    if (wasAdding.current && !adding) document.getElementById("addPinBtn")?.focus();
+    wasAdding.current = !!adding;
+  }, [adding]);
   const showRef = useRef(showPoint);
   showRef.current = showPoint;
   useEffect(() => {
     if (!map) return;
-    const onClick = (e: maplibregl.MapMouseEvent) => showRef.current(e.lngLat.lng, e.lngLat.lat);
+    const onClick = (e: maplibregl.MapMouseEvent) => { if (!addingRef.current) showRef.current(e.lngLat.lng, e.lngLat.lat); };
     map.on("click", onClick);
     return () => { map.off("click", onClick); };
   }, [map]);
@@ -379,20 +387,6 @@ export function App() {
     showPoint(site.lng, site.lat, null, null, pinName(site));
   };
 
-  const addPin = async (name: string): Promise<boolean> => {
-    const at = point;
-    if (!at) return false;
-    try {
-      const p = await pinsApi.add(name, at.lng, at.lat);
-      setPoint((cur) => (cur?.id === at.id ? { ...cur, pinId: p.id } : cur));
-      toast(`Pinned "${p.name}".`, 2500);
-      return true;
-    } catch (err) {
-      toast((err as Error).message);
-      return false;
-    }
-  };
-
   /** A provisional site becomes a shared pin (the same call as the point view's Pin button). */
   const addProv = async (site: ProvSite): Promise<boolean> => {
     try {
@@ -412,17 +406,16 @@ export function App() {
 
   const startAdd = () => { requestClose(); setCollapsed(true); setAdding("pick"); };
   const pickAdd = () => { if (map) { const c = map.getCenter(); setAdding({ lng: c.lng, lat: c.lat }); } };
-  const saveAdd = async (v: AddPinValues): Promise<boolean> => {
-    if (typeof adding !== "object" || !adding) return false;
+  const saveAdd = async (v: AddPinValues): Promise<string | null> => {
+    if (typeof adding !== "object" || !adding) return "Pick a spot first.";
     try {
       const p = await pinsApi.add(v.name, adding.lng, adding.lat, { acceptable: v.acceptable, preferred: v.preferred, description: v.description });
       setAdding(null);
       selectTab("pins");
       toast(`Pinned "${p.name}".`, 2500);
-      return true;
+      return null;
     } catch (err) {
-      toast((err as Error).message);
-      return false;
+      return (err as Error).message;
     }
   };
   const selectTab = (which: Tab) => { setTab(which); setCollapsed(false); };
@@ -469,7 +462,7 @@ export function App() {
 
       {point && station && !modelPoint && (
         <StationDetail key={`st-${point.id}`} st={station} pin={pin} suspectAt={stationSuspect} s={s} t={now} setTime={setTime}
-          onForecast={manifest?.terrain ? openForecast : null} opening={opening === point.id} returned={!!point.returned} onClose={requestClose} onPin={addPin} />
+          onForecast={manifest?.terrain ? openForecast : null} opening={opening === point.id} returned={!!point.returned} onClose={requestClose} />
       )}
       {modelPoint && pointInfo && (
         <Detail key={modelPoint.id} point={modelPoint} onBack={station ? closeForecast : null} pin={pin} station={station} nowWhy={readingSt.why} suspect={suspect} decoupled={decoupled} snow={pointSnow} wnTables={wnAvail} fits={pointFits} wx={pointWxAll} runOf={runOf}

@@ -9,5 +9,6 @@ describe("add-pin direction rows", () => {
     expect(d).toEqual({ works: ["N"], best: ["W"] });
     expect(toExtras(d)).toEqual({ acceptable: ["N", "W"], preferred: ["W"] });
     expect(toggleDir(d, "best", "W").best).toEqual([]); // tapping again clears
+    expect(toExtras({ works: [], best: [] })).toEqual({}); // nothing chosen: directions stay unset
   });
 });

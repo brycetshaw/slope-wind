@@ -160,7 +160,7 @@ export function Controls({ s, set, manifest, hidden, fit = null, onAddPin }: { s
         <a href="/how/">How it all works</a>
         <Seg name="units" className="seg small" value={s.units} onChange={(units) => set({ units })} options={UNITS.map((u) => [u, UNIT_LABEL[u]] as [Unit, string])} />
       </div>
-      <button type="button" className="addpin-btn" onClick={onAddPin}>Add pin</button>
+      <button type="button" id="addPinBtn" className="addpin-btn" onClick={onAddPin}>Add pin</button>
       <p className="updated" id="updated">{manifest ? `Data updated ${fmtTime(Date.parse(manifest.updated))}` : ""}</p>
     </div>
   );

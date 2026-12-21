@@ -271,6 +271,12 @@ LAN only for now (`http://cube:8097`).
   changes any of name, acceptable, preferred, description (bodies up to 8 KB). The `approved` column (0/1) is
   admin-only and never in the API: the 0.48 migration (which first copies the db to `pins.db.pre-spots.bak`) set every
   existing pin to 1, new pins start at 0; `UPDATE pins SET approved = 1 WHERE id = '...'` approves one.
+- Add pin (0.50): the Map tab's low-key "Add pin" link (below "How it all works") closes the point view and collapses the
+  panel, then shows a fixed centre pin while the map pans under it; ✓ (or Enter) takes the map centre, ✗ (or Esc) cancels,
+  and map clicks are ignored meanwhile. A modal asks for a name (required), "Works on" and "Best on" chips (a direction is in
+  one row; best implies works, so `acceptable` = both rows, `preferred` = best) and a description. With both rows empty no
+  directions are sent (stay `null`: the pin borrows the nearest site's). Save errors show inside the modal; on success the
+  Spots tab opens. The point and station views no longer have a pin form (`web/src/components/AddPin.tsx`, `lib/addpin.ts`).
 - Spots tab (0.48, replaces the Pins and Provisional tabs): one list of the shared pins and the provisional sites
   (`web/src/lib/provisional.json`: 35 researched kite-skiing candidates, with directions, reasons, details and sources;
   "Add to pins" makes a shared pin, "Bad idea" hides it in this browser's localStorage, with undo). A site that is
