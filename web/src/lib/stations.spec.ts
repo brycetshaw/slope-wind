@@ -53,3 +53,15 @@ describe("stationsInView", () => {
     expect(ids(17)).toEqual(["a", "b", "c"]); // far apart on screen when zoomed in
   });
 });
+
+it("snow change is the difference of the endpoints, not of the report 1.5 h after the target", () => {
+  // hourly for 48 h: 93.5 at -48 h, 88.5 at -24 h (a dip), 90.2 an hour later, 94.2 now
+  const times = Array.from({ length: 49 }, (_, k) => t0 + k * H);
+  const hs: (number | null)[] = times.map(() => 92);
+  hs[0] = 93.5; hs[24] = 88.5; hs[25] = 90.2; hs[48] = 94.2;
+  expect(hsChange(station({ times, hs: hs as number[] }), 48, 24)).toBeCloseTo(5.7, 9); // was +4.0
+  hs[48] = 94;
+  expect(hsChange(station({ times, hs: hs as number[] }), 48, 48)).toBeCloseTo(0.5, 9);
+  hs[0] = null; // no report with data at the target: the nearest one within 1.5 h
+  expect(hsChange(station({ times, hs: hs as number[] }), 48, 48)).toBeCloseTo(2, 9);
+});

@@ -56,20 +56,24 @@ export function fmtStale(ms: number): string {
   return h < 48 ? `${h} h` : `${Math.round(h / 24)} d`;
 }
 
-/** Snow-height change (cm) over the `hours` before report i, from the nearest earlier report. */
+/**
+ * Snow-height change (cm) over the `hours` before report i: report i minus the report nearest to
+ * `hours` earlier (either side, within 1.5 h, with a snow height). The nearest one, not the first
+ * at or after the target, so an older or newer neighbour does not stand in for the endpoint.
+ */
 export function hsChange(st: Station, i: number, hours: number): number | null {
   const hs = st.hs;
   if (hs?.[i] == null) return null;
   const target = st.times[i] - hours * HOUR;
-  for (let j = i; j >= 0; j--) {
-    if (st.times[j] <= target + 1.5 * HOUR) {
-      const before = hs[j];
-      if (before == null || st.times[j] < target - 3 * HOUR) return null;
-      const d = hs[i]! - before;
-      return d > 80 || d < -40 ? null : d; // larger changes are sensor glitches
-    }
+  let best = -1, bd = Infinity;
+  for (let j = i - 1; j >= 0; j--) {
+    const d = Math.abs(st.times[j] - target);
+    if (st.times[j] < target - 1.5 * HOUR) break;
+    if (hs[j] != null && d <= 1.5 * HOUR && d < bd) { bd = d; best = j; }
   }
-  return null;
+  if (best < 0) return null;
+  const d = hs[i]! - hs[best]!;
+  return d > 80 || d < -40 ? null : d; // larger changes are sensor glitches
 }
 
 /**
