@@ -4,8 +4,9 @@
 const UPPER = [1, 6, 12, 20, 29, 39, 50, 62, 75, 89, 103, 118]; // first km/h of force 1..12
 
 export function beaufort(kmh: number): number {
+  const r = Math.round(kmh); // classify what is displayed, so the number and the name agree
   let n = 0;
-  while (n < UPPER.length && kmh >= UPPER[n]!) n++;
+  while (n < UPPER.length && r >= UPPER[n]!) n++;
   return n;
 }
 
@@ -16,7 +17,7 @@ export const BEAUFORT_NAME = [
 
 export const BEAUFORT_COLOR = [
   "#ffffff", "#aef1f9", "#96f7dc", "#96f7b4", "#6ff46f", "#73ed12",
-  "#a4ed12", "#daed12", "#edc212", "#ed8f12", "#ed6312", "#ed2912", "#d5102d",
+  "#f3e58a", "#f2cf3c", "#e9a52a", "#e8949a", "#e0605a", "#c62020", "#9e1020",
 ] as const;
 
 /** Force 3 to 8 inclusive. */

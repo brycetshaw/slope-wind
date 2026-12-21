@@ -35,7 +35,7 @@ function PinRow({ p, view, bearing, range, onOpen, onRename, onDelete }: {
       <span className="pin-name">{p.name}</span>
       <span className="pin-wind">
         {!view ? "–" : !w ? (t ? "no data" : "outside area") : (
-          <><Glyph info={info!} bearing={bearing} range={range} size={34} /><b>{Math.round(w.speed)}</b> km/h {compass(w.from)} · {beaufortName(w.speed)}</>
+          <><Glyph info={info!} bearing={bearing} range={range} size={34} /><b>{Math.round(w.speed)}</b> km/h {compass(w.from)} <span className="bft">· {beaufortName(w.speed)}</span></>
         )}
       </span>
       <div className="pin-sub">

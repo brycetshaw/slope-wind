@@ -203,6 +203,8 @@ svg.chart rect:focus { outline: none; }
 .pin-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pin-wind { display: flex; align-items: center; gap: 6px; justify-self: end; white-space: nowrap; }
 .pin-wind b { font-size: 15px; }
+.pin-wind { min-width: 0; }
+.pin-wind .bft { overflow: hidden; text-overflow: ellipsis; min-width: 0; color: var(--text-2); font-size: 12px; }
 .pin-sub { grid-column: 1 / -1; color: var(--text-2); font-size: 12px; display: flex; gap: 10px; flex-wrap: wrap; }
 .pin-tools { display: flex; gap: 4px; }
 .pin-tools button { background: none; border: 0; color: var(--text-2); cursor: pointer; padding: 0 3px; font-size: 13px; }

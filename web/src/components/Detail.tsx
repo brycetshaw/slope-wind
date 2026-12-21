@@ -97,6 +97,13 @@ export function PinForm({ placeholder, onPin }: { placeholder: string; onPin: (n
 
 const PANELS = { wind: WIND_PANELS, weather: WEATHER_PANELS, cloud: CLOUD_PANELS, gram: WIND_PANELS };
 const kmh = (x: number) => Math.round(x);
+/** One Beaufort name when the models agree on it, "Gentle–Strong breeze" when they do not. */
+function bftRange(speeds: number[]) {
+  const lo = beaufortName(Math.min(...speeds)), hi = beaufortName(Math.max(...speeds));
+  if (lo === hi) return lo;
+  const [a, ...ra] = lo.split(" "), [b, ...rb] = hi.split(" ");
+  return ra.join(" ") === rb.join(" ") ? `${a}–${b} ${ra.join(" ")}` : `${lo}–${hi}`;
+}
 
 /** Observed wind at a station: what it measured comes first, as the models can be far off in a valley. */
 function Observed({ st, t, suspect, decoupled }: { st: Station; t: number; suspect?: string | null; decoupled?: boolean }) {
@@ -175,7 +182,7 @@ function Models({ series, t, s, set, spot, wnTables, fits, gap, terrain, flat, b
   return (
     <div id="ptModels" className="info-host">
       <div className={`pt-agree ${a ? (a.agree ? "agree" : "disagree") : ""}`}>
-        <span className="pa-range"><b>{kmh(Math.min(...vals.map((v) => v.speed)))}{vals.length > 1 && `–${kmh(Math.max(...vals.map((v) => v.speed)))}`}</b> km/h · {beaufortName(Math.max(...vals.map((v) => v.speed)))}</span>
+        <span className="pa-range"><b>{kmh(Math.min(...vals.map((v) => v.speed)))}{vals.length > 1 && `–${kmh(Math.max(...vals.map((v) => v.speed)))}`}</b> km/h · {bftRange(vals.map((v) => v.speed))}</span>
         <span className="pa-text">{agreementText(a) ?? `${vals.length} model`}{!flat && ` · ${Math.min(...ups) >= 0 ? "uphill" : Math.max(...ups) <= 0 ? "downhill" : "up or down"} on this slope`}</span>
       </div>
       <table className="models">
