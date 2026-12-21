@@ -30,8 +30,8 @@ export function correctionSeries(series: ChartSeries[], model: string, elev: num
   return out;
 }
 
-/** A model label without its resolution: "HRDPS 2.5 km" becomes "HRDPS". */
-export const short = (label: string) => label.replace(/ \d.*$/, "");
+/** A model label without its resolution: "HRDPS (2.5km)" becomes "HRDPS". */
+export const short = (label: string) => label.replace(/ \(.*$| \d.*$/, "");
 
 /** The best-scoring stack, out of sample against the stations (Dec 2026): the fitted level (which
  *  falls back to plain 10 m where a model has no fit yet), WindNinja where a pin or station has a

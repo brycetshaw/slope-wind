@@ -1,6 +1,8 @@
 // /skill/snow: each model's snowfall against BC's automated snow pillows. Numbers come from
 // data/verify/snow.json (ingest/slopewind/snowverify.py); nothing is recomputed here.
 
+import { showLabels } from "./models";
+
 export interface SnowMetrics {
   days: number; stations?: number; thin?: boolean;  // thin: too few pillows or station-days, counts only
   bias?: number | null; mae?: number | null; r?: number | null;
@@ -54,7 +56,7 @@ export async function loadSnow(): Promise<SnowFile | null> {
   const r = await fetch("/data/verify/snow.json", { cache: "no-cache" });
   if (r.status === 404 || (r.headers.get("content-type") ?? "").includes("text/html")) return null;  // a dev server answers a missing file with the page
   if (!r.ok) throw new Error(`snow ${r.status}`);
-  return r.json();
+  return JSON.parse(showLabels(await r.text()));
 }
 
 export const REGION_ORDER = ["all", "columbia_kootenay", "okanagan", "fraser_interior", "coast", "north"];

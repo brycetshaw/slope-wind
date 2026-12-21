@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { TOUCH_QUERY, dayTicks, spacedTicks, SCRUB_PX, fmtDayTick, fmtReadoutTime } from "../lib/chart";
 import { compass } from "../lib/data";
+import { short } from "../lib/corrections";
 import { dirVec } from "../lib/glyph";
 import { CIVIL_ALT, nights } from "../lib/sun";
 import {
@@ -138,7 +139,7 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
     <div ref={root} className="chart-root windgram">
       <div className="chart-lines">
         <Seg name="gramModel" className="seg small" value={m} onChange={setModel}
-          options={models.map((k) => [k, labels[k].replace(/ \d.*$/, "")] as [string, string])} />
+          options={models.map((k) => [k, short(labels[k])] as [string, string])} />
         <Seg name="gramShade" className="seg small" value={shade} onChange={setShade}
           options={[["wind", "Colour: wind"], ["cloud", "Colour: cloud"]]} />
       </div>

@@ -232,7 +232,7 @@ export const INFO: Record<CorrId | "gap" | "model" | "free", CorrInfo> = {
   },
   wn: {
     title: "WindNinja terrain", scope: "spot",
-    what: "Reshapes the 10 m wind with the real terrain around the spot: speed-up over crests, shelter in hollows, turning along valleys. One table per pin or station, from 16 wind directions. Each model gets its own ratio: the spot's speed over the mean across a box the size of that model's grid cell (HRDPS 2.5 km, RRFS 3 km, RDPS 10 km; GDPS and ECMWF the whole 12 km), because a model's wind already stands for the average over its cell.",
+    what: "Reshapes the 10 m wind with the real terrain around the spot: speed-up over crests, shelter in hollows, turning along valleys. One table per pin or station, from 16 wind directions. Each model gets its own ratio: the spot's speed over the mean across a box the size of that model's grid cell (HRDPS (2.5km), RRFS (3km), RDPS (10km); GDPS and ECMWF the whole 12 km), because a model's wind already stands for the average over its cell.",
     source: "WindNinja 4.0 (US Forest Service fire lab), mass-consistent solver on a 100 m mesh over 12 × 12 km of NRCan MRDEM.",
     limits: "Neutral air only: no thermal, drainage (katabatic) or gap flow, and no lee-side flow separation (the solution is the same if the wind is reversed). Only at pins and stations.",
   },

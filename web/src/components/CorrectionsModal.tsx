@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import type { SetSettings } from "../hooks/useSettings";
 import type { CalibFile, FitUse } from "../lib/calib";
 import { BEST, notBest } from "../lib/corrections";
+import { MODEL_LABEL } from "../lib/models";
 import { toggle, type CorrId } from "../lib/pipeline";
 import type { Settings } from "../lib/settings";
 
@@ -39,7 +40,7 @@ export function CorrectionsModal({ s, set, calib, fit, modelLabel, onClose }: {
       what: "Mixes in some 700 hPa wind by elevation and scales the speed, fitted to weather-station observations.",
       score: sc.fit, note: hasFit ? undefined : `${modelLabel}: ${fit?.how ?? "no fit yet"}.` },
     { id: "wn", name: "WindNinja terrain", on: s.wn, scope: "pins and stations only",
-      what: "Reshapes the 10 m wind with the real terrain around a spot: speed-up over crests, shelter in hollows. Used where there is no station fit (e.g. RRFS); where a fit exists the fit takes priority, except at stations whose own fit includes it.", score: sc.wn },
+      what: `Reshapes the 10 m wind with the real terrain around a spot: speed-up over crests, shelter in hollows. Used where there is no station fit (e.g. ${MODEL_LABEL.rrfs}); where a fit exists the fit takes priority, except at stations whose own fit includes it.`, score: sc.wn },
     { id: "gap", name: "Gap flow", on: s.gap, scope: "pins and stations in valleys only",
       what: "A separate dashed estimate for valleys, basins and passes that channel wind along them.", score: sc.gap },
     { id: "height", name: "Height blend", on: s.level === 2,

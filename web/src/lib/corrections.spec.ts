@@ -30,5 +30,5 @@ describe("corrections list shared by the map panel and the point view", () => {
     expect(toggle("height", false, 3)).toEqual({ level: 3 }); // unticking another level leaves this one
     expect(toggle("free", true, 2)).toEqual({ level: 1 });
   });
-  it("labels drop the resolution", () => { expect(short("HRDPS 2.5 km")).toBe("HRDPS"); });
+  it("labels drop the resolution", () => { expect(short("HRDPS (2.5km)")).toBe("HRDPS"); });
 });
