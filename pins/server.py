@@ -13,7 +13,7 @@ Routes (nginx proxies /api/ here):
   POST   /api/pins           {name, lat, lng, acceptable?, preferred?, description?}  -> pin
   PATCH  /api/pins/<id>      {name?, acceptable?, preferred?, description?}           -> pin
 `acceptable` and `preferred` are lists of the wind directions (from) that work, from N NE E SE S SW W NW.
-`approved` (0/1) is admin-only and never in the API: existing pins were set to 1 by the migration, new
+`null` resets either to never set. `approved` (0/1) is admin-only and never in the API: existing pins were set to 1 by the migration, new
 ones start at 0; flip it with SQL: UPDATE pins SET approved = 1 WHERE id = '...';
   DELETE /api/pins/<id>                        -> {ok: true}
   GET    /api/healthz
@@ -282,7 +282,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(400, {"error": "Name must be 1-60 characters."})
                 sets["name"] = name
             for key in ("acceptable", "preferred"):
-                if key in d:
+                if key in d and d[key] is None:
+                    sets[key] = None  # back to "never set"
+                elif key in d:
                     dirs = clean_dirs(d[key])
                     if dirs is None:
                         return self.send(400, {"error": "Directions must be a list of N, NE, E, SE, S, SW, W, NW."})

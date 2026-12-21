@@ -511,13 +511,11 @@ svg.chart .picked { fill: var(--accent); stroke: #fff; stroke-width: 1.5; }
 .spot-list .spot-desc, .spot-list .prov-details, .spot-list .prov-actions, .spot-list .dir-editor { grid-column: 1 / -1; }
 .spot-list .spot-desc { margin: 2px 0 0; }
 .dir-editor .dir-desc { width: 100%; box-sizing: border-box; margin-top: 6px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; color: var(--text); padding: 4px 8px; font: inherit; font-size: 12.5px; }
-/* narrow: badge + name get the whole first line; chip, wind and Beaufort label wrap onto the second */
-@media (max-width: 480px) {
-  .spot-list li { grid-template-columns: 1fr; }
-  .spot-list .pin-name .nm { white-space: normal; overflow: visible; }
-  .spot-list .pin-wind { justify-self: start; flex-wrap: wrap; white-space: normal; }
-  .spot-list .pin-wind .bft { overflow: visible; }
-}
+/* two lines everywhere (the panel is only 300 px wide): badge + name, then chip, wind and Beaufort label */
+.spot-list li { grid-template-columns: 1fr; }
+.spot-list .pin-name .nm { white-space: normal; overflow: visible; min-width: 0; flex: 0 1 auto; overflow-wrap: anywhere; }
+.spot-list .pin-wind { justify-self: start; flex-wrap: wrap; white-space: normal; }
+.spot-list .pin-wind .bft { overflow: visible; }
 .grp { font-size: 12px; font-weight: 500; color: var(--text-2); margin: 10px 0 0; padding: 0 4px; }
 .grp.g { color: #7fdc9f; }
 .rosette { flex: none; }

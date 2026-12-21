@@ -73,6 +73,9 @@ s, n = call("POST", "/api/pins", {"name": "Plain", "lat": 51.3, "lng": -115.6}, 
 assert s == 201 and n["acceptable"] is None and n["preferred"] is None, n
 s, n = call("PATCH", f"/api/pins/{n['id']}", {"acceptable": []}, ip="3.3.3.3")
 assert n["acceptable"] == [] and n["preferred"] is None, n
+s, n = call("PATCH", f"/api/pins/{n['id']}", {"acceptable": ["W"], "preferred": ["E"]}, ip="3.3.3.3")
+s, n = call("PATCH", f"/api/pins/{n['id']}", {"acceptable": None, "preferred": None}, ip="3.3.3.3")
+assert s == 200 and n["acceptable"] is None and n["preferred"] is None, (s, n)
 
 # migration: an old-schema WAL database gets backed up (including rows only in the -wal), the new columns,
 # existing pins approved; running again changes nothing

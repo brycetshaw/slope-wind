@@ -6,6 +6,7 @@ import { SlopeDiagram } from "./SlopeDiagram";
 import { compass, facing } from "../lib/data";
 import type { WindRange } from "../lib/glyph";
 import { weatherText } from "../lib/met";
+import type { PinExtras } from "../lib/pins";
 import { DIRS, SITES, type Dir, type ProvSite } from "../lib/provisional";
 import type { Settings } from "../lib/settings";
 import { DIR_DEG, matchOf, rankSpots, type Spot } from "../lib/spots";
@@ -78,12 +79,14 @@ function Rosette({ spot, from, good }: { spot: Spot; from: number | null; good: 
   );
 }
 
-function DirEditor({ spot, onSave, onClose }: { spot: Spot; onSave: (acceptable: Dir[], preferred: Dir[], description: string) => void; onClose: () => void }) {
+function DirEditor({ spot, onSave, onClose }: { spot: Spot; onSave: (patch: PinExtras) => void; onClose: () => void }) {
   // click cycles a direction: not listed, works, really good
   const [acc, setAcc] = useState<Dir[]>(spot.acceptable.filter((d) => !spot.preferred.includes(d)));
   const [pref, setPref] = useState<Dir[]>(spot.preferred);
   const [desc, setDesc] = useState(spot.description);
+  const [touched, setTouched] = useState(false);
   const cycle = (d: Dir) => {
+    setTouched(true);
     if (pref.includes(d)) setPref(pref.filter((x) => x !== d));
     else if (acc.includes(d)) { setAcc(acc.filter((x) => x !== d)); setPref([...pref, d]); }
     else setAcc([...acc, d]);
@@ -96,7 +99,11 @@ function DirEditor({ spot, onSave, onClose }: { spot: Spot; onSave: (acceptable:
       </div>
       <textarea className="dir-desc" rows={2} maxLength={500} placeholder="A few words about the spot (optional)" value={desc} onChange={(e) => setDesc(e.target.value)} />
       <div className="pin-actions">
-        <button className="text" onClick={() => onSave(DIRS.filter((d) => acc.includes(d) || pref.includes(d)), DIRS.filter((d) => pref.includes(d)), desc)}>Save for everyone</button>
+        <button className="text" onClick={() => onSave({
+          description: desc, // directions only when changed here, so ones borrowed from a nearby site aren't saved
+          ...(touched ? { acceptable: DIRS.filter((d) => acc.includes(d) || pref.includes(d)), preferred: DIRS.filter((d) => pref.includes(d)) } : {}),
+        })}>Save for everyone</button>
+        {spot.pin?.acceptable != null && <button className="text" title="Forget the saved directions; use the nearest listed site's, if any" onClick={() => onSave({ acceptable: null, preferred: null })}>Use nearby site's directions</button>}
         <button className="text" onClick={onClose}>Cancel</button>
       </div>
     </div>
@@ -106,7 +113,7 @@ function DirEditor({ spot, onSave, onClose }: { spot: Spot; onSave: (acceptable:
 function SpotRow({ spot, view, tier, bearing, range, busy, onOpen, onAdd, onDismiss, onRename, onDelete, onSaveDirs }: {
   spot: Spot; view: PinView | undefined; tier: 0 | 1 | 2; bearing: number; range: WindRange; busy: boolean;
   onOpen: () => void; onAdd: () => void; onDismiss: () => void; onRename: () => void; onDelete: () => void;
-  onSaveDirs: (acceptable: Dir[], preferred: Dir[], description: string) => Promise<void>;
+  onSaveDirs: (patch: PinExtras) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
   const t = view?.terrain ?? null;
@@ -139,7 +146,7 @@ function SpotRow({ spot, view, tier, bearing, range, busy, onOpen, onAdd, onDism
         )}
       </div>
       {spot.description && <p className="prov-why spot-desc">{spot.description}</p>}
-      {editing && spot.pin && <DirEditor spot={spot} onClose={() => setEditing(false)} onSave={(a, p, d) => onSaveDirs(a, p, d).then(() => setEditing(false), () => undefined)} />}
+      {editing && spot.pin && <DirEditor spot={spot} onClose={() => setEditing(false)} onSave={(patch) => onSaveDirs(patch).then(() => setEditing(false), () => undefined)} />}
       {spot.site && !spot.pin && (
         <div onClick={(e) => e.stopPropagation()}>
           <Details site={spot.site} />
@@ -166,8 +173,8 @@ export function PinsTab({ hidden, api, spots, views, bearing, range, s, set, dis
     if (!confirm(`Delete "${p.name}" from the shared list? Everyone will lose it.`)) return;
     try { await api.remove(p.pin!); } catch (err) { toast((err as Error).message); }
   };
-  const saveDirs = async (p: Spot, acceptable: Dir[], preferred: Dir[], description: string) => {
-    try { await api.edit(p.pin!, { acceptable, preferred, description }); } catch (err) { toast((err as Error).message); throw err; }
+  const saveDirs = async (p: Spot, patch: PinExtras) => {
+    try { await api.edit(p.pin!, patch); } catch (err) { toast((err as Error).message); throw err; }
   };
   const add = async (site: ProvSite) => {
     setBusy((b) => new Set(b).add(site.id));
@@ -184,7 +191,7 @@ export function PinsTab({ hidden, api, spots, views, bearing, range, s, set, dis
       {rs.map(({ spot, tier }) => (
         <SpotRow key={spot.id} spot={spot} tier={tier} view={views.get(spot.id)} bearing={bearing} range={range} busy={busy.has(spot.id)}
           onOpen={() => onOpen(spot)} onAdd={() => add(spot.site!)} onDismiss={() => setDismissed(spot.id, true)}
-          onRename={() => rename(spot)} onDelete={() => remove(spot)} onSaveDirs={(a, p, d) => saveDirs(spot, a, p, d)} />
+          onRename={() => rename(spot)} onDelete={() => remove(spot)} onSaveDirs={(patch) => saveDirs(spot, patch)} />
       ))}
     </ul>
   );
