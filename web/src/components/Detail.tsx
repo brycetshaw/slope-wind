@@ -8,6 +8,7 @@ import type { ErrRange, FitUse } from "../lib/calib";
 import type { SetSettings } from "../hooks/useSettings";
 import { CLOUD_PANELS, WEATHER_PANELS, WIND_PANELS } from "../lib/chart";
 import { correctionSeries, short } from "../lib/corrections";
+import { beaufortName } from "../lib/beaufort";
 import { compass, facing } from "../lib/data";
 import { signed } from "../lib/format";
 import { PRECIP_WINDOWS, weatherRange, weatherText, windowText } from "../lib/met";
@@ -174,7 +175,7 @@ function Models({ series, t, s, set, spot, wnTables, fits, gap, terrain, flat, b
   return (
     <div id="ptModels" className="info-host">
       <div className={`pt-agree ${a ? (a.agree ? "agree" : "disagree") : ""}`}>
-        <span className="pa-range"><b>{kmh(Math.min(...vals.map((v) => v.speed)))}{vals.length > 1 && `–${kmh(Math.max(...vals.map((v) => v.speed)))}`}</b> km/h</span>
+        <span className="pa-range"><b>{kmh(Math.min(...vals.map((v) => v.speed)))}{vals.length > 1 && `–${kmh(Math.max(...vals.map((v) => v.speed)))}`}</b> km/h · {beaufortName(Math.max(...vals.map((v) => v.speed)))}</span>
         <span className="pa-text">{agreementText(a) ?? `${vals.length} model`}{!flat && ` · ${Math.min(...ups) >= 0 ? "uphill" : Math.max(...ups) <= 0 ? "downhill" : "up or down"} on this slope`}</span>
       </div>
       <table className="models">
