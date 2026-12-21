@@ -2,6 +2,7 @@
 // Binary files are served gzip-encoded by nginx (gzip_static); the browser
 // inflates them transparently, so fetch() hands us the raw bytes.
 
+import { modelLabel } from "./models";
 import type {
   Bracket, CloudSeries, DecodedTile, Grid, Manifest, MetSeries, ModelMeta, NormBounds, SlopeWind, Terrain,
   TerrainEncoding, TerrainMeta, Tile, TileInfo, WindSeries,
@@ -40,7 +41,8 @@ export async function bin(path: string): Promise<Uint8Array> {
 
 /** Fill in the sorted keys and times of each model. */
 export function indexModels(m: Manifest): Manifest {
-  for (const mm of Object.values(m.models) as ModelMeta[]) {
+  for (const [k, mm] of Object.entries(m.models) as [string, ModelMeta][]) {
+    mm.label = modelLabel(k, mm.label);
     mm.keys = Object.keys(mm.hours).sort();
     mm.times = mm.keys.map(keyToMs);
     mm.metKeys = Object.keys(mm.met || {}).sort();

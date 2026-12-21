@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { DEFAULT_FIT, NO_FIT, emptyTune, loadCalib, loadTune, saveTune, type Candidate, type CalibFile, type Fit, type Score, type StationFit, type Tune } from "../lib/calib";
 import { MODEL_COLORS } from "../lib/point";
+import { MODEL_LABEL } from "../lib/models";
 import {
   OBS_COLOR, VARIANTS, dailyMae, fitStation, globalMix, loadPairs, mixSpeed, speeds, stationMix, stationPairs, stats,
   type Filter, type Mix, type PairsFile, type Source, type StationPairs, type Variant,
@@ -13,7 +14,6 @@ import { loadWindNinja, wnTableFor, type WnFile, type WnTable } from "../lib/win
 import { LineChart, type Line } from "./LineChart";
 import { Scatter } from "./Scatter";
 
-const MODEL_LABEL: Record<string, string> = { hrdps: "HRDPS 2.5 km", rrfs: "RRFS 3 km", rdps: "RDPS 10 km", gdps: "GDPS 15 km", ecmwf: "ECMWF 25 km" };
 const VCOLOR = Object.fromEntries(VARIANTS.map((v) => [v.key, v.color])) as Record<Variant, string>;
 const r1 = (v: number) => (Number.isFinite(v) ? v.toFixed(1) : "–");
 const sgn = (v: number) => (Number.isFinite(v) ? `${v > 0 ? "+" : ""}${v.toFixed(1)}` : "–");
