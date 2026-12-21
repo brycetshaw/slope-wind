@@ -20,10 +20,10 @@ export function barbPath(kmh: number, dx: number, dy: number, len = 15): string 
   const f = (v: number) => +v.toFixed(1);
   const P = (s: number, o = 0, k = 0) => `${f(dx * (s + k) - dy * o)},${f(dy * (s + k) + dx * o)}`; // along staff s, sideways o (clockwise), tip lean k
   if (pennants + full + half === 0) return `M2,0A2,2 0 1 0 -2,0A2,2 0 1 0 2,0Z`;
-  const B = 6, gap = 2.6;
+  const B = 6, gap = 2.6, lean = B / Math.tan(Math.PI / 3); // feathers at 60 degrees from the staff
   let s = len, d = `M0,0L${P(len)}`;
-  for (let i = 0; i < pennants; i++) { d += `M${P(s)}L${P(s, B, 1)}L${P(s - 3.2)}Z`; s -= 3.2 + 1; }
-  for (let i = 0; i < full; i++) { d += `M${P(s)}L${P(s, B, 1.5)}`; s -= gap; }
-  if (half) { if (pennants + full === 0) s -= gap; d += `M${P(s)}L${P(s, B / 2, 0.8)}`; }
+  for (let i = 0; i < pennants; i++) { d += `M${P(s)}L${P(s, B, lean)}L${P(s - 3.2)}Z`; s -= 3.2 + 1; }
+  for (let i = 0; i < full; i++) { d += `M${P(s)}L${P(s, B, lean)}`; s -= gap; }
+  if (half) { if (pennants + full === 0) s -= gap; d += `M${P(s)}L${P(s, B / 2, lean / 2)}`; }
   return d;
 }

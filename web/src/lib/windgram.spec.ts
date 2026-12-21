@@ -17,6 +17,7 @@ function sample() {
     hourly[`relative_humidity_${l}hPa`] = d ? [60, 60, 60, null] : [null, null, null, null];
     hourly[`cloud_cover_${l}hPa`] = d ? [10, 10, 10, null] : [null, null, null, null];
   }
+  hourly.cloud_cover = [5, 50, 95, 100];
   return parseProfile({ hourly: hourly as never });
 }
 
@@ -32,6 +33,12 @@ describe("windgram", () => {
     expect(g.levels.map((l) => l.hpa)).toEqual([875, 850, 750, 700, 500]);
     expect(g.times).toHaveLength(3);
     expect(indexAt(g, (t0 + 3600) * 1000)).toBe(1);
+  });
+
+  it("keeps total cloud cover aligned with the kept hours", () => {
+    const g = sample();
+    expect(g.total).toEqual([5, 50, 95]);
+    expect(g.total).toHaveLength(g.times.length);
   });
 
   it("draws the column above the spot only, up to the top of the axis", () => {
