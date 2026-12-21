@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { compass } from "../lib/data";
 import { fmtTime } from "../lib/format";
-import { depthChange24, latestReportLabel, obsAt } from "../lib/stations";
+import { depthChange24, latestReportLabel, newSnow, obsAt } from "../lib/stations";
 import type { Station, StationsFile } from "../lib/types";
 
 interface Props {
@@ -31,7 +31,10 @@ function StationRow({ st, t, onOpen }: { st: Station; t: number; onOpen: () => v
     if (hs != null) bits.push(`snow ${Math.round(hs)} cm`);
     if (temp == null && st.spd[i] == null && st.pcp?.[i] != null) bits.push(`${st.pcp[i]!.toFixed(1)} mm in the hour`);
     const d24 = depthChange24(st, t);
-    if (d24 != null && Math.abs(d24) >= 1) bits.push(`${d24 > 0 ? "+" : ""}${Math.round(d24)} cm in 24 h`);
+    const n24 = newSnow(st, 24, t >= Math.floor(Date.now() / 3600e3) * 3600e3 ? Date.now() : t);
+    const net = d24 != null && Math.abs(d24) >= 1 ? `${d24 > 0 ? "+" : ""}${Math.round(d24)} net` : null;
+    const nw = n24 != null && n24 >= 1 ? `+${Math.round(n24)} new` : null;
+    if (net || nw) bits.push(`${[nw, net].filter(Boolean).join(" · ")} (cm, 24 h)`);
   }
   // No wind value of any kind in the whole window: the station has no anemometer (temperature or snow only).
   const noSensor = st.spd.length > 0 && [st.spd, st.gust, st.dir].every((a) => !a || a.every((v) => v == null));

@@ -131,6 +131,31 @@ export function depthChange(st: Station, hours: number, now: number): number | "
 }
 
 /**
+ * New snow (cm) over the last `hours`, from a settling snow depth. Net change reads low after a storm because snow
+ * settles; this adds up the rises instead. Wild readings (more than 10 cm off the median of the 5 around them) are
+ * dropped, the rest smoothed with a 3-reading median, then a base follows the depth down at once and up only once the
+ * depth is 1 cm above it, each such rise counting. Null if the depth is stale or fewer than 3 readings are in the window.
+ */
+export function newSnow(st: Station, hours: number, now: number): number | null {
+  const last = lastWith(st, ["hs"], now);
+  if (last < 0 || now - st.times[last] >= freshFor(st, "hs", now)) return null;
+  const end = st.times[last], start = end - hours * HOUR;
+  const raw = st.times.map((t, i) => { const v = t <= end ? st.hs?.[i] : null; return v != null && v >= 0 && v <= 500 ? v : null; });
+  const around = (a: (number | null)[], i: number, r: number) => a.slice(Math.max(0, i - r), i + r + 1).filter((v): v is number => v != null);
+  const kept = raw.map((v, i) => (v != null && around(raw, i, 2).length >= 3 && Math.abs(v - median(around(raw, i, 2))) <= 10 ? v : null));
+  let base: number | null = null, sum = 0, n = 0;
+  st.times.forEach((t, i) => {
+    const w = around(kept, i, 1);
+    if (kept[i] == null || t < start || t > end || !w.length) return;
+    const h = median(w);
+    n++;
+    if (base == null || h < base) base = h;
+    else if (h - base >= 1) { sum += h - base; base = h; }
+  });
+  return n >= 3 ? sum : null;
+}
+
+/**
  * The 24 h depth change for the Stations tab at a selected time. From the current hour on it is the change up to
  * now, the same number as in the station view; for a past hour, the change up to then. Null if there is none to trust.
  */
