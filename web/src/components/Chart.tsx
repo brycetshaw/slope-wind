@@ -1,7 +1,7 @@
 // Point detail chart: small multiples sharing one time axis, one line per series (see lib/chart.ts).
-// Desktop: hover crosshair + tooltip, click to pick a time. Touch screens: no tooltip (it jumps
+// Desktop: hover crosshair + tooltip, click to pick a time (mouse). Touch screens: no tooltip (it jumps
 // around under a finger); a fixed table shows every series at the selected time instead, and
-// tapping / dragging sideways on the chart moves the time.
+// dragging sideways on the chart scrubs the time (a plain tap does nothing).
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import {
@@ -60,7 +60,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
   const svgRef = useRef<SVGSVGElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
   const lastPick = useRef<number | null>(null);
-  const startX = useRef<number | null>(null);
+  const start = useRef<{ x: number; y: number } | null>(null);
 
   const panels = visiblePanels(which, series, flat);
   const all = allTimes(panels, series);
@@ -98,27 +98,32 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
     const t = tAt(e.clientX);
     if (t !== lastPick.current) { lastPick.current = t; onPick?.(t); }
   };
-  const hitHandlers = touch ? {
-    // tap, or drag sideways, to move the selected time; vertical drags still scroll the panel
-    // a deliberate sideways drag (> SCRUB_PX) moves the time; taps and vertical scrolls do nothing
-    onPointerDown: (e: PointerEvent<SVGRectElement>) => { lastPick.current = null; startX.current = e.clientX; },
+  const hitHandlers = {
+    // mouse: pick on press (and hover on wide windows). Touch / pen: only a deliberate sideways drag
+    // (> SCRUB_PX, more horizontal than vertical) moves the time; taps and vertical scrolls do nothing.
+    onPointerDown: (e: PointerEvent<SVGRectElement>) => {
+      lastPick.current = null;
+      if (e.pointerType === "mouse") { if (e.button === 0) onPick?.(tAt(e.clientX)); return; }
+      start.current = { x: e.clientX, y: e.clientY };
+    },
     onPointerMove: (e: PointerEvent<SVGRectElement>) => {
-      if (startX.current == null) return;
+      if (e.pointerType === "mouse") { if (!touch) setHover(tAt(e.clientX)); return; }
+      const s = start.current;
+      if (!s) return;
       if (!e.currentTarget.hasPointerCapture(e.pointerId)) {
-        if (Math.abs(e.clientX - startX.current) <= SCRUB_PX) return;
+        const dx = Math.abs(e.clientX - s.x), dy = Math.abs(e.clientY - s.y);
+        if (dx <= SCRUB_PX || dx <= dy) return;
         e.currentTarget.setPointerCapture(e.pointerId);
       }
       pick(e);
     },
-    onPointerUp: () => { startX.current = null; },
-    onPointerCancel: () => { startX.current = null; },
-  } : {
-    onPointerMove: (e: PointerEvent) => setHover(tAt(e.clientX)),
-    onPointerLeave: () => setHover(null),
-    onClick: (e: React.MouseEvent) => { if ((e.nativeEvent as globalThis.PointerEvent).pointerType !== "touch") onPick?.(tAt(e.clientX)); },
+    onPointerUp: () => { start.current = null; },
+    onPointerCancel: () => { start.current = null; },
+    onPointerLeave: () => { start.current = null; setHover(null); },
     onFocus: () => setHover(current),
     onBlur: () => setHover(null),
   };
+
 
   const table = tableOpen ? tableRows(series, panels, all) : null;
   const curIn = current >= t0 && current <= t1;

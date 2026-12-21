@@ -222,11 +222,11 @@ LAN only for now (`http://cube:8097`).
 - Phones (≤ 700 px): a point opens full screen above the time bar, with a ✕ (or the back
   gesture) to return to the map. On phones and touch screens the chart has no hover
   tooltip; a fixed table under the legend shows every model's values at the selected
-  time, which the time slider moves (tapping or dragging sideways on the chart works too).
+  time, which the time slider moves (dragging sideways on the chart scrubs too; a plain tap does not move it).
 - Time bar: the slider, ‹ ›, ←/→ and play move between key times (2am, 9am, 12pm, 4pm, 8pm,
   Mountain time) rather than every hour; dragging snaps to the nearest one, and five buttons
   pick a time of day on the selected day, and three more (the next three days, e.g. Sat Sun Mon)
-  jump to those days at the same local hour. Now, shared links and chart taps can still land on
+  jump to those days at the same local hour. Now, shared links and chart scrubs can still land on
   any hour, which the slider shows at its true position. Play pauses 1.6 s on each stop.
 - Stations tab: every station, nearest first, with observed wind (avg–gust), temperature,
   snow height and its 24 h change, worked out as in the station view (changes > 80 cm or < -40 cm are
@@ -604,7 +604,7 @@ toward a basin head, and downslope-windstorm conditions (Froude 0.6–1.6, stron
 The point view's fourth chart tab (URL `cv=gram`): one model's wind, temperature, humidity and cloud on
 pressure levels (1000–500 hPa, those above the spot's elevation) against time, like canadarasp.com's
 windgrams. Cells are coloured by speed against the kite filter's range (or by cloud), arrows show where
-the wind blows, dashed line = 0 °C; tap or hover for every level at that hour. The data comes from
+the wind blows, dashed line = 0 °C; hover, click or drag sideways for every level at that hour. The data comes from
 Open-Meteo's forecast API, fetched **by the browser** for the clicked point (`lib/windgram.ts`; CSP
 `connect-src` allows `api.open-meteo.com`), because the ingest keeps only 10 m and 700 hPa and a full
 profile for the whole domain would be tens of GB/day. Models: HRDPS, RDPS, GDPS, ECMWF (RRFS falls back

@@ -1,7 +1,7 @@
 // Windgram: height against time above the spot for one model, from Open-Meteo (see lib/windgram.ts).
 // Cells are coloured by wind speed (gold = the kite range) or by cloud; arrows show where the wind
 // blows; the dashed line is 0 °C. Same time interactions as the chart: hover and click on desktop,
-// tap or drag on touch screens. The readout lists every level at the hovered or selected time.
+// drag sideways to scrub on touch screens (a plain tap does nothing). The readout lists every level at the hovered or selected time.
 
 import { useQuery } from "@tanstack/react-query";
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
@@ -66,7 +66,7 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
   const [root, width] = useWidth<HTMLDivElement>();
   const svgRef = useRef<SVGSVGElement>(null);
   const lastPick = useRef<number | null>(null);
-  const startX = useRef<number | null>(null);
+  const start = useRef<{ x: number; y: number } | null>(null);
   const [hover, setHover] = useState<number | null>(null);
   const touch = useMemo(() => typeof matchMedia === "function" && matchMedia(TOUCH_QUERY).matches, []);
   const q = useQuery({
@@ -101,23 +101,28 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
     const t = tAt(e.clientX);
     if (t !== lastPick.current) { lastPick.current = t; onPick?.(t); }
   };
-  const hit = touch ? {
-    // a deliberate sideways drag (> SCRUB_PX) moves the time; taps and vertical scrolls do nothing
-    onPointerDown: (e: PointerEvent<SVGRectElement>) => { lastPick.current = null; startX.current = e.clientX; },
+  const hit = {
+    // mouse: pick on press (and hover on wide windows). Touch / pen: only a deliberate sideways drag
+    // (> SCRUB_PX, more horizontal than vertical) moves the time; taps and vertical scrolls do nothing.
+    onPointerDown: (e: PointerEvent<SVGRectElement>) => {
+      lastPick.current = null;
+      if (e.pointerType === "mouse") { if (e.button === 0) onPick?.(tAt(e.clientX)); return; }
+      start.current = { x: e.clientX, y: e.clientY };
+    },
     onPointerMove: (e: PointerEvent<SVGRectElement>) => {
-      if (startX.current == null) return;
+      if (e.pointerType === "mouse") { if (!touch) setHover(tAt(e.clientX)); return; }
+      const s = start.current;
+      if (!s) return;
       if (!e.currentTarget.hasPointerCapture(e.pointerId)) {
-        if (Math.abs(e.clientX - startX.current) <= SCRUB_PX) return;
+        const dx = Math.abs(e.clientX - s.x), dy = Math.abs(e.clientY - s.y);
+        if (dx <= SCRUB_PX || dx <= dy) return;
         e.currentTarget.setPointerCapture(e.pointerId);
       }
       pick(e);
     },
-    onPointerUp: () => { startX.current = null; },
-    onPointerCancel: () => { startX.current = null; },
-  } : {
-    onPointerMove: (e: PointerEvent) => setHover(tAt(e.clientX)),
-    onPointerLeave: () => setHover(null),
-    onClick: (e: React.MouseEvent) => { if ((e.nativeEvent as globalThis.PointerEvent).pointerType !== "touch") onPick?.(tAt(e.clientX)); },
+    onPointerUp: () => { start.current = null; },
+    onPointerCancel: () => { start.current = null; },
+    onPointerLeave: () => { start.current = null; setHover(null); },
   };
 
   const shownT = hover ?? current;
