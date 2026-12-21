@@ -10,7 +10,6 @@ import { CLOUD_PANELS, WEATHER_PANELS, WIND_PANELS } from "../lib/chart";
 import { correctionSeries, short } from "../lib/corrections";
 import { beaufortName } from "../lib/beaufort";
 import { compass, facing } from "../lib/data";
-import { signed } from "../lib/format";
 import { PRECIP_WINDOWS, weatherRange, weatherText, windowText } from "../lib/met";
 import { INFO, choiceOf, shownStep, trace, type Spot, type Step } from "../lib/pipeline";
 import { uvAt } from "../lib/point";
@@ -21,10 +20,11 @@ import type { WnTable } from "../lib/windninja";
 import type { Settings } from "../lib/settings";
 import { fmtObsWind, latestReportLabel, obsAt } from "../lib/stations";
 import type { WindRange } from "../lib/glyph";
-import { offUpslope, slopeText } from "../lib/slopecolor";
 import type { ChartSeries, GlyphInfo, Pin, PointWx, Station, Terrain } from "../lib/types";
 import { Chart } from "./Chart";
 import { Corrections } from "./Corrections";
+import { relToSlope } from "../lib/slopediagram";
+import { SlopeFigure } from "./SlopeDiagram";
 import { Seg } from "./Controls";
 import { Glyph } from "./Glyph";
 import { Info } from "./Info";
@@ -186,6 +186,12 @@ function Models({ series, t, s, set, spot, wnTables, fits, gap, terrain, flat, b
         <span className="pa-range"><b>{kmh(Math.min(...vals.map((v) => v.speed)))}{vals.length > 1 && `–${kmh(Math.max(...vals.map((v) => v.speed)))}`}</b> km/h · {bftRange(vals.map((v) => v.speed))}</span>
         <span className="pa-text">{agreementText(a) ?? `${vals.length} model`}{!flat && ` · ${Math.min(...ups) >= 0 ? "uphill" : Math.max(...ups) <= 0 ? "downhill" : "up or down"} on this slope`}</span>
       </div>
+      {!flat && (() => {
+        const asp = (Math.atan2(terrain.de, terrain.dn) * 180) / Math.PI;
+        const dw = (v: ModelValue) => ({ speed: v.speed, from: v.from, ...(v.up == null || v.cross == null ? relToSlope(v.from, v.speed, asp) : { up: v.up, cross: v.cross }) });
+        const main = vals.find((v) => v.key === s.a) ?? vals[0]!;
+        return <SlopeFigure aspect={asp} slope={terrain.slope} wind={dw(main)} others={vals.filter((v) => v !== main).map(dw)} />;
+      })()}
       <table className="models">
         <thead>
           <tr>
@@ -193,8 +199,6 @@ function Models({ series, t, s, set, spot, wnTables, fits, gap, terrain, flat, b
             <th />
             <th>km/h</th>
             <th>gust</th>
-            {!flat && <th title="+ uphill, − downhill">up</th>}
-            {!flat && <th title="+ from your left as you face uphill">cross</th>}
             {showGap && <th title="Gap-flow estimate, a separate number">gap ≈</th>}
           </tr>
         </thead>
@@ -219,8 +223,6 @@ function Models({ series, t, s, set, spot, wnTables, fits, gap, terrain, flat, b
                 <td className="m-glyph"><MiniGlyph v={v} terrain={terrain} flat={flat} bearing={bearing} range={[s.smin, s.scale]} /></td>
                 <td className="m-val"><b>{kmh(v.speed)}</b> {v.speed >= 2 ? compass(v.from) : ""}</td>
                 <td className="m-gust">{v.gust != null ? kmh(v.gust) : "–"}{gf != null && gf >= 1.5 && <span className="gusty" title={`${gustiness(gf)}: gust ÷ mean ${gf.toFixed(1)}`}>!</span>}</td>
-                {!flat && <td style={v.up == null ? undefined : { color: slopeText(offUpslope(v.up, v.speed, terrain.slope)) }}>{v.up == null ? "–" : signed(v.up)}</td>}
-                {!flat && <td>{v.cross == null ? "–" : signed(v.cross)}</td>}
                 {showGap && <td className="m-gap">{g ? kmh(g.est) : "–"}</td>}
               </tr>,
               isOpen && (
