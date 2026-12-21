@@ -1,5 +1,6 @@
 import type { PinsApi } from "../hooks/usePins";
-import { beaufortName } from "../lib/beaufort";
+import { bftLabel } from "../lib/slopediagram";
+import { SlopeDiagram } from "./SlopeDiagram";
 import { compass, facing } from "../lib/data";
 import { signed } from "../lib/format";
 import type { WindRange } from "../lib/glyph";
@@ -35,14 +36,14 @@ function PinRow({ p, view, bearing, range, onOpen, onRename, onDelete }: {
       <span className="pin-name">{p.name}</span>
       <span className="pin-wind">
         {!view ? "–" : !w ? (t ? "no data" : "outside area") : (
-          <><Glyph info={info!} bearing={bearing} range={range} size={34} /><b>{Math.round(w.speed)}</b> km/h {compass(w.from)} <span className="bft">· {beaufortName(w.speed)}</span></>
+          <><Glyph info={info!} bearing={bearing} range={range} size={34} /><b>{Math.round(w.speed)}</b> km/h {compass(w.from)} <span className="bft">· {bftLabel(w.speed)}</span></>
         )}
       </span>
       <div className="pin-sub">
         {w && !info!.flat && (
           <>
             <span style={{ color: slopeText(offUpslope(w.up, w.speed, info!.slope)) }}>{w.up >= 0 ? "↑" : "↓"} {signed(w.up)} {w.up >= 0 ? "uphill" : "downhill"}</span>
-            <span>cross {Math.abs(Math.round(w.cross))} from {w.cross >= 0 ? "left" : "right"}</span>
+            <SlopeDiagram aspect={(Math.atan2(t!.de, t!.dn) * 180) / Math.PI} slope={info!.slope} wind={w} size={22} compact />
           </>
         )}
         {!view ? <span>… m · …°</span> : t && <span>{Math.round(t.elev)} m · {info!.flat ? "flat ground" : `${Math.round(t.slope)}° ${facing(t)}`}</span>}
