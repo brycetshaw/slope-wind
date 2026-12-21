@@ -3,8 +3,9 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useRef, useState } from "react";
-import { createPin, deletePin, listPins, mergeShareLink, readLocalPins, renamePin, writeLocalPins } from "../lib/pins";
+import { createPin, deletePin, editPin, listPins, mergeShareLink, readLocalPins, renamePin, writeLocalPins } from "../lib/pins";
 import type { Pin } from "../lib/types";
+import type { PinExtras } from "../lib/pins";
 import { keys } from "./queries";
 
 /** Local pins from older versions, plus any in an old ?pins= link (removed from the URL by the settings sync). */
@@ -29,11 +30,15 @@ export function usePins(toast: (msg: string, ms?: number) => void) {
   const setPins = (f: (ps: Pin[]) => Pin[]) => client.setQueryData<Pin[]>(keys.pins, (ps) => f(ps ?? []));
 
   const add = useMutation({
-    mutationFn: ({ name, lng, lat }: { name: string; lng: number; lat: number }) => createPin(name, lng, lat),
+    mutationFn: ({ name, lng, lat, extras }: { name: string; lng: number; lat: number; extras?: PinExtras }) => createPin(name, lng, lat, extras),
     onSuccess: (p) => setPins((ps) => (ps.some((x) => x.id === p.id) ? ps : [...ps, p])),
   });
   const rename = useMutation({
     mutationFn: ({ p, name }: { p: Pin; name: string }) => renamePin(p.id, name),
+    onSuccess: (next, { p }) => setPins((ps) => ps.map((x) => (x.id === p.id ? { ...x, ...next } : x))),
+  });
+  const edit = useMutation({
+    mutationFn: ({ p, patch }: { p: Pin; patch: PinExtras }) => editPin(p.id, patch),
     onSuccess: (next, { p }) => setPins((ps) => ps.map((x) => (x.id === p.id ? { ...x, ...next } : x))),
   });
   const remove = useMutation({
@@ -71,7 +76,8 @@ export function usePins(toast: (msg: string, ms?: number) => void) {
     ok: !q.isError,
     local,
     uploading,
-    add: useCallback((name: string, lng: number, lat: number) => add.mutateAsync({ name, lng, lat }), [add.mutateAsync]),
+    add: useCallback((name: string, lng: number, lat: number, extras?: PinExtras) => add.mutateAsync({ name, lng, lat, extras }), [add.mutateAsync]),
+    edit: (p: Pin, patch: PinExtras) => edit.mutateAsync({ p, patch }),
     rename: (p: Pin, name: string) => rename.mutateAsync({ p, name }),
     remove: (p: Pin) => remove.mutateAsync(p),
     uploadLocal,

@@ -33,7 +33,7 @@ button, input, select { font: inherit; color: inherit; }
 .tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 4px 8px; cursor: pointer; color: var(--text-2); }
 .tabs button[aria-selected=true] { color: var(--text); border-bottom-color: var(--accent); }
 #panel.collapsed .tabs { display: none; }
-#panel.collapsed #pins, #panel.collapsed #stationsTab, #panel.collapsed #provTab { display: none; }
+#panel.collapsed #pins, #panel.collapsed #stationsTab { display: none; }
 #panel h1 { font-size: 16px; margin: 0; letter-spacing: .02em; }
 #controls { padding: 0 12px 12px; }
 #panel.collapsed #controls { display: none; }
@@ -196,10 +196,10 @@ svg.chart rect:focus { outline: none; }
 }
 
 /* ---------- pins */
-#pins, #stationsTab, #provTab { padding: 4px 12px 12px; }
-#pinList, #stationList { list-style: none; margin: 6px 0; padding: 0; }
-#pinList li, #stationList li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 7px 6px; border-bottom: 1px solid var(--line); cursor: pointer; border-radius: 6px; }
-#pinList li:hover, #pinList li:focus-visible, #stationList li:hover, #stationList li:focus-visible { background: var(--surface-2); outline: none; }
+#pins, #stationsTab { padding: 4px 12px 12px; }
+#pinList, .spot-list, #stationList { list-style: none; margin: 6px 0; padding: 0; }
+#pinList li, .spot-list li, #stationList li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 7px 6px; border-bottom: 1px solid var(--line); cursor: pointer; border-radius: 6px; }
+#pinList li:hover, #pinList li:focus-visible, .spot-list li:hover, .spot-list li:focus-visible, #stationList li:hover, #stationList li:focus-visible { background: var(--surface-2); outline: none; }
 .pin-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pin-wind { display: flex; align-items: center; gap: 6px; justify-self: end; white-space: nowrap; }
 .pin-wind b { font-size: 15px; }
@@ -502,3 +502,23 @@ svg.chart .picked { fill: var(--accent); stroke: #fff; stroke-width: 1.5; }
 .day-chips { display: flex; gap: 6px; overflow-x: auto; margin: 6px 0 2px; padding-bottom: 2px; }
 .day-chips button { flex: none; font: inherit; font-size: 12px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 12px; background: none; color: var(--text-2); cursor: pointer; }
 .day-chips button.on { color: var(--text); border-color: var(--text-2); font-weight: 600; }
+
+/* one spot list: compass badge, "Good now" group */
+.spot-list .pin-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.spot-list .pin-name .nm { overflow: hidden; text-overflow: ellipsis; }
+.spot-list .tag { flex: none; font-size: 11px; font-weight: 400; color: var(--text-2); border: 1px dashed var(--line); border-radius: 999px; padding: 0 6px; }
+.spot-list .chip.on { flex: none; font-size: 11px; background: #3ecf72; color: #06150c; font-weight: 600; border-radius: 999px; padding: 0 7px; }
+.spot-list .spot-desc, .spot-list .prov-details, .spot-list .prov-actions, .spot-list .dir-editor { grid-column: 1 / -1; }
+.spot-list .spot-desc { margin: 2px 0 0; }
+.grp { font-size: 12px; font-weight: 500; color: var(--text-2); margin: 10px 0 0; padding: 0 4px; }
+.grp.g { color: #7fdc9f; }
+.rosette { flex: none; }
+.rosette .ring { fill: none; stroke: var(--line); }
+.rosette .dot { fill: var(--surface-2); stroke: var(--line); }
+.rosette .dot.a { fill: #2a3a30; stroke: #6b8a76; }
+.rosette .dot.p { fill: #3ecf72; stroke: #3ecf72; }
+.rosette .needle { stroke: var(--text); stroke-width: 1.5; stroke-linecap: round; }
+.dir-editor .chips8 { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; }
+.dir-editor .chips8 button { border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); color: var(--text-2); font-size: 12px; padding: 6px 0; cursor: pointer; }
+.dir-editor .chips8 button.a { border-color: #6b8a76; background: #2a3a30; color: var(--text); }
+.dir-editor .chips8 button.p { border-color: #3ecf72; background: #3ecf72; color: #06150c; font-weight: 700; }

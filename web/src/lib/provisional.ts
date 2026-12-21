@@ -69,7 +69,7 @@ export function distanceM(a: { lat: number; lng: number }, b: { lat: number; lng
 export const PROV_GAP_PX = 24;
 
 /** Within this distance an existing pin counts as this site already added. */
-export const MATCH_M = 300;
+export const MATCH_M = 1000;
 
 /** The pin this site was already added as: one within MATCH_M, or one with the same name. */
 export function matchPin(site: ProvSite, pins: readonly Pin[]): Pin | null {

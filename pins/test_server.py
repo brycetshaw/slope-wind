@@ -55,4 +55,35 @@ assert db.execute("SELECT deleted FROM pins WHERE id = ?", (p["id"],)).fetchone(
 actions = [r[0] for r in db.execute("SELECT action FROM log ORDER BY rowid")]
 assert actions[:3] == ["create", "rename", "delete"], actions
 assert "1.1.1.1" not in json.dumps([tuple(r) for r in db.execute("SELECT * FROM log")])
+# directions, description, approved (never settable or shown through the API)
+s, q = call("POST", "/api/pins", {"name": "Lake", "lat": 51.2, "lng": -115.5, "acceptable": ["W", "N"], "preferred": ["E"],
+                                  "description": "Open ice", "approved": 1}, ip="3.3.3.3")
+assert s == 201 and q["acceptable"] == ["N", "W"] and q["preferred"] == ["E"] and "approved" not in q, (s, q)
+assert db.execute("SELECT approved FROM pins WHERE id = ?", (q["id"],)).fetchone()[0] == 0
+assert call("POST", "/api/pins", {"name": "B", "lat": 51, "lng": -115, "acceptable": ["X"]}, ip="3.3.3.3")[0] == 400
+s, r = call("PATCH", f"/api/pins/{q['id']}", {"preferred": ["E", "NE"], "approved": 1}, ip="3.3.3.3")
+assert s == 200 and r["preferred"] == ["NE", "E"] and r["name"] == "Lake", (s, r)
+assert db.execute("SELECT approved FROM pins WHERE id = ?", (q["id"],)).fetchone()[0] == 0
+assert call("PATCH", f"/api/pins/{q['id']}", {}, ip="3.3.3.3")[0] == 400
+assert call("PATCH", f"/api/pins/{q['id']}", {"description": "x" * 501}, ip="3.3.3.3")[0] == 400
+assert db.execute("SELECT action FROM log WHERE pin_id = ? ORDER BY rowid", (q["id"],)).fetchall()[-1][0] == "edit"
+
+# migration: an old-schema database gets backed up, the new columns, existing pins approved; running again changes nothing
+old = os.path.join(tempfile.mkdtemp(), "old.db")
+import sqlite3  # noqa: E402
+o = sqlite3.connect(old)
+o.executescript("""CREATE TABLE pins (id TEXT PRIMARY KEY, name TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL,
+    created INTEGER NOT NULL, updated INTEGER NOT NULL, deleted INTEGER);
+    INSERT INTO pins VALUES ('abc123', 'Old pin', 51, -115, 1, 1, NULL);""")
+o.commit()
+o.close()
+server.DB_PATH = old
+m = server.connect()
+assert os.path.exists(old + ".pre-spots.bak")
+r = m.execute("SELECT approved, acceptable, preferred, description FROM pins").fetchone()
+assert tuple(r) == (1, "[]", "[]", ""), tuple(r)
+m.execute("INSERT INTO pins (id, name, lat, lng, created, updated) VALUES ('def456', 'New', 51, -115, 2, 2)")
+m.close()
+m = server.connect()  # idempotent: the new pin stays unapproved
+assert [tuple(x) for x in m.execute("SELECT id, approved FROM pins ORDER BY id")] == [("abc123", 1), ("def456", 0)]
 print("pins API: all tests passed")

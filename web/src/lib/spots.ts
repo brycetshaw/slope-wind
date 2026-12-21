@@ -1,0 +1,88 @@
+// One list of spots: the shared pins and the researched provisional sites together, with the ones that
+// are kiteable right now (suitable wind from a direction they work in) ranked first.
+
+import { kiteable } from "./beaufort";
+import { DIRS, SITES, distanceM, pinName, type Dir, type ProvSite } from "./provisional";
+import type { Pin } from "./types";
+
+/** Bearing (degrees, wind from) of each of the 8 points. */
+export const DIR_DEG: Record<Dir, number> = { N: 0, NE: 45, E: 90, SE: 135, S: 180, SW: 225, W: 270, NW: 315 };
+
+/** A wind from this far off a listed direction still counts (a spot good on W is also good on NW and SW). */
+export const NEAR_DEG = 45;
+
+/** A provisional site this close to a pin is that pin. */
+export const DUPLICATE_M = 1000;
+
+export interface Spot {
+  /** The pin's id, or the site's. */
+  id: string;
+  name: string;
+  lat: number;
+  lng: number;
+  pin: Pin | null;
+  /** The provisional site this is (or, for a pin, the one it duplicates). */
+  site: ProvSite | null;
+  /** Directions it works in (a site's winds), and the better ones. */
+  acceptable: Dir[];
+  preferred: Dir[];
+  description: string;
+}
+
+export type Match = "preferred" | "acceptable" | null;
+
+export interface WindNow { from: number; speed: number }
+
+const angleDiff = (a: number, b: number): number => {
+  const d = Math.abs(a - b) % 360;
+  return d > 180 ? 360 - d : d;
+};
+
+/** Whether a wind from this bearing is within NEAR_DEG of one of the directions. */
+export const near = (from: number, dirs: readonly Dir[]): boolean => dirs.some((d) => angleDiff(from, DIR_DEG[d]) <= NEAR_DEG);
+
+/** How the wind direction suits the spot; preferred directions also count as acceptable. */
+export function matchOf(spot: Pick<Spot, "acceptable" | "preferred">, from: number): Match {
+  if (near(from, spot.preferred)) return "preferred";
+  return near(from, spot.acceptable) ? "acceptable" : null;
+}
+
+/** 0: kiteable wind from a preferred direction; 1: kiteable from an acceptable one; 2: the rest. */
+export function tierOf(spot: Pick<Spot, "acceptable" | "preferred">, wind: WindNow | null | undefined): 0 | 1 | 2 {
+  if (!wind || !kiteable(wind.speed)) return 2;
+  const m = matchOf(spot, wind.from);
+  return m === "preferred" ? 0 : m === "acceptable" ? 1 : 2;
+}
+
+/** Spots in display order: tier first (see tierOf), otherwise the order they came in. */
+export function rankSpots<T extends Pick<Spot, "id" | "acceptable" | "preferred">>(spots: readonly T[], windOf: (id: string) => WindNow | null | undefined): { spot: T; tier: 0 | 1 | 2 }[] {
+  return spots.map((spot) => ({ spot, tier: tierOf(spot, windOf(spot.id)) }))
+    .map((r, i) => ({ ...r, i }))
+    .sort((a, b) => a.tier - b.tier || a.i - b.i)
+    .map(({ spot, tier }) => ({ spot, tier }));
+}
+
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Whether this pin is the site: the same name, or within DUPLICATE_M. */
+const duplicates = (site: ProvSite, p: Pin): boolean =>
+  sameName(p.name, site.name) || sameName(p.name, pinName(site)) || distanceM(site, p) <= DUPLICATE_M;
+
+/**
+ * Pins first, then the provisional sites that aren't dismissed and don't duplicate a pin. A site's winds
+ * are its acceptable directions; a pin with none of its own takes those of the site it duplicates.
+ */
+export function mergeSpots(pins: readonly Pin[], sites: readonly ProvSite[] = SITES, dismissed: ReadonlySet<string> = new Set()): Spot[] {
+  const fromPin = (p: Pin): Spot => {
+    const site = sites.find((s) => duplicates(s, p)) ?? null;
+    const own = p.acceptable ?? [];
+    return { id: p.id, name: p.name, lat: p.lat, lng: p.lng, pin: p, site,
+      acceptable: own.length || !site ? own : DIRS.filter((d) => site.winds.includes(d)), preferred: p.preferred ?? [], description: p.description ?? "" };
+  };
+  const fromSite = (s: ProvSite): Spot => ({ id: s.id, name: s.name, lat: s.lat, lng: s.lng, pin: null, site: s,
+    acceptable: DIRS.filter((d) => s.winds.includes(d)), preferred: [], description: s.why });
+  return [
+    ...pins.map(fromPin),
+    ...sites.filter((s) => !dismissed.has(s.id) && !pins.some((p) => duplicates(s, p))).map(fromSite),
+  ];
+}
