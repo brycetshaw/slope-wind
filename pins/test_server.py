@@ -68,20 +68,33 @@ assert call("PATCH", f"/api/pins/{q['id']}", {}, ip="3.3.3.3")[0] == 400
 assert call("PATCH", f"/api/pins/{q['id']}", {"description": "x" * 501}, ip="3.3.3.3")[0] == 400
 assert db.execute("SELECT action FROM log WHERE pin_id = ? ORDER BY rowid", (q["id"],)).fetchall()[-1][0] == "edit"
 
-# migration: an old-schema database gets backed up, the new columns, existing pins approved; running again changes nothing
-old = os.path.join(tempfile.mkdtemp(), "old.db")
+# never-set directions come back null, an explicit empty list stays empty
+s, n = call("POST", "/api/pins", {"name": "Plain", "lat": 51.3, "lng": -115.6}, ip="3.3.3.3")
+assert s == 201 and n["acceptable"] is None and n["preferred"] is None, n
+s, n = call("PATCH", f"/api/pins/{n['id']}", {"acceptable": []}, ip="3.3.3.3")
+assert n["acceptable"] == [] and n["preferred"] is None, n
+
+# migration: an old-schema WAL database gets backed up (including rows only in the -wal), the new columns,
+# existing pins approved; running again changes nothing
 import sqlite3  # noqa: E402
+old = os.path.join(tempfile.mkdtemp(), "old.db")
 o = sqlite3.connect(old)
+o.execute("PRAGMA journal_mode=WAL")
+o.execute("PRAGMA wal_autocheckpoint=0")
 o.executescript("""CREATE TABLE pins (id TEXT PRIMARY KEY, name TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL,
     created INTEGER NOT NULL, updated INTEGER NOT NULL, deleted INTEGER);
     INSERT INTO pins VALUES ('abc123', 'Old pin', 51, -115, 1, 1, NULL);""")
 o.commit()
-o.close()
+assert os.path.getsize(old + "-wal") > 0  # the row lives only in the -wal
 server.DB_PATH = old
 m = server.connect()
-assert os.path.exists(old + ".pre-spots.bak")
+o.close()
+bak = sqlite3.connect(old + ".pre-spots.bak")
+assert bak.execute("SELECT name FROM pins").fetchall() == [("Old pin",)]
+assert "approved" not in {r[1] for r in bak.execute("PRAGMA table_info(pins)")}
+bak.close()
 r = m.execute("SELECT approved, acceptable, preferred, description FROM pins").fetchone()
-assert tuple(r) == (1, "[]", "[]", ""), tuple(r)
+assert tuple(r) == (1, None, None, ""), tuple(r)
 m.execute("INSERT INTO pins (id, name, lat, lng, created, updated) VALUES ('def456', 'New', 51, -115, 2, 2)")
 m.close()
 m = server.connect()  # idempotent: the new pin stays unapproved

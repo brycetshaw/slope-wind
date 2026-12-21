@@ -78,10 +78,11 @@ function Rosette({ spot, from, good }: { spot: Spot; from: number | null; good: 
   );
 }
 
-function DirEditor({ spot, onSave, onClose }: { spot: Spot; onSave: (acceptable: Dir[], preferred: Dir[]) => void; onClose: () => void }) {
+function DirEditor({ spot, onSave, onClose }: { spot: Spot; onSave: (acceptable: Dir[], preferred: Dir[], description: string) => void; onClose: () => void }) {
   // click cycles a direction: not listed, works, really good
   const [acc, setAcc] = useState<Dir[]>(spot.acceptable.filter((d) => !spot.preferred.includes(d)));
   const [pref, setPref] = useState<Dir[]>(spot.preferred);
+  const [desc, setDesc] = useState(spot.description);
   const cycle = (d: Dir) => {
     if (pref.includes(d)) setPref(pref.filter((x) => x !== d));
     else if (acc.includes(d)) { setAcc(acc.filter((x) => x !== d)); setPref([...pref, d]); }
@@ -93,8 +94,9 @@ function DirEditor({ spot, onSave, onClose }: { spot: Spot; onSave: (acceptable:
       <div className="chips8">
         {DIRS.map((d) => <button key={d} className={pref.includes(d) ? "p" : acc.includes(d) ? "a" : ""} onClick={() => cycle(d)}>{d}</button>)}
       </div>
+      <textarea className="dir-desc" rows={2} maxLength={500} placeholder="A few words about the spot (optional)" value={desc} onChange={(e) => setDesc(e.target.value)} />
       <div className="pin-actions">
-        <button className="text" onClick={() => onSave(DIRS.filter((d) => acc.includes(d) || pref.includes(d)), DIRS.filter((d) => pref.includes(d)))}>Save for everyone</button>
+        <button className="text" onClick={() => onSave(DIRS.filter((d) => acc.includes(d) || pref.includes(d)), DIRS.filter((d) => pref.includes(d)), desc)}>Save for everyone</button>
         <button className="text" onClick={onClose}>Cancel</button>
       </div>
     </div>
@@ -104,7 +106,7 @@ function DirEditor({ spot, onSave, onClose }: { spot: Spot; onSave: (acceptable:
 function SpotRow({ spot, view, tier, bearing, range, busy, onOpen, onAdd, onDismiss, onRename, onDelete, onSaveDirs }: {
   spot: Spot; view: PinView | undefined; tier: 0 | 1 | 2; bearing: number; range: WindRange; busy: boolean;
   onOpen: () => void; onAdd: () => void; onDismiss: () => void; onRename: () => void; onDelete: () => void;
-  onSaveDirs: (acceptable: Dir[], preferred: Dir[]) => Promise<void>;
+  onSaveDirs: (acceptable: Dir[], preferred: Dir[], description: string) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
   const t = view?.terrain ?? null;
@@ -117,9 +119,9 @@ function SpotRow({ spot, view, tier, bearing, range, busy, onOpen, onAdd, onDism
       <span className="pin-name"><Rosette spot={spot} from={w ? w.from : null} good={tier < 2} />
         <span className="nm" title={spot.name}>{spot.name}</span>
         {!spot.pin && <span className="tag">provisional</span>}
-        {tier < 2 && <span className="chip on">{best ? "Great" : "Good"}</span>}
       </span>
       <span className="pin-wind">
+        {tier < 2 && <span className="chip on">{best ? "Great" : "Good"}</span>}
         {!view ? "–" : !w ? (t ? "no data" : "outside area") : (
           <><Glyph info={info!} bearing={bearing} range={range} size={34} /><b>{Math.round(w.speed)}</b> km/h {compass(w.from)} <span className="bft">· {bftLabel(w.speed)}</span></>
         )}
@@ -130,14 +132,14 @@ function SpotRow({ spot, view, tier, bearing, range, busy, onOpen, onAdd, onDism
         {wxt && <span className="pin-wx">{wxt.join(" · ")}</span>}
         {spot.pin && (
           <span className="pin-tools">
-            <button title="Set the wind directions it works in" onClick={(e) => { e.stopPropagation(); setEditing((v) => !v); }}>⌖</button>
+            <button title="Edit the wind directions and description" onClick={(e) => { e.stopPropagation(); setEditing((v) => !v); }}>⌖</button>
             <button title="Rename (for everyone)" onClick={(e) => { e.stopPropagation(); onRename(); }}>✎</button>
             <button title="Delete (for everyone)" onClick={(e) => { e.stopPropagation(); onDelete(); }}>✕</button>
           </span>
         )}
       </div>
       {spot.description && <p className="prov-why spot-desc">{spot.description}</p>}
-      {editing && spot.pin && <DirEditor spot={spot} onClose={() => setEditing(false)} onSave={(a, p) => onSaveDirs(a, p).then(() => setEditing(false), () => undefined)} />}
+      {editing && spot.pin && <DirEditor spot={spot} onClose={() => setEditing(false)} onSave={(a, p, d) => onSaveDirs(a, p, d).then(() => setEditing(false), () => undefined)} />}
       {spot.site && !spot.pin && (
         <div onClick={(e) => e.stopPropagation()}>
           <Details site={spot.site} />
@@ -164,8 +166,8 @@ export function PinsTab({ hidden, api, spots, views, bearing, range, s, set, dis
     if (!confirm(`Delete "${p.name}" from the shared list? Everyone will lose it.`)) return;
     try { await api.remove(p.pin!); } catch (err) { toast((err as Error).message); }
   };
-  const saveDirs = async (p: Spot, acceptable: Dir[], preferred: Dir[]) => {
-    try { await api.edit(p.pin!, { acceptable, preferred }); } catch (err) { toast((err as Error).message); throw err; }
+  const saveDirs = async (p: Spot, acceptable: Dir[], preferred: Dir[], description: string) => {
+    try { await api.edit(p.pin!, { acceptable, preferred, description }); } catch (err) { toast((err as Error).message); throw err; }
   };
   const add = async (site: ProvSite) => {
     setBusy((b) => new Set(b).add(site.id));
@@ -182,7 +184,7 @@ export function PinsTab({ hidden, api, spots, views, bearing, range, s, set, dis
       {rs.map(({ spot, tier }) => (
         <SpotRow key={spot.id} spot={spot} tier={tier} view={views.get(spot.id)} bearing={bearing} range={range} busy={busy.has(spot.id)}
           onOpen={() => onOpen(spot)} onAdd={() => add(spot.site!)} onDismiss={() => setDismissed(spot.id, true)}
-          onRename={() => rename(spot)} onDelete={() => remove(spot)} onSaveDirs={(a, p) => saveDirs(spot, a, p)} />
+          onRename={() => rename(spot)} onDelete={() => remove(spot)} onSaveDirs={(a, p, d) => saveDirs(spot, a, p, d)} />
       ))}
     </ul>
   );

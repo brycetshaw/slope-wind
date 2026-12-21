@@ -6,7 +6,7 @@ so the guardrails are:
   - every change is appended to `log` with the old and new values and a salted IP hash
   - writes are rate limited per client IP (on top of nginx's limit_req)
   - names are 1-60 printable characters, positions must be inside the map area,
-    bodies are at most 1 KB of JSON, and there's a cap on live pins
+    bodies are at most 8 KB of JSON, and there's a cap on live pins
 
 Routes (nginx proxies /api/ here):
   GET    /api/pins           -> [{id, name, lat, lng, created, updated, acceptable, preferred, description}]
@@ -42,7 +42,7 @@ WRITES_PER_HOUR = int(os.environ.get("PINS_WRITES_PER_HOUR", "60"))
 # west, south, east, north: where pins may go. Default BC + Alberta, the floor of the map's maxBounds
 # (web/src/lib/map.ts PIN_AREA); PINS_BOUNDS="w,s,e,n" for another area.
 BOUNDS = tuple(float(v) for v in os.environ.get("PINS_BOUNDS", "-140.5,47.5,-108.5,61.0").split(","))
-MAX_BODY = 2048
+MAX_BODY = 8192
 DIRS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 MAX_DESC = 500
 NAME_RE = re.compile(r"^[^\x00-\x1f\x7f]{1,60}$")
@@ -53,8 +53,8 @@ lock = threading.Lock()
 
 
 NEW_COLUMNS = (
-    ("acceptable", "TEXT NOT NULL DEFAULT '[]'"),
-    ("preferred", "TEXT NOT NULL DEFAULT '[]'"),
+    ("acceptable", "TEXT"),  # NULL: never set (the web app may borrow a nearby site's winds); '[]': set empty
+    ("preferred", "TEXT"),
     ("description", "TEXT NOT NULL DEFAULT ''"),
     ("approved", "INTEGER NOT NULL DEFAULT 0"),
 )
@@ -78,12 +78,18 @@ def backup_before_migrating(db: sqlite3.Connection) -> None:
 def migrate(db: sqlite3.Connection) -> None:
     """Idempotent. Pins that already exist are Bryce's own: approved = 1. New ones default to 0."""
     have = columns(db)
-    for name, decl in NEW_COLUMNS:
-        if name in have:
-            continue
-        db.execute(f"ALTER TABLE pins ADD COLUMN {name} {decl}")
-        if name == "approved":
-            db.execute("UPDATE pins SET approved = 1")
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        for name, decl in NEW_COLUMNS:
+            if name in have:
+                continue
+            db.execute(f"ALTER TABLE pins ADD COLUMN {name} {decl}")
+            if name == "approved":
+                db.execute("UPDATE pins SET approved = 1")
+        db.execute("COMMIT")
+    except Exception:
+        db.execute("ROLLBACK")
+        raise
 
 
 def clean_dirs(v) -> list[str] | None:
@@ -143,7 +149,8 @@ def in_area(lat, lng) -> bool:
 def row(r: sqlite3.Row) -> dict:
     return {"id": r["id"], "name": r["name"], "lat": r["lat"], "lng": r["lng"],
             "created": r["created"], "updated": r["updated"],
-            "acceptable": json.loads(r["acceptable"]), "preferred": json.loads(r["preferred"]),
+            "acceptable": None if r["acceptable"] is None else json.loads(r["acceptable"]),
+            "preferred": None if r["preferred"] is None else json.loads(r["preferred"]),
             "description": r["description"]}
 
 
@@ -239,8 +246,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400, {"error": "That spot is outside the map area."})
             if DB.execute("SELECT COUNT(*) FROM pins WHERE deleted IS NULL").fetchone()[0] >= MAX_PINS:
                 return self.send(409, {"error": f"The shared list is full ({MAX_PINS} pins)."})
-            acc, pref, desc = clean_dirs(d.get("acceptable", [])), clean_dirs(d.get("preferred", [])), clean_desc(d.get("description", ""))
-            if acc is None or pref is None:
+            acc = clean_dirs(d["acceptable"]) if d.get("acceptable") is not None else None
+            pref = clean_dirs(d["preferred"]) if d.get("preferred") is not None else None
+            desc = clean_desc(d.get("description", ""))
+            if (acc is None and d.get("acceptable") is not None) or (pref is None and d.get("preferred") is not None):
                 return self.send(400, {"error": "Directions must be a list of N, NE, E, SE, S, SW, W, NW."})
             if desc is None:
                 return self.send(400, {"error": f"Description must be at most {MAX_DESC} characters."})
@@ -254,7 +263,7 @@ class Handler(BaseHTTPRequestHandler):
                    "acceptable": acc, "preferred": pref, "description": desc}
             DB.execute("INSERT INTO pins (id, name, lat, lng, created, updated, deleted, acceptable, preferred, description, approved) "
                        "VALUES (:id, :name, :lat, :lng, :created, :updated, NULL, :acc, :pref, :desc, 0)",
-                       {**new, "acc": json.dumps(acc), "pref": json.dumps(pref), "desc": desc})
+                       {**new, "acc": None if acc is None else json.dumps(acc), "pref": None if pref is None else json.dumps(pref), "desc": desc})
             audit("create", new["id"], None, new, who)
             return self.send(201, new)
         self.write(create)

@@ -219,8 +219,8 @@ export interface Pin {
   lat: number;
   lng: number;
   /** Wind directions (from) it works in, and the ones it is really good in (the shared pins only). */
-  acceptable?: import("./provisional").Dir[];
-  preferred?: import("./provisional").Dir[];
+  acceptable?: import("./provisional").Dir[] | null;
+  preferred?: import("./provisional").Dir[] | null;
   description?: string;
 }
 

@@ -59,7 +59,16 @@ describe("mergeSpots", () => {
   it("uses a site's winds as its acceptable directions, in compass order, and lends them to the duplicate pin", () => {
     const out = mergeSpots(pins, sites);
     expect(out.find((s) => s.id === "far")!.acceptable).toEqual(["N", "S"]);
-    expect(out[0]!.acceptable).toEqual(["SW", "W"]);
+    expect(out[0]!.acceptable).toEqual(["E"]); // the nearer of the two sites it duplicates
     expect(out[0]!.preferred).toEqual(["E"]);
+  });
+});
+
+describe("mergeSpots directions", () => {
+  const mk = (id: string, name: string, lat: number, winds: ProvSite["winds"]) => ({ id, name, category: "day", lat, lng: -115, winds }) as ProvSite;
+  const sites = [mk("far", "Far", 51.005, ["N"]), mk("close", "Close", 51.001, ["S"])];
+  it("borrows the nearest site's winds when never set, but not when saved empty", () => {
+    const out = mergeSpots([{ id: "a", name: "A", lat: 51, lng: -115 }, { id: "b", name: "B", lat: 51, lng: -115, acceptable: [] }], sites);
+    expect(out.map((s) => s.acceptable)).toEqual([["S"], []]);
   });
 });

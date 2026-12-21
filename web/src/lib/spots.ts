@@ -70,14 +70,16 @@ const duplicates = (site: ProvSite, p: Pin): boolean =>
 
 /**
  * Pins first, then the provisional sites that aren't dismissed and don't duplicate a pin. A site's winds
- * are its acceptable directions; a pin with none of its own takes those of the site it duplicates.
+ * are its acceptable directions; a pin whose directions were never set takes those of the nearest site within reach.
  */
 export function mergeSpots(pins: readonly Pin[], sites: readonly ProvSite[] = SITES, dismissed: ReadonlySet<string> = new Set()): Spot[] {
   const fromPin = (p: Pin): Spot => {
-    const site = sites.find((s) => duplicates(s, p)) ?? null;
-    const own = p.acceptable ?? [];
+    // the nearest site within reach
+    const site = sites.filter((s) => duplicates(s, p)).sort((a, b) => distanceM(a, p) - distanceM(b, p))[0] ?? null;
+    // null: never set, so borrow the site's winds; an empty list was saved on purpose
+    const own = p.acceptable ?? (site ? DIRS.filter((d) => site.winds.includes(d)) : []);
     return { id: p.id, name: p.name, lat: p.lat, lng: p.lng, pin: p, site,
-      acceptable: own.length || !site ? own : DIRS.filter((d) => site.winds.includes(d)), preferred: p.preferred ?? [], description: p.description ?? "" };
+      acceptable: own, preferred: p.preferred ?? [], description: p.description ?? "" };
   };
   const fromSite = (s: ProvSite): Spot => ({ id: s.id, name: s.name, lat: s.lat, lng: s.lng, pin: null, site: s,
     acceptable: DIRS.filter((d) => s.winds.includes(d)), preferred: [], description: s.why });
