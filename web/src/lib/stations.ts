@@ -7,7 +7,7 @@
 // it shows the latest report, faded, with its age.
 
 import { compass } from "./data";
-import { fmtTime, thisHour } from "./format";
+import { TZ, fmtTime, thisHour } from "./format";
 import type { ChartSeries, Station, StationsFile, Terrain } from "./types";
 
 const HOUR = 3600e3;
@@ -307,16 +307,29 @@ export function latestReportLabel(st: Station, o: { i: number; stale: number }, 
   return t > thisHour() ? `latest report: ${fmtTime(st.times[o.i])}` : `latest report, ${fmtStale(o.stale)} before this time`;
 }
 
-/**
- * Which report the shown numbers are from and how old it is: "Values for Sat 14:00 · 2 d ago" ("· now" within 5 min).
- * A selected time ahead of now has no report, so it says "Latest report: ...".
- */
-export function valuesLabel(reportAt: number, t: number, now: number): string {
-  const age = now - reportAt, since = age < 5 * 60e3 ? "now" : fmtSince(age);
-  return `${t > thisHour(now) ? "Latest report" : "Values for"}${t > thisHour(now) ? ": " : " "}${fmtTime(reportAt)} · ${since}`;
+/** How long ago a report was: "now" within 5 min, else "12 min ago", "5 h ago", "2 d ago". */
+export function agoLabel(at: number, now: number): string {
+  return now - at < 5 * 60e3 ? "now" : fmtSince(now - at);
 }
 
-/** New snow (cm) for each of the last `days` 24 h periods up to now, oldest first; null where there is no trustworthy figure. */
-export function dailyNewSnow(st: Station, now: number, days = 7): { end: number; cm: number | null }[] {
-  return Array.from({ length: days }, (_, k) => { const end = now - (days - 1 - k) * 24 * HOUR; return { end, cm: newSnow(st, 24, end) }; });
+const hms = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, hourCycle: "h23", hour: "numeric", minute: "numeric", second: "numeric" });
+/** Local midnight (America/Edmonton) at or before t. */
+function dayStart(t: number): number {
+  const p = Object.fromEntries(hms.formatToParts(t).map((x) => [x.type, +x.value]));
+  return t - ((p.hour * 60 + p.minute) * 60 + p.second) * 1000 - (t % 1000);
+}
+
+/**
+ * New snow (cm) for each of the last `days` local days up to now, oldest first; today runs from midnight to now.
+ * `start` is the day's midnight. Null where there is no trustworthy figure.
+ */
+export function dailyNewSnow(st: Station, now: number, days = 7): { start: number; end: number; cm: number | null }[] {
+  const out: { start: number; end: number; cm: number | null }[] = [];
+  let start = dayStart(now), end = now;
+  for (let k = 0; k < days; k++) {
+    const hours = Math.round((end - start) / HOUR);
+    out.unshift({ start, end, cm: hours >= 1 ? newSnow(st, hours, end) : null });
+    end = start; start = dayStart(start - HOUR);
+  }
+  return out;
 }

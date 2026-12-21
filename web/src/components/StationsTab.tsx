@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { compass } from "../lib/data";
 import { fmtTime } from "../lib/format";
-import { depthChange24, fmtSince, latestReportLabel, newSnow, obsAt, valuesLabel } from "../lib/stations";
+import { agoLabel, depthChange24, latestReportLabel, newSnow, obsAt } from "../lib/stations";
 import type { Station, StationsFile } from "../lib/types";
 
 interface Props {
@@ -69,9 +69,7 @@ export function StationsTab({ hidden, data, t, center, onOpen }: Props) {
   // BC + Alberta has ~400: the nearest LIST_MAX unless asked (or filtered)
   const shown = all || q ? list : list.slice(0, LIST_MAX);
   const now = Date.now(), ahead = t > Math.floor(now / 3600e3) * 3600e3;
-  // which time the numbers are for, and how long ago that was; ahead of now, the newest report there is
-  const newest = ahead && data ? Math.max(0, ...data.stations.map((st) => st.times[st.times.length - 1] ?? 0)) : 0;
-  const valuesFor = !data ? null : ahead ? (newest ? valuesLabel(newest, t, now) : null) : `Values for ${fmtTime(t)} · ${Math.abs(now - t) < 5 * 60e3 ? "now" : fmtSince(now - t)}`;
+  const valuesFor = !data || ahead ? null : `Values for ${fmtTime(t)} · ${agoLabel(t, now)}`;
   return (
     <div id="stationsTab" role="tabpanel" aria-labelledby="tabStations" hidden={hidden}>
       <input id="stationFilter" type="search" placeholder="Filter stations" aria-label="Filter stations" value={filter} onChange={(e) => setFilter(e.target.value)} />

@@ -6,7 +6,7 @@ import { STATION_GROUPS, gapHours, fmtReadoutTime, stationReadings, valuesOf } f
 import { compass } from "../lib/data";
 import { TZ, fmtTime } from "../lib/format";
 import type { Settings } from "../lib/settings";
-import { OBS_WINDOWS, dailyNewSnow, depthChange, fmtSince, lastWith, newSnow, notReported, obsAt, precipWindow, reports, rowAt, valuesLabel, windowEnd, type ObsField } from "../lib/stations";
+import { OBS_WINDOWS, agoLabel, dailyNewSnow, depthChange, fmtSince, lastWith, newSnow, notReported, precipWindow, reports, rowAt, windowEnd, type ObsField } from "../lib/stations";
 import type { Pin, Station } from "../lib/types";
 import { Chart } from "./Chart";
 import { PinForm } from "./Detail";
@@ -37,6 +37,7 @@ interface Props {
 
 const day = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, weekday: "long", month: "short", day: "numeric" });
 const clock = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
+const wd = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, weekday: "short" });
 const num = (v: number, d = 1) => v.toFixed(d).replace(/^-(0\.?0*)$/, "$1").replace("-", "−");
 const signedCm = (v: number) => `${Math.round(v) > 0 ? "+" : ""}${num(v, 0)} cm`;
 
@@ -177,11 +178,11 @@ function NewSnowBars({ st, now }: { st: Station; now: number }) {
   const max = Math.max(5, ...days.map((d) => d.cm ?? 0)), W = 100 / days.length;
   return (
     <figure className="sd-bars">
-      <figcaption>New snow per 24 h, cm</figcaption>
-      <svg viewBox="0 0 100 40" preserveAspectRatio="none" role="img" aria-label={`New snow per 24 hours: ${days.map((d) => `${day.format(d.end)} ${d.cm == null ? "no data" : `${Math.round(d.cm)} cm`}`).join(", ")}`}>
-        {days.map((d, k) => d.cm != null && d.cm >= 0.5 && <rect key={d.end} x={k * W + W * 0.12} width={W * 0.76} y={36 - (d.cm / max) * 34} height={(d.cm / max) * 34}><title>{`24 h to ${fmtTime(d.end)}: +${Math.round(d.cm)} cm`}</title></rect>)}
+      <figcaption>New snow per day, cm (today so far)</figcaption>
+      <svg viewBox="0 0 100 40" preserveAspectRatio="none" role="img" aria-label={`New snow per day: ${days.map((d) => `${wd.format(d.start)} ${d.cm == null ? "no data" : `${Math.round(d.cm)} cm`}`).join(", ")}`}>
+        {days.map((d, k) => d.cm != null && d.cm >= 0.5 && <rect key={d.end} x={k * W + W * 0.12} width={W * 0.76} y={36 - (d.cm / max) * 34} height={(d.cm / max) * 34}><title>{`${wd.format(d.start)}${d.end === now ? " so far" : ""}: +${Math.round(d.cm)} cm`}</title></rect>)}
       </svg>
-      <div className="sd-bar-labels">{days.map((d) => <span key={d.end}>{d.cm == null ? "–" : d.cm < 0.5 ? "0" : `+${Math.round(d.cm)}`}<small>{new Intl.DateTimeFormat("en-CA", { timeZone: TZ, weekday: "short" }).format(d.end)}</small></span>)}</div>
+      <div className="sd-bar-labels">{days.map((d) => <span key={d.end}>{d.cm == null ? "–" : d.cm < 0.5 ? "0" : `+${Math.round(d.cm)}`}<small>{wd.format(d.start)}</small></span>)}</div>
     </figure>
   );
 }
@@ -276,13 +277,12 @@ const Readings = memo(function Readings({ st, t, sel, suspectAt }: { st: Station
   );
 });
 
-/** The reading at the selected time, kept in the header so it stays in view. */
+/** The reading at the selected time, kept in the header so it stays in view: one line, "time · how long ago". */
 function Selected({ st, t, i, now }: { st: Station; t: number; i: number; now: number }) {
-  const o = obsAt(st, t), label = o ? valuesLabel(st.times[o.i], t, now) : null;
-  const ago = label && <div className="sd-values">{label}</div>;
+  const ago = (at: number) => agoLabel(at, now);
   if (i < 0) {
     const last = lastWith(st);
-    return <div className="sd-sel"><b>{fmtReadoutTime(t)}</b> <span>{t > now ? "still ahead, nothing measured yet" : last >= 0 && t > st.times[last] ? `nothing in since ${fmtReadoutTime(st.times[last])}` : "no reading"}</span>{ago}</div>;
+    return <div className="sd-sel"><b>No reading at {fmtReadoutTime(t)}</b>{last >= 0 && <span> · last report {fmtReadoutTime(st.times[last])} · {ago(st.times[last])}</span>}</div>;
   }
   const v = (f: ObsField) => st[f]?.[i] ?? null;
   const spd = v("spd"), gust = v("gust"), dir = v("dir"), temp = v("temp"), pcp = v("pcp"), hs = v("hs"), swe = v("swe");
@@ -290,7 +290,7 @@ function Selected({ st, t, i, now }: { st: Station; t: number; i: number; now: n
     spd != null && `${Math.round(spd)} km/h${dir != null ? ` ${compass(dir)}` : ""}${gust != null ? `, gust ${Math.round(gust)}` : ""}`,
     temp != null && `${num(temp)} °C`, pcp != null && `${num(pcp)} mm${st.rain_only ? " rain" : ""}`, hs != null && `${num(hs, 0)} cm snow`, swe != null && `SWE ${num(swe, 0)} mm`,
   ].filter(Boolean);
-  return <div className="sd-sel"><b>{fmtReadoutTime(st.times[i])}</b> <span>{bits.join(" · ")}</span>{ago}</div>;
+  return <div className="sd-sel"><b>{fmtReadoutTime(st.times[i])} · {ago(st.times[i])}</b> <span>{bits.join(" · ")}</span></div>;
 }
 
 export function StationDetail({ st, pin, suspectAt, s, t, setTime, onForecast, opening, returned, onClose, onPin }: Props) {
@@ -317,7 +317,7 @@ export function StationDetail({ st, pin, suspectAt, s, t, setTime, onForecast, o
       <button id="stForecast" ref={forecast} className="text" disabled={!onForecast} aria-busy={opening} onClick={() => { if (!opening) onForecast?.(); }}>{opening ? "Opening…" : "Model forecast here ›"}</button>
       <Totals st={st} now={now} />
       <Charts st={st} hour={hour} t={t} setTime={setTime} band={s.filter ? `${s.smin},${s.smax}` : null} />
-      <NewSnowBars st={st} now={hour} />
+      <NewSnowBars st={st} now={now} />
       {pin ? <p className="hint">Pinned as “{pin.name}”.</p> : <PinForm placeholder={st.name} onPin={onPin} />}
       <Readings st={st} t={t} sel={sel} suspectAt={suspectAt} />
       </KeepPlace>
