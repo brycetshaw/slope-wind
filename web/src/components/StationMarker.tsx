@@ -1,21 +1,7 @@
 import type { Map as MapLibreMap } from "maplibre-gl";
-import { fmtTime, thisHour } from "../lib/format";
-import { fmtObsWind, fmtStale, obsAt, reports } from "../lib/stations";
+import { fmtObsWind, latestReportLabel, obsAt, reports } from "../lib/stations";
 import type { Station } from "../lib/types";
 import { MapMarker } from "./MapMarker";
-
-/** A gap this long between the selected time and the report is worth saying when browsing the past. */
-const UNUSUAL_GAP = 3 * 3600e3;
-
-/**
- * Which report is shown when none is at the selected time. Ahead of now no report can exist, so
- * it only says when the latest one is; in the past it says how far off it is, if that is unusual.
- */
-export function latestReportLabel(st: Station, o: { i: number; stale: number }, t: number): string | null {
-  if (o.stale <= 0) return null;
-  if (t > thisHour()) return `latest report: ${fmtTime(st.times[o.i])}`;
-  return o.stale >= UNUSUAL_GAP ? `latest report, ${fmtStale(o.stale)} before this time` : null;
-}
 
 /** Square marker (square = measured, round = model) with an arrow where the wind blows to, or the temperature where there is no wind reading. */
 export function StationIcon({ st, i, bearing }: { st: Station; i: number | null; bearing: number }) {

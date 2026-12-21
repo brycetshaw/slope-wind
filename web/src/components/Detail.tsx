@@ -18,7 +18,7 @@ import { snowText, type SnowHere } from "../lib/snow";
 import { gapAt, gapSeries, gapText, type GapFile } from "../lib/gap";
 import type { WnTable } from "../lib/windninja";
 import type { Settings } from "../lib/settings";
-import { fmtObsWind, fmtStale, obsAt } from "../lib/stations";
+import { fmtObsWind, latestReportLabel, obsAt } from "../lib/stations";
 import type { WindRange } from "../lib/glyph";
 import { offUpslope, slopeText } from "../lib/slopecolor";
 import type { ChartSeries, GlyphInfo, Pin, PointWx, Station, Terrain } from "../lib/types";
@@ -101,10 +101,11 @@ const kmh = (x: number) => Math.round(x);
 function Observed({ st, t, suspect, decoupled }: { st: Station; t: number; suspect?: string | null; decoupled?: boolean }) {
   const o = obsAt(st, t);
   if (!o || st.spd[o.i] == null) return null;
+  const latest = latestReportLabel(st, o, t);
   return (
     <div id="ptObs">
       <b>Observed {fmtObsWind(st.spd[o.i], st.dir[o.i], st.gust[o.i])}</b>
-      {o.stale > 0 && <span> · latest report, {fmtStale(o.stale)} before this time</span>}
+      {latest && <span> · {latest}</span>}
       {suspect && <span className="suspect" title="Left out of the fits and the scores (station QC)"> · sensor suspect ({suspect})</span>}
       {decoupled && !suspect && <span className="decoupled" title="The station read far from its usual correction (10 km/h and twice or half, or 90° off) while a layer between the surface and 700 hPa was isothermal or warmer on top: the surface wind had come loose from the flow above"> · decoupled (stable layer)</span>}
     </div>

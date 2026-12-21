@@ -1,9 +1,8 @@
 import { useState } from "react";
 import { compass } from "../lib/data";
 import { fmtTime } from "../lib/format";
-import { depthChange24, obsAt } from "../lib/stations";
+import { depthChange24, latestReportLabel, obsAt } from "../lib/stations";
 import type { Station, StationsFile } from "../lib/types";
-import { latestReportLabel } from "./StationMarker";
 
 interface Props {
   hidden: boolean;

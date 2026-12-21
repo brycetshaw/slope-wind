@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { STATION_MIN_ZOOM, depthChange, depthChange24, fmtObsWind, mergeNoWind, notReported, obsAt, precipWindow, reports, rowAt, stationSeries, stationsInView } from "./stations";
+import { STATION_MIN_ZOOM, depthChange, depthChange24, fmtObsWind, latestReportLabel, mergeNoWind, notReported, obsAt, precipWindow, reports, rowAt, stationSeries, stationsInView } from "./stations";
 import type { Station } from "./types";
 
 const H = 3600e3;
@@ -136,4 +136,13 @@ it("lists stations without a wind sensor with the others, once, and finds their 
   expect(f.stations.map((s) => s.id)).toEqual(["s", "g"]);
   expect(obsAt(gauge, t0 + 2 * H)).toEqual({ i: 2, stale: 0 });
   expect(stationSeries(gauge, null).times).toEqual([]);
+});
+
+describe("latestReportLabel", () => {
+  const st = station();
+  it("says how far before in the past, and when the report was for a future time", () => {
+    expect(latestReportLabel(st, { i: 3, stale: 5 * H }, Date.now() - 24 * H)).toBe("latest report, 5 h before this time");
+    expect(latestReportLabel(st, { i: 3, stale: 5 * H }, Date.now() + 48 * H)).toMatch(/^latest report: .+/);
+    expect(latestReportLabel(st, { i: 3, stale: 0 }, Date.now() + 48 * H)).toBeNull();
+  });
 });
