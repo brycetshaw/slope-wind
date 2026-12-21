@@ -14,6 +14,7 @@ import { LineChart, type Line } from "./LineChart";
 import { Scatter } from "./Scatter";
 
 const MODEL_LABEL: Record<string, string> = { hrdps: "HRDPS 2.5 km", rrfs: "RRFS 3 km", rdps: "RDPS 10 km", gdps: "GDPS 15 km", ecmwf: "ECMWF 25 km" };
+const VCOLOR = Object.fromEntries(VARIANTS.map((v) => [v.key, v.color])) as Record<Variant, string>;
 const r1 = (v: number) => (Number.isFinite(v) ? v.toFixed(1) : "–");
 const sgn = (v: number) => (Number.isFinite(v) ? `${v > 0 ? "+" : ""}${v.toFixed(1)}` : "–");
 
@@ -41,6 +42,7 @@ function mixer(calib: CalibFile | null, tune: Tune, model: string, wn: WnFile | 
   return (v: Variant, sp: StationPairs): Mix => {
     switch (v) {
       case "10m": return { w: 0, scale: 1 };
+      case "wn": return { w: 0, scale: 1, wn: table(sp.id) };
       case "700": return { w: 1, scale: 1 };
       case "blend": return globalMix(DEFAULT_FIT, sp.elev);
       case "fitted": return fitted(sp);
@@ -373,15 +375,15 @@ function GlobalTune({ calib, model, tune, setTune, sps, mix }: { calib: CalibFil
         </div>
         <div>
           <WCurve fits={[
-            { f: DEFAULT_FIT, color: VARIANTS[2].color, label: "default", dashed: true },
-            { f: fitted, color: VARIANTS[4].color, label: "fitted" },
-            ...(tune.global[model] ? [{ f: cur, color: VARIANTS[3].color, label: "tuned" }] : []),
+            { f: DEFAULT_FIT, color: VCOLOR.blend, label: "default", dashed: true },
+            { f: fitted, color: VCOLOR.fitted, label: "fitted" },
+            ...(tune.global[model] ? [{ f: cur, color: VCOLOR.tuned, label: "tuned" }] : []),
           ]} />
           <table className="mini">
             <tbody>
-              <tr><td><Key color={VARIANTS[2].color} />App default blend</td><td>{r1(maeOf(DEFAULT_FIT))}</td></tr>
-              <tr><td><Key color={VARIANTS[4].color} />Fitted {cm?.global.ready ? "" : "(not in use yet)"}: {Math.round(fitted.lo)}–{Math.round(fitted.hi)} m, max {Math.round(fitted.wmax * 100)}%, ×{fitted.scale.toFixed(2)}</td><td>{r1(maeOf(fitted))}</td></tr>
-              {tune.global[model] && <tr><td><Key color={VARIANTS[3].color} />Yours</td><td>{r1(maeOf(cur))}</td></tr>}
+              <tr><td><Key color={VCOLOR.blend} />App default blend</td><td>{r1(maeOf(DEFAULT_FIT))}</td></tr>
+              <tr><td><Key color={VCOLOR.fitted} />Fitted {cm?.global.ready ? "" : "(not in use yet)"}: {Math.round(fitted.lo)}–{Math.round(fitted.hi)} m, max {Math.round(fitted.wmax * 100)}%, ×{fitted.scale.toFixed(2)}</td><td>{r1(maeOf(fitted))}</td></tr>
+              {tune.global[model] && <tr><td><Key color={VCOLOR.tuned} />Yours</td><td>{r1(maeOf(cur))}</td></tr>}
               {tunedMae.length > 0 && <tr><td>Yours incl. station tuning/fits</td><td>{r1(tunedMae.reduce((a, x) => a + x.mae, 0) / tunedMae.length)}</td></tr>}
             </tbody>
           </table>

@@ -32,3 +32,12 @@ export function correctionSeries(series: ChartSeries[], model: string, elev: num
 
 /** A model label without its resolution: "HRDPS 2.5 km" becomes "HRDPS". */
 export const short = (label: string) => label.replace(/ \d.*$/, "");
+
+/** The best-scoring stack, out of sample against the stations (Dec 2026): the fitted level (which
+ *  falls back to plain 10 m where a model has no fit yet), WindNinja where a pin or station has a
+ *  table, and gap flow where it is verified. The settings default to this. */
+export const BEST = { level: 3, wn: true, gap: true } as const;
+
+/** Whether the corrections are anything but the best stack (the corrections button shows a dot). */
+export const notBest = (s: { level: number; wn: boolean; gap: boolean }): boolean =>
+  s.level !== BEST.level || s.wn !== BEST.wn || s.gap !== BEST.gap;

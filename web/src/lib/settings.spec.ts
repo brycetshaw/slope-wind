@@ -8,7 +8,7 @@ it("round-trips settings through the URL", () => {
 
 it("falls back to defaults on bad values", () => {
   expect(parseSettings("?cmp=bogus&lev=7&comp=3&cv=nope&smin=abc&smax=")).toMatchObject({
-    compare: "off", level: 0, comp: 0, chartView: "wind", smin: 15, smax: 70,
+    compare: "off", level: 3, comp: 0, chartView: "wind", smin: 15, smax: 70,
   });
 });
 
