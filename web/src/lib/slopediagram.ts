@@ -26,3 +26,9 @@ export function slopeCaption(up: number, cross: number, speed: number, slope: nu
   if (off > 120) return `Wind blowing down and across the slope, from your ${side}`;
   return `Wind blowing across the slope, from your ${side}`;
 }
+
+/** Uphill and cross parts of a wind (from, km/h) on a slope facing `aspect` (downhill bearing). + cross = from your left facing uphill. */
+export function relToSlope(from: number, speed: number, aspect: number): { up: number; cross: number } {
+  const r = ((from - aspect) * Math.PI) / 180;
+  return { up: speed * Math.cos(r), cross: speed * Math.sin(r) };
+}

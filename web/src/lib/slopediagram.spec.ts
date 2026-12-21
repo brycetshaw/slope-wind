@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bearingVec, slopeCaption, windToward } from "./slopediagram";
+import { bearingVec, relToSlope, slopeCaption, windToward } from "./slopediagram";
 
 describe("slope diagram", () => {
   it("points north up and east right on screen", () => {
@@ -12,5 +12,11 @@ describe("slope diagram", () => {
     expect(slopeCaption(20, 0, 20, 20)).toBe("Wind blowing up the slope");
     expect(slopeCaption(-20, 0, 20, 20)).toBe("Wind blowing down the slope");
     expect(slopeCaption(0, -20, 20, 20)).toBe("Wind blowing across the slope, from your right");
+  });
+  it("works out up and cross from the direction alone", () => {
+    const a = relToSlope(0, 10, 180), b = relToSlope(90, 10, 180); // slope faces south: a north wind climbs it
+    expect(a.up).toBeCloseTo(10); expect(a.cross).toBeCloseTo(0);
+    expect(b.up).toBeCloseTo(0); expect(b.cross).toBeCloseTo(-10); // facing uphill (north), east is on the right
+    expect(slopeCaption(0, 0, 0.5, 20)).toBe("Calm");
   });
 });

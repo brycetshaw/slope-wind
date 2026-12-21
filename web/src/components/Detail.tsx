@@ -23,6 +23,7 @@ import type { WindRange } from "../lib/glyph";
 import type { ChartSeries, GlyphInfo, Pin, PointWx, Station, Terrain } from "../lib/types";
 import { Chart } from "./Chart";
 import { Corrections } from "./Corrections";
+import { relToSlope } from "../lib/slopediagram";
 import { SlopeFigure } from "./SlopeDiagram";
 import { Seg } from "./Controls";
 import { Glyph } from "./Glyph";
@@ -186,9 +187,10 @@ function Models({ series, t, s, set, spot, wnTables, fits, gap, terrain, flat, b
         <span className="pa-text">{agreementText(a) ?? `${vals.length} model`}{!flat && ` · ${Math.min(...ups) >= 0 ? "uphill" : Math.max(...ups) <= 0 ? "downhill" : "up or down"} on this slope`}</span>
       </div>
       {!flat && (() => {
-        const dw = (v: ModelValue) => ({ speed: v.speed, from: v.from, up: v.up ?? 0, cross: v.cross ?? 0 });
+        const asp = (Math.atan2(terrain.de, terrain.dn) * 180) / Math.PI;
+        const dw = (v: ModelValue) => ({ speed: v.speed, from: v.from, ...(v.up == null || v.cross == null ? relToSlope(v.from, v.speed, asp) : { up: v.up, cross: v.cross }) });
         const main = vals.find((v) => v.key === s.a) ?? vals[0]!;
-        return <SlopeFigure aspect={(Math.atan2(terrain.de, terrain.dn) * 180) / Math.PI} slope={terrain.slope} wind={dw(main)} others={vals.filter((v) => v !== main).map(dw)} />;
+        return <SlopeFigure aspect={asp} slope={terrain.slope} wind={dw(main)} others={vals.filter((v) => v !== main).map(dw)} />;
       })()}
       <table className="models">
         <thead>

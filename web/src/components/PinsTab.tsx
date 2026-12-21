@@ -2,10 +2,8 @@ import type { PinsApi } from "../hooks/usePins";
 import { bftLabel } from "../lib/slopediagram";
 import { SlopeDiagram } from "./SlopeDiagram";
 import { compass, facing } from "../lib/data";
-import { signed } from "../lib/format";
 import type { WindRange } from "../lib/glyph";
 import { weatherText } from "../lib/met";
-import { offUpslope, slopeText } from "../lib/slopecolor";
 import type { GlyphInfo, Pin, Terrain } from "../lib/types";
 import { Glyph } from "./Glyph";
 
@@ -42,8 +40,7 @@ function PinRow({ p, view, bearing, range, onOpen, onRename, onDelete }: {
       <div className="pin-sub">
         {w && !info!.flat && (
           <>
-            <span style={{ color: slopeText(offUpslope(w.up, w.speed, info!.slope)) }}>{w.up >= 0 ? "↑" : "↓"} {signed(w.up)} {w.up >= 0 ? "uphill" : "downhill"}</span>
-            <SlopeDiagram aspect={(Math.atan2(t!.de, t!.dn) * 180) / Math.PI} slope={info!.slope} wind={w} size={22} compact />
+            <SlopeDiagram aspect={(Math.atan2(t!.de, t!.dn) * 180) / Math.PI} slope={info!.slope} wind={w} size={22} compact bearing={bearing} />
           </>
         )}
         {!view ? <span>… m · …°</span> : t && <span>{Math.round(t.elev)} m · {info!.flat ? "flat ground" : `${Math.round(t.slope)}° ${facing(t)}`}</span>}
