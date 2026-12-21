@@ -1,5 +1,5 @@
 import type { Map as MapLibreMap } from "maplibre-gl";
-import { fmtObsWind, fmtStale, obsAt, reports } from "../lib/stations";
+import { fmtObsWind, latestReportLabel, obsAt, reports } from "../lib/stations";
 import type { Station } from "../lib/types";
 import { MapMarker } from "./MapMarker";
 
@@ -48,6 +48,7 @@ interface Props {
 export function StationMarker({ map, st, t, bearing, open = false, onClick }: Props) {
   const o = obsAt(st, t);
   const temp = o ? st.temp?.[o.i] : null;
+  const latest = o && latestReportLabel(st, o, t);
   return (
     <MapMarker map={map} lng={st.lng} lat={st.lat} className="station-marker"
       toggles={{ stale: !!o?.stale, none: !o, open }}
@@ -62,7 +63,7 @@ export function StationMarker({ map, st, t, bearing, open = false, onClick }: Pr
                 st.spd[o.i] == null && temp == null && st.pcp?.[o.i] != null ? `${st.pcp[o.i]!.toFixed(1)} mm in the hour` : null]
                 .filter(Boolean).join(" · ") || "no wind or temperature"}{reports(st, "spd") === "no" && " · no wind sensor"}
             </div>
-            {o.stale > 0 && <div className="age">latest report, {fmtStale(o.stale)} before this time</div>}
+            {latest && <div className="age">{latest}</div>}
           </>
         ) : <div>no report at this time</div>}
       </div>

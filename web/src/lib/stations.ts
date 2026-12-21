@@ -7,6 +7,7 @@
 // it shows the latest report, faded, with its age.
 
 import { compass } from "./data";
+import { fmtTime, thisHour } from "./format";
 import type { ChartSeries, Station, StationsFile, Terrain } from "./types";
 
 const HOUR = 3600e3;
@@ -265,4 +266,13 @@ export function thinOnScreen<T extends { id: string; lat: number; lng: number }>
     out.push(st);
   }
   return out;
+}
+
+/**
+ * The note for a station showing an older report than the selected time. Ahead of now no report
+ * can exist, so it only says when the latest one is; at now or in the past it says how far before.
+ */
+export function latestReportLabel(st: Station, o: { i: number; stale: number }, t: number): string | null {
+  if (o.stale <= 0) return null;
+  return t > thisHour() ? `latest report: ${fmtTime(st.times[o.i])}` : `latest report, ${fmtStale(o.stale)} before this time`;
 }
