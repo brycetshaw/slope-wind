@@ -33,6 +33,7 @@ import { Controls } from "./Controls";
 import { Detail } from "./Detail";
 import { StationDetail } from "./StationDetail";
 import { GlyphMarkerBody } from "./Glyph";
+import { Heading } from "./Heading";
 import { MapMarker } from "./MapMarker";
 import { PinsTab } from "./PinsTab";
 import { ProvMarker } from "./ProvMarker";
@@ -419,6 +420,7 @@ export function App() {
   return (
     <>
       <div id="map" ref={mapEl} aria-label="Map" />
+      <Heading map={map} />
       <Swipe map={map} layer={layer} hidden={s.compare !== "swipe"} labelA={label(s.a)} labelB={label(s.b)} />
 
       <aside id="panel" className={collapsed ? "collapsed" : undefined}>

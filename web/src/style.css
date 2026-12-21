@@ -185,7 +185,7 @@ svg.chart rect:focus { outline: none; }
   #ptClose { width: 44px; height: 40px; font-size: 20px; flex: none; }
   /* the values stay in view while scrolling down through the panels */
   .readout { position: sticky; top: calc(var(--hd-h, 56px) - max(8px, env(safe-area-inset-top))); z-index: 1; background: var(--surface); }
-  body.detail-open #panel, body.detail-open .maplibregl-ctrl-top-right { display: none; }
+  body.detail-open #panel, body.detail-open .maplibregl-ctrl-top-right, body.detail-open #heading { display: none; }
   body.detail-open #timebar { z-index: 6; bottom: 0; width: 100%; border-radius: 0; border-width: 1px 0 0; padding-bottom: max(4px, env(safe-area-inset-bottom)); }
   #chartView label { font-size: 12px; }
   #timebar { bottom: 22px; }
@@ -528,3 +528,17 @@ svg.chart .picked { fill: var(--accent); stroke: #fff; stroke-width: 1.5; }
 .dir-editor .chips8 button { border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); color: var(--text-2); font-size: 12px; padding: 6px 0; cursor: pointer; }
 .dir-editor .chips8 button.a { border-color: #6b8a76; background: #2a3a30; color: var(--text); }
 .dir-editor .chips8 button.p { border-color: #3ecf72; background: #3ecf72; color: #06150c; font-weight: 700; }
+
+/* ---------- heading indicator (map rotated or tilted) */
+#heading {
+  position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 4; max-width: calc(100vw - 120px);
+  display: flex; align-items: center; gap: 8px; padding: 4px 10px 4px 6px; min-height: 40px;
+  background: var(--surface); color: inherit; border: 1px solid rgba(0, 0, 0, .25); border-radius: 20px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .3); font: inherit; text-align: left; cursor: pointer;
+}
+#heading .hd-ring { fill: none; stroke: currentColor; stroke-opacity: .3; }
+#heading .hd-n { fill: #d33; }
+#heading .hd-s { fill: currentColor; fill-opacity: .45; }
+#heading .hd-txt { display: flex; flex-direction: column; line-height: 1.2; font-size: 13px; }
+#heading small { font-size: 11px; opacity: .8; }
+@media (max-width: 700px) { #heading { top: 48px; } }
