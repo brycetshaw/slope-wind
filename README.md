@@ -168,6 +168,12 @@ LAN only for now (`http://cube:8097`).
 
 ## Map extras
 
+- Heading indicator: when the map is rotated or tilted (bearing off north, pitch of 5° or more),
+  a pill at the top shows a compass needle, "Looking S (180°)" and "= the view a N wind blows along".
+  Tap it to reset north-up and flat. It replaces MapLibre's built-in compass (the zoom buttons
+  stay); right-drag or ctrl-drag, or a two-finger twist, still rotate the map. The point view
+  repeats the heading in a line and has a "Look along wind" link that turns the map to look
+  downwind for the selected model.
 - Weather stations: observed wind (average–gust, direction) from the stations on
   [avalanche.ca/weather/stations](https://avalanche.ca/weather/stations) (Parks Canada,
   BC MoTI, Kananaskis Country), 45 in the area. The ingest fetches the last 7 days every

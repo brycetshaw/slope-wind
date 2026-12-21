@@ -2,7 +2,8 @@
 // tapping resets to north-up and flat.
 import type { Map as MapLibreMap } from "maplibre-gl";
 import { useEffect, useState } from "react";
-import { compassName, wrap360, windFromLooking } from "../lib/heading";
+import { compass } from "../lib/data";
+import { wrap360, windFromLooking } from "../lib/heading";
 
 export function Heading({ map }: { map: MapLibreMap | null }) {
   const [v, setV] = useState({ bearing: 0, pitch: 0 });
@@ -16,10 +17,10 @@ export function Heading({ map }: { map: MapLibreMap | null }) {
   }, [map]);
 
   const b = wrap360(v.bearing);
-  if (!map || (Math.abs(b) < 0.5 || Math.abs(b - 360) < 0.5) && v.pitch < 0.5) return null;
+  if (!map || (Math.abs(b) < 0.5 || Math.abs(b - 360) < 0.5) && v.pitch < 5) return null;
   const deg = Math.round(b) % 360;
   return (
-    <button type="button" id="heading" title="Reset to north-up and flat" aria-label={`Looking ${compassName(b)}, ${deg} degrees. Reset to north up`}
+    <button type="button" id="heading" title="Reset to north-up and flat" aria-label={`Looking ${compass(b)}, ${deg} degrees. Reset to north up`}
       onClick={() => map.easeTo({ bearing: 0, pitch: 0, duration: 600 })}>
       <svg viewBox="-12 -12 24 24" width="28" height="28" aria-hidden="true">
         <circle r="11" className="hd-ring" />
@@ -29,8 +30,8 @@ export function Heading({ map }: { map: MapLibreMap | null }) {
         </g>
       </svg>
       <span className="hd-txt">
-        <b>Looking {compassName(b)} ({deg}°)</b>
-        <small>= the view a {compassName(windFromLooking(b))} wind blows along</small>
+        <b>Looking {compass(b)} ({deg}°)</b>
+        <small>= the view a {compass(windFromLooking(b))} wind blows along</small>
       </span>
     </button>
   );

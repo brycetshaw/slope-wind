@@ -531,7 +531,7 @@ svg.chart .picked { fill: var(--accent); stroke: #fff; stroke-width: 1.5; }
 
 /* ---------- heading indicator (map rotated or tilted) */
 #heading {
-  position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 4; max-width: calc(100vw - 120px);
+  position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 2; max-width: calc(100vw - 120px);
   display: flex; align-items: center; gap: 8px; padding: 4px 10px 4px 6px; min-height: 40px;
   background: var(--surface); color: inherit; border: 1px solid rgba(0, 0, 0, .25); border-radius: 20px;
   box-shadow: 0 1px 4px rgba(0, 0, 0, .3); font: inherit; text-align: left; cursor: pointer;
@@ -542,3 +542,11 @@ svg.chart .picked { fill: var(--accent); stroke: #fff; stroke-width: 1.5; }
 #heading .hd-txt { display: flex; flex-direction: column; line-height: 1.2; font-size: 13px; }
 #heading small { font-size: 11px; opacity: .8; }
 @media (max-width: 700px) { #heading { top: 48px; } }
+#ptLook { flex: 1 0 100%; order: 3; font-size: 12px; color: var(--text-2); }
+#ptAlong { font-size: 12px; }
+/* with the detail open the pill sits in the gap between the panel and the detail */
+@media (min-width: 701px) {
+  body.detail-open #heading { z-index: 5; left: calc(320px + (100vw - 800px) / 2); max-width: calc(100vw - 800px); }
+}
+@media (min-width: 701px) and (max-width: 1100px) { body.detail-open #heading small { display: none; } }
+@media (min-width: 701px) and (max-width: 840px) { body.detail-open #heading { display: none; } }

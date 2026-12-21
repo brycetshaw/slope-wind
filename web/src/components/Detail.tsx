@@ -10,6 +10,7 @@ import { CLOUD_PANELS, WEATHER_PANELS, WIND_PANELS, allTimes, visiblePanels } fr
 import { correctionSeries, short } from "../lib/corrections";
 import { beaufortName } from "../lib/beaufort";
 import { compass, facing } from "../lib/data";
+import { lookingDownwind, wrap360 } from "../lib/heading";
 import { PRECIP_WINDOWS, weatherRange, weatherText, windowText } from "../lib/met";
 import { INFO, choiceOf, shownStep, trace, type Spot, type Step } from "../lib/pipeline";
 import { uvAt } from "../lib/point";
@@ -63,6 +64,8 @@ interface Props {
   /** Gap-flow file, when this pin or station sits in a valley or basin. */
   gap?: GapFile | null;
   bearing: number;
+  /** Turn the map to look along this bearing. */
+  lookAlong?: (bearing: number) => void;
   labels: Record<string, string>;
   s: Settings;
   set: SetSettings;
@@ -281,7 +284,7 @@ function WxLine({ wx, labels }: { wx: Record<string, PointWx | null> | null; lab
   );
 }
 
-export function Detail({ point, pin, station, suspect = null, decoupled = false, nowWhy = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, labels, s, set, series, loading, setTime, onClose, onPin, onBack = null }: Props) {
+export function Detail({ point, pin, station, suspect = null, decoupled = false, nowWhy = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, lookAlong, labels, s, set, series, loading, setTime, onClose, onPin, onBack = null }: Props) {
   const header = useHeightVar("--hd-h", 6);
   // opened from the station view's button, which is gone now: the keyboard goes on from the way back
   const back = useRef<HTMLButtonElement>(null);
@@ -310,6 +313,8 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
     return gl ? [...series, gl] : series;
   }, [series, s.chartView, s.lines, focus, gap, s.gap, labels, t.elev]);
 
+  const windFrom = series ? modelValuesAt(series, now).find((v) => v.key === s.a)?.from ?? null : null;
+
   return (
     <section id="detail" aria-label="Point forecast">
       <header ref={header as React.RefObject<HTMLElement>}>
@@ -318,6 +323,10 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
           <b id="ptTitle">{title}</b>{" "}
           <span id="ptInfo"> · {Math.round(t.elev)} m · {flat ? "flat ground" : `${t.slope.toFixed(0)}° ${facing(t)}`}</span>
         </div>
+        {Math.abs(((bearing + 180) % 360 + 360) % 360 - 180) >= 0.5 && (
+          <div id="ptLook">Map: looking {compass(bearing)} ({compass(wrap360(bearing + 180))}-wind view)</div>
+        )}
+        {lookAlong && windFrom != null && <button className="text" id="ptAlong" onClick={() => lookAlong(lookingDownwind(windFrom))}>Look along wind</button>}
         <button id="ptClose" className="icon" title="Close" onClick={onClose}>✕</button>
       </header>
       {station && <Observed st={station} t={now} suspect={suspect} decoupled={decoupled} />}
