@@ -47,7 +47,7 @@ export function createMap(container: HTMLElement, wide: boolean): MapLibreMap {
     attributionControl: { compact: true },
     maxPitch: 70,
   });
-  map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
+  map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
   map.addControl(new PitchControl(), "top-right");
   map.addControl(new FitAllControl(wide), "top-right");
   map.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true } }), "top-right");

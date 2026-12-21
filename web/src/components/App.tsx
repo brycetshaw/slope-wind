@@ -33,6 +33,7 @@ import { Controls } from "./Controls";
 import { Detail } from "./Detail";
 import { StationDetail } from "./StationDetail";
 import { GlyphMarkerBody } from "./Glyph";
+import { Heading } from "./Heading";
 import { MapMarker } from "./MapMarker";
 import { PinsTab } from "./PinsTab";
 import { ProvMarker } from "./ProvMarker";
@@ -419,6 +420,7 @@ export function App() {
   return (
     <>
       <div id="map" ref={mapEl} aria-label="Map" />
+      <Heading map={map} />
       <Swipe map={map} layer={layer} hidden={s.compare !== "swipe"} labelA={label(s.a)} labelB={label(s.b)} />
 
       <aside id="panel" className={collapsed ? "collapsed" : undefined}>
@@ -448,7 +450,7 @@ export function App() {
       )}
       {modelPoint && pointInfo && (
         <Detail key={modelPoint.id} point={modelPoint} onBack={station ? closeForecast : null} pin={pin} station={station} nowWhy={readingSt.why} suspect={suspect} decoupled={decoupled} snow={pointSnow} wnTables={wnAvail} fits={pointFits} wx={pointWxAll} runOf={runOf}
-          gap={gapFile} bearing={bearing} labels={labels} s={s} set={set} series={baseSeries} loading={loading} setTime={setTime}
+          gap={gapFile} bearing={bearing} lookAlong={(b) => map?.easeTo({ bearing: b, duration: 600 })} labels={labels} s={s} set={set} series={baseSeries} loading={loading} setTime={setTime}
           onClose={requestClose} onPin={addPin} />
       )}
 
