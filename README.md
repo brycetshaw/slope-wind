@@ -187,7 +187,7 @@ LAN only for now (`http://cube:8097`).
   `no_wind`, never in `stations`, so nothing in the wind fits or scores sees them; the web adds
   them to its map and Stations tab (`loadStations`). A marker without a wind reading shows the temperature.
 - Station view: only what the station reported over the 7 days kept, with nothing from the models
-  loaded or computed. Latest reading and its age, what the station doesn't report, measured
+  loaded or computed. The header gives the selected row's time and how long ago it was (or "No reading at <t>" with the last report); the Stations tab says "Values for <time> · N ago" for a past or current time. Per-day new-snow bars (cm, local days, today so far) sit under the depth chart, which keeps its line plot. Latest reading and its age, what the station doesn't report, measured
   precipitation, snow-depth "Net change" and "New snow" over 24/48/72 h and 7 days with the hours of readings each
   total rests on ("incomplete" when more than 1 hour in 10 is missing), charts with gaps hatched, and
   every row in a table, newest first. Negative hourly amounts count in the sums. Rain-only gauges are

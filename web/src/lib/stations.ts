@@ -7,7 +7,7 @@
 // it shows the latest report, faded, with its age.
 
 import { compass } from "./data";
-import { fmtTime, thisHour } from "./format";
+import { TZ, fmtTime, thisHour } from "./format";
 import type { ChartSeries, Station, StationsFile, Terrain } from "./types";
 
 const HOUR = 3600e3;
@@ -305,4 +305,31 @@ export function thinOnScreen<T extends { id: string; lat: number; lng: number }>
 export function latestReportLabel(st: Station, o: { i: number; stale: number }, t: number): string | null {
   if (o.stale <= 0) return null;
   return t > thisHour() ? `latest report: ${fmtTime(st.times[o.i])}` : `latest report, ${fmtStale(o.stale)} before this time`;
+}
+
+/** How long ago a report was: "now" within 5 min, else "12 min ago", "5 h ago", "2 d ago". */
+export function agoLabel(at: number, now: number): string {
+  return now - at < 5 * 60e3 ? "now" : fmtSince(now - at);
+}
+
+const hms = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, hourCycle: "h23", hour: "numeric", minute: "numeric", second: "numeric" });
+/** Local midnight (America/Edmonton) at or before t. */
+function dayStart(t: number): number {
+  const p = Object.fromEntries(hms.formatToParts(t).map((x) => [x.type, +x.value]));
+  return t - ((p.hour * 60 + p.minute) * 60 + p.second) * 1000 - (t % 1000);
+}
+
+/**
+ * New snow (cm) for each of the last `days` local days up to now, oldest first; today runs from midnight to now.
+ * `start` is the day's midnight. Null where there is no trustworthy figure.
+ */
+export function dailyNewSnow(st: Station, now: number, days = 7): { start: number; end: number; cm: number | null }[] {
+  const out: { start: number; end: number; cm: number | null }[] = [];
+  let start = dayStart(now), end = now;
+  for (let k = 0; k < days; k++) {
+    const hours = Math.round((end - start) / HOUR);
+    out.unshift({ start, end, cm: hours >= 1 ? newSnow(st, hours, end) : null });
+    end = start; start = dayStart(start - HOUR);
+  }
+  return out;
 }

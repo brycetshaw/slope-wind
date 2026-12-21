@@ -443,6 +443,11 @@ svg.chart .gram-fz { fill: none; stroke: #9fe0ff; stroke-width: 1.6; stroke-dash
 .sd-warn { color: #f2a65a; }
 .sd-sel { font-size: 12.5px; margin-top: 2px; font-variant-numeric: tabular-nums; }
 .sd-sel span { color: var(--text-2); }
+.sd-values { font-size: 12.5px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.sd-bars { margin: 6px 0 10px; } .sd-bars figcaption { font-size: 11.5px; color: var(--text-2); }
+.sd-bars svg { display: block; width: 100%; height: 56px; } .sd-bars rect { fill: #7fc8f8; }
+.sd-bar-labels { display: flex; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.sd-bar-labels span { flex: 1; text-align: center; display: flex; flex-direction: column; } .sd-bar-labels small { color: var(--text-2); font-size: 10.5px; }
 .sd-latest { margin: 0 0 8px; }
 .sd-when { font-size: 13px; color: var(--text-2); } .sd-when b:not(.sd-warn) { color: var(--text); }
 .sd-tiles { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 6px 0 4px; }

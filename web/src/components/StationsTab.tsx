@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { compass } from "../lib/data";
 import { fmtTime } from "../lib/format";
-import { depthChange24, latestReportLabel, newSnow, obsAt } from "../lib/stations";
+import { agoLabel, depthChange24, latestReportLabel, newSnow, obsAt } from "../lib/stations";
 import type { Station, StationsFile } from "../lib/types";
 
 interface Props {
@@ -68,6 +68,8 @@ export function StationsTab({ hidden, data, t, center, onOpen }: Props) {
     .sort((a, b) => (center ? distKm(a, center) - distKm(b, center) : 0));
   // BC + Alberta has ~400: the nearest LIST_MAX unless asked (or filtered)
   const shown = all || q ? list : list.slice(0, LIST_MAX);
+  const now = Date.now(), ahead = t > Math.floor(now / 3600e3) * 3600e3;
+  const valuesFor = !data || ahead ? null : `Values for ${fmtTime(t)} · ${agoLabel(t, now)}`;
   return (
     <div id="stationsTab" role="tabpanel" aria-labelledby="tabStations" hidden={hidden}>
       <input id="stationFilter" type="search" placeholder="Filter stations" aria-label="Filter stations" value={filter} onChange={(e) => setFilter(e.target.value)} />
@@ -75,6 +77,7 @@ export function StationsTab({ hidden, data, t, center, onOpen }: Props) {
         {!data ? "Loading stations…"
           : `${list.length} stations, nearest to the map centre first${shown.length < list.length ? ` (${shown.length} shown)` : ""}. Observations for the selected time; updated ${fmtTime(Date.parse(data.updated)).replace(/\.$/, "")}.`}
       </p>
+      {valuesFor && <p className="sd-values" id="stationValues">{valuesFor}</p>}
       <ul id="stationList" className="pin-list">
         {shown.map((st) => <StationRow key={st.id} st={st} t={t} onOpen={() => onOpen(st)} />)}
       </ul>

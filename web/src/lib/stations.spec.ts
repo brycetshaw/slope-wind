@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { STATION_MIN_ZOOM, depthChange, depthChange24, fmtObsWind, latestReportLabel, mergeNoWind, newSnow, notReported, obsAt, precipWindow, reports, rowAt, stationSeries, stationsInView } from "./stations";
+import { STATION_MIN_ZOOM, depthChange, dailyNewSnow, depthChange24, fmtObsWind, latestReportLabel, mergeNoWind, newSnow, notReported, obsAt, precipWindow, reports, rowAt, stationSeries, stationsInView, agoLabel } from "./stations";
+import { hourOf } from "./format";
 import type { Station } from "./types";
 
 const H = 3600e3;
@@ -160,4 +161,31 @@ it("counts new snow that has since settled, and ignores sensor glitches", () => 
   expect(newSnow({ ...st, hs: times.map((_, k) => 50 + (k % 2)) }, 24, now)).toBe(0); // whole-cm 50/51 flicker
   expect(newSnow({ ...st, hs: times.map((_, k) => (k < 90 ? 50 : 400)) }, 24, now)).toBeNull(); // a sensor reset is not snow
   expect(newSnow({ ...st, hs: times.map((_, k) => (k > 79 && k < 93 ? null : depth(k))) }, 24, now)).toBeNull(); // over a third of the window missing
+});
+
+it("ages the report whose row is shown, not the selected time", () => {
+  const now = Date.UTC(2026, 11, 21, 18, 30), st = station({ times: [now - 50 * H, now - 49 * H, now - 3 * H], spd: [1, 2, 3], gust: [1, 2, 3], dir: [1, 2, 3], temp: [1, 2, 3] });
+  const i = rowAt(st, now - 49.2 * H);
+  expect(st.times[i]).toBe(now - 49 * H);
+  expect(agoLabel(st.times[i], now)).toBe("2 d ago");
+  expect(agoLabel(now - 60e3, now)).toBe("now");
+  expect(rowAt(st, now - 20 * H)).toBe(-1); // no row near: the header must not claim values
+});
+
+it("gives one new-snow figure per local day, today partial", () => {
+  const now = Date.UTC(2026, 11, 21, 19, 0);
+  const times = Array.from({ length: 9 * 24 }, (_, k) => now - (9 * 24 - 1 - k) * H);
+  const flat = station({ times, spd: times.map(() => null), hs: times.map(() => 50) });
+  const days = dailyNewSnow(flat, now);
+  expect(days).toHaveLength(7);
+  expect(days[6].end).toBe(now);
+  expect(days.every((x) => hourOf(x.start) === 0)).toBe(true); // local midnights
+  expect(days.every((x) => x.cm === 0)).toBe(true);
+  // +10 cm over two hours around local noon, three days back
+  const rise = days[3].start + 12 * H;
+  const hs = times.map((t) => 50 + (t < rise ? 0 : t < rise + 2 * H ? 5 * ((t - rise) / H + 1) : 10));
+  const d = dailyNewSnow({ ...flat, hs }, now);
+  expect(d[3].cm!).toBeGreaterThan(7);
+  expect(d.filter((x) => (x.cm ?? 0) > 1)).toHaveLength(1);
+  expect(dailyNewSnow({ ...flat, hs: times.map(() => null) }, now).every((x) => x.cm === null)).toBe(true);
 });
