@@ -5,7 +5,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import {
-  TOUCH_QUERY, WIND_PANELS, allTimes, areaPath, axisTicks, dayTicks, spacedTicks, SCRUB_PX, fmtCell, fmtDayTick, fmtReadoutTime, fmtTipTime, fmtVal,
+  TOUCH_QUERY, WIND_PANELS, allTimes, areaPath, axisTicks, dayTicks, spacedTicks, SCRUB_PX, clampToDay, fmtCell, fmtDayTick, fmtReadoutTime, fmtTipTime, fmtVal,
   dotLone, linePath, nearestIndex, noReadings, panelAxis, tolOf, tableRows, tickLabel, valueAt, valuesOf, visiblePanels, timesOf, type Panel, type StationSeries,
 } from "../lib/chart";
 import { spreadBand } from "../lib/spread";
@@ -95,7 +95,8 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
     return Math.round(Math.min(t1, Math.max(t0, t)) / HOUR) * HOUR;
   };
   const pick = (e: PointerEvent) => {
-    const t = tAt(e.clientX);
+    // touch / pen: stay inside the chosen day (change day with the chips); station charts have no chips
+    const t = span ? tAt(e.clientX) : clampToDay(tAt(e.clientX), current);
     if (t !== lastPick.current) { lastPick.current = t; onPick?.(t); }
   };
   const hitHandlers = {

@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ErrRange, FitUse } from "../lib/calib";
 import type { SetSettings } from "../hooks/useSettings";
-import { CLOUD_PANELS, WEATHER_PANELS, WIND_PANELS } from "../lib/chart";
+import { CLOUD_PANELS, WEATHER_PANELS, WIND_PANELS, allTimes, visiblePanels } from "../lib/chart";
 import { correctionSeries, short } from "../lib/corrections";
 import { beaufortName } from "../lib/beaufort";
 import { compass, facing } from "../lib/data";
@@ -30,6 +30,7 @@ import { Glyph } from "./Glyph";
 import { Info } from "./Info";
 import { useHeightVar } from "./TimeBar";
 import { Windgram } from "./Windgram";
+import { DayChips } from "./DayChips";
 
 export interface DetailPoint {
   lng: number;
@@ -300,6 +301,7 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
   // the chart's "every correction" view: the opened model, else the map's
   const focus = open && models.includes(open) ? open : models.includes(s.a) ? s.a : models[0];
   const sun = useMemo(() => ({ lat: point.lat, lng: point.lng }), [point.lat, point.lng]);
+  const [gramTimes, setGramTimes] = useState<number[]>([]);
   const lines = useMemo(() => {
     if (!series) return null;
     const g = (key: string) => (gap && s.gap ? gapSeries(gap, key, short(labels[key] ?? key), "var(--gap-line)") : null);
@@ -338,9 +340,11 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
           )}
         </div>
       )}
+      <DayChips current={now} onPick={setTime}
+        times={s.chartView === "gram" ? gramTimes : lines ? allTimes(visiblePanels(PANELS[s.chartView], lines, flat), lines) : []} />
       {s.chartView === "gram" && (
         <Windgram lat={point.lat} lng={point.lng} elev={t.elev} model={s.a} labels={labels} band={[s.smin, s.smax]}
-          now={Date.now()} current={now} onPick={setTime} />
+          now={Date.now()} current={now} onPick={setTime} onTimes={setGramTimes} />
       )}
       <div id="chart" style={{ opacity: loading ? 0.5 : 1 }}>
         {lines && s.chartView !== "gram" && (

@@ -4,8 +4,8 @@
 // drag sideways to scrub on touch screens (a plain tap does nothing). The readout lists every level at the hovered or selected time.
 
 import { useQuery } from "@tanstack/react-query";
-import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { TOUCH_QUERY, dayTicks, spacedTicks, SCRUB_PX, fmtDayTick, fmtReadoutTime } from "../lib/chart";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { TOUCH_QUERY, dayTicks, spacedTicks, SCRUB_PX, clampToDay, fmtDayTick, fmtReadoutTime } from "../lib/chart";
 import { compass } from "../lib/data";
 import { short } from "../lib/corrections";
 import { dirVec } from "../lib/glyph";
@@ -31,6 +31,8 @@ interface Props {
   model: string;
   labels: Record<string, string>;
   band: [number, number];
+  /** Told the profile's times once loaded (for the day chips). */
+  onTimes?: (ts: number[]) => void;
   now: number;
   current: number;
   onPick?: (t: number) => void;
@@ -86,7 +88,7 @@ const fmtCellRow = (c: Cell): string =>
     c.rh != null ? `RH ${Math.round(c.rh)}%` : null,
     c.cloud != null ? `cloud ${Math.round(c.cloud)}%` : null].filter(Boolean).join(" · ");
 
-export function Windgram({ lat, lng, elev, model, labels, band, now, current, onPick }: Props) {
+export function Windgram({ lat, lng, elev, model, labels, band, now, current, onPick, onTimes }: Props) {
   const [pickModel, setModel] = useState<string | null>(null);
   const m = pickModel ?? gramModel(model);
   const [shade, setShade] = useState<"wind" | "cloud">("cloud");
@@ -103,6 +105,7 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
     retry: 1,
   });
   const g = q.data;
+  useEffect(() => { if (g) onTimes?.(g.times); }, [g]);
   const floor = Math.max(0, Math.floor(elev));
   const W = width || 360;
   const t0 = g?.times[0] ?? 0, t1 = g?.times[g.times.length - 1] ?? 1;
@@ -124,7 +127,8 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
     return Math.round(Math.min(t1, Math.max(t0, t)) / HOUR) * HOUR;
   };
   const pick = (e: PointerEvent) => {
-    const t = tAt(e.clientX);
+    // touch / pen: stay inside the chosen day (change day with the chips)
+    const t = clampToDay(tAt(e.clientX), current);
     if (t !== lastPick.current) { lastPick.current = t; onPick?.(t); }
   };
   const hit = {
