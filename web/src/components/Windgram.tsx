@@ -1,6 +1,6 @@
 // Windgram: height against time above the spot for one model, from Open-Meteo (see lib/windgram.ts).
 // Cells are coloured by wind speed (gold = the kite range) or by cloud; arrows show where the wind
-// blows; the dashed line is 0 °C. Same time interactions as the chart: hover and click on desktop,
+// blows (wind barbs, Beaufort-coloured; a sky row and layer shading show cloud); the dashed line is 0 °C. Same time interactions as the chart: hover and click on desktop,
 // drag sideways to scrub on touch screens (a plain tap does nothing). The readout lists every level at the hovered or selected time.
 
 import { useQuery } from "@tanstack/react-query";
@@ -9,15 +9,17 @@ import { TOUCH_QUERY, dayTicks, spacedTicks, SCRUB_PX, fmtDayTick, fmtReadoutTim
 import { compass } from "../lib/data";
 import { short } from "../lib/corrections";
 import { dirVec } from "../lib/glyph";
+import { barbPath } from "../lib/barbs";
+import { BEAUFORT_COLOR, beaufort } from "../lib/beaufort";
 import { CIVIL_ALT, nights } from "../lib/sun";
 import {
-  OM_MODELS, TOP, cloudColor, column, freezingAt, gramModel, indexAt, inkOn, overRed, parseProfile, profileUrl, speedColor,
+  OM_MODELS, TOP, cloudColor, column, freezingAt, gramModel, indexAt, overRed, parseProfile, profileUrl, speedColor,
   type Cell, type Windgram as Gram,
 } from "../lib/windgram";
 import { Seg } from "./Controls";
 
 const HOUR = 3600e3;
-const M = { l: 40, r: 8, t: 6, b: 20 };
+const M = { l: 40, r: 8, t: 28, b: 20 };
 const H = 300;
 
 interface Props {
@@ -38,6 +40,43 @@ async function fetchProfile(model: string, lat: number, lng: number): Promise<Gr
   const r = await fetch(profileUrl(model, lat, lng));
   if (!r.ok) throw new Error(`Open-Meteo ${r.status}`);
   return parseProfile(await r.json());
+}
+
+/** Open-Meteo's total / low / mid / high cloud cover (%) for the same model, by hour. */
+interface Sky { times: number[]; total: (number | null)[]; low: (number | null)[]; mid: (number | null)[]; high: (number | null)[] }
+async function fetchSky(model: string, lat: number, lng: number): Promise<Sky> {
+  const q = new URLSearchParams({
+    latitude: lat.toFixed(4), longitude: lng.toFixed(4), hourly: "cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high",
+    models: OM_MODELS[gramModel(model)], timeformat: "unixtime", past_hours: "6", forecast_hours: "72",
+  });
+  const r = await fetch(`https://api.open-meteo.com/v1/forecast?${q}`);
+  if (!r.ok) throw new Error(`Open-Meteo ${r.status}`);
+  const h = (await r.json()).hourly ?? {};
+  return { times: (h.time ?? []).map((t: number) => t * 1000), total: h.cloud_cover ?? [], low: h.cloud_cover_low ?? [], mid: h.cloud_cover_mid ?? [], high: h.cloud_cover_high ?? [] };
+}
+
+/** Schematic layer heights (m ASL) squeezed into the chart's axis: low, mid and high cloud. */
+const LAYERS = [["low", 0, 2000], ["mid", 2000, 4000], ["high", 4000, TOP]] as const;
+type SkyKind = "sun" | "part" | "cloud" | "over";
+const skyKind = (c: number): SkyKind => (c < 15 ? "sun" : c < 45 ? "part" : c < 85 ? "cloud" : "over");
+const SKY_LABEL: Record<SkyKind, string> = { sun: "clear", part: "part cloud", cloud: "cloudy", over: "overcast" };
+const CLOUD = "M-6,3.5a3,3 0 0 1 1.2,-5.7a4,4 0 0 1 7.6,-0.8a3,3 0 0 1 1.7,6.5Z";
+
+function SkyIcon({ kind, x, y }: { kind: SkyKind; x: number; y: number }) {
+  const sun = (r: number) => (
+    <g stroke="#f5c542" strokeWidth={1.2}>
+      <circle r={r} fill="#f5c542" />
+      {[0, 45, 90, 135, 180, 225, 270, 315].map((a) => <line key={a} x1={0} y1={-r - 1.6} x2={0} y2={-r - 3.2} transform={`rotate(${a})`} />)}
+    </g>
+  );
+  return (
+    <g transform={`translate(${x},${y})`} className="sky-icon">
+      {kind === "sun" && sun(3.2)}
+      {kind === "part" && <><g transform="translate(-2.5,-2.5) scale(.8)">{sun(3)}</g><path d={CLOUD} transform="translate(2,2.5) scale(.85)" fill="#d6dae0" stroke="#7d8591" strokeWidth={0.8} /></>}
+      {kind === "cloud" && <path d={CLOUD} transform="scale(1.1)" fill="#d6dae0" stroke="#7d8591" strokeWidth={0.8} />}
+      {kind === "over" && <><path d={CLOUD} transform="translate(1.5,-2) scale(.9)" fill="#8d95a0" stroke="#5d6570" strokeWidth={0.8} /><path d={CLOUD} transform="translate(-1,2.5) scale(1)" fill="#aab1ba" stroke="#5d6570" strokeWidth={0.8} /></>}
+    </g>
+  );
 }
 
 function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
@@ -77,6 +116,23 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
     retry: 1,
   });
   const g = q.data;
+  const skyQ = useQuery({
+    queryKey: ["windgram-sky", m, lat.toFixed(3), lng.toFixed(3)],
+    queryFn: () => fetchSky(m, lat, lng),
+    staleTime: 15 * 60e3,
+    retry: 1,
+  });
+  // cloud cover by windgram column (null where the model has none: then there is no sky row)
+  const sky = useMemo(() => {
+    const k = skyQ.data;
+    if (!g || !k) return null;
+    const at = new Map(k.times.map((t, i) => [t, i]));
+    const cols = g.times.map((t) => {
+      const i = at.get(t);
+      return i == null ? null : { total: k.total[i] ?? null, low: k.low[i] ?? null, mid: k.mid[i] ?? null, high: k.high[i] ?? null };
+    });
+    return cols.some((c) => c && c.total != null) ? cols : null;
+  }, [g, skyQ.data]);
 
   const floor = Math.max(0, Math.floor(elev));
   const W = width || 360;
@@ -157,6 +213,19 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
                   fill={shade === "wind" ? speedColor(c.speed, band) : cloudColor(c.cloud ?? 0)} />
               ));
             })}
+            {sky && g.times.map((_, i) => LAYERS.map(([k, a, b]) => {
+              const c = sky[i]?.[k];
+              const x0 = edge(i, -1), x1 = edge(i, 1), top = y(Math.min(b, TOP)), bot = y(Math.max(a, lo));
+              return c == null || c < 5 || bot <= top ? null : (
+                <rect key={`s${i}-${k}`} x={x0} width={Math.max(0, x1 - x0) + 0.5} y={top} height={bot - top} fill="#fff" opacity={(c / 100) * 0.2} className="gram-sky-shade" />
+              );
+            }))}
+            {sky && g.times.map((_, i) => {
+              const c = sky[i]?.total;
+              return !arrowAt.has(i) || c == null ? null : (
+                <g key={`k${i}`}><title>{`${Math.round(c)}% cloud (${SKY_LABEL[skyKind(c)]})`}</title><SkyIcon kind={skyKind(c)} x={x(g.times[i])} y={M.t / 2 - 1} /></g>
+              );
+            })}
             {night?.map((ns, k) => ns.map(([a, b]) => (
               <rect key={`n${k}-${a}`} x={x(a)} width={Math.max(0, x(b) - x(a))} y={M.t} height={y(lo) - M.t} className={k ? "night dark" : "night"} />
             )))}
@@ -171,14 +240,13 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
             <text x={M.l - 4} y={y(floor) + 3} className="tick" textAnchor="end">{floor}</text>
             {cols.map((cs, i) => (!arrowAt.has(i) ? null : cs.map((c) => {
               if (c.from == null || y(c.lo) - y(c.hi) < 7) return null;
-              const [dx, dy] = dirVec(c.from + 180);
-              const L = Math.min(9, 3 + c.speed / 10), cx = x(g.times[i]), cy = y(c.z > c.lo && c.z < c.hi ? c.z : (c.lo + c.hi) / 2);
-              const ink = shade === "wind" ? inkOn(c.speed, band) : "#efefef";
-              const hx = cx + dx * L, hy = cy + dy * L;
+              const [dx, dy] = dirVec(c.from); // the staff points to where the wind comes from
+              const cx = x(g.times[i]), cy = y(c.z > c.lo && c.z < c.hi ? c.z : (c.lo + c.hi) / 2);
+              const d = barbPath(c.speed, dx, dy, 13);
               return (
-                <g key={`a${i}-${c.level.hpa}`} stroke={ink} strokeWidth={1.3} fill="none">
-                  <line x1={cx - dx * L} y1={cy - dy * L} x2={hx} y2={hy} />
-                  <path d={`M${hx - dx * 4 + dy * 3},${hy - dy * 4 - dx * 3}L${hx},${hy}L${hx - dx * 4 - dy * 3},${hy - dy * 4 + dx * 3}`} />
+                <g key={`a${i}-${c.level.hpa}`} transform={`translate(${cx.toFixed(1)},${cy.toFixed(1)})`} strokeLinejoin="round" strokeLinecap="round">
+                  <path d={d} fill="none" stroke="#000" strokeOpacity={0.55} strokeWidth={3.2} />
+                  <path d={d} fill={BEAUFORT_COLOR[beaufort(c.speed)]} stroke={BEAUFORT_COLOR[beaufort(c.speed)]} strokeWidth={1.4} />
                 </g>
               );
             })))}
@@ -206,6 +274,19 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
               <span><i style={{ background: "linear-gradient(90deg, #20242b, #c8ccd2)" }} />clear → overcast</span>
             )}
             <span><i className="gram-fz-key" />0 °C</span>
+          </div>
+          <div className="legend-row gram-key gram-key2">
+            {sky && (["sun", "part", "cloud", "over"] as const).map((k) => (
+              <span key={k}><svg width={18} height={14} viewBox="-9 -7 18 14" className="gram-key-ico"><SkyIcon kind={k} x={0} y={0} /></svg>{SKY_LABEL[k]}</span>
+            ))}
+            {sky && <span>white wash = low / mid / high cloud layers</span>}
+            <span>
+              <svg width={22} height={14} viewBox="-3 -7 22 14" className="gram-key-ico">
+                <path d={barbPath(15 * 1.852, 1, 0, 13)} fill="none" stroke="#000" strokeOpacity={0.55} strokeWidth={3.2} transform="translate(2,0)" />
+                <path d={barbPath(15 * 1.852, 1, 0, 13)} fill="none" stroke={BEAUFORT_COLOR[4]} strokeWidth={1.4} transform="translate(2,0)" />
+              </svg>
+              barb: wind from this side; half 5 kt, full 10, pennant 50; colour = Beaufort
+            </span>
           </div>
           {ri >= 0 && (
             <table className="gram-readout">
