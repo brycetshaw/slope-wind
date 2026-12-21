@@ -55,4 +55,51 @@ assert db.execute("SELECT deleted FROM pins WHERE id = ?", (p["id"],)).fetchone(
 actions = [r[0] for r in db.execute("SELECT action FROM log ORDER BY rowid")]
 assert actions[:3] == ["create", "rename", "delete"], actions
 assert "1.1.1.1" not in json.dumps([tuple(r) for r in db.execute("SELECT * FROM log")])
+# directions, description, approved (never settable or shown through the API)
+s, q = call("POST", "/api/pins", {"name": "Lake", "lat": 51.2, "lng": -115.5, "acceptable": ["W", "N"], "preferred": ["E"],
+                                  "description": "Open ice", "approved": 1}, ip="3.3.3.3")
+assert s == 201 and q["acceptable"] == ["N", "W"] and q["preferred"] == ["E"] and "approved" not in q, (s, q)
+assert db.execute("SELECT approved FROM pins WHERE id = ?", (q["id"],)).fetchone()[0] == 0
+assert call("POST", "/api/pins", {"name": "B", "lat": 51, "lng": -115, "acceptable": ["X"]}, ip="3.3.3.3")[0] == 400
+s, r = call("PATCH", f"/api/pins/{q['id']}", {"preferred": ["E", "NE"], "approved": 1}, ip="3.3.3.3")
+assert s == 200 and r["preferred"] == ["NE", "E"] and r["name"] == "Lake", (s, r)
+assert db.execute("SELECT approved FROM pins WHERE id = ?", (q["id"],)).fetchone()[0] == 0
+assert call("PATCH", f"/api/pins/{q['id']}", {}, ip="3.3.3.3")[0] == 400
+assert call("PATCH", f"/api/pins/{q['id']}", {"description": "x" * 501}, ip="3.3.3.3")[0] == 400
+assert db.execute("SELECT action FROM log WHERE pin_id = ? ORDER BY rowid", (q["id"],)).fetchall()[-1][0] == "edit"
+
+# never-set directions come back null, an explicit empty list stays empty
+s, n = call("POST", "/api/pins", {"name": "Plain", "lat": 51.3, "lng": -115.6}, ip="3.3.3.3")
+assert s == 201 and n["acceptable"] is None and n["preferred"] is None, n
+s, n = call("PATCH", f"/api/pins/{n['id']}", {"acceptable": []}, ip="3.3.3.3")
+assert n["acceptable"] == [] and n["preferred"] is None, n
+s, n = call("PATCH", f"/api/pins/{n['id']}", {"acceptable": ["W"], "preferred": ["E"]}, ip="3.3.3.3")
+s, n = call("PATCH", f"/api/pins/{n['id']}", {"acceptable": None, "preferred": None}, ip="3.3.3.3")
+assert s == 200 and n["acceptable"] is None and n["preferred"] is None, (s, n)
+
+# migration: an old-schema WAL database gets backed up (including rows only in the -wal), the new columns,
+# existing pins approved; running again changes nothing
+import sqlite3  # noqa: E402
+old = os.path.join(tempfile.mkdtemp(), "old.db")
+o = sqlite3.connect(old)
+o.execute("PRAGMA journal_mode=WAL")
+o.execute("PRAGMA wal_autocheckpoint=0")
+o.executescript("""CREATE TABLE pins (id TEXT PRIMARY KEY, name TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL,
+    created INTEGER NOT NULL, updated INTEGER NOT NULL, deleted INTEGER);
+    INSERT INTO pins VALUES ('abc123', 'Old pin', 51, -115, 1, 1, NULL);""")
+o.commit()
+assert os.path.getsize(old + "-wal") > 0  # the row lives only in the -wal
+server.DB_PATH = old
+m = server.connect()
+o.close()
+bak = sqlite3.connect(old + ".pre-spots.bak")
+assert bak.execute("SELECT name FROM pins").fetchall() == [("Old pin",)]
+assert "approved" not in {r[1] for r in bak.execute("PRAGMA table_info(pins)")}
+bak.close()
+r = m.execute("SELECT approved, acceptable, preferred, description FROM pins").fetchone()
+assert tuple(r) == (1, None, None, ""), tuple(r)
+m.execute("INSERT INTO pins (id, name, lat, lng, created, updated) VALUES ('def456', 'New', 51, -115, 2, 2)")
+m.close()
+m = server.connect()  # idempotent: the new pin stays unapproved
+assert [tuple(x) for x in m.execute("SELECT id, approved FROM pins ORDER BY id")] == [("abc123", 1), ("def456", 0)]
 print("pins API: all tests passed")

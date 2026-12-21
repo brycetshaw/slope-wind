@@ -26,6 +26,7 @@ import { applyBase, arrowFeatures, nearbyName, setArrows, setDataBounds, syncRel
 import { describeRun, glyphInfo, type WindCtx } from "../lib/point";
 import { pinsOnMap } from "../lib/pins";
 import { PROV_GAP_PX, SITES, mapSites, pinName, type ProvSite } from "../lib/provisional";
+import { mergeSpots, type Spot } from "../lib/spots";
 import type { Pin, Station, Terrain } from "../lib/types";
 import { upwindLimits } from "../lib/upwind";
 import { Controls } from "./Controls";
@@ -35,7 +36,6 @@ import { GlyphMarkerBody } from "./Glyph";
 import { MapMarker } from "./MapMarker";
 import { PinsTab } from "./PinsTab";
 import { ProvMarker } from "./ProvMarker";
-import { ProvisionalTab } from "./ProvisionalTab";
 import { StationMarker } from "./StationMarker";
 import { nearView, obsAt, stationsInView, thinOnScreen } from "../lib/stations";
 import { StationsTab } from "./StationsTab";
@@ -47,7 +47,7 @@ const wide = innerWidth > 700;
 // On a phone the point view fills the screen (style.css); the back gesture closes it too.
 const PHONE = matchMedia("(max-width: 700px)");
 
-type Tab = "map" | "pins" | "stations" | "prov";
+type Tab = "map" | "pins" | "stations";
 
 interface PointState {
   /** New for every opened spot. */
@@ -115,10 +115,12 @@ export function App() {
   const snowView = s.comp === 2;
   // the tiles to load: the view's, and those under the opened point and (while their list is open) the pins
   const pinsShown = tab === "pins" && !collapsed;
+  // the shared pins and the provisional sites that aren't one of them, as one list
+  const spots = useMemo(() => mergeSpots(pins, SITES, dismissed), [pins, dismissed]);
   const points = useMemo(() => [
     ...(modelPoint ? [[modelPoint.lng, modelPoint.lat] as const] : []),
-    ...(pinsShown ? pins.map((p) => [p.lng, p.lat] as const) : []),
-  ], [modelPoint, pinsShown, pins]);
+    ...(pinsShown ? spots.map((p) => [p.lng, p.lat] as const) : []),
+  ], [modelPoint, pinsShown, spots]);
   const need = useNeed(map, ready, view, manifest, points);
   const wind = useWind(manifest, s.a, s.b, s.compare !== "off" && !snowView, s.t, need);
   const snow = useSnow(manifest, s.a, s.t, snowView, need);
@@ -202,12 +204,12 @@ export function App() {
   const mapView = useMemo(() => (map ? terrainView(map) : null), [map, view]);
   const pinsDrawn = useMemo(() => (mapView ? pinsOnMap(pins, mapView.box, mapView.zoom, point?.pinId ?? null) : { shown: [], cards: new Set<string>() }),
     [pins, mapView, point?.pinId]);
-  const pinsActive = useMemo(() => new Set((pinsShown ? pins : pinsDrawn.shown).map((p) => p.id)), [pins, pinsShown, pinsDrawn]);
-  const pinData = usePinData(manifest, pins, s.a, s.t, pinsActive);
+  const pinsActive = useMemo(() => new Set((pinsShown ? spots : pinsDrawn.shown).map((p) => p.id)), [spots, pinsShown, pinsDrawn]);
+  const pinData = usePinData(manifest, spots, s.a, s.t, pinsActive);
   const wnFile = useWindNinja();
   const pinViews = useMemo(() => {
     const out = new Map<string, PinView>();
-    for (const p of pins) {
+    for (const p of spots) {
       const d = pinData.get(p.id);
       if (!d) continue;
       const [nx, ny] = toNorm(p.lng, p.lat);
@@ -215,7 +217,7 @@ export function App() {
       out.set(p.id, { terrain: d.terrain, info: { ...glyphInfo(windCtx, d.terrain, nx, ny, wn), wx: d.wx } });
     }
     return out;
-  }, [pins, pinData, windCtx, wnFile, s.a]);
+  }, [spots, pinData, windCtx, wnFile, s.a]);
 
   /** Open the point view; name (a provisional site's) is offered as the pin name. */
   const showPoint = useCallback(async (lng: number, lat: number, pin: Pin | null = null, station: Station | null = null, name: string | null = null) => {
@@ -364,6 +366,7 @@ export function App() {
   };
   const openPin = (p: Pin) => { flyTo(p.lng, p.lat, 13); showPoint(p.lng, p.lat, p); };
   const openStation = (st: Station, fly: boolean) => { if (fly) flyTo(st.lng, st.lat, 12); showPoint(st.lng, st.lat, null, st); };
+  const openSpot = (sp: Spot) => (sp.pin ? openPin(sp.pin) : openProv(sp.site!, null));
   const openProv = (site: ProvSite, added: Pin | null) => {
     if (added) { openPin(added); return; }
     flyTo(site.lng, site.lat, 12);
@@ -424,20 +427,17 @@ export function App() {
           <div className="tabs" role="tablist">
             <button role="tab" id="tabMap" aria-selected={tab === "map"} aria-controls="controls" onClick={() => selectTab("map")}>Map</button>
             <button role="tab" id="tabPins" aria-selected={tab === "pins"} aria-controls="pins" onClick={() => selectTab("pins")}>
-              Pins <span id="pinCount">{pins.length ? `(${pins.length})` : ""}</span>
+              Spots <span id="pinCount">{spots.length ? `(${spots.length})` : ""}</span>
             </button>
             <button role="tab" id="tabStations" aria-selected={tab === "stations"} aria-controls="stationsTab" onClick={() => selectTab("stations")}>Stations</button>
-            <button role="tab" id="tabProv" aria-selected={tab === "prov"} aria-controls="provTab" onClick={() => selectTab("prov")}
-              title="Provisional pins: researched candidate sites">Provisional</button>
           </div>
           <button id="collapse" className="icon" aria-expanded={!collapsed} title={collapsed ? "Show panel" : "Hide panel"}
             onClick={() => setCollapsed((c) => !c)}>{collapsed ? "▸" : "▾"}</button>
         </header>
         <Controls s={s} set={set} manifest={manifest} hidden={tab !== "map"} fit={globalFit} />
-        <PinsTab hidden={tab !== "pins"} api={pinsApi} views={pinViews} bearing={bearing} range={[s.smin, s.scale]} onOpen={openPin} toast={toast} />
+        <PinsTab hidden={tab !== "pins"} api={pinsApi} spots={spots} views={pinViews} bearing={bearing} range={[s.smin, s.scale]} s={s} set={set}
+          dismissed={dismissed} setDismissed={setDismissed} onOpen={openSpot} onAdd={addProv} toast={toast} />
         <StationsTab hidden={tab !== "stations"} data={stationData} t={now} center={center} onOpen={(st) => openStation(st, true)} />
-        <ProvisionalTab hidden={tab !== "prov"} s={s} set={set} pins={pins} dismissed={dismissed} setDismissed={setDismissed}
-          onAdd={addProv} onOpen={openProv} />
       </aside>
 
       <TimeBar times={times} t={s.t} setTime={setTime} status={status} warn={statusWarn} observed={tab === "stations"} sun={center && { lat: center.lat, lng: center.lng }} />

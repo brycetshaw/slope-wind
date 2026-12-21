@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+import type { ProvSite } from "./provisional";
+import { mergeSpots, rankSpots, tierOf } from "./spots";
+import type { Pin } from "./types";
+
+const spot = (id: string, acceptable: Pin["acceptable"], preferred: Pin["preferred"] = []) => ({ id, acceptable: acceptable!, preferred: preferred! });
+// Lake Minnewanka works on W but is really good on E
+const minnewanka = spot("minnewanka", ["W"], ["E"]);
+const FRESH = 30; // km/h, force 4
+
+describe("tierOf", () => {
+  it("ranks a kiteable preferred direction above an acceptable one, above the rest", () => {
+    expect(tierOf(minnewanka, { from: 90, speed: FRESH })).toBe(0); // E: really good
+    expect(tierOf(minnewanka, { from: 270, speed: FRESH })).toBe(1); // W: works
+    expect(tierOf(minnewanka, { from: 0, speed: FRESH })).toBe(2); // N: neither
+  });
+
+  it("promotes the directions 45 degrees either side, and no further", () => {
+    expect(tierOf(minnewanka, { from: 315, speed: FRESH })).toBe(1); // NW
+    expect(tierOf(minnewanka, { from: 225, speed: FRESH })).toBe(1); // SW
+    expect(tierOf(minnewanka, { from: 45, speed: FRESH })).toBe(0); // NE, near E
+    expect(tierOf(minnewanka, { from: 180, speed: FRESH })).toBe(2); // S, 90 from W
+    expect(tierOf(spot("n", ["N"]), { from: 330, speed: FRESH })).toBe(1); // wraps round north
+  });
+
+  it("needs a kiteable wind (Beaufort 3 to 8) and some wind data", () => {
+    expect(tierOf(minnewanka, { from: 90, speed: 8 })).toBe(2); // force 2
+    expect(tierOf(minnewanka, { from: 90, speed: 90 })).toBe(2); // force 10
+    expect(tierOf(minnewanka, { from: 90, speed: 12 })).toBe(0); // force 3
+    expect(tierOf(minnewanka, null)).toBe(2);
+  });
+});
+
+describe("rankSpots", () => {
+  it("orders by tier, keeping the given order within a tier", () => {
+    const list = [spot("none", ["S"]), spot("ok", ["W"]), spot("best", ["S"], ["E"])];
+    expect(rankSpots(list, () => ({ from: 270, speed: FRESH })).map((r) => [r.spot.id, r.tier]))
+      .toEqual([["ok", 1], ["none", 2], ["best", 2]]);
+    expect(rankSpots(list, () => ({ from: 90, speed: FRESH })).map((r) => [r.spot.id, r.tier]))
+      .toEqual([["best", 0], ["none", 2], ["ok", 2]]);
+  });
+});
+
+describe("mergeSpots", () => {
+  const site = (id: string, name: string, lat: number, lng: number, winds: ProvSite["winds"]) => ({ id, name, category: "day", lat, lng, winds }) as ProvSite;
+  const pins: Pin[] = [{ id: "p1", name: "Lake Minnewanka", lat: 51.25, lng: -115.5, preferred: ["E"] }];
+  const sites = [
+    site("minnewanka-site", "Lake Minnewanka", 51.6, -116, ["W", "SW"]), // same name as a pin, far away
+    site("near", "Somewhere else", 51.255, -115.505, ["E"]), // within 1 km of the pin
+    site("far", "Far ridge", 51.9, -116.5, ["S", "N"]),
+    site("gone", "Dismissed", 52, -117, ["N"]),
+  ];
+
+  it("lists pins first, then sites that are neither dismissed nor duplicates of a pin", () => {
+    const out = mergeSpots(pins, sites, new Set(["gone"]));
+    expect(out.map((s) => s.id)).toEqual(["p1", "far"]);
+  });
+
+  it("uses a site's winds as its acceptable directions, in compass order, and lends them to the duplicate pin", () => {
+    const out = mergeSpots(pins, sites);
+    expect(out.find((s) => s.id === "far")!.acceptable).toEqual(["N", "S"]);
+    expect(out[0]!.acceptable).toEqual(["E"]); // the nearer of the two sites it duplicates
+    expect(out[0]!.preferred).toEqual(["E"]);
+  });
+});
+
+describe("mergeSpots directions", () => {
+  const mk = (id: string, name: string, lat: number, winds: ProvSite["winds"]) => ({ id, name, category: "day", lat, lng: -115, winds }) as ProvSite;
+  const sites = [mk("far", "Far", 51.005, ["N"]), mk("close", "Close", 51.001, ["S"])];
+  it("borrows the nearest site's winds when never set, but not when saved empty", () => {
+    const out = mergeSpots([{ id: "a", name: "A", lat: 51, lng: -115 }, { id: "b", name: "B", lat: 51, lng: -115, acceptable: [] }], sites);
+    expect(out.map((s) => s.acceptable)).toEqual([["S"], []]);
+  });
+});

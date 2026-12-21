@@ -218,6 +218,10 @@ export interface Pin {
   name: string;
   lat: number;
   lng: number;
+  /** Wind directions (from) it works in, and the ones it is really good in (the shared pins only). */
+  acceptable?: import("./provisional").Dir[] | null;
+  preferred?: import("./provisional").Dir[] | null;
+  description?: string;
 }
 
 /** Everything the slope cursor shows. */

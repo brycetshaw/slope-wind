@@ -60,12 +60,12 @@ it("measures distance", () => {
 
 describe("matchPin", () => {
   const s = site();
-  it("matches a pin within 300 m", () => {
+  it("matches a pin within 1 km", () => {
     const near: Pin = { id: "a", name: "Somewhere", lat: 50.9137, lng: -115.3394 }; // ~220 m north
     expect(matchPin(s, [near])).toBe(near);
   });
   it("doesn't match a pin farther away with another name", () => {
-    expect(matchPin(s, [{ id: "a", name: "Somewhere", lat: 50.9157, lng: -115.3394 }])).toBeNull(); // ~440 m
+    expect(matchPin(s, [{ id: "a", name: "Somewhere", lat: 50.9317, lng: -115.3394 }])).toBeNull(); // ~2.2 km
   });
   it("matches by name anywhere, ignoring case and spaces", () => {
     const p: Pin = { id: "b", name: " spray lakes reservoir ", lat: 51.5, lng: -116 };

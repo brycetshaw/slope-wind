@@ -22,13 +22,16 @@ async function api<T>(method: string, path = "", body?: unknown): Promise<T> {
 export const cleanName = (name: string): string => name.trim().slice(0, 60);
 
 export const listPins = () => api<Pin[]>("GET");
-export const createPin = (name: string, lng: number, lat: number) => api<Pin>("POST", "", { name: cleanName(name), lat, lng });
+export type PinExtras = Pick<Pin, "acceptable" | "preferred" | "description">;
+export const createPin = (name: string, lng: number, lat: number, extras: PinExtras = {}) => api<Pin>("POST", "", { name: cleanName(name), lat, lng, ...extras });
 export const renamePin = (id: string, name: string) => api<Pin>("PATCH", `/${id}`, { name: cleanName(name) });
+/** Change a pin's acceptable and preferred wind directions and description (for everyone). */
+export const editPin = (id: string, patch: PinExtras) => api<Pin>("PATCH", `/${id}`, patch);
 export const deletePin = (id: string) => api<unknown>("DELETE", `/${id}`);
 
-/** Same ids and names in the same order (positions never change). */
+/** Same ids, names and directions in the same order (positions never change). */
 export const samePins = (a: Pin[], b: Pin[]): boolean =>
-  a.length === b.length && a.every((p, i) => p.id === b[i].id && p.name === b[i].name);
+  a.length === b.length && a.every((p, i) => p.id === b[i].id && p.name === b[i].name && p.acceptable?.join() === b[i].acceptable?.join() && p.preferred?.join() === b[i].preferred?.join());
 
 const isPin = (p: unknown): p is Pin => !!p && typeof p === "object" && !!(p as Pin).name && Number.isFinite((p as Pin).lat);
 

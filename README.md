@@ -255,15 +255,22 @@ LAN only for now (`http://cube:8097`).
   (nginx 20/min per IP, the service 60/hour), names are 1-60 characters and positions must
   be in the map area (BC + Alberta since 0.28.1; `PINS_BOUNDS="w,s,e,n"` for another area, 0.29). Restore a deleted pin with
   `sqlite3 pins.db "UPDATE pins SET deleted = NULL WHERE id = '...'"`.
-  Pins saved in a browser by older versions are offered for upload in the Pins tab. The pin list shows wind speed/direction and the up/down and
-  cross-slope components for the selected time and model; clicking flies there.
-- Provisional pins tab (0.26): 35 researched kite-skiing candidate areas around Canmore
-  (`web/src/lib/provisional.json`, bundled; day trips, hut and lodge bases, big objectives), each
-  with the wind directions it can work for, a short reason, details and sources. Filter by wind
-  direction; "Add to pins" creates a shared pin (the same `POST /api/pins` as the point view's Pin
-  button; shown as "Added ✓" once a pin is within 300 m or has the same name); "Bad idea" hides it
-  (in this browser's localStorage, with undo). Drawn on the map as dashed circles, those in view thinned to
-  one per 24 px (`prov=0` in the URL hides them). Not verified spots: Jasper bans land kiting, Banff/Yoho/Kootenay need a check.
+  Pins saved in a browser by older versions are offered for upload in the Spots tab. Each pin also has
+  `acceptable` and `preferred` wind directions (from; N NE E SE S SW W NW; `null` = never set, `[]` = set empty)
+  and a `description` (up to 500 characters): `POST /api/pins` takes them on creation and `PATCH /api/pins/<id>`
+  changes any of name, acceptable, preferred, description (bodies up to 8 KB). The `approved` column (0/1) is
+  admin-only and never in the API: the 0.48 migration (which first copies the db to `pins.db.pre-spots.bak`) set every
+  existing pin to 1, new pins start at 0; `UPDATE pins SET approved = 1 WHERE id = '...'` approves one.
+- Spots tab (0.48, replaces the Pins and Provisional tabs): one list of the shared pins and the provisional sites
+  (`web/src/lib/provisional.json`: 35 researched kite-skiing candidates, with directions, reasons, details and sources;
+  "Add to pins" makes a shared pin, "Bad idea" hides it in this browser's localStorage, with undo). A site that is
+  dismissed, or within 1 km or has the same name as a pin, isn't listed separately. A compass badge shows the directions
+  a spot works in (lit) and the really good ones (bright), with a needle for the wind now. Spots with kiteable wind
+  (Beaufort 3-8) from within 45 degrees of an acceptable direction sort into "Good now", preferred matches first
+  (`web/src/lib/spots.ts`). A provisional site's `winds` are its acceptable directions; a pin never given any borrows the
+  nearest site's within 1 km. Wind and slope numbers are for the selected time and model; clicking flies there.
+  Provisional sites are drawn on the map as dashed circles, thinned to one per 24 px (`prov=0` in the URL hides them).
+  Not verified spots: Jasper bans land kiting, Banff/Yoho/Kootenay need a check.
 
 ## Verification (v2)
 
