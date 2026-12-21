@@ -5,7 +5,9 @@ import { fmtTime } from "../lib/format";
 import { SNOW_MIN_SLOPE } from "../lib/snow";
 import type { Settings } from "../lib/settings";
 import type { Manifest } from "../lib/types";
-import { Corrections } from "./Corrections";
+import { CorrectionsButton, CorrectionsModal } from "./CorrectionsModal";
+import { useCalib } from "../hooks/queries";
+import { notBest } from "../lib/corrections";
 import { slopeText } from "../lib/slopecolor";
 import { Legend } from "./Legend";
 
@@ -49,14 +51,20 @@ function ModelSelect({ id, label, value, manifest, disabled, onChange }: {
 }
 
 export function Controls({ s, set, manifest, hidden, fit = null }: { s: Settings; set: SetSettings; manifest: Manifest | null; hidden: boolean; fit?: FitUse | null }) {
+  const [corr, setCorr] = useState(false);
+  const calib = useCalib();
+  const modelLabel = manifest?.models[s.a]?.label ?? s.a;
   return (
     <div id="controls" role="tabpanel" aria-labelledby="tabMap" hidden={hidden}>
       <p className="lede">Model wind against each slope{s.comp === 0 && s.compare !== "diff" && <>: <b style={{ color: slopeText(0) }}>green</b> blows up it (or over flat ground), <b style={{ color: slopeText(90) }}>red</b> across it, <b style={{ color: slopeText(180) }}>blue</b> down it. The stronger the wind, the more solid and darker the colour</>}. Click the map for a forecast at that spot.</p>
 
       <fieldset>
         <legend>Model</legend>
-        <ModelSelect id="modelA" label="Model" value={s.a} manifest={manifest} onChange={(a) => set({ a })} />
-        <Corrections where="map" s={s} set={set} fit={fit} modelLabel={manifest?.models[s.a]?.label ?? s.a} />
+        <div className="row" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+          <ModelSelect id="modelA" label="Model" value={s.a} manifest={manifest} onChange={(a) => set({ a })} />
+          <CorrectionsButton changed={notBest(s)} onClick={() => setCorr(true)} />
+        </div>
+        {corr && <CorrectionsModal s={s} set={set} calib={calib} fit={fit} modelLabel={modelLabel} onClose={() => setCorr(false)} />}
       </fieldset>
 
       <fieldset>

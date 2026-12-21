@@ -620,8 +620,9 @@ gap-flow estimate as a separate row (toggle; dashed on the chart). WindNinja's r
 replaces the height blend (0.15.0 multiplied the blend instead, which counts the ridge twice: Lookout
 +61 km/h bias vs −5 for 10 m × WindNinja; reverted in 0.15.1).
 
-Default level is 10 m since 0.15.1 (URL key `lev`; the old `lv` is ignored so old links, which all
-carried `lv=2`, get it). Verification, HRDPS first 24 h, stations ≥ 2,200 m: bias 10 m −5, 10 m ×
+Default level is Fitted since 0.44 (URL key `lev`; links without it get Fitted, links with `lev=0` keep 10 m;
+a model with no fit shows plain 10 m or the blend, whichever scored better). It was 10 m from 0.15.1 (the old
+`lv` is ignored; those links all carried `lv=2`). Verification, HRDPS first 24 h, stations ≥ 2,200 m: bias 10 m −5, 10 m ×
 WindNinja −3, blend +26, 700 hPa +31 km/h. Sheltered high stations: 10 m within 3, blend +30.
 Exposed ridgetops (Nakiska, Bosworth Upper, Tangle, Lookout): 10 m × WindNinja 10–20 low, blend
 15–30 high. Next: fit a per-site blend from verification (exposure-dependent).

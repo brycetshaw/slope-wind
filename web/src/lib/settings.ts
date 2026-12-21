@@ -3,6 +3,7 @@
 import type { Level } from "./data";
 import type { Compare } from "./layer";
 import { RELIEFS, type Relief } from "./relief";
+import { BEST } from "./corrections";
 import { UPWIND_DEG, UPWIND_KMH } from "./upwind";
 
 export type ChartView = "wind" | "weather" | "cloud" | "gram";
@@ -56,15 +57,16 @@ export function parseSettings(search: string): Settings {
     return v != null && v !== "" && !Number.isNaN(+v) ? +v : d;
   };
   const oneOf = <T extends string>(k: string, opts: readonly T[], d: T): T => (opts as readonly string[]).includes(q.get(k) ?? "") ? q.get(k) as T : d;
-  // 10 m by default: against stations the blend ran +20 to +35 km/h high above 2,200 m (Dec 2026).
-  // The key changed from "lv" with that, so old links (which all carried lv=2) get the new default.
+  // Fitted by default (0.44): out of sample against stations it beat plain 10 m and the blend for every
+  // model that has a fit, and a model without one shows plain 10 m. Every link carries lev, so old links keep theirs.
+  // The key changed from "lv" when the blend (lv=2) was retired as the default, which ran +20 to +35 km/h high above 2,200 m.
   // "wmax" (was "smax") so old links, which always carry smax=35, get the 15–70 default; same trick as "lev" for "lv".
-  const lv = num("lev", 0);
+  const lv = num("lev", BEST.level);
   return {
     a: q.get("m") || "rrfs",
     b: q.get("b") || "hrdps",
     compare: oneOf("cmp", ["off", "swipe", "diff"], "off"),
-    level: lv === 0 || lv === 1 || lv === 2 || lv === 3 ? lv : 0,
+    level: lv === 0 || lv === 1 || lv === 2 || lv === 3 ? lv : BEST.level,
     comp: ([0, 1, 2] as const).find((c) => c === num("comp", 0)) ?? 0,
     arrows: q.get("arr") === "1",
     stripes: q.get("str") !== "0",

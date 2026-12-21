@@ -69,10 +69,11 @@ export function stationPairs(p: PairsFile, model: string, f: Filter, now = Date.
   return out;
 }
 
-export type Variant = "10m" | "700" | "blend" | "fitted" | "tuned";
+export type Variant = "10m" | "wn" | "700" | "blend" | "fitted" | "tuned";
 export const VARIANTS: { key: Variant; label: string; color: string }[] = [
   // validated categorical order for lines on the dark surface (dataviz validator, all checks pass)
   { key: "10m", label: "10 m", color: "#338ced" },
+  { key: "wn", label: "10 m × WindNinja", color: "#00c49a" },
   { key: "700", label: "700 hPa", color: "#e24d8b" },
   { key: "blend", label: "Blend (app default)", color: "#d28e05" },
   { key: "tuned", label: "Tuned (yours)", color: "#0aac23" },

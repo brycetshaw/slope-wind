@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { BEST } from "./corrections";
 import { parseSettings, settingsQuery } from "./settings";
 
 it("round-trips settings through the URL", () => {
@@ -8,7 +9,7 @@ it("round-trips settings through the URL", () => {
 
 it("falls back to defaults on bad values", () => {
   expect(parseSettings("?cmp=bogus&lev=7&comp=3&cv=nope&smin=abc&smax=")).toMatchObject({
-    compare: "off", level: 0, comp: 0, chartView: "wind", smin: 15, smax: 70,
+    compare: "off", level: 3, comp: 0, chartView: "wind", smin: 15, smax: 70,
   });
 });
 
@@ -49,4 +50,9 @@ it("gives old smax=35 links and bare URLs the 15-70 default", () => {
 it("keeps the upwind limit through the URL, 15 degrees against 25 km/h for links without it", () => {
   expect(parseSettings("?slmax=25&off=60")).toMatchObject({ upDeg: 15, upKmh: 25 });
   expect(parseSettings("?" + settingsQuery(parseSettings("?updeg=0&upkmh=30")))).toMatchObject({ upDeg: 0, upKmh: 30 });
+});
+
+it("keeps lev=0 from a link as 10 m; no lev gives the best default", () => {
+  expect(parseSettings("?lev=0").level).toBe(0);
+  expect(parseSettings("?m=hrdps").level).toBe(BEST.level);
 });
