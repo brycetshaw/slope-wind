@@ -23,8 +23,6 @@ export interface ChartProps {
   now: number;
   current: number;
   onPick?: (t: number) => void;
-  /** Flat ground: only total wind. */
-  flat?: boolean;
   /** Kite wind range, shaded on the total-wind panel. */
   band?: [number, number] | null;
   /** Elevation of the spot, drawn on the freezing-level panel. */
@@ -52,7 +50,7 @@ function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] 
 
 const Key = ({ color }: { color: string }) => <i style={{ background: color }} />;
 
-export function Chart({ series, panels: which = WIND_PANELS, now, current, onPick, flat = false, band = null, elev, sun = null, span = null }: ChartProps) {
+export function Chart({ series, panels: which = WIND_PANELS, now, current, onPick, band = null, elev, sun = null, span = null }: ChartProps) {
   const [root, width] = useWidth<HTMLDivElement>();
   const touch = useMemo(() => typeof matchMedia === "function" && matchMedia(TOUCH_QUERY).matches, []);
   const [hover, setHover] = useState<number | null>(null);
@@ -62,7 +60,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
   const lastPick = useRef<number | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
 
-  const panels = visiblePanels(which, series, flat);
+  const panels = visiblePanels(which, series);
   const all = allTimes(panels, series);
   const shown = series.filter((s) => panels.some((P) => valuesOf(s, P.field)?.length));
 
@@ -198,8 +196,6 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
               {P.field === "precip" && !series.some((s) => s.precip?.length) && (
                 <text x={(M.l + W - M.r) / 2} y={top + 12 + (PH - 12) / 2} className="tick" textAnchor="middle">not enough data</text>
               )}
-              {P.top && <text x={W - M.r - 2} y={y(hi) + 10} className="tick" textAnchor="end">{P.top}</text>}
-              {P.bottom && <text x={W - M.r - 2} y={y(lo) - 4} className="tick" textAnchor="end">{P.bottom}</text>}
               {refV != null && (
                 <>
                   <line x1={M.l} x2={W - M.r} y1={y(refV)} y2={y(refV)} className="ref" />

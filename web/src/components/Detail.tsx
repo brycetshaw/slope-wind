@@ -341,7 +341,7 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
         </div>
       )}
       <DayChips current={now} onPick={setTime}
-        times={s.chartView === "gram" ? gramTimes : lines ? allTimes(visiblePanels(PANELS[s.chartView], lines, flat), lines) : []} />
+        times={s.chartView === "gram" ? gramTimes : lines ? allTimes(visiblePanels(PANELS[s.chartView], lines), lines) : []} />
       {s.chartView === "gram" && (
         <Windgram lat={point.lat} lng={point.lng} elev={t.elev} model={s.a} labels={labels} band={[s.smin, s.smax]}
           now={Date.now()} current={now} onPick={setTime} onTimes={setGramTimes} />
@@ -349,7 +349,7 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
       <div id="chart" style={{ opacity: loading ? 0.5 : 1 }}>
         {lines && s.chartView !== "gram" && (
           <Chart series={lines} panels={PANELS[s.chartView]} now={Date.now()} current={now} onPick={setTime}
-            flat={flat} band={s.filter ? [s.smin, s.smax] : null} elev={t.elev} sun={sun} />
+            band={s.filter ? [s.smin, s.smax] : null} elev={t.elev} sun={sun} />
         )}
       </div>
     </section>
