@@ -3,6 +3,7 @@
 
 import { compass } from "./data";
 import type { ChartSeries } from "./types";
+import { fmtSpeed, unitLabel } from "./units";
 
 const HOUR = 3600e3;
 
@@ -65,7 +66,7 @@ export const agreementAt = (series: ChartSeries[], t: number) => agreement(value
 /** "Models agree: 25–32 km/h W" / "Models disagree: 12–40 km/h, directions 70° apart". */
 export function agreementText(a: Agreement | null): string | null {
   if (!a) return null;
-  const range = `${Math.round(a.lo)}–${Math.round(a.hi)} km/h`;
+  const range = `${fmtSpeed(a.lo)}–${fmtSpeed(a.hi)} ${unitLabel()}`;
   if (a.agree) return `${a.n} models agree: ${range}${a.lo >= 5 ? ` ${compass(a.from)}` : ""}`;
   const dir = a.hi >= 10 && a.dirSpread > 22.5 ? `, directions up to ${Math.round(a.dirSpread * 2 / 5) * 5}° apart` : "";
   return `${a.n} models disagree: ${range}${dir}`;

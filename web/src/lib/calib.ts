@@ -8,6 +8,7 @@
 
 import { blendWeight } from "./data";
 import type { WnTable } from "./windninja";
+import { TOK_UNIT, tokDec, tokNum } from "./units";
 
 export interface Fit { lo: number; hi: number; wmax: number; scale: number }
 export interface StationFit {
@@ -356,7 +357,9 @@ export function errorRange(calib: CalibFile | null, model: string, elev: number,
 }
 
 const day = (iso: string | undefined) => (iso ? iso.slice(0, 10) : "?");
-const km = (v: number | undefined | null) => (v == null ? "?" : v.toFixed(1));
+const km = (v: number | undefined | null) => (v == null ? "?" : tokDec(v));  // markers: see renderUnits()
+const U = () => TOK_UNIT;
+const fmtSpeed = tokNum;
 const pc = (x: number) => `${Math.round(x * 100)}%`;
 const rule = (f: Fit) => f.wmax <= 0 ? `no 700 hPa wind, ×${f.scale.toFixed(2)}`
   : `share of 700 hPa wind rising 0 → ${pc(f.wmax)} from ${Math.round(f.lo)} to ${Math.round(f.hi)} m, then ×${f.scale.toFixed(2)}`;
@@ -370,9 +373,9 @@ export function noFitReason(calib: CalibFile | null, model: string): string {
   const sc = g.score, w = calib?.windy_kmh ?? 20;
   if (sc) {
     const f = sc.hidden_weeks.fit, o = sc.hidden_weeks[sc.opponent], name = sc.opponent === "10m" ? "the plain 10 m wind" : "the fixed blend";
-    return `a fit didn't beat ${name} out of sample by ${calib?.margin ?? 0.3} km/h on hours with ${w} km/h or more (${km(o.windy)} vs ${km(f.windy)} km/h), or did but made all hours more than that worse (${km(o.all)} vs ${km(f.all)})`;
+    return `a fit didn't beat ${name} out of sample by ${km(calib?.margin ?? 0.3)} ${U()} on hours with ${fmtSpeed(w)} ${U()} or more (${km(o.windy)} vs ${km(f.windy)} ${U()}), or did but made all hours more than that worse (${km(o.all)} vs ${km(f.all)})`;
   }
-  return `a fit didn't beat the plain blend out of sample by ${calib?.margin ?? 0.3} km/h (${km(g.mae.cv_raw)} vs ${km(g.mae.cv_cal)} km/h)`;
+  return `a fit didn't beat the plain blend out of sample by ${km(calib?.margin ?? 0.3)} ${U()} (${km(g.mae.cv_raw)} vs ${km(g.mae.cv_cal)} ${U()})`;
 }
 
 function fitUseBase(calib: CalibFile | null, tune: Tune | null, model: string, stationId: string | null, wnTable: WnTable | null): FitUse {
@@ -387,16 +390,16 @@ function fitUseBase(calib: CalibFile | null, tune: Tune | null, model: string, s
     const f = sf.fit, own = `${pc(f.w)} of the way to the 700 hPa wind, ×${f.scale.toFixed(2)}${f.wn ? ", on WindNinja's 10 m wind" : ""}`;
     const about = sf.source === "tuned" ? "your tuning for this station on /skill (this browser only)"
       : st?.mae.cv_station_windy != null && (st.mae.cv_n_windy ?? 0) >= 24
-        ? `this station's own fit on ${sf.n} h of observations; out of sample on its ${st.mae.cv_n_windy} windy hours ${km(st.mae.cv_global_windy)} → ${km(st.mae.cv_station_windy)} km/h mean error against the global fit (all hours ${km(st.mae.cv_global)} → ${km(st.mae.cv_station)}; calibration of ${day(calib?.generated)})`
-        : `this station's own fit on ${sf.n} h of observations; out of sample ${km(st?.mae.cv_global)} → ${km(st?.mae.cv_station)} km/h mean error against the global fit (calibration of ${day(calib?.generated)})`;
+        ? `this station's own fit on ${sf.n} h of observations; out of sample on its ${st.mae.cv_n_windy} windy hours ${km(st.mae.cv_global_windy)} → ${km(st.mae.cv_station_windy)} ${U()} mean error against the global fit (all hours ${km(st.mae.cv_global)} → ${km(st.mae.cv_station)}; calibration of ${day(calib?.generated)})`
+        : `this station's own fit on ${sf.n} h of observations; out of sample ${km(st?.mae.cv_global)} → ${km(st?.mae.cv_station)} ${U()} mean error against the global fit (calibration of ${day(calib?.generated)})`;
     const how = sf.source === "tuned" || !st ? `set to ${own}`
       : `best fit on this station's own data alone: ${pc(st.w_fit)}, ×${st.scale_fit.toFixed(2)}; weighted ${pc(st.weight)} toward it, the rest toward ${g.source === "default" ? "the plain 10 m wind (no global fit for this model yet)" : `the global rule (${rule(g.fit)})`}, because it has ${st.n} h (weight = n ÷ (n + ${calib?.n0 ?? 72} h))${f.wn ? "; applied to WindNinja's 10 m wind" : ""}`;
     return { blend: [-1e6, -1e6 + 1, f.w, f.scale], wn: f.wn ? wnTable : null, source: sf.source, station: true, n: sf.n, about, how };
   }
   const about = g.source === "tuned" ? "your tuning on /skill (this browser only)"
-    : g.source === "fitted" && gm?.score ? `fitted on ${gm.stations_open ?? "the"} open weather stations (${(gm.n ?? g.n).toLocaleString()} station-hours; open = at least ${pc(calib?.open_share ?? 0.02)} of hours with ${calib?.windy_kmh ?? 20} km/h or more; each station counted once); out of sample on windy hours ${km(gm.score.hidden_weeks[gm.score.opponent].windy)} → ${km(gm.score.hidden_weeks.fit.windy)} km/h mean error against ${gm.score.opponent === "10m" ? "the plain 10 m wind" : "the fixed blend"} (calibration of ${day(calib?.generated)})`
-    : g.source === "fitted" ? `fitted on ${gm?.stations_open ?? "the"} open weather stations (${(gm?.n ?? g.n).toLocaleString()} station-hours, observed mean ≥ ${calib?.open_kmh ?? 7} km/h, each station counted once); out of sample ${km(gm?.mae?.cv_raw)} → ${km(gm?.mae?.cv_cal)} km/h mean error against the plain blend (calibration of ${day(calib?.generated)})`
-    : `calibration of ${day(calib?.generated)}; a model gets a fit once it has ${calib?.min_global_h ?? 240} station-hours and the fit beats the plain blend by ${calib?.margin ?? 0.3} km/h on weeks it wasn't fitted on`;
+    : g.source === "fitted" && gm?.score ? `fitted on ${gm.stations_open ?? "the"} open weather stations (${(gm.n ?? g.n).toLocaleString()} station-hours; open = at least ${pc(calib?.open_share ?? 0.02)} of hours with ${fmtSpeed(calib?.windy_kmh ?? 20)} ${U()} or more; each station counted once); out of sample on windy hours ${km(gm.score.hidden_weeks[gm.score.opponent].windy)} → ${km(gm.score.hidden_weeks.fit.windy)} ${U()} mean error against ${gm.score.opponent === "10m" ? "the plain 10 m wind" : "the fixed blend"} (calibration of ${day(calib?.generated)})`
+    : g.source === "fitted" ? `fitted on ${gm?.stations_open ?? "the"} open weather stations (${(gm?.n ?? g.n).toLocaleString()} station-hours, observed mean ≥ ${fmtSpeed(calib?.open_kmh ?? 7)} ${U()}, each station counted once); out of sample ${km(gm?.mae?.cv_raw)} → ${km(gm?.mae?.cv_cal)} ${U()} mean error against the plain blend (calibration of ${day(calib?.generated)})`
+    : `calibration of ${day(calib?.generated)}; a model gets a fit once it has ${calib?.min_global_h ?? 240} station-hours and the fit beats the plain blend by ${km(calib?.margin ?? 0.3)} ${U()} on weeks it wasn't fitted on`;
   return { blend: [g.fit.lo, g.fit.hi, g.fit.wmax, g.fit.scale], wn: null, source: g.source, station: false, n: g.n, about, how: globalHow };
 }
 
@@ -420,14 +423,14 @@ export function fitUse(calib: CalibFile | null, tune: Tune | null, model: string
   // the turn applies at the station whichever speed fit is used there (it was tested against the model's direction)
   if (st.turn && st.z && !(fu.source === "tuned")) {
     fu.turnZ = st.z;
-    fu.turnAbout = st.dir ? `this station's windy hours turn the wind by direction: on weeks the fit never saw, the median direction error fell from ${st.dir.model.toFixed(0)}° to ${st.dir.turned.toFixed(0)}° (${st.dir.n} hours of ${15} km/h or more)` : "fitted on this station's windy hours";
+    fu.turnAbout = st.dir ? `this station's windy hours turn the wind by direction: on weeks the fit never saw, the median direction error fell from ${st.dir.model.toFixed(0)}° to ${st.dir.turned.toFixed(0)}° (${st.dir.n} hours of ${fmtSpeed(15)} ${U()} or more)` : "fitted on this station's windy hours";
   }
   if (fu.station && fu.source === "fitted") {
     const kw = st.speed === "pow" ? st.mae.cv_pow_windy : st.speed === "arrow" ? st.mae.cv_arrow_windy : undefined;
     if (st.speed === "pow" && st.b != null) fu.b = st.b;
     if (st.speed === "arrow" && st.z) fu.arrowZ = st.z;
     if (kw != null && (fu.arrowZ || fu.b != null))
-      fu.about += `; its ${st.speed === "pow" ? "power law" : "arrow fit"} takes that to ${km(kw)} km/h on windy hours`;
+      fu.about += `; its ${st.speed === "pow" ? "power law" : "arrow fit"} takes that to ${km(kw)} ${U()} on windy hours`;
   }
   return fu;
 }

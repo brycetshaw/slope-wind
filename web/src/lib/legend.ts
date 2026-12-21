@@ -4,6 +4,7 @@ import type { Settings } from "./settings";
 import { css, fullSpeed, slopeAlpha, slopeColor, slopeStrength } from "./slopecolor";
 import { SNOW_FULL, SNOW_MIN_SLOPE } from "./snow";
 import type { Manifest } from "./types";
+import { fmtSpeed, unitLabel } from "./units";
 
 export interface LegendNote {
   text: string;
@@ -35,7 +36,7 @@ export function legendModel(s: Pick<Settings, "compare" | "comp" | "scale" | "sm
         { text: "cross-loading", swatch: "#ed9919" },
         { text: "scouring (windward)", swatch: "#739ecc" },
         { text: "reverse loading", swatch: "repeating-linear-gradient(135deg, #ffdb1a 0 3px, #9e1a85 3px 6px)", wide: true },
-        { text: `slopes under ${SNOW_MIN_SLOPE}° grey; 1 = one hour of 50 km/h wind over loose snow` },
+        { text: `slopes under ${SNOW_MIN_SLOPE}° grey; 1 = one hour of ${fmtSpeed(50)} ${unitLabel()} wind over loose snow` },
       ],
     };
   }
@@ -51,19 +52,19 @@ export function legendModel(s: Pick<Settings, "compare" | "comp" | "scale" | "sm
       : gradient(12, (x) => css(slopeColor(180 * x, 0.5)));
   const what = cross ? "cross-slope" : "uphill";
   const labels: [string, string, string] = diff
-    ? [`B more ${what} −${k}`, "same", `+${k} A more ${what}`]
+    ? [`B more ${what} −${fmtSpeed(k)}`, "same", `+${fmtSpeed(k)} A more ${what}`]
     : cross
-      ? [`${k} from right`, "0", `${k} from left km/h`]
+      ? [`${fmtSpeed(k)} from right`, "0", `${fmtSpeed(k)} from left ${unitLabel()}`]
       : ["up the slope", "across", "down the slope"];
   const full = fullSpeed(s.smin, s.scale);
   const fade: LegendModel["fade"] = angle
     ? {
         ramp: gradient(24, (x) => css(slopeColor(0, slopeStrength(x * full, s.smin, s.scale)), slopeAlpha(x * full, s.smin, s.scale))),
-        full: `${full}+ km/h`,
-        min: s.smin / full >= 0.1 && s.smin / full <= 0.7 ? { at: s.smin / full, label: `${s.smin}` } : null,
+        full: `${fmtSpeed(full)}+ ${unitLabel()}`,
+        min: s.smin / full >= 0.1 && s.smin / full <= 0.7 ? { at: s.smin / full, label: fmtSpeed(s.smin) } : null,
         text: s.smin > 0
-          ? `Total wind: nearly clear below ${s.smin} km/h, then more solid and darker up to ${full}`
-          : `Total wind: more solid and darker up to ${full} km/h`,
+          ? `Total wind: nearly clear below ${fmtSpeed(s.smin)} ${unitLabel()}, then more solid and darker up to ${fmtSpeed(full)}`
+          : `Total wind: more solid and darker up to ${fmtSpeed(full)} ${unitLabel()}`,
       }
     : undefined;
   const notes: LegendNote[] = [];

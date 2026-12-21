@@ -3,6 +3,7 @@ import { compass } from "../lib/data";
 import { fmtTime } from "../lib/format";
 import { agoLabel, depthChange24, latestReportLabel, newSnow, obsAt } from "../lib/stations";
 import type { Station, StationsFile } from "../lib/types";
+import { fmtSpeed, unitLabel } from "../lib/units";
 
 interface Props {
   hidden: boolean;
@@ -45,7 +46,7 @@ function StationRow({ st, t, onOpen }: { st: Station; t: number; onOpen: () => v
       {noSensor ? <span className="pin-wind muted">no wind sensor</span>
         : !o ? <span className="pin-wind">no report</span>
         : spd != null
-          ? <span className="pin-wind"><b>{Math.round(spd)}</b> km/h{dir != null ? ` ${compass(dir)}` : ""}{gust != null ? `, gust ${Math.round(gust)}` : ""}</span>
+          ? <span className="pin-wind"><b>{fmtSpeed(spd)}</b> {unitLabel()}{dir != null ? ` ${compass(dir)}` : ""}{gust != null ? `, gust ${fmtSpeed(gust)}` : ""}</span>
           : <span className="pin-wind muted">no valid wind reading</span>}
       <div className="pin-sub">
         {o && <span>{bits.join(" · ")}</span>}

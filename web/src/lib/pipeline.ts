@@ -19,6 +19,7 @@ import { blendWeight, compass, type Level } from "./data";
 import { arrowC, fitW, POW_S0, suspectAt, type FitUse, type NowcastFit, type QcFile } from "./calib";
 import type { Station } from "./types";
 import { wnAdjust, wnLookup, type WnTable } from "./windninja";
+import { convert, fmtSpeed, speedText, tokNum, tokSpeed, unitLabel } from "./units";
 
 /** Elevations (m) where the fixed height blend goes from 10 m to 700 hPa. */
 export const BLEND = [1600, 2600] as const;
@@ -90,7 +91,7 @@ export const latestReading = (st: Station, qc: QcFile | null, maxAgeH: number, n
 
 /** Why a model's plain fit refuses an iced-looking reading, in words. */
 export const iceWhy = (r: Reading, fitted: number, model: string): string =>
-  `${r.name} reads ${Math.round(r.spd)} km/h while ${model} shows ${Math.round(fitted)}: the sensor may be iced`;
+  `${r.name} reads ${tokSpeed(r.spd)} while ${model} shows ${tokNum(fitted)}: the sensor may be iced`;
 
 /**
  * An iced or dead sensor reads like a calm in a storm (QC's stuck-at-zero rule misses long rime-like runs):
@@ -142,7 +143,7 @@ function nowAdj(spot: Spot, s0?: number): { a: number; k: number; e: number; del
 
 const ageTxt = (ms: number) => { const m = Math.max(0, Math.round(ms / 60000)); return m < 90 ? `${m} min` : `${(m / 60).toFixed(1)} h`; };
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-const sgn = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(x).toFixed(1)}`;
+const sgn = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(convert(x)).toFixed(1)}`;
 
 interface State {
   su: number; sv: number;
@@ -203,7 +204,7 @@ export function towardAxis(u: number, v: number, axis: number, frac: number): [n
 
 const dirFrom = (u: number, v: number) => ((Math.atan2(-u, -v) * 180) / Math.PI + 360) % 360;
 const pc = (x: number) => `${Math.round(x * 100)}%`;
-const freeTxt = (st: State) => `${Math.round(kmh(st.fu, st.fv))} from ${compass(dirFrom(st.fu, st.fv))}`;
+const freeTxt = (st: State) => `${fmtSpeed(kmh(st.fu, st.fv))} from ${compass(dirFrom(st.fu, st.fv))}`;
 
 export const INFO: Record<CorrId | "gap" | "model" | "free", CorrInfo> = {
   now: {
@@ -293,7 +294,7 @@ const CORRECTIONS: Correction[] = [
       const turn = f.axisTurn ? ` Direction turned ${f.turnAbout}.`
         : !f.turnZ ? "" : f.station ? ` Direction turned by this station's own fit: ${f.turnAbout}.` : ` Direction turned by ${f.turnAbout}.`;
       const speed = f.arrowZ ? " Speed from this station's arrow fit (it stretches the wind by direction)."
-        : f.b != null ? ` Speed grows as speed^${f.b.toFixed(2)} (×${k.toFixed(2)} at ${POW_S0} km/h), this station's own power law.` : "";
+        : f.b != null ? ` Speed grows as speed^${f.b.toFixed(2)} (×${k.toFixed(2)} at ${speedText(POW_S0)}), this station's own power law.` : "";
       return { st: { ...st, w, k, gk: st.gk * k, b: f.b ?? 1, az: f.arrowZ ?? null, tz: f.turnZ ?? null, tf: f.turnFrac ?? 1, ax: f.axisTurn?.axis ?? null, af: f.axisTurn?.frac ?? 0 }, what: what + speed + turn };
     },
   },
@@ -303,14 +304,14 @@ const CORRECTIONS: Correction[] = [
       const n = spot.now;
       if (!n) return INFO.now;
       const age = ageTxt(Date.now() - n.reading.at);
-      return { ...INFO.now, what: `${n.reading.name} reported ${Math.round(n.reading.spd)} km/h at ${clock(n.reading.at)} (${age} old now); this model's fitted wind said ${Math.round(n.fitted)} then. ${INFO.now.what}` };
+      return { ...INFO.now, what: `${n.reading.name} reported ${speedText(n.reading.spd)} at ${clock(n.reading.at)} (${age} old now); this model's fitted wind said ${fmtSpeed(n.fitted)} then. ${INFO.now.what}` };
     },
     has: (spot) => nowAdj(spot) != null,
     apply: (st, spot) => {
       const n = spot.now!, [fu, fv] = outFit(st), j = nowAdj(spot, Math.hypot(fu, fv) * 3.6)!;
       const ahead = (j.k - n.fit.age_h).toFixed(0);
-      const what = `${n.reading.name} read ${Math.round(n.reading.spd)} km/h at ${clock(n.reading.at)}; the fitted wind said ${Math.round(n.fitted)} then (${sgn(j.e)}). ${Math.round(j.a * 100)}% of it carried to ${ahead} h ahead: ${sgn(j.delta)} km/h.`
-        + (j.damp < 1 ? ` The model itself has the wind rising ${n.fit.rise_kmh} km/h or more by then, so an ${j.e < 0 ? "downward" : "upward"} correction is cut to ${Math.round(j.damp * 100)}%.` : "");
+      const what = `${n.reading.name} read ${speedText(n.reading.spd)} at ${clock(n.reading.at)}; the fitted wind said ${fmtSpeed(n.fitted)} then (${sgn(j.e)}). ${Math.round(j.a * 100)}% of it carried to ${ahead} h ahead: ${sgn(j.delta)} ${unitLabel()}.`
+        + (j.damp < 1 ? ` The model itself has the wind rising ${speedText(n.fit.rise_kmh)} or more by then, so an ${j.e < 0 ? "downward" : "upward"} correction is cut to ${Math.round(j.damp * 100)}%.` : "");
       return { st: { ...st, nc: (st.nc ?? 0) + j.delta }, what };
     },
   },

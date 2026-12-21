@@ -5,8 +5,9 @@ import { Component, Fragment, memo, useEffect, useMemo, useRef } from "react";
 import { STATION_GROUPS, gapHours, fmtReadoutTime, stationReadings, valuesOf } from "../lib/chart";
 import { compass } from "../lib/data";
 import { TZ, fmtTime } from "../lib/format";
+import { fmtSpeed, uText, unitLabel, type Unit } from "../lib/units";
 import type { Settings } from "../lib/settings";
-import { OBS_WINDOWS, agoLabel, dailyNewSnow, depthChange, fmtSince, lastWith, newSnow, notReported, precipWindow, reports, rowAt, windowEnd, type ObsField } from "../lib/stations";
+import { OBS_WINDOWS, agoLabel, dailyNewSnow, fmtObsWind, depthChange, fmtSince, lastWith, newSnow, notReported, precipWindow, reports, rowAt, windowEnd, type ObsField } from "../lib/stations";
 import type { Pin, Station } from "../lib/types";
 import { Chart } from "./Chart";
 import { PinForm } from "./Detail";
@@ -97,7 +98,7 @@ function Latest({ st, now, suspectAt }: { st: Station; now: number; suspectAt: P
       </div>
       <div className="sd-tiles">
         <Tile st={st} f="spd" label="Wind" newest={at} now={now}>{(i) => (
-          <><b>{Math.round(st.spd[i]!)}</b> km/h{st.dir[i] != null && ` ${compass(st.dir[i]!)}`}{st.gust[i] != null && <small> gust {Math.round(st.gust[i]!)}</small>}</>
+          <><b>{fmtSpeed(st.spd[i]!)}</b> {unitLabel()}{st.dir[i] != null && ` ${compass(st.dir[i]!)}`}{st.gust[i] != null && <small> gust {fmtSpeed(st.gust[i]!)}</small>}</>
         )}</Tile>
         <Tile st={st} f="temp" label="Temperature" newest={at} now={now}>{(i) => <><b>{num(st.temp![i]!)}</b> °C</>}</Tile>
         <Tile st={st} f="pcp" label={`${st.rain_only ? "Rain" : "Precip"}, hour to ${clock.format(st.times[Math.max(0, lastWith(st, ["pcp"]))])}`} newest={at} now={now}>{(i) => <><b>{num(st.pcp![i]!)}</b> mm</>}</Tile>
@@ -188,7 +189,7 @@ function NewSnowBars({ st, now }: { st: Station; now: number }) {
 }
 
 /** Every chart for which the station has readings, over the days kept. */
-const Charts = memo(function Charts({ st, hour, t, setTime, band }: { st: Station; hour: number; t: number; setTime: (t: number) => void; band: string | null }) {
+const Charts = memo(function Charts({ st, hour, t, setTime, band }: { st: Station; hour: number; t: number; setTime: (t: number) => void; band: string | null; u: Unit }) {
   const end = Math.max(hour, st.times[st.times.length - 1] ?? 0), start = end - 168 * HOUR;
   const series = useMemo(() => [stationReadings(st, start)], [st, start]);
   const sun = useMemo(() => ({ lat: st.lat, lng: st.lng }), [st]);
@@ -203,8 +204,8 @@ const Charts = memo(function Charts({ st, hour, t, setTime, band }: { st: Statio
 });
 
 const COLS: { f: ObsField; head: string; unit: string; fmt: (v: number) => string }[] = [
-  { f: "spd", head: "Wind", unit: "km/h", fmt: (v) => num(v) },
-  { f: "gust", head: "Gust", unit: "km/h", fmt: (v) => num(v) },
+  { f: "spd", head: "Wind", unit: "km/h", fmt: (v) => fmtSpeed(v) },
+  { f: "gust", head: "Gust", unit: "km/h", fmt: (v) => fmtSpeed(v) },
   { f: "dir", head: "From", unit: "°", fmt: (v) => `${compass(v)} ${Math.round(v)}` },
   { f: "temp", head: "Temp", unit: "°C", fmt: (v) => num(v) },
   { f: "pcp", head: "Precip", unit: "mm/h", fmt: (v) => num(v) },
@@ -213,11 +214,11 @@ const COLS: { f: ObsField; head: string; unit: string; fmt: (v: number) => strin
 ];
 
 /** One day's rows; only the day with the selected row renders again when the time moves. */
-const Day = memo(function Day({ st, label, rows, sel, has, gapH, suspectAt }: {
-  st: Station; label: string; rows: number[]; sel: number; has: boolean[]; gapH: number; suspectAt: Props["suspectAt"];
+const Day = memo(function Day({ st, label, rows, sel, has, gapH, suspectAt, u }: {
+  u: Unit; st: Station; label: string; rows: number[]; sel: number; has: boolean[]; gapH: number; suspectAt: Props["suspectAt"];
 }) {
   return (
-    <tbody>
+    <tbody data-unit={u}>
       <tr className="sd-day"><th colSpan={8} scope="rowgroup">{label}</th></tr>
       {rows.map((i) => {
         const why = st.spd[i] != null ? suspectAt(st.times[i]) : null;
@@ -241,7 +242,7 @@ const Day = memo(function Day({ st, label, rows, sel, has, gapH, suspectAt }: {
 });
 
 /** Every row the station sent, newest first. */
-const Readings = memo(function Readings({ st, t, sel, suspectAt }: { st: Station; t: number; sel: number; suspectAt: Props["suspectAt"] }) {
+const Readings = memo(function Readings({ st, t, sel, suspectAt, u }: { st: Station; t: number; sel: number; suspectAt: Props["suspectAt"]; u: Unit }) {
   const table = useRef<HTMLTableElement>(null);
   const days = useMemo(() => {
     const out: { label: string; rows: number[] }[] = [];
@@ -268,10 +269,10 @@ const Readings = memo(function Readings({ st, t, sel, suspectAt }: { st: Station
         <thead>
           <tr>
             <th scope="col">Time</th>
-            {COLS.map(({ f, head, unit }, c) => <th key={f} scope="col" className={has[c] ? undefined : "nr"}>{f === "pcp" && st.rain_only ? "Rain" : head}<small>{has[c] ? unit : reports(st, f) === "unknown" ? "not collected" : "not reported"}</small></th>)}
+            {COLS.map(({ f, head, unit }, c) => <th key={f} scope="col" className={has[c] ? undefined : "nr"}>{f === "pcp" && st.rain_only ? "Rain" : head}<small>{has[c] ? uText(unit) : reports(st, f) === "unknown" ? "not collected" : "not reported"}</small></th>)}
           </tr>
         </thead>
-        {days.map((d) => <Day key={d.label} st={st} label={d.label} rows={d.rows} has={has} gapH={gapH} suspectAt={suspectAt} sel={d.rows.includes(sel) ? sel : -1} />)}
+        {days.map((d) => <Day key={d.label} u={u} st={st} label={d.label} rows={d.rows} has={has} gapH={gapH} suspectAt={suspectAt} sel={d.rows.includes(sel) ? sel : -1} />)}
       </table>
     </section>
   );
@@ -287,7 +288,7 @@ function Selected({ st, t, i, now }: { st: Station; t: number; i: number; now: n
   const v = (f: ObsField) => st[f]?.[i] ?? null;
   const spd = v("spd"), gust = v("gust"), dir = v("dir"), temp = v("temp"), pcp = v("pcp"), hs = v("hs"), swe = v("swe");
   const bits = [
-    spd != null && `${Math.round(spd)} km/h${dir != null ? ` ${compass(dir)}` : ""}${gust != null ? `, gust ${Math.round(gust)}` : ""}`,
+    spd != null && fmtObsWind(spd, dir, gust),
     temp != null && `${num(temp)} °C`, pcp != null && `${num(pcp)} mm${st.rain_only ? " rain" : ""}`, hs != null && `${num(hs, 0)} cm snow`, swe != null && `SWE ${num(swe, 0)} mm`,
   ].filter(Boolean);
   return <div className="sd-sel"><b>{fmtReadoutTime(st.times[i])} · {ago(st.times[i])}</b> <span>{bits.join(" · ")}</span></div>;
@@ -316,10 +317,10 @@ export function StationDetail({ st, pin, suspectAt, s, t, setTime, onForecast, o
       <Missing st={st} />
       <button id="stForecast" ref={forecast} className="text" disabled={!onForecast} aria-busy={opening} onClick={() => { if (!opening) onForecast?.(); }}>{opening ? "Opening…" : "Model forecast here ›"}</button>
       <Totals st={st} now={now} />
-      <Charts st={st} hour={hour} t={t} setTime={setTime} band={s.filter ? `${s.smin},${s.smax}` : null} />
+      <Charts u={s.units} st={st} hour={hour} t={t} setTime={setTime} band={s.filter ? `${s.smin},${s.smax}` : null} />
       <NewSnowBars st={st} now={now} />
       {pin ? <p className="hint">Pinned as “{pin.name}”.</p> : <PinForm placeholder={st.name} onPin={onPin} />}
-      <Readings st={st} t={t} sel={sel} suspectAt={suspectAt} />
+      <Readings u={s.units} st={st} t={t} sel={sel} suspectAt={suspectAt} />
       </KeepPlace>
     </section>
   );

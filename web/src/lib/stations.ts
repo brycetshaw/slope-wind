@@ -8,6 +8,7 @@
 
 import { compass } from "./data";
 import { TZ, fmtTime, thisHour } from "./format";
+import { fmtSpeed, speedText } from "./units";
 import type { ChartSeries, Station, StationsFile, Terrain } from "./types";
 
 const HOUR = 3600e3;
@@ -210,7 +211,7 @@ function nearestRow(st: Station, t: number, has: (i: number) => boolean): ObsRef
 /** "17 km/h SW, gust 37": average and gust as separate numbers, not a range. */
 export function fmtObsWind(spd: number | null | undefined, dir: number | null | undefined, gust: number | null | undefined): string | null {
   if (spd == null) return null;
-  return `${Math.round(spd)} km/h${dir != null ? ` ${compass(dir)}` : ""}${gust != null ? `, gust ${Math.round(gust)}` : ""}`;
+  return `${speedText(spd)}${dir != null ? ` ${compass(dir)}` : ""}${gust != null ? `, gust ${fmtSpeed(gust)}` : ""}`;
 }
 
 /** "5 h" or "3 d": how long before t the shown report is. */
