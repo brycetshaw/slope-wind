@@ -106,6 +106,16 @@ output { min-width: 56px; color: var(--text-2); font-size: 12px; }
 #ticks { position: relative; height: 14px; font-size: 11px; color: var(--text-2); margin: 0 8px; }
 #ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 #ticks span.now { color: var(--text); top: -11px; font-size: 9px; }
+/* pinned times: lettered flags on the bar, and a chip each to go there or unpin it */
+#ticks span.pt-flag { top: -13px; z-index: 1; font-size: 10px; font-weight: 700; line-height: 13px; padding: 0 3px; border-radius: 3px 3px 3px 0;
+  background: #f2a65a; color: #1a1006; cursor: pointer; transform: none; box-shadow: 0 1px 3px #0008; }
+#ticks span.pt-flag.on { background: var(--accent); }
+#pinnedTimes { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 2px 0 4px; }
+#pinnedTimes .pt-chip { display: inline-flex; align-items: stretch; border: 1px solid #f2a65a88; border-radius: 999px; overflow: hidden; font-size: 12px; }
+#pinnedTimes .pt-chip[aria-current] { border-color: var(--accent); }
+#pinnedTimes button { background: var(--surface-2); border: 0; color: var(--text); cursor: pointer; height: 26px; padding: 0 8px; font-size: 12px; }
+#pinnedTimes .pt-go b { color: #f2a65a; }
+#pinnedTimes .pt-x { padding: 0 8px 0 4px; color: var(--text-2); }
 .icon { background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; width: 30px; height: 28px; cursor: pointer; }
 .text { background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; height: 28px; padding: 0 10px; cursor: pointer; }
 .icon:hover, .text:hover { border-color: var(--text-2); }
@@ -191,6 +201,7 @@ svg.chart rect:focus { outline: none; }
   #timebar { bottom: 22px; }
   .tb-row { flex-wrap: wrap; }
   #stops button, .tb-row button { height: 36px; }
+  #pinnedTimes button { height: 32px; }
   .tb-label { flex-basis: 100%; margin: 4px 0 0; font-size: 13px; }
   .maplibregl-ctrl-top-right { top: 48px; }
 }
@@ -510,6 +521,15 @@ svg.chart .picked { fill: var(--accent); stroke: #fff; stroke-width: 1.5; }
 .spot-list .chip.on { flex: none; font-size: 11px; background: #3ecf72; color: #06150c; font-weight: 600; border-radius: 999px; padding: 0 7px; }
 .spot-list .spot-desc, .spot-list .prov-details, .spot-list .prov-actions, .spot-list .dir-editor { grid-column: 1 / -1; }
 .spot-list .spot-desc { margin: 2px 0 0; }
+/* one column per pinned time: great / good / — */
+.pt-cols { display: inline-flex; gap: 3px; flex: none; }
+.pt-cols .pt-c { display: inline-grid; place-items: center; min-width: 30px; height: 20px; padding: 0 3px; border-radius: 4px; font-size: 11px;
+  font-weight: 600; background: var(--surface-2); color: var(--text-2); border: 1px solid var(--line); }
+.pt-cols .pt-c.g1 { background: #2a3a30; border-color: #6b8a76; color: var(--text); }
+.pt-cols .pt-c.g0 { background: #3ecf72; border-color: #3ecf72; color: #06150c; }
+.pt-head { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin: 8px 6px 0; font-size: 12px; color: var(--text-2); }
+.pt-head .pt-l { color: #f2a65a; }
+.spot-list .pin-name .pt-cols { margin-left: auto; }
 .dir-editor .dir-desc { width: 100%; box-sizing: border-box; margin-top: 6px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; color: var(--text); padding: 4px 8px; font: inherit; font-size: 12.5px; }
 /* two lines everywhere (the panel is only 300 px wide): badge + name, then chip, wind and Beaufort label */
 .spot-list li { grid-template-columns: 1fr; }

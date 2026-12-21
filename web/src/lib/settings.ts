@@ -6,6 +6,7 @@ import { RELIEFS, type Relief } from "./relief";
 import { BEST } from "./corrections";
 import { UPWIND_DEG, UPWIND_KMH } from "./upwind";
 import { UNITS, type Unit } from "./units";
+import { TZ } from "./format";
 
 export type ChartView = "wind" | "weather" | "cloud" | "gram";
 
@@ -51,6 +52,27 @@ export interface Settings {
   units: Unit;
   /** Selected time (ms), NaN until the data says what's available. */
   t: number;
+  /** Pinned times (ms, whole hours, oldest first, at most MAX_PINNED) to compare spots across. */
+  pt: number[];
+}
+
+/** How many times can be pinned. */
+export const MAX_PINNED = 3;
+
+/** Letter of the pinned time at index i ("A", "B", "C"). */
+export const pinLetter = (i: number): string => String.fromCharCode(65 + i);
+
+const pinFmt = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, weekday: "short", hour: "numeric" });
+/** Short label of a pinned time: "Sat 2 p.m.". */
+export const pinLabel = (t: number): string => pinFmt.format(t).replace(",", "");
+
+const isoHour = (t: number) => new Date(t).toISOString().slice(0, 13) + ":00Z";
+
+/** Add a time to the pinned ones (rounded to the hour); a new one past MAX_PINNED drops the oldest. */
+export function pinTime(pt: readonly number[], t: number): number[] {
+  const h = Math.round(t / 3600e3) * 3600e3;
+  if (!Number.isFinite(h) || pt.includes(h)) return [...pt];
+  return [...pt, h].slice(-MAX_PINNED);
 }
 
 export function parseSettings(search: string): Settings {
@@ -92,6 +114,8 @@ export function parseSettings(search: string): Settings {
     lines: q.get("ln") === "corr" ? "corr" : "models",
     units: oneOf("u", UNITS, "kmh"),
     t: q.has("t") ? Date.parse(q.get("t")!) : NaN,
+    pt: (q.get("pt") ?? "").split(",").filter(Boolean).map((x) => Date.parse(x)).filter(Number.isFinite)
+      .reduce<number[]>((a, t) => pinTime(a, t), []),
   };
 }
 
@@ -112,6 +136,7 @@ export function settingsQuery(s: Settings): string {
   if (s.units !== "kmh") p.set("u", s.units);
   if (s.lines === "corr") p.set("ln", "corr");
   if (s.compare !== "off") p.set("b", s.b);
-  if (Number.isFinite(s.t)) p.set("t", new Date(s.t).toISOString().slice(0, 13) + ":00Z");
+  if (Number.isFinite(s.t)) p.set("t", isoHour(s.t));
+  if (s.pt.length) p.set("pt", s.pt.map(isoHour).join(","));
   return p.toString();
 }

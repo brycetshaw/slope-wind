@@ -451,14 +451,14 @@ export function App() {
         </header>
         <Controls s={s} set={set} manifest={manifest} hidden={tab !== "map"} fit={globalFit} onAddPin={startAdd} />
         <PinsTab hidden={tab !== "pins"} api={pinsApi} spots={spots} views={pinViews} bearing={bearing} range={[s.smin, s.scale]} s={s} set={set}
-          dismissed={dismissed} setDismissed={setDismissed} onOpen={openSpot} onAdd={addProv} toast={toast} />
+          dismissed={dismissed} setDismissed={setDismissed} onOpen={openSpot} onAdd={addProv} toast={toast} ctx={windCtx} />
         <StationsTab hidden={tab !== "stations"} data={stationData} t={now} center={center} onOpen={(st) => openStation(st, true)} />
       </aside>
 
       {adding === "pick" && <AddPinCrosshair onPick={pickAdd} onCancel={() => setAdding(null)} />}
       {adding && adding !== "pick" && <AddPinModal at={adding} onSave={saveAdd} onCancel={() => setAdding(null)} />}
 
-      <TimeBar times={times} t={s.t} setTime={setTime} status={status} warn={statusWarn} observed={tab === "stations"} sun={center && { lat: center.lat, lng: center.lng }} />
+      <TimeBar times={times} t={s.t} setTime={setTime} status={status} warn={statusWarn} observed={tab === "stations"} sun={center && { lat: center.lat, lng: center.lng }} pinned={s.pt} setPinned={(pt) => set({ pt })} />
 
       {point && station && !modelPoint && (
         <StationDetail key={`st-${point.id}`} st={station} pin={pin} suspectAt={stationSuspect} s={s} t={now} setTime={setTime}

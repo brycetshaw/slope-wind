@@ -88,3 +88,21 @@ export function mergeSpots(pins: readonly Pin[], sites: readonly ProvSite[] = SI
     ...sites.filter((s) => !dismissed.has(s.id) && !pins.some((p) => duplicates(s, p))).map(fromSite),
   ];
 }
+
+export type Tier = 0 | 1 | 2;
+
+/**
+ * Spots in display order when times are pinned: the more pinned times a spot is kiteable at (tier < 2), the
+ * higher; then the more of them great (tier 0); then its tier now; otherwise the order they came in.
+ * `tiers` holds the spot's tier at each pinned time, in the order given.
+ */
+export function rankAcross<T extends Pick<Spot, "id" | "acceptable" | "preferred">>(spots: readonly T[], times: readonly number[],
+  windAt: (id: string, t: number) => WindNow | null | undefined, windNow: (id: string) => WindNow | null | undefined,
+): { spot: T; tier: Tier; tiers: Tier[]; good: number }[] {
+  return spots.map((spot, i) => {
+    const tiers = times.map((t) => tierOf(spot, windAt(spot.id, t)));
+    return { spot, tier: tierOf(spot, windNow(spot.id)), tiers, good: tiers.filter((x) => x < 2).length, great: tiers.filter((x) => x === 0).length, i };
+  })
+    .sort((a, b) => b.good - a.good || b.great - a.great || a.tier - b.tier || a.i - b.i)
+    .map(({ spot, tier, tiers, good }) => ({ spot, tier, tiers, good }));
+}
