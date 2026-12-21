@@ -157,4 +157,7 @@ it("counts new snow that has since settled, and ignores sensor glitches", () => 
   expect(depthChange(st, 24, now)).toBeCloseTo(4, 0);
   expect(newSnow({ ...st, hs: times.map((_, k) => 50 + (k % 2) * 0.6) }, 24, now)).toBe(0); // jitter is not snow
   expect(newSnow({ ...st, hs: times.map(() => null) }, 24, now)).toBeNull();
+  expect(newSnow({ ...st, hs: times.map((_, k) => 50 + (k % 2)) }, 24, now)).toBe(0); // whole-cm 50/51 flicker
+  expect(newSnow({ ...st, hs: times.map((_, k) => (k < 90 ? 50 : 400)) }, 24, now)).toBeNull(); // a sensor reset is not snow
+  expect(newSnow({ ...st, hs: times.map((_, k) => (k > 79 && k < 93 ? null : depth(k))) }, 24, now)).toBeNull(); // over a third of the window missing
 });

@@ -188,11 +188,11 @@ LAN only for now (`http://cube:8097`).
   them to its map and Stations tab (`loadStations`). A marker without a wind reading shows the temperature.
 - Station view: only what the station reported over the 7 days kept, with nothing from the models
   loaded or computed. Latest reading and its age, what the station doesn't report, measured
-  precipitation and snow-depth change over 24/48/72 h and 7 days with the hours of readings each
+  precipitation, snow-depth "Net change" and "New snow" over 24/48/72 h and 7 days with the hours of readings each
   total rests on ("incomplete" when more than 1 hour in 10 is missing), charts with gaps hatched, and
   every row in a table, newest first. Negative hourly amounts count in the sums. Rain-only gauges are
   labelled. Windows end at the newest reading if it is under 3 h old
-  (the view says when), else now. Snow-depth change compares the median of the three readings nearest each
+  (the view says when), else now. "New snow" adds up the rises in the depth (wild readings dropped, smoothed, a rise counting only when over 1.5 cm above the lowest depth since; blank for a sensor jump or under 80% of the expected readings), so snow that has settled still counts. "Net change" compares the median of the three readings nearest each
   end (all within an hour on faster feeds; up to 9 h away where hours are missing), as depth sensors throw single wild values; the table shows them as sent. **Model forecast
   here** opens the model view for that station (its fits, latest-reading correction and an "Observed"
   line beside the models); it starts closed for every station opened.
