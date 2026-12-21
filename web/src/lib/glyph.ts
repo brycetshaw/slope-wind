@@ -9,6 +9,7 @@
 // Geometry here; components/Glyph.tsx draws it.
 
 import { compass } from "./data";
+import { beaufort, beaufortName } from "./beaufort";
 import { weatherText } from "./met";
 import { arrowColor, offUpslope } from "./slopecolor";
 import type { GlyphInfo } from "./types";
@@ -70,11 +71,12 @@ export function glyphShapes(info: GlyphInfo, mapBearing = 0, range: WindRange = 
 export function glyphText(info: GlyphInfo): string[] {
   const lines: string[] = [];
   const w = info.wind;
-  lines.push(w ? `${Math.round(w.speed)} km/h from ${compass(w.from)}` : "no wind data");
+  const from = w ? `from ${compass(w.from)} · ` : "";
+  lines.push(w ? `${Math.round(w.speed)} km/h · ${beaufortName(w.speed)} (${beaufort(w.speed)})` : "no wind data");
   if (info.flat) {
-    lines.push(`flat ground · ${Math.round(info.elev)} m`);
+    lines.push(`${from}flat ground · ${Math.round(info.elev)} m`);
   } else {
-    const parts = [`${Math.round(info.slope)}° ${compass(info.aspect)}-facing`];
+    const parts = [`${from}${Math.round(info.slope)}° ${compass(info.aspect)}-facing`];
     if (w) {
       parts.push(`${w.up >= 0 ? "↑+" : "↓−"}${Math.abs(Math.round(w.up))}`);
       parts.push(`⇄${Math.abs(Math.round(w.cross))} ${w.cross >= 0 ? "L" : "R"}`);
