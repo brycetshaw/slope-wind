@@ -61,6 +61,11 @@ export function TimeBar({ times, t, setTime, status, warn, observed = false, sun
     return () => clearInterval(id);
   }, [playing]);
 
+  // pinned times older than the first available time have expired: drop them
+  useEffect(() => {
+    if (setPinned && times.length && pinned.some((p) => p < times[0])) setPinned(pinned.filter((p) => p >= times[0]));
+  }, [times, pinned, setPinned]);
+
   const t0 = times[0] ?? 0, t1 = times[times.length - 1] ?? 0;
   const span = t1 - t0 || 1;
   const now = thisHour();
@@ -114,7 +119,7 @@ export function TimeBar({ times, t, setTime, status, warn, observed = false, sun
           <span key={x} style={{ left: `${((x - t0) / span) * 100}%` }}>{fmtTick(x)}</span>
         ))}
         {times.length > 0 && pinned.map((p, i) => p >= t0 && p <= t1 && (
-          <span key={p} className={`pt-flag${p === t ? " on" : ""}`} title={fmtTime(p)} onClick={() => setTime(p)} style={{ left: `${((p - t0) / span) * 100}%` }}>{pinLetter(i)}</span>
+          <span key={p} className={`pt-flag${p === t ? " on" : ""}`} style={{ left: `${((p - t0) / span) * 100}%` }}>{pinLetter(i)}</span>
         ))}
         {times.length > 0 && now >= t0 && now <= t1 && <span className="now" style={{ left: `${((now - t0) / span) * 100}%` }}>▲</span>}
       </div>

@@ -451,7 +451,7 @@ export function App() {
         </header>
         <Controls s={s} set={set} manifest={manifest} hidden={tab !== "map"} fit={globalFit} onAddPin={startAdd} />
         <PinsTab hidden={tab !== "pins"} api={pinsApi} spots={spots} views={pinViews} bearing={bearing} range={[s.smin, s.scale]} s={s} set={set}
-          dismissed={dismissed} setDismissed={setDismissed} onOpen={openSpot} onAdd={addProv} toast={toast} ctx={windCtx} />
+          dismissed={dismissed} setDismissed={setDismissed} onOpen={openSpot} onAdd={addProv} toast={toast} ctx={windCtx} shown={pinsShown} />
         <StationsTab hidden={tab !== "stations"} data={stationData} t={now} center={center} onOpen={(st) => openStation(st, true)} />
       </aside>
 

@@ -2,7 +2,7 @@
 // time holding only the full-resolution tiles under the spots (lib/frames windAt; its raw parts are cached), read
 // at each spot the same way the list reads the selected time (lib/point windHere). No request per spot.
 
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { toNorm } from "../lib/data";
 import { windAt, type Need } from "../lib/frames";
@@ -15,9 +15,16 @@ import { useWindNinja } from "./queries";
 
 interface SpotAt { id: string; lng: number; lat: number }
 
-/** Map of spot id → (pinned time → wind there, or null); empty while off or loading. */
+export interface PinnedWinds {
+  /** Spot id → (pinned time → wind there, or null: no data for the model then). A time not in it is still loading. */
+  winds: Map<string, Map<number, WindNow | null>>;
+  /** The times asked for aren't all in yet (what's shown is the previous result). */
+  loading: boolean;
+}
+
+/** Wind at each spot at the pinned times; while new times load, the previous result stays. */
 export function usePinnedWinds(ctx: WindCtx | null, model: string, times: readonly number[], spots: readonly SpotAt[],
-  terrainOf: (id: string) => Terrain | null | undefined, on: boolean): Map<string, Map<number, WindNow | null>> {
+  terrainOf: (id: string) => Terrain | null | undefined, on: boolean): PinnedWinds {
   const manifest = ctx?.manifest ?? null;
   const g = manifest?.grid, spec = manifest?.tiles;
   const tileKey = useMemo(() => (g ? pointTiles(g, spec, spots.map((p) => toNorm(p.lng, p.lat))).join(",") : ""), [g, spec, spots]);
@@ -26,29 +33,32 @@ export function usePinnedWinds(ctx: WindCtx | null, model: string, times: readon
     : { view: { overview: false, ids: ["full"] }, points: [] }), [g, spec, tileKey]);
   const got = useQuery({
     queryKey: ["pinnedWind", manifest?.updated, model, times.join(","), tileKey],
-    queryFn: async () => ({ key: times.join(","), frames: await Promise.all(times.map((t) => windAt(manifest!, model, t, need!).catch(() => null))) }),
+    queryFn: async () => ({ model, times: [...times], frames: await Promise.all(times.map((t) => windAt(manifest!, model, t, need!).catch(() => null))) }),
     enabled: on && !!manifest && !!need && times.length > 0 && (need.points.length > 0 || need.view.ids.length > 0),
+    placeholderData: keepPreviousData,
     staleTime: Infinity,
     gcTime: 60e3, // frames are big; lib/frames keeps the raw tiles
   }).data;
-  // the frames of the times asked for (not the previous ones while new ones load)
-  const frames = got && got.key === times.join(",") ? got.frames : null;
+  const loading = on && times.length > 0 && (!got || got.model !== model || got.times.join(",") !== times.join(","));
   const wnFile = useWindNinja();
-  return useMemo(() => {
+  const winds = useMemo(() => {
     const out = new Map<string, Map<number, WindNow | null>>();
-    if (!on || !ctx || !frames) return out;
+    if (!ctx || !got || got.model !== model) return out; // another model's winds would mislead
     for (const p of spots) {
       const terrain = terrainOf(p.id);
       if (terrain === undefined) continue; // terrain not known yet
       const [nx, ny] = toNorm(p.lng, p.lat);
       const wn = wnTableFor(wnFile, p.id, null, model);
       const row = new Map<number, WindNow | null>();
-      times.forEach((t, i) => {
-        const w = frames[i] ? windHere({ ...ctx, frame: frames[i] }, nx, ny, terrain, wn) : null;
+      got.times.forEach((t, i) => {
+        if (!times.includes(t)) return; // unpinned since
+        const f = got.frames[i];
+        const w = f ? windHere({ ...ctx, frame: f }, nx, ny, terrain, wn) : null;
         row.set(t, w && { from: w.from, speed: w.speed });
       });
       out.set(p.id, row);
     }
     return out;
-  }, [on, ctx, frames, times, spots, terrainOf, wnFile, model]);
+  }, [on, ctx, got, times, spots, terrainOf, wnFile, model]);
+  return { winds, loading };
 }

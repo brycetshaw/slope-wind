@@ -74,15 +74,18 @@ describe("mergeSpots directions", () => {
 });
 
 describe("rankAcross", () => {
-  it("puts spots good at more pinned times first: both days, then one day, then neither", () => {
+  it("puts spots good at more pinned times first; a time with no data is neither good nor bad", () => {
     const SAT = 1, SUN = 2;
     const w = spot("w", ["W"]);
-    // all four work on W; the wind decides which day each is good
-    const winds: Record<string, Record<number, number>> = { neither: { [SAT]: 0, [SUN]: 0 }, sun: { [SAT]: 0, [SUN]: 270 }, sat: { [SAT]: 270, [SUN]: 0 }, both: { [SAT]: 270, [SUN]: 270 } };
-    const spots = ["neither", "sun", "sat", "both"].map((id) => ({ ...w, id }));
-    const ranked = rankAcross(spots, [SAT, SUN], (id, t) => ({ from: winds[id][t], speed: FRESH }), () => null);
-    expect(ranked.map((r) => r.spot.id)).toEqual(["both", "sun", "sat", "neither"]);
-    expect(ranked.map((r) => r.good)).toEqual([2, 1, 1, 0]);
-    expect(ranked[1].tiers).toEqual([2, 1]);
+    // all work on W; the wind decides which day each is good; null: no data for the model that day
+    const winds: Record<string, Record<number, number | null>> = {
+      neither: { [SAT]: 0, [SUN]: 0 }, sun: { [SAT]: 0, [SUN]: 270 }, sat: { [SAT]: 270, [SUN]: 0 },
+      satUnknownSun: { [SAT]: 270, [SUN]: null }, both: { [SAT]: 270, [SUN]: 270 },
+    };
+    const spots = ["neither", "sun", "sat", "satUnknownSun", "both"].map((id) => ({ ...w, id }));
+    const ranked = rankAcross(spots, [SAT, SUN], (id, t) => (winds[id][t] == null ? null : { from: winds[id][t]!, speed: FRESH }), () => null);
+    expect(ranked.map((r) => r.spot.id)).toEqual(["both", "satUnknownSun", "sun", "sat", "neither"]);
+    expect(ranked.map((r) => r.good)).toEqual([2, 1, 1, 1, 0]);
+    expect(ranked[1].tiers).toEqual([1, null]);
   });
 });
