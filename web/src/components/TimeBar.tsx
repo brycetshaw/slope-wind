@@ -96,9 +96,9 @@ export function TimeBar({ times, t, setTime, status, warn, observed = false, sun
           ))}
         </span>
         {setPinned && (
-          <button id="pinTime" className="text" disabled={!Number.isFinite(t) || !times.length || pinned.includes(t) || observed}
+          <button id="pinTime" className="text" aria-label="Pin this time" disabled={!Number.isFinite(t) || !times.length || pinned.includes(t) || observed}
             title={pinned.includes(t) ? "This time is pinned" : pinned.length >= MAX_PINNED ? `Pin this time (replaces ${pinLetter(0)}, the oldest)` : "Pin this time to compare spots across pinned times"}
-            onClick={() => setPinned(pinTime(pinned, t))}>📌 Pin</button>
+            onClick={() => setPinned(pinTime(pinned, t))}>📌</button>
         )}
         <div className="tb-label"><b id="timeLabel">{Number.isFinite(t) && times.length ? fmtTime(t) : "–"}</b> <span id="status" className={warn ? "warn" : ""}>{status}</span></div>
       </div>
