@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { slideTime, dayStart, hoursOfDay, noReadings, spacedTicks, stationReadings } from "./chart";
-import type { Station } from "./types";
+import { slideTime, dayStart, hoursOfDay, noReadings, spacedTicks, stationReadings, readoutWidths, SPOT_PANELS, fmtReadoutCell, valueAt } from "./chart";
+import type { ChartSeries, Station } from "./types";
 
 const H = 3600e3;
 
@@ -38,4 +38,14 @@ it("day boundaries follow the real local day length (found by search, not hard-c
   expect([23, 25]).toContain(hs.length);
   expect(dayStart(hs.at(-1)!)).toBe(short);
   expect(dayStart(hs.at(-1)! + H)).toBe(hs.at(-1)! + H);
+});
+
+it("sizes readout columns to the longest cell any time can show", () => {
+  const mk = (precip: number[]): ChartSeries => ({ key: "m", label: "M", color: "#000", times: [0, H, 2 * H], speed: [5, 5, 5], ptimes: [0, H, 2 * H], precip, psnow: precip.map((p) => p / 2), prain: precip.map((p) => p / 2) });
+  const P = SPOT_PANELS.find((p) => p.field === "precip")!;
+  const s = mk([0, 0.5, 12]);
+  const ch = readoutWidths([s], [P], [0, H], () => "");
+  const longest = Math.max(...[0, H, 2 * H].map((t) => valueAt(s, P, t, fmtReadoutCell)!.length));
+  expect(ch.precip).toBe(longest + 1);
+  expect(ch.precip).toBeGreaterThan(4);
 });

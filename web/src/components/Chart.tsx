@@ -6,13 +6,13 @@
 import type { ReactNode } from "react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import {
-  TOUCH_QUERY, WIND_PANELS, allTimes, areaPath, axisTicks, dayTicks, spacedTicks, SCRUB_PX, slideTime, fmtCell, fmtDayTick, fmtReadoutTime, fmtTipTime, fmtVal,
-  dotLone, linePath, nearestIndex, noReadings, panelAxis, tolOf, tableRows, tickLabel, valueAt, valuesOf, visiblePanels, timesOf, type Panel, type StationSeries,
+  TOUCH_QUERY, WIND_PANELS, allTimes, areaPath, axisTicks, dayTicks, spacedTicks, SCRUB_PX, slideTime, fmtCell, fmtReadoutCell, fmtDayTick, fmtReadoutTime, fmtTipTime, fmtVal,
+  dotLone, linePath, nearestIndex, noReadings, panelAxis, readoutWidths, tolOf, tableRows, tickLabel, valueAt, valuesOf, visiblePanels, timesOf, type Panel, type StationSeries,
 } from "../lib/chart";
 import { spreadBand } from "../lib/spread";
 import { CIVIL_ALT, nights } from "../lib/sun";
 import type { ChartSeries } from "../lib/types";
-import { uText, unitFactor } from "../lib/units";
+import { uText, unitFactor, unitLabel } from "../lib/units";
 import { pinLetter } from "../lib/settings";
 
 const HOUR = 3600e3;
@@ -28,8 +28,6 @@ export interface ChartProps {
   onPick?: (t: number) => void;
   /** Kite wind range, shaded on the total-wind panel. */
   band?: [number, number] | null;
-  /** Elevation of the spot, drawn on the freezing-level panel. */
-  elev?: number;
   /** The spot, for night shading (sunset to sunrise, darker after civil twilight). */
   sun?: { lat: number; lng: number } | null;
   /** Station view: a fixed time span, no legend, readout or table (the view has its own), gaps marked. */
@@ -61,7 +59,13 @@ function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] 
 
 const Key = ({ color }: { color: string }) => <i style={{ background: color }} />;
 
-export function Chart({ series, panels: which = WIND_PANELS, now, current, onPick, band = null, elev, sun = null, span = null, pinned = [], pickable = [], openKey = null, onRowPick, belowTable }: ChartProps) {
+/** "HRDPS (2.5km)": the name, then the grid size smaller and muted, all on one line. */
+function Label({ text }: { text: string }) {
+  const m = /^(.*\S) (\(\d[\d.]*\s?km\))$/.exec(text);
+  return m ? <span className="ro-name">{m[1]} <span className="ro-grid">{m[2]}</span></span> : <span className="ro-name">{text}</span>;
+}
+
+export function Chart({ series, panels: which = WIND_PANELS, now, current, onPick, band = null, sun = null, span = null, pinned = [], pickable = [], openKey = null, onRowPick, belowTable }: ChartProps) {
   const [root, width] = useWidth<HTMLDivElement>();
   const touch = useMemo(() => typeof matchMedia === "function" && matchMedia(TOUCH_QUERY).matches, []);
   const [hover, setHover] = useState<number | null>(null);
@@ -74,6 +78,12 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
   const panels = visiblePanels(which, series);
   const all = allTimes(panels, series);
   const shown = series.filter((s) => panels.some((P) => valuesOf(s, P.field)?.length));
+
+  // Readout column widths from the data (see readoutWidths); not per cursor time. Station charts have no table.
+  const unit = unitLabel();
+  const colCh = useMemo(() => span ? {} : readoutWidths(shown, panels, all, (P) => uText(P.short || P.title.split(",")[0])),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [series, which, span, unit]);
 
   const W = width || 360, heights = panels.map((P) => P.h ?? (panels.length === 1 ? 130 : 96));
   const H = M.t + heights.reduce((a, b) => a + b, 0) + (panels.length - 1) * GAP + M.b;
@@ -144,8 +154,8 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
       {!span && <div className="readout-wrap"><table className="readout">
         <thead>
           <tr>
-            <th className="ro-time">{fmtReadoutTime(current)}</th>
-            {panels.map((P) => <th key={P.field}>{uText(P.short || P.title.split(",")[0])}</th>)}
+            <th className="ro-time" style={{ minWidth: `${colCh.time}ch` }}>{fmtReadoutTime(current)}</th>
+            {panels.map((P) => <th key={P.field} className={`ro-${P.field}`} style={{ minWidth: `${colCh[P.field]}ch` }}>{uText(P.short || P.title.split(",")[0])}</th>)}
           </tr>
         </thead>
         <tbody>
@@ -156,8 +166,8 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
                 tabIndex: 0, "aria-expanded": openKey === s.key,
                 onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onRowPick?.(s.key); } },
               } : {})}>
-              <td><Key color={s.color} />{pickable.includes(s.key) && <span className="m-caret">{openKey === s.key ? "▾" : "▸"}</span>}{s.label}</td>
-              {panels.map((P) => <td key={P.field}>{valueAt(s, P, current, fmtCell) ?? "–"}</td>)}
+              <td className="ro-label"><Key color={s.color} />{pickable.includes(s.key) && <span className="m-caret">{openKey === s.key ? "▾" : "▸"}</span>}<Label text={s.label} /></td>
+              {panels.map((P) => <td key={P.field} className={`ro-${P.field}`} style={{ minWidth: `${colCh[P.field]}ch` }} title={P.field === "precip" ? valueAt(s, P, current, fmtCell) ?? undefined : undefined}>{valueAt(s, P, current, fmtReadoutCell) ?? "–"}</td>)}
             </tr>
           ))}
         </tbody>
@@ -178,11 +188,10 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
         )))}
         {panels.map((P, pi) => {
           const PH = heights[pi], top = M.t + heights.slice(0, pi).reduce((a, b) => a + b + GAP, 0);
-          const refV = P.refKey === "elev" ? elev ?? null : null;
           const isSpeed = P.field === "speed";
           // speeds are km/h inside; the speed axis is laid out (and ticked) in the chosen unit, f converts a value onto it
           const f = isSpeed ? unitFactor() : 1;
-          const axis = panelAxis(P, series.flatMap((s) => [...(valuesOf(s, P.field) || []), ...(isSpeed && span ? s.gust || [] : [])].map((v) => v == null ? v : v * f)), refV, 10 * f);
+          const axis = panelAxis(P, series.flatMap((s) => [...(valuesOf(s, P.field) || []), ...(isSpeed && span ? s.gust || [] : [])].map((v) => v == null ? v : v * f)), 10 * f);
           const spread = isSpeed ? spreadBand(series) : null;
           const { lo, hi } = axis;
           const y = (v: number) => top + 12 + ((hi - v * f) / (hi - lo)) * (PH - 12);
@@ -211,12 +220,6 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
               )}
               {P.field === "precip" && !series.some((s) => s.precip?.length) && (
                 <text x={(M.l + W - M.r) / 2} y={top + 12 + (PH - 12) / 2} className="tick" textAnchor="middle">not enough data</text>
-              )}
-              {refV != null && (
-                <>
-                  <line x1={M.l} x2={W - M.r} y1={y(refV)} y2={y(refV)} className="ref" />
-                  <text x={W - M.r - 2} y={y(refV) - 3} className="tick" textAnchor="end">{`${P.refLabel} ${Math.round(refV)} m`}</text>
-                </>
               )}
               {spread && spread.times.length > 1 && <path d={areaPath(spread.times, spread.lo, spread.hi, x, y)} className="spread" />}
               {isSpeed && span && series.map((s) => s.gust?.some((g) => g != null) && (
