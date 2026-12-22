@@ -61,6 +61,12 @@ function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] 
 
 const Key = ({ color }: { color: string }) => <i style={{ background: color }} />;
 
+/** "HRDPS (2.5km)": the name, then the grid size smaller and muted, all on one line. */
+function Label({ text }: { text: string }) {
+  const m = /^(.*\S) (\(\d[\d.]*\s?km\))$/.exec(text);
+  return m ? <span className="ro-name">{m[1]} <span className="ro-grid">{m[2]}</span></span> : <span className="ro-name">{text}</span>;
+}
+
 export function Chart({ series, panels: which = WIND_PANELS, now, current, onPick, band = null, elev, sun = null, span = null, pinned = [], pickable = [], openKey = null, onRowPick, belowTable }: ChartProps) {
   const [root, width] = useWidth<HTMLDivElement>();
   const touch = useMemo(() => typeof matchMedia === "function" && matchMedia(TOUCH_QUERY).matches, []);
@@ -145,7 +151,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
         <thead>
           <tr>
             <th className="ro-time">{fmtReadoutTime(current)}</th>
-            {panels.map((P) => <th key={P.field}>{uText(P.short || P.title.split(",")[0])}</th>)}
+            {panels.map((P) => <th key={P.field} className={`ro-${P.field}`}>{uText(P.short || P.title.split(",")[0])}</th>)}
           </tr>
         </thead>
         <tbody>
@@ -156,8 +162,8 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
                 tabIndex: 0, "aria-expanded": openKey === s.key,
                 onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onRowPick?.(s.key); } },
               } : {})}>
-              <td><Key color={s.color} />{pickable.includes(s.key) && <span className="m-caret">{openKey === s.key ? "▾" : "▸"}</span>}{s.label}</td>
-              {panels.map((P) => <td key={P.field}>{valueAt(s, P, current, fmtCell) ?? "–"}</td>)}
+              <td className="ro-label"><Key color={s.color} />{pickable.includes(s.key) && <span className="m-caret">{openKey === s.key ? "▾" : "▸"}</span>}<Label text={s.label} /></td>
+              {panels.map((P) => <td key={P.field} className={`ro-${P.field}`}>{valueAt(s, P, current, fmtCell) ?? "–"}</td>)}
             </tr>
           ))}
         </tbody>
