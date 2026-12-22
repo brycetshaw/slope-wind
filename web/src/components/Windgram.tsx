@@ -22,7 +22,6 @@ import { TZ } from "../lib/format";
 import { dayWindow, extendedTime, timeAxis, type TimeAxis } from "../lib/timeaxis";
 import { Seg } from "./Controls";
 
-const HOUR = 3600e3;
 const M = { l: 40, r: 8, t: 28, b: 20 };
 const H = 300;
 /** Width per hour of night (sun more than 6° down) relative to day and twilight. */
