@@ -172,7 +172,7 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
         const dx = Math.abs(e.clientX - s.x), dy = Math.abs(e.clientY - s.y);
         if (dx <= SCRUB_PX || dx <= dy) return;
         e.currentTarget.setPointerCapture(e.pointerId);
-        drag.current = { x: e.clientX, t: current };
+        drag.current = { x: e.clientX, t: g ? g.times[indexAt(g, current)] : current };
       }
       pick(e);
     },
@@ -233,7 +233,6 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
                 {sunTimes.map(({ t, rise }) => (
                   <g key={`s${t}`}>
                     <line x1={x(t)} x2={x(t)} y1={M.t - 6} y2={y(lo)} className="gram-sunline" />
-                    {sunLabel.has(t) && <text x={x(t) + (rise ? 2 : -2)} y={M.t + 9} textAnchor={rise ? "start" : "end"} className="gram-suntxt">{rise ? "↑" : "↓"}{fmtClock(t)}</text>}
                   </g>
                 ))}
               </g>
@@ -261,6 +260,9 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
                 </g>
               );
             })))}
+            {sunTimes.filter(({ t }) => sunLabel.has(t)).map(({ t, rise }) => (
+              <text key={`st${t}`} x={x(t) + (rise ? 2 : -2)} y={M.t + 9} textAnchor={rise ? "start" : "end"} className="gram-suntxt">{rise ? "↑" : "↓"}{fmtClock(t)}</text>
+            ))}
             {fzPath && <path d={fzPath} className="gram-fz" />}
             {spacedTicks(dayTicks(t0, t1), x).map((t) => (
               <g key={t}>
