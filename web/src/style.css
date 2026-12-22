@@ -199,7 +199,10 @@ svg.chart rect:focus { outline: none; }
   body.detail-open #timebar { z-index: 6; bottom: 0; width: 100%; border-radius: 0; border-width: 1px 0 0; padding-bottom: max(4px, env(safe-area-inset-bottom)); }
   #chartView label { font-size: 12px; }
   #timebar { bottom: 22px; }
-  .tb-row { flex-wrap: wrap; }
+  .tb-row { flex-wrap: wrap; gap: 3px; }
+  .tb-row button { flex: none; }
+  .tb-row .text { padding: 0 6px; }
+  #pinTime { padding: 0; width: 34px; }
   #stops button, .tb-row button { height: 36px; }
   #pinnedTimes button { height: 32px; }
   #pinnedTimes .pt-x { min-width: 32px; padding: 0 8px; }
