@@ -214,7 +214,7 @@ LAN only for now (`http://cube:8097`).
   6.5 °C/km beyond), finds the freezing level from the same profile (flagging inversions
   and "freezing to the valley floor"), and splits precipitation into rain and snow by that
   temperature (all snow ≤ -0.5 °C, all rain ≥ +1.5 °C; 10:1 snow). Shown in the point
-  panel, the "Temp, precip & freezing level" chart, the cursor and the pin list. The chart's
+  panel, the Charts page (temperature, precipitation and freezing-level panels), the cursor and the pin list. The chart's
   precipitation panel is a running total from 48 h ago through the forecast (modelled, not
   measured; mm water, ≈ cm snow when cold), with "now" marked; its tooltip splits it into cm snow
   and mm rain. A model whose data starts later, or that has a missing step (a met entry at
@@ -227,11 +227,12 @@ LAN only for now (`http://cube:8097`).
   (`TotalCloudCover_Sfc`) give the total only. Stored as `cloud/{model}/*.bin` (int16
   total/low/mid/high, -1 = not published) and `series/{model}/c*.bin`, tracked in the
   manifest's `cloud` map separately from `met`, so it backfills without refetching
-  temperature. Shown in the point panel's weather line and the chart's Cloud tab.
+  temperature. Shown in the point panel's weather line; the Charts page plots total cloud only.
 - Phones (≤ 700 px): a point opens full screen above the time bar, with a ✕ (or the back
   gesture) to return to the map. On phones and touch screens the chart has no hover
-  tooltip; a fixed table under the legend shows every model's values at the selected
-  time, which the time slider moves (dragging sideways on the chart scrubs too; a plain tap does not move it).
+  tooltip; the table under the chart (on every screen) shows every model's values at the selected
+  time, and tapping a model row opens how its number was made. The time slider moves the time;
+  dragging sideways on the chart slides the cursor by the drag distance across all days (a plain tap does not move it).
 - Time bar: the slider, ‹ ›, ←/→ and play move between key times (2am, 9am, 12pm, 4pm, 8pm,
   Mountain time) rather than every hour; dragging snaps to the nearest one, and five buttons
   pick a time of day on the selected day, and three more (the next three days, e.g. Sat Sun Mon)
@@ -538,7 +539,7 @@ a(h) and the damping are fitted on the archive and should be refit on own runs o
 3 km file (~8 MB/hour, so the live stack sets `SW_NO_GUST=rrfs`: models listed there fetch no gusts
 and their stored gusts are removed). `gust/{model}/*.bin` is int16 [ny][nx] (m/s × 100, -1 = missing);
 `series/{model}/g{bx}_{by}.bin` the same per block and hour (manifest `gust` map).
-The point chart draws each model's gust as a dashed line, and the point header gives the selected
+The spot chart does not plot gusts (they made the wind axis spiky; the table keeps the gust number), and the point header gives the selected
 model's gust and, when gust ÷ 10 m mean ≥ 1.5, "gusty" (≥ 1.8 "very gusty").
 
 ## Model spread (v2)
@@ -623,7 +624,7 @@ toward a basin head, and downslope-windstorm conditions (Froude 0.6–1.6, stron
 
 ## Windgram (0.34.0)
 
-The point view's fourth chart tab (URL `cv=gram`): one model's wind, temperature, humidity and cloud on
+The point view's second page, beside Charts (URL `cv=gram`): one model's wind, temperature, humidity and cloud on
 pressure levels (1000–500 hPa, those above the spot's elevation) against time, like canadarasp.com's
 windgrams. Cells are coloured by speed against the kite filter's range (or by cloud), arrows show where
 the wind blows, dashed line = 0 °C; hover, click or drag sideways for every level at that hour. The data comes from

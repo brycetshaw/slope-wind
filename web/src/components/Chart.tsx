@@ -141,7 +141,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
   return (
     <div ref={root} className="chart-root">
       {/* readout at the selected time: the one table of every model's numbers; a model row opens its correction steps */}
-      {!span && <table className="readout">
+      {!span && <div className="readout-wrap"><table className="readout">
         <thead>
           <tr>
             <th className="ro-time">{fmtReadoutTime(current)}</th>
@@ -151,13 +151,18 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
         <tbody>
           {shown.map((s) => (
             <tr key={s.key} className={pickable.includes(s.key) ? `pick${openKey === s.key ? " open" : ""}` : undefined}
-              onClick={pickable.includes(s.key) ? () => onRowPick?.(s.key) : undefined}>
-              <td><Key color={s.color} />{s.label}</td>
+              onClick={pickable.includes(s.key) ? () => onRowPick?.(s.key) : undefined}
+              {...(pickable.includes(s.key) ? {
+                tabIndex: 0, "aria-expanded": openKey === s.key,
+                onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onRowPick?.(s.key); } },
+              } : {})}>
+              <td><Key color={s.color} />{pickable.includes(s.key) && <span className="m-caret">{openKey === s.key ? "▾" : "▸"}</span>}{s.label}</td>
               {panels.map((P) => <td key={P.field}>{valueAt(s, P, current, fmtCell) ?? "–"}</td>)}
             </tr>
           ))}
         </tbody>
-      </table>}
+      </table></div>}
+      {!span && pickable.length > 0 && !openKey && <div className="st-src">Tap a model to see how its number was made.</div>}
       {!span && belowTable}
 
       <svg ref={svgRef} width={W} height={H} className="chart" role="img"
@@ -251,7 +256,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
         {pinned.map((p, i) => p >= t0 && p <= t1 && (
           <g key={p} className="pin">
             <line x1={x(p)} x2={x(p)} y1={M.t + 12} y2={yb} className="pinline" />
-            <text x={x(p)} y={M.t + 9} className="pinlbl" textAnchor="middle">{pinLetter(i)}</text>
+            <text x={x(p)} y={H - 6} className="pinlbl" textAnchor="middle">{pinLetter(i)}</text>
           </g>
         ))}
         {!touch && <line x1={x(hover ?? t0)} x2={x(hover ?? t0)} y1={M.t + 12} y2={yb} className="hair" visibility={hover == null ? "hidden" : "visible"} />}

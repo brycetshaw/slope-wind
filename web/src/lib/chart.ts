@@ -114,7 +114,7 @@ export const WEATHER_PANELS: Panel[] = [
   { field: "fzl", short: "Freezing lvl", times: "wtimes", title: "Freezing level, m", range: "auto", refKey: "elev", refLabel: "this spot" },
 ];
 export const CLOUD_PANELS: Panel[] = [
-  { field: "cloud", short: "Total", times: "ctimes", title: "Total cloud cover, %", range: "pct" },
+  { field: "cloud", short: "Cloud", times: "ctimes", title: "Total cloud cover, %", range: "pct" },
   { field: "clow", short: "Low", times: "ctimes", title: "Low cloud, %", range: "pct" },
   { field: "cmid", short: "Mid", times: "ctimes", title: "Mid-level cloud, %", range: "pct" },
   { field: "chigh", short: "High", times: "ctimes", title: "High cloud, %", range: "pct" },

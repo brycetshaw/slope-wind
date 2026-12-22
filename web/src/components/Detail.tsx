@@ -64,7 +64,6 @@ interface Props {
   /** Gap-flow file, when this pin or station sits in a valley or basin. */
   gap?: GapFile | null;
   bearing: number;
-  /** Turn the map to look along this bearing. */
   labels: Record<string, string>;
   s: Settings;
   set: SetSettings;
@@ -225,7 +224,7 @@ function WxLine({ wx, labels }: { wx: Record<string, PointWx | null> | null; lab
   );
 }
 
-export function Detail({ point, pin, station, suspect = null, decoupled = false, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, labels, s, set, series, loading, setTime, onClose, onBack = null }: Props) {
+export function Detail({ point, pin, station, suspect = null, decoupled = false, nowWhy = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, labels, s, set, series, loading, setTime, onClose, onBack = null }: Props) {
   const header = useHeightVar("--hd-h", 6);
   // opened from the station view's button, which is gone now: the keyboard goes on from the way back
   const back = useRef<HTMLButtonElement>(null);
@@ -244,11 +243,16 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
   const lines = useMemo(() => {
     if (!series) return null;
     const g = (key: string) => (gap && s.gap ? gapSeries(gap, key, short(labels[key] ?? key), "var(--gap-line)") : null);
-    if (s.chartView === "charts" && s.lines === "corr" && focus) return correctionSeries(series, focus, t.elev, g(focus)) ?? series;
+    if (s.chartView === "charts" && s.lines === "corr" && focus) {
+      const corr = correctionSeries(series, focus, t.elev, g(focus));
+      // wind shows the correction variants; the other panels (and their table columns) keep every model's own data
+      if (corr) return [...corr, ...series.filter((m) => m.key !== "obs" && !m.extra).map((m) => ({ ...m, speed: [], gust: undefined }))];
+    }
     const gl = focus ? g(focus) : null;
     return gl ? [...series, gl] : series;
   }, [series, s.chartView, s.lines, focus, gap, s.gap, labels, t.elev]);
 
+  const refused = renderUnits(nowWhy ?? (series ?? []).find((x) => x.nowWhy)?.nowWhy ?? "") || null;
   const calib = useCalib();
   const [corr, setCorr] = useState(false);
 
@@ -266,6 +270,7 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
         <button id="ptClose" className="icon" title="Close" onClick={onClose}>✕</button>
       </header>
       {station && <Observed st={station} t={now} suspect={suspect} decoupled={decoupled} />}
+      {station && s.level === 3 && refused && <div id="ptNowWhy" className="st-src">Latest reading not used: {refused}.</div>}
       {series && <Models series={series} t={now} s={s} terrain={t} flat={flat} />}
       {s.level === 3 && fits?.[s.a]?.err && <ErrLine err={fits[s.a].err!} label={short(labels[s.a] ?? s.a)} />}
       <WxLine wx={wx} labels={labels} />
