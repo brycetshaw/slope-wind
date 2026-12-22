@@ -141,7 +141,10 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
   // column edges halfway to the neighbouring times (ECMWF and GDPS go 3-hourly further out)
   const edge = (i: number, side: -1 | 1): number => {
     const ts = g!.times, j = i + side;
-    return j < 0 || j >= ts.length || !vis(ts[j]) ? (side < 0 ? M.l : W - M.r) : (x(ts[i]) + x(ts[j])) / 2;
+    if (j >= 0 && j < ts.length) return vis(ts[j]) ? (x(ts[i]) + x(ts[j])) / 2 : side < 0 ? M.l : W - M.r;
+    // no neighbour (start / end of the data): half a time step, the rest of the day stays empty
+    const o = i - side, half = o >= 0 && o < ts.length ? Math.abs(x(ts[i]) - x(ts[o])) / 2 : 6;
+    return Math.min(W - M.r, Math.max(M.l, x(ts[i]) + side * half));
   };
 
   // sunrise / sunset instants (the edges of the night stretches inside the range)
@@ -175,9 +178,14 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
     return out;
   }, [sunTimes, W, ax]);
 
+  /** The data time nearest t (never undefined: a time outside the data snaps to its first / last). */
+  const nearest = (t: number) => {
+    const ts = g!.times;
+    return ts.reduce((b, v) => (Math.abs(v - t) < Math.abs(b - t) ? v : b), ts[0]);
+  };
   const tAt = (clientX: number) => {
     const px = clientX - (svgRef.current?.getBoundingClientRect().left ?? 0);
-    return Math.round(tOfX(px) / HOUR) * HOUR;
+    return g ? nearest(tOfX(px)) : tOfX(px);
   };
   const pick = (e: PointerEvent) => {
     // touch / pen: move the cursor by the drag distance (not to the finger), across all days
@@ -186,7 +194,7 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
     // the start time's axis position plus the finger's travel, mapped back through the axis of the day the
     // drag began in (extended linearly past its edges, so the drag runs on into the next / previous day)
     const raw = extendedTime(d.ax, d.t0, d.t1, d.ax.pos(d.t) + (e.clientX - d.x) / d.pw);
-    const t = g.times[indexAt(g, raw)];
+    const t = nearest(raw);
     if (t !== lastPick.current) { lastPick.current = t; onPick?.(t); }
   };
   const hit = {
@@ -206,7 +214,7 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
         const dx = Math.abs(e.clientX - s.x), dy = Math.abs(e.clientY - s.y);
         if (dx <= SCRUB_PX || dx <= dy) return;
         e.currentTarget.setPointerCapture(e.pointerId);
-        drag.current = { x: e.clientX, t: g ? g.times[indexAt(g, current)] : current, ax, t0, t1, pw: PW };
+        drag.current = { x: e.clientX, t: g ? nearest(current) : current, ax, t0, t1, pw: PW };
       }
       pick(e);
     },
