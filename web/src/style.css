@@ -133,8 +133,7 @@ output { min-width: 56px; color: var(--text-2); font-size: 12px; }
 #chart { position: relative; }
 .chart-lines { margin: 6px 0 2px; }
 .chart-lines .hint { margin: 4px 0 0; font-size: 12px; }
-.legend-row { display: flex; gap: 14px; font-size: 12px; color: var(--text-2); margin-bottom: 4px; flex-wrap: wrap; }
-.legend-row i, .tip i { display: inline-block; width: 14px; height: 2px; vertical-align: middle; margin-right: 5px; }
+.tip i { display: inline-block; width: 14px; height: 2px; vertical-align: middle; margin-right: 5px; }
 svg.chart { display: block; overflow: visible; }
 svg.chart .grid { stroke: #2c2c2c; stroke-width: 1; }
 svg.chart .zero { stroke: #6b6b6b; stroke-width: 1; }
@@ -167,15 +166,23 @@ svg.chart rect:focus { outline: none; }
 
 #toast { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); background: #3b2a00; border: 1px solid #f2a600; padding: 6px 12px; border-radius: 8px; z-index: 5; }
 
-/* fixed readout of every model at the selected time: touch screens only (no hover tooltip there) */
-.readout { display: none; }
+/* the one table of every model at the selected time, phone and desktop; a model row opens its correction steps */
+.readout { display: table; width: 100%; border-collapse: collapse; table-layout: auto; margin: 2px 0 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.readout th { color: var(--text-2); font-weight: normal; font-size: 11.5px; text-align: right; padding: 0 4px 2px; white-space: nowrap; }
+.readout th.ro-time { text-align: left; color: var(--text); font-weight: 600; }
+.readout td { text-align: right; padding: 3px 4px; border-top: 1px solid #2c2c2c; white-space: nowrap; }
+.readout td:first-child { text-align: left; color: var(--text-2); white-space: normal; width: 99%; }
+.readout td:first-child i { display: inline-block; width: 10px; height: 3px; vertical-align: middle; margin-right: 5px; }
+.readout tr.pick { cursor: pointer; }
+.readout tr.pick:hover, .readout tr.pick.open { background: #ffffff0a; }
+.readout tr.pick.open td:first-child { color: var(--text); font-weight: 600; }
+.chart-switch { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.m-steps { margin: 2px 0 8px; padding-left: 4px; font-size: 13px; }
+.m-steps button.small { margin: 4px 0 0; height: 24px; font-size: 12px; }
+.m-steps .gusty { color: #e9a23b; font-weight: 700; }
+svg.chart .pinline { stroke: #f2c46b; stroke-width: 1; stroke-dasharray: 2 3; }
+svg.chart .pinlbl { fill: #f2c46b; font-size: 10px; font-weight: 700; }
 @media (max-width: 700px), (hover: none) {
-  .readout { display: table; width: 100%; border-collapse: collapse; table-layout: fixed; margin: 2px 0 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
-  .readout th { color: var(--text-2); font-weight: normal; font-size: 11.5px; text-align: right; padding: 0 4px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .readout th.ro-time { text-align: left; color: var(--text); font-weight: 600; width: 30%; }
-  .readout td { text-align: right; padding: 3px 4px; border-top: 1px solid #2c2c2c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .readout td:first-child { text-align: left; color: var(--text-2); }
-  .readout td:first-child i { display: inline-block; width: 10px; height: 3px; vertical-align: middle; margin-right: 5px; }
   .tip, svg.chart .hair { display: none; }
   svg.chart { touch-action: pan-y; }
   svg.chart .current { stroke: #fff; stroke-width: 2; }
@@ -335,25 +342,6 @@ svg.chart .ref { stroke: #fac200; stroke-dasharray: 4 3; stroke-width: 1.25; }
 #ptModels .pa-text { font-size: 13px; color: var(--text-2); }
 #ptModels .agree .pa-text { color: #7fd1a8; }
 #ptModels .disagree .pa-text { color: #f2c46b; }
-table.models { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
-table.models th { font-weight: 500; color: var(--text-2); font-size: 11.5px; text-align: right; padding: 2px 4px; border-bottom: 1px solid var(--line); }
-table.models th.m-name, table.models td.m-name { text-align: left; }
-table.models td { text-align: right; padding: 1px 4px; white-space: nowrap; }
-table.models tr.m-row { cursor: pointer; }
-table.models tr.m-row:hover, table.models tr.m-row.open { background: #ffffff0a; }
-table.models tr.m-row td { border-top: 1px solid #ffffff10; }
-table.models .m-caret { color: var(--text-2); display: inline-block; width: 12px; font-size: 10px; }
-table.models td.m-name { overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
-table.models tr.sel td.m-name { font-weight: 600; }
-table.models .m-map { font-size: 10px; color: var(--accent); border: 1px solid var(--accent); border-radius: 3px; padding: 0 3px; margin-left: 5px; vertical-align: 1px; font-weight: 500; }
-table.models td.m-glyph { width: 36px; padding: 0; text-align: center; }
-table.models td.m-glyph svg { display: block; margin: 0 auto; }
-table.models td.m-val b { font-size: 15px; }
-table.models td.m-gust { color: var(--text-2); }
-table.models .gusty { color: #e9a23b; font-weight: 700; margin-left: 2px; }
-table.models td.m-gap { color: var(--text-2); }
-table.models tr.m-steps > td { text-align: left; white-space: normal; padding: 4px 0 8px 14px; }
-table.models button.small { margin-top: 6px; height: 24px; font-size: 12px; }
 
 ol.steps { list-style: none; counter-reset: st; margin: 0; padding: 0; border-left: 2px solid var(--line); }
 ol.steps li { counter-increment: st; padding: 4px 8px 4px 12px; font-size: 12.5px; }
@@ -387,7 +375,6 @@ details#ptWx summary { cursor: pointer; list-style: none; }
 details#ptWx summary::-webkit-details-marker { display: none; }
 details#ptWx ul { list-style: none; margin: 4px 0 0; padding: 0; font-size: 12px; color: var(--text-2); }
 details#ptWx ul b { color: var(--text); font-weight: 600; margin-right: 4px; }
-@media (max-width: 700px) { table.models .m-grid { display: none; } table.models td.m-name { max-width: none; } }
 
 /* ---------- provisional pins (researched candidate sites) */
 .wind-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 8px 0 2px; }
@@ -570,7 +557,6 @@ svg.chart .picked { fill: var(--accent); stroke: #fff; stroke-width: 1.5; }
 #heading small { font-size: 11px; opacity: .8; }
 @media (max-width: 700px) { #heading { top: 48px; } }
 #ptLook { flex: 1 0 100%; order: 3; font-size: 12px; color: var(--text-2); }
-#ptAlong { font-size: 12px; }
 /* with the detail open the pill sits in the gap between the panel and the detail */
 @media (min-width: 701px) {
   body.detail-open #heading { z-index: 5; left: calc(320px + (100vw - 800px) / 2); max-width: calc(100vw - 800px); }

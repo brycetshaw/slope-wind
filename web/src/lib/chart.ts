@@ -106,7 +106,7 @@ export const TOUCH_QUERY = "(max-width: 700px), (hover: none)";
 
 // range: "zero" = 0..max, "sym" = -lim..lim, "auto" = min..max (padded). times: which time array.
 export const WIND_PANELS: Panel[] = [
-  { field: "speed", short: "Wind km/h", title: "Total wind, km/h (dashed: gusts, grey: model range)", range: "zero", band: true },
+  { field: "speed", short: "Wind km/h", title: "Total wind, km/h (grey: model range)", range: "zero", band: true },
 ];
 export const WEATHER_PANELS: Panel[] = [
   { field: "temp", short: "Temp", times: "wtimes", title: "Temperature at this elevation, °C", range: "auto", zero: true },
@@ -119,6 +119,9 @@ export const CLOUD_PANELS: Panel[] = [
   { field: "cmid", short: "Mid", times: "ctimes", title: "Mid-level cloud, %", range: "pct" },
   { field: "chigh", short: "High", times: "ctimes", title: "High cloud, %", range: "pct" },
 ];
+
+/** The spot view's one chart page: wind, temperature / precipitation / freezing level, total cloud only. */
+export const SPOT_PANELS: Panel[] = [...WIND_PANELS, ...WEATHER_PANELS, CLOUD_PANELS[0]];
 
 /** The station view's charts, each group with its own time axis. */
 export const STATION_GROUPS: { title: string; panels: Panel[] }[] = [
@@ -324,10 +327,15 @@ export function hoursOfDay(d: number): number[] {
   while (out.length < 25 && hourOf(out[out.length - 1] + HOUR_MS) !== 0) out.push(out[out.length - 1] + HOUR_MS);
   return out;
 }
-/** Move t into the day containing `ref`: touch picks can scrub within a day but never jump to another. */
+/** Move t into the day containing `ref` (the windgram's touch picks still use it). */
 export function clampToDay(t: number, ref: number): number {
   const hs = hoursOfDay(dayStart(ref));
   return Math.min(hs[hs.length - 1], Math.max(hs[0], t));
+}
+/** Relative slide: the time `startT` moved by a drag of `dx` px over a plot `plotW` px wide spanning t0..t1, to the hour, kept in range. */
+export function slideTime(startT: number, dx: number, plotW: number, t0: number, t1: number): number {
+  const t = startT + (dx / (plotW || 1)) * (t1 - t0);
+  return Math.min(t1, Math.max(t0, Math.round(t / HOUR_MS) * HOUR_MS));
 }
 /** Start of every day touched by [t0, t1]. */
 export function daysIn(t0: number, t1: number): number[] {

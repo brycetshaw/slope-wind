@@ -3,15 +3,17 @@
 // around under a finger); a fixed table shows every series at the selected time instead, and
 // dragging sideways on the chart scrubs the time (a plain tap does nothing).
 
+import type { ReactNode } from "react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import {
-  TOUCH_QUERY, WIND_PANELS, allTimes, areaPath, axisTicks, dayTicks, spacedTicks, SCRUB_PX, clampToDay, fmtCell, fmtDayTick, fmtReadoutTime, fmtTipTime, fmtVal,
+  TOUCH_QUERY, WIND_PANELS, allTimes, areaPath, axisTicks, dayTicks, spacedTicks, SCRUB_PX, slideTime, fmtCell, fmtDayTick, fmtReadoutTime, fmtTipTime, fmtVal,
   dotLone, linePath, nearestIndex, noReadings, panelAxis, tolOf, tableRows, tickLabel, valueAt, valuesOf, visiblePanels, timesOf, type Panel, type StationSeries,
 } from "../lib/chart";
 import { spreadBand } from "../lib/spread";
 import { CIVIL_ALT, nights } from "../lib/sun";
 import type { ChartSeries } from "../lib/types";
 import { uText, unitFactor } from "../lib/units";
+import { pinLetter } from "../lib/settings";
 
 const HOUR = 3600e3;
 const M = { l: 34, r: 10, t: 4, b: 20 };
@@ -32,6 +34,14 @@ export interface ChartProps {
   sun?: { lat: number; lng: number } | null;
   /** Station view: a fixed time span, no legend, readout or table (the view has its own), gaps marked. */
   span?: [number, number] | null;
+  /** Pinned times (ms), drawn as labelled A / B / C lines like the time bar's flags. */
+  pinned?: number[];
+  /** Model rows of the readout table that can be tapped (their series keys), the open one, and what a tap does. */
+  pickable?: string[];
+  openKey?: string | null;
+  onRowPick?: (key: string) => void;
+  /** Rendered right under the readout table (the open model's correction steps). */
+  belowTable?: ReactNode;
 }
 
 /** Width of an element, kept up to date. */
@@ -51,7 +61,7 @@ function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] 
 
 const Key = ({ color }: { color: string }) => <i style={{ background: color }} />;
 
-export function Chart({ series, panels: which = WIND_PANELS, now, current, onPick, band = null, elev, sun = null, span = null }: ChartProps) {
+export function Chart({ series, panels: which = WIND_PANELS, now, current, onPick, band = null, elev, sun = null, span = null, pinned = [], pickable = [], openKey = null, onRowPick, belowTable }: ChartProps) {
   const [root, width] = useWidth<HTMLDivElement>();
   const touch = useMemo(() => typeof matchMedia === "function" && matchMedia(TOUCH_QUERY).matches, []);
   const [hover, setHover] = useState<number | null>(null);
@@ -59,7 +69,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
   const svgRef = useRef<SVGSVGElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
   const lastPick = useRef<number | null>(null);
-  const start = useRef<{ x: number; y: number } | null>(null);
+  const start = useRef<{ x: number; y: number; t: number } | null>(null);
 
   const panels = visiblePanels(which, series);
   const all = allTimes(panels, series);
@@ -94,8 +104,8 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
     return Math.round(Math.min(t1, Math.max(t0, t)) / HOUR) * HOUR;
   };
   const pick = (e: PointerEvent) => {
-    // touch / pen: stay inside the chosen day (change day with the chips); station charts have no chips
-    const t = span ? tAt(e.clientX) : clampToDay(tAt(e.clientX), current);
+    // touch / pen: station charts jump to the finger; the spot charts slide the cursor by the drag distance, over all days
+    const t = span ? tAt(e.clientX) : slideTime(start.current!.t, e.clientX - start.current!.x, W - M.l - M.r, t0, t1);
     if (t !== lastPick.current) { lastPick.current = t; onPick?.(t); }
   };
   const hitHandlers = {
@@ -104,7 +114,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
     onPointerDown: (e: PointerEvent<SVGRectElement>) => {
       lastPick.current = null;
       if (e.pointerType === "mouse") { if (e.button === 0) onPick?.(tAt(e.clientX)); return; }
-      start.current = { x: e.clientX, y: e.clientY };
+      start.current = { x: e.clientX, y: e.clientY, t: current };
     },
     onPointerMove: (e: PointerEvent<SVGRectElement>) => {
       if (e.pointerType === "mouse") { if (!touch) setHover(tAt(e.clientX)); return; }
@@ -130,11 +140,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
 
   return (
     <div ref={root} className="chart-root">
-      {!span && <div className="legend-row">
-        {shown.map((s) => <span key={s.key}><Key color={s.color} />{s.label}</span>)}
-      </div>}
-
-      {/* fixed readout at the selected time (shown on touch screens, see style.css) */}
+      {/* readout at the selected time: the one table of every model's numbers; a model row opens its correction steps */}
       {!span && <table className="readout">
         <thead>
           <tr>
@@ -144,13 +150,15 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
         </thead>
         <tbody>
           {shown.map((s) => (
-            <tr key={s.key}>
+            <tr key={s.key} className={pickable.includes(s.key) ? `pick${openKey === s.key ? " open" : ""}` : undefined}
+              onClick={pickable.includes(s.key) ? () => onRowPick?.(s.key) : undefined}>
               <td><Key color={s.color} />{s.label}</td>
               {panels.map((P) => <td key={P.field}>{valueAt(s, P, current, fmtCell) ?? "–"}</td>)}
             </tr>
           ))}
         </tbody>
       </table>}
+      {!span && belowTable}
 
       <svg ref={svgRef} width={W} height={H} className="chart" role="img"
         aria-label={`${panels.map((P) => uText(P.title)).join("; ")}, over time${span ? "" : " by model"}`}>
@@ -169,7 +177,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
           const isSpeed = P.field === "speed";
           // speeds are km/h inside; the speed axis is laid out (and ticked) in the chosen unit, f converts a value onto it
           const f = isSpeed ? unitFactor() : 1;
-          const axis = panelAxis(P, series.flatMap((s) => [...(valuesOf(s, P.field) || []), ...(isSpeed ? s.gust || [] : [])].map((v) => v == null ? v : v * f)), refV, 10 * f);
+          const axis = panelAxis(P, series.flatMap((s) => [...(valuesOf(s, P.field) || []), ...(isSpeed && span ? s.gust || [] : [])].map((v) => v == null ? v : v * f)), refV, 10 * f);
           const spread = isSpeed ? spreadBand(series) : null;
           const { lo, hi } = axis;
           const y = (v: number) => top + 12 + ((hi - v * f) / (hi - lo)) * (PH - 12);
@@ -206,7 +214,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
                 </>
               )}
               {spread && spread.times.length > 1 && <path d={areaPath(spread.times, spread.lo, spread.hi, x, y)} className="spread" />}
-              {isSpeed && series.map((s) => s.gust?.some((g) => g != null) && (
+              {isSpeed && span && series.map((s) => s.gust?.some((g) => g != null) && (
                 <path key={`g-${s.key}`} d={lineOf(s, s.times, s.gust, y)} stroke={s.color} className={span ? "series gust solid" : "series gust"} />
               ))}
               {series.map((s) => {
@@ -240,6 +248,12 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
         ))}
         {now >= t0 && now <= t1 && <line x1={x(now)} x2={x(now)} y1={M.t + 12} y2={yb} className="now" />}
         <line x1={x(current)} x2={x(current)} y1={M.t + 12} y2={yb} className="current" visibility={curIn ? "visible" : "hidden"} />
+        {pinned.map((p, i) => p >= t0 && p <= t1 && (
+          <g key={p} className="pin">
+            <line x1={x(p)} x2={x(p)} y1={M.t + 12} y2={yb} className="pinline" />
+            <text x={x(p)} y={M.t + 9} className="pinlbl" textAnchor="middle">{pinLetter(i)}</text>
+          </g>
+        ))}
         {!touch && <line x1={x(hover ?? t0)} x2={x(hover ?? t0)} y1={M.t + 12} y2={yb} className="hair" visibility={hover == null ? "hidden" : "visible"} />}
         <rect x={M.l} y={0} width={W - M.l - M.r} height={H} fill="transparent" tabIndex={0} {...hitHandlers} />
       </svg>
