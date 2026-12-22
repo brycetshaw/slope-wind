@@ -300,7 +300,7 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
       <div id="chart" style={{ opacity: loading ? 0.5 : 1 }}>
         {lines && s.chartView !== "gram" && (
           <Chart series={lines} panels={SPOT_PANELS} now={Date.now()} current={now} onPick={setTime}
-            band={s.filter ? [s.smin, s.smax] : null} elev={t.elev} sun={sun} pinned={s.pt}
+            band={s.filter ? [s.smin, s.smax] : null} sun={sun} pinned={s.pt}
             pickable={models} openKey={open} onRowPick={(k) => { setOpen(open === k ? null : k); }}
             belowTable={series && open && models.includes(open) && (
               <Trace series={series} t={now} s={s} set={set} spot={spot} wnTables={wnTables} fits={fits} gap={gap} runOf={runOf} open={open} onClose={() => setOpen(null)} />

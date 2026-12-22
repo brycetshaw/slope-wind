@@ -214,7 +214,7 @@ LAN only for now (`http://cube:8097`).
   6.5 °C/km beyond), finds the freezing level from the same profile (flagging inversions
   and "freezing to the valley floor"), and splits precipitation into rain and snow by that
   temperature (all snow ≤ -0.5 °C, all rain ≥ +1.5 °C; 10:1 snow). Shown in the point
-  panel, the Charts page (temperature, precipitation and freezing-level panels), the cursor and the pin list. The chart's
+  panel, the Charts page (temperature and precipitation panels), the cursor and the pin list. The chart's
   precipitation panel is a running total from 48 h ago through the forecast (modelled, not
   measured; mm water, ≈ cm snow when cold), with "now" marked; its tooltip splits it into cm snow
   and mm rain. A model whose data starts later, or that has a missing step (a met entry at

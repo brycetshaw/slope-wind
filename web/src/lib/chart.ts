@@ -1,5 +1,5 @@
 // Point detail chart: small multiples sharing one time axis, one line per model.
-//   Total wind (km/h) · temperature, precipitation and freezing level · cloud cover
+//   Total wind (km/h) · temperature and precipitation · cloud cover
 // One y-axis per panel, thin lines, one crosshair across all panels, a tooltip with
 // every model's values, and a table view.
 
@@ -14,7 +14,7 @@ const fmtFull = new Intl.DateTimeFormat("en-CA", {
 const fmtShort = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, weekday: "short", hour: "numeric", minute: "2-digit" });
 const compass = (deg: number): string => ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(((deg % 360) + 360) % 360 / 45) % 8];
 
-export type Field = "speed" | "temp" | "precip" | "fzl" | "cloud" | "clow" | "cmid" | "chigh" | StationField;
+export type Field = "speed" | "temp" | "precip" | "cloud" | "clow" | "cmid" | "chigh" | StationField;
 /** Station panels: direction (deg from), mm in each hour, its running total, snow depth (cm), SWE (mm). */
 export type StationField = "wdir" | "pcph" | "pcpt" | "snowd" | "swe";
 export type TimesKey = "times" | "wtimes" | "ptimes" | "ctimes" | "dtimes" | "htimes" | "qtimes";
@@ -42,8 +42,6 @@ export interface Panel {
   times?: TimesKey;
   band?: boolean;
   zero?: boolean;
-  refKey?: "elev";
-  refLabel?: string;
   step?: boolean;
 }
 
@@ -69,7 +67,6 @@ export function fmtVal(field: Field, v: number, s: ChartSeries, i: number): stri
       if (rn >= 0.05) p.push(`${rn.toFixed(1)} mm rain`);
       return `total ${p.join(" + ")}`;
     }
-    case "fzl": return `FZL ${Math.round(v / 10) * 10} m`;
     case "cloud": return `cloud ${Math.round(v)}%`;
     case "clow": return `low ${Math.round(v)}%`;
     case "cmid": return `mid ${Math.round(v)}%`;
@@ -92,10 +89,31 @@ export function fmtCell(field: Field, v: number, s: ChartSeries, i: number): str
     }
     case "temp": return `${v.toFixed(1)}°`;
     case "precip": return v < 0.05 ? "dry" : fmtVal(field, v, s, i).replace(/^total /, "");
-    case "fzl": return `${Math.round(v / 10) * 10} m`;
     case "cloud": case "clow": case "cmid": case "chigh": return `${Math.round(v)}%`;
     default: return String(Math.round(v));
   }
+}
+
+/** The readout table's cell text: fmtCell, with snow as a snowflake in the (long) precipitation cell. */
+export function fmtReadoutCell(field: Field, v: number, s: ChartSeries, i: number): string {
+  const t = fmtCell(field, v, s, i);
+  return field === "precip" ? t.replace(/ cm snow/g, " cm ❄") : t;
+}
+
+/** Column widths (in ch) of the readout table, from the longest cell text of each panel over every series' own values
+ *  (the strings valueAt gives at any time), the header text, and the time header over a day or two of times. Not per cursor time. */
+export function readoutWidths(series: ChartSeries[], panels: Panel[], times: readonly number[], head: (P: Panel) => string): Record<string, number> {
+  const ch: Record<string, number> = {};
+  for (const P of panels) {
+    let n = head(P).length;
+    for (const s of series) {
+      const vs = valuesOf(s, P.field);
+      if (vs) vs.forEach((v, i) => { if (v != null) n = Math.max(n, fmtReadoutCell(P.field, v, s, i).length); });
+    }
+    ch[P.field] = n + 1;
+  }
+  ch.time = Math.max(0, ...times.slice(0, 48).map((t) => fmtReadoutTime(t).length)) + 1;
+  return ch;
 }
 
 // Phones and touch screens: no hover tooltip (it jumps around under a finger). A fixed
@@ -111,7 +129,6 @@ export const WIND_PANELS: Panel[] = [
 export const WEATHER_PANELS: Panel[] = [
   { field: "temp", short: "Temp", times: "wtimes", title: "Temperature at this elevation, °C", range: "auto", zero: true },
   { field: "precip", short: "Precip total", times: "ptimes", title: "Precip, total since 48 h ago (modelled), mm", range: "zero" },
-  { field: "fzl", short: "Freezing lvl", times: "wtimes", title: "Freezing level, m", range: "auto", refKey: "elev", refLabel: "this spot" },
 ];
 export const CLOUD_PANELS: Panel[] = [
   { field: "cloud", short: "Cloud", times: "ctimes", title: "Total cloud cover, %", range: "pct" },
@@ -120,7 +137,7 @@ export const CLOUD_PANELS: Panel[] = [
   { field: "chigh", short: "High", times: "ctimes", title: "High cloud, %", range: "pct" },
 ];
 
-/** The spot view's one chart page: wind, temperature / precipitation / freezing level, total cloud only. */
+/** The spot view's one chart page: wind, temperature / precipitation, total cloud only. */
 export const SPOT_PANELS: Panel[] = [...WIND_PANELS, ...WEATHER_PANELS, CLOUD_PANELS[0]];
 
 /** The station view's charts, each group with its own time axis. */
@@ -208,9 +225,8 @@ export interface Axis {
 }
 
 /** Y range and grid step for a panel's values (plus a reference line, if any). */
-export function panelAxis(P: Panel, values: readonly (number | null)[], refV: number | null = null, minRaw = 10): Axis {
+export function panelAxis(P: Panel, values: readonly (number | null)[], minRaw = 10): Axis {
   const vals = values.filter((v): v is number => v != null && Number.isFinite(v));
-  if (refV != null) vals.push(refV);
   if (P.range === "dir") return { lo: 0, hi: 360, step: 90 };
   if (P.range === "pct") return { lo: 0, hi: 100, step: 50 };
   if (P.range === "auto") {
