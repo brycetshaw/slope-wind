@@ -13,6 +13,7 @@ Authority: merge and deploy as you go (Bryce, 2026-12-21, for these fixes).
 - T2 readout table: labels 3 lines tall; height jumps while moving cursor · deps none · integrated (#93 merged; review ready after 2 fix cycles; CI pass; FZL panel dropped per Bryce)
 - R2 release 0.51.1 · deps T1 T2 · integrated (v0.51.1 run 50939804026 success; homelab #101; slope-wind-web-1 0.51.1 healthy; 200; bundle main-2X7ZTajt.js has new strings)
 - W1 windgram: compress night columns, sunrise/sunset labels not overlapping · deps none · integrated (#95 merged 0a97cdf; review: test file rename fixed; 254 tests; live in 0.51.2, homelab #102, healthy, 200)
+- W2 windgram shows only the cursor's local day (Bryce: "just one day, it shows the day that the cursor falls on") · deps none · integrated (#97 merged cabb972; review ready after 1 fix cycle; 258 tests; live in 0.51.3, homelab #103, healthy, 200)
 
 Verifier (all blocks): `cd web && npm run typecheck && npm test && npm run build`. Review: yes (reviewer subagent).
 
