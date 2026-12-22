@@ -8,6 +8,22 @@ export interface TimeAxis {
   time: (u: number) => number;
 }
 
+import { dayStart, hoursOfDay } from "./chart";
+
+/** The local calendar day [midnight, next midnight) shown for a cursor at `current`: the day containing it,
+ *  or the nearest day with data (first / last) when it lies outside `times`. DST days are 23 or 25 h long. */
+export function dayWindow(times: number[], current: number): [number, number] {
+  const c = times.length ? Math.min(times[times.length - 1], Math.max(times[0], current)) : current;
+  const t0 = dayStart(c);
+  return [t0, hoursOfDay(t0).at(-1)! + 3600e3];
+}
+
+/** Time at axis fraction u of a window [t0, t1], extended linearly (at the window's mean rate) beyond 0..1,
+ *  so a drag that starts in one day can run on into the neighbouring day. */
+export function extendedTime(ax: TimeAxis, t0: number, t1: number, u: number): number {
+  return u < 0 ? t0 + u * (t1 - t0) : u > 1 ? t1 + (u - 1) * (t1 - t0) : ax.time(u);
+}
+
 export function timeAxis(t0: number, t1: number, slow: [number, number][], weight = 0.3): TimeAxis {
   const span = t1 - t0 || 1;
   // breakpoints: times and cumulative weighted length at each

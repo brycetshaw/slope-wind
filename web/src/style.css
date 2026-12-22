@@ -427,6 +427,7 @@ details#ptWx ul b { color: var(--text); font-weight: 600; margin-right: 4px; }
 
 /* windgram (point view): height against time, from Open-Meteo */
 .windgram .chart-lines { display: grid; grid-template-columns: 3fr 2fr; gap: 0 8px; }
+.windgram .gram-daylabel { font-size: 17px; font-weight: 700; margin: 8px 0 2px; color: var(--text); }
 .windgram .seg label { padding: 4px 3px; }
 svg.chart .gram-ground { fill: #4a3b2c; }
 svg.chart .gram-grid { stroke: #000; stroke-opacity: .35; }

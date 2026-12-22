@@ -627,7 +627,7 @@ toward a basin head, and downslope-windstorm conditions (Froude 0.6–1.6, stron
 The point view's second page, beside Charts (URL `cv=gram`): one model's wind, temperature, humidity and cloud on
 pressure levels (1000–500 hPa, those above the spot's elevation) against time, like canadarasp.com's
 windgrams. Cells are coloured by speed against the kite filter's range (or by cloud), arrows show where
-the wind blows, dashed line = 0 °C; hover, click or drag sideways for every level at that hour. The data comes from
+the wind blows, dashed line = 0 °C. The plot shows one local day, the one the cursor is on (dragging past midnight moves on to the next day; the day chips pick a day); hover, click or drag sideways for every level at that hour. The data comes from
 Open-Meteo's forecast API, fetched **by the browser** for the clicked point (`lib/windgram.ts`; CSP
 `connect-src` allows `api.open-meteo.com`), because the ingest keeps only 10 m and 700 hPa and a full
 profile for the whole domain would be tens of GB/day. Models: HRDPS, RDPS, GDPS, ECMWF (RRFS falls back

@@ -5,7 +5,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { TOUCH_QUERY, dayTicks, spacedTicks, SCRUB_PX, fmtDayTick, fmtReadoutTime } from "../lib/chart";
+import { TOUCH_QUERY, SCRUB_PX, fmtReadoutTime, hoursOfDay } from "../lib/chart";
 import { compass } from "../lib/data";
 import { short } from "../lib/corrections";
 import { dirVec } from "../lib/glyph";
@@ -19,7 +19,7 @@ import {
 } from "../lib/windgram";
 import { pinLetter } from "../lib/settings";
 import { TZ } from "../lib/format";
-import { timeAxis } from "../lib/timeaxis";
+import { dayWindow, extendedTime, timeAxis, type TimeAxis } from "../lib/timeaxis";
 import { Seg } from "./Controls";
 
 const HOUR = 3600e3;
@@ -48,6 +48,8 @@ interface Props {
 
 const clockFmt = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, hour: "numeric", minute: "2-digit", hour12: false });
 const fmtClock = (t: number) => clockFmt.format(t);
+const dayFmt = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, weekday: "short", month: "short", day: "numeric" });
+const fmtDayLabel = (t: number) => dayFmt.format(t).replace(",", "");
 
 async function fetchProfile(model: string, lat: number, lng: number): Promise<Gram> {
   const r = await fetch(profileUrl(model, lat, lng));
@@ -107,8 +109,9 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
   const svgRef = useRef<SVGSVGElement>(null);
   const lastPick = useRef<number | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
-  /** Relative slide: the pointer x and cursor time where the drag began. */
-  const drag = useRef<{ x: number; t: number } | null>(null);
+  /** Relative slide: the pointer x and cursor time where the drag began, with the axis of the day it began in
+   *  (kept for the whole drag, so crossing midnight, which re-windows the plot, doesn't disturb the maths). */
+  const drag = useRef<{ x: number; t: number; ax: TimeAxis; t0: number; t1: number; pw: number } | null>(null);
   const [hover, setHover] = useState<number | null>(null);
   const touch = useMemo(() => typeof matchMedia === "function" && matchMedia(TOUCH_QUERY).matches, []);
   const q = useQuery({
@@ -121,7 +124,9 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
   useEffect(() => { if (g) onTimes?.(g.times); }, [g]);
   const floor = Math.max(0, Math.floor(elev));
   const W = width || 360;
-  const t0 = g?.times[0] ?? 0, t1 = g?.times[g.times.length - 1] ?? 1;
+  // the plot shows one local day: the one the cursor is on (or the nearest with data)
+  const [t0, t1] = useMemo(() => (g ? dayWindow(g.times, current) : [0, 1] as [number, number]), [g, current]);
+  const vis = (t: number) => t >= t0 && t < t1;
   const lo = Math.max(0, floor - 100);
   const y = (z: number) => M.t + ((TOP - z) / (TOP - lo)) * (H - M.t - M.b);
   const cols = useMemo(() => (g ? g.times.map((_, i) => column(g, i, floor)) : []), [g, floor]);
@@ -136,7 +141,7 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
   // column edges halfway to the neighbouring times (ECMWF and GDPS go 3-hourly further out)
   const edge = (i: number, side: -1 | 1): number => {
     const ts = g!.times, j = i + side;
-    return j < 0 || j >= ts.length ? (side < 0 ? M.l : W - M.r) : (x(ts[i]) + x(ts[j])) / 2;
+    return j < 0 || j >= ts.length || !vis(ts[j]) ? (side < 0 ? M.l : W - M.r) : (x(ts[i]) + x(ts[j])) / 2;
   };
 
   // sunrise / sunset instants (the edges of the night stretches inside the range)
@@ -178,8 +183,9 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
     // touch / pen: move the cursor by the drag distance (not to the finger), across all days
     const d = drag.current;
     if (!d || !g) return;
-    // the start time's x plus the finger's travel, mapped back through the (non-linear) axis
-    const raw = tOfX(x(d.t) + (e.clientX - d.x));
+    // the start time's axis position plus the finger's travel, mapped back through the axis of the day the
+    // drag began in (extended linearly past its edges, so the drag runs on into the next / previous day)
+    const raw = extendedTime(d.ax, d.t0, d.t1, d.ax.pos(d.t) + (e.clientX - d.x) / d.pw);
     const t = g.times[indexAt(g, raw)];
     if (t !== lastPick.current) { lastPick.current = t; onPick?.(t); }
   };
@@ -200,7 +206,7 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
         const dx = Math.abs(e.clientX - s.x), dy = Math.abs(e.clientY - s.y);
         if (dx <= SCRUB_PX || dx <= dy) return;
         e.currentTarget.setPointerCapture(e.pointerId);
-        drag.current = { x: e.clientX, t: g ? g.times[indexAt(g, current)] : current };
+        drag.current = { x: e.clientX, t: g ? g.times[indexAt(g, current)] : current, ax, t0, t1, pw: PW };
       }
       pick(e);
     },
@@ -212,11 +218,17 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
   const shownT = hover ?? current;
   const ri = g ? indexAt(g, shownT) : -1;
   const zTicks = [1000, 2000, 3000, 4000, 5000].filter((z) => z > lo + 150 && z <= TOP);
-  const fzPath = fz.map((v, i) => (typeof v === "number" && g ? `${i && typeof fz[i - 1] === "number" ? "L" : "M"}${x(g.times[i]).toFixed(1)},${y(v).toFixed(1)}` : "")).join("");
+  const fzPath = fz.map((v, i) => (typeof v === "number" && g && vis(g.times[i]) ? `${i && typeof fz[i - 1] === "number" && vis(g.times[i - 1]) ? "L" : "M"}${x(g.times[i]).toFixed(1)},${y(v).toFixed(1)}` : "")).join("");
   const models = Object.keys(OM_MODELS).filter((k) => labels[k]);
   // arrows on columns at least 22 px apart
   const arrowAt = new Set<number>();
-  g?.times.reduce((last, t, i) => (x(t) - last >= 22 ? (arrowAt.add(i), x(t)) : last), M.l - 14);
+  g?.times.reduce((last, t, i) => (vis(t) && x(t) - last >= 22 ? (arrowAt.add(i), x(t)) : last), M.l - 14);
+  // hour labels along the bottom (every 3 h, thinned so they keep 30 px apart)
+  const hourTicks: number[] = [];
+  for (const t of g ? hoursOfDay(t0) : []) {
+    const h = Number(fmtClock(t).slice(0, 2));
+    if (h && h % 3 === 0 && (!hourTicks.length || x(t) - x(hourTicks[hourTicks.length - 1]) >= 30)) hourTicks.push(t);
+  }
 
   return (
     <div ref={root} className="chart-root windgram">
@@ -231,9 +243,11 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
       {q.isError && <p className="hint warn">Couldn't load the profile ({(q.error as Error).message}).</p>}
       {g && g.times.length > 1 && (
         <>
+          <div className="gram-daylabel">{fmtDayLabel(t0)}</div>
           <svg ref={svgRef} width={W} height={H} className="chart" role="img" overflow="hidden"
             aria-label={`Windgram: ${labels[m] ?? m} wind by height above this spot, over time`}>
             {cols.map((cs, i) => {
+              if (!vis(g.times[i])) return null;
               const x0 = edge(i, -1), x1 = edge(i, 1);
               return cs.map((c) => (
                 <rect key={`${i}-${c.level.hpa}`} x={x0} width={Math.max(0, x1 - x0) + 0.5} y={y(c.hi)} height={Math.max(0, y(c.lo) - y(c.hi)) + 0.5}
@@ -242,7 +256,7 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
             })}
             {g.times.map((t, i) => {
               const c = g.total[i];
-              if (!arrowAt.has(i) || c == null) return null;
+              if (!vis(t) || !arrowAt.has(i) || c == null) return null;
               const dark = sunAltitude(t, lat, lng) < SUNSET_ALT;
               const kind = dark && c < 15 ? "moon" : skyKind(c);
               return (
@@ -294,21 +308,21 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
               </text>
             ))}
             {fzPath && <path d={fzPath} className="gram-fz" />}
-            {spacedTicks(dayTicks(t0, t1), x).map((t) => (
+            {hourTicks.map((t) => (
               <g key={t}>
                 <line x1={x(t)} x2={x(t)} y1={M.t} y2={y(lo)} className="grid gram-day" />
-                <text x={x(t) + 3} y={H - 6} className="tick">{fmtDayTick(t)}</text>
+                <text x={x(t)} y={H - 6} className="tick" textAnchor="middle">{fmtClock(t)}</text>
               </g>
             ))}
-            {pinned.map((t, i) => t >= t0 && t <= t1 && (
+            {pinned.map((t, i) => t >= t0 && t < t1 && (
               <g key={`p${i}`} className="gram-pin">
                 <line x1={x(t)} x2={x(t)} y1={M.t} y2={y(lo)} />
                 <rect x={x(t) - 5} y={y(lo) - 13} width={10} height={12} rx={2} />
                 <text x={x(t)} y={y(lo) - 4} textAnchor="middle">{pinLetter(i)}</text>
               </g>
             ))}
-            {now >= t0 && now <= t1 && <line x1={x(now)} x2={x(now)} y1={M.t} y2={y(lo)} className="now" />}
-            {current >= t0 && current <= t1 && <line x1={x(current)} x2={x(current)} y1={M.t} y2={y(lo)} className="current" />}
+            {now >= t0 && now < t1 && <line x1={x(now)} x2={x(now)} y1={M.t} y2={y(lo)} className="now" />}
+            {current >= t0 && current < t1 && <line x1={x(current)} x2={x(current)} y1={M.t} y2={y(lo)} className="current" />}
             {!touch && hover != null && <line x1={x(hover)} x2={x(hover)} y1={M.t} y2={y(lo)} className="hair" />}
             <rect x={M.l} y={0} width={W - M.l - M.r} height={H} fill="transparent" {...hit} />
           </svg>
