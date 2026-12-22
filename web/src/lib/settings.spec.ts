@@ -9,8 +9,13 @@ it("round-trips settings through the URL", () => {
 
 it("falls back to defaults on bad values", () => {
   expect(parseSettings("?cmp=bogus&lev=7&comp=3&cv=nope&smin=abc&smax=")).toMatchObject({
-    compare: "off", level: 3, comp: 0, chartView: "wind", smin: 15, smax: 70,
+    compare: "off", level: 3, comp: 0, chartView: "charts", smin: 15, smax: 70,
   });
+});
+
+it("maps the old chart pages (wind, weather, cloud) to the one charts page", () => {
+  for (const cv of ["wind", "weather", "cloud", "nope"]) expect(parseSettings(`?cv=${cv}`).chartView).toBe("charts");
+  expect(parseSettings("?cv=gram").chartView).toBe("gram");
 });
 
 it("keeps the base map through the URL, topo by default", () => {

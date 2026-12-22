@@ -8,7 +8,7 @@ import { UPWIND_DEG, UPWIND_KMH } from "./upwind";
 import { UNITS, type Unit } from "./units";
 import { TZ } from "./format";
 
-export type ChartView = "wind" | "weather" | "cloud" | "gram";
+export type ChartView = "charts" | "gram";
 
 export interface Settings {
   /** Model shown (A) and compared with (B). */
@@ -97,7 +97,8 @@ export function parseSettings(search: string): Settings {
     stripes: q.get("str") !== "0",
     stations: q.get("st") !== "0",
     prov: q.get("prov") !== "0",
-    chartView: oneOf("cv", ["wind", "weather", "cloud", "gram"], "wind"),
+    // the old per-topic pages (wind, weather, cloud) are all the one "charts" page now
+    chartView: q.get("cv") === "gram" ? "gram" : "charts",
     base: oneOf("base", ["light", "topo", "satellite"], "topo"),
     labels: q.get("lbl") !== "0",
     relief: oneOf("3d", RELIEFS, "auto"),

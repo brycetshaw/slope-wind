@@ -1,5 +1,5 @@
-// Row of day chips above the point charts. Touch picking on a chart stays inside the chosen day
-// (the day of the selected time); a chip is the only way to change day, and keeps the hour of day.
+// Row of day chips above the point charts. A chip jumps to that day and keeps the hour of day;
+// dragging on a chart slides the time across all days.
 
 import { useEffect, useRef } from "react";
 import { daysIn, dayStart, fmtDayTick, hoursOfDay } from "../lib/chart";

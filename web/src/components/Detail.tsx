@@ -6,13 +6,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ErrRange, FitUse } from "../lib/calib";
 import type { SetSettings } from "../hooks/useSettings";
-import { CLOUD_PANELS, WEATHER_PANELS, WIND_PANELS, allTimes, visiblePanels } from "../lib/chart";
-import { correctionSeries, short } from "../lib/corrections";
+import { SPOT_PANELS, allTimes, visiblePanels } from "../lib/chart";
+import { correctionSeries, notBest, short } from "../lib/corrections";
 import { beaufortName } from "../lib/beaufort";
 import { compass, facing } from "../lib/data";
-import { lookingDownwind, wrap360 } from "../lib/heading";
+import { wrap360 } from "../lib/heading";
 import { PRECIP_WINDOWS, weatherRange, weatherText, windowText } from "../lib/met";
-import { INFO, choiceOf, shownStep, trace, type Spot, type Step } from "../lib/pipeline";
+import { choiceOf, shownStep, trace, type Spot, type Step } from "../lib/pipeline";
 import { uvAt } from "../lib/point";
 import { agreementAt, agreementText, modelValuesAt, gustiness, type ModelValue } from "../lib/spread";
 import { snowText, type SnowHere } from "../lib/snow";
@@ -20,19 +20,18 @@ import { gapAt, gapSeries, gapText, type GapFile } from "../lib/gap";
 import type { WnTable } from "../lib/windninja";
 import type { Settings } from "../lib/settings";
 import { fmtObsWind, latestReportLabel, obsAt } from "../lib/stations";
-import type { WindRange } from "../lib/glyph";
-import type { ChartSeries, GlyphInfo, Pin, PointWx, Station, Terrain } from "../lib/types";
+import type { ChartSeries, Pin, PointWx, Station, Terrain } from "../lib/types";
 import { Chart } from "./Chart";
-import { Corrections } from "./Corrections";
+import { CorrectionsButton, CorrectionsModal } from "./CorrectionsModal";
+import { useCalib } from "../hooks/queries";
 import { relToSlope } from "../lib/slopediagram";
 import { SlopeFigure } from "./SlopeDiagram";
 import { Seg } from "./Controls";
-import { Glyph } from "./Glyph";
 import { Info } from "./Info";
 import { useHeightVar } from "./TimeBar";
 import { Windgram } from "./Windgram";
 import { DayChips } from "./DayChips";
-import { renderUnits, fmtSpeed, speedText, unitLabel } from "../lib/units";
+import { renderUnits, fmtSpeed, unitLabel } from "../lib/units";
 
 export interface DetailPoint {
   lng: number;
@@ -65,8 +64,6 @@ interface Props {
   /** Gap-flow file, when this pin or station sits in a valley or basin. */
   gap?: GapFile | null;
   bearing: number;
-  /** Turn the map to look along this bearing. */
-  lookAlong?: (bearing: number) => void;
   labels: Record<string, string>;
   s: Settings;
   set: SetSettings;
@@ -78,7 +75,6 @@ interface Props {
   onBack?: (() => void) | null;
 }
 
-const PANELS = { wind: WIND_PANELS, weather: WEATHER_PANELS, cloud: CLOUD_PANELS, gram: WIND_PANELS };
 const kmh = (x: number) => fmtSpeed(x);
 /** One Beaufort name when the models agree on it, "Gentle–Strong breeze" when they do not. */
 function bftRange(speeds: number[]) {
@@ -142,26 +138,10 @@ function Steps({ steps }: { steps: Step[] }) {
   );
 }
 
-/** A small slope glyph for one model's wind. */
-function MiniGlyph({ v, terrain, flat, bearing, range }: { v: ModelValue; terrain: Terrain; flat: boolean; bearing: number; range: WindRange }) {
-  const r = (v.from * Math.PI) / 180, u = -v.speed * Math.sin(r), w = -v.speed * Math.cos(r);
-  const info: GlyphInfo = {
-    slope: terrain.slope, elev: terrain.elev, flat, aspect: (Math.atan2(terrain.de, terrain.dn) * 180) / Math.PI,
-    wind: { u, v: w, speed: v.speed, from: v.from, up: v.up ?? 0, cross: v.cross ?? 0 },
-  };
-  return <Glyph info={info} bearing={bearing} range={range} size={34} />;
-}
-
-/** Every model at time t, corrected the same way; a row opens to show how its number was made. */
-function Models({ series, t, s, set, spot, wnTables, fits, gap, terrain, flat, bearing, runOf, open, setOpen }: {
-  series: ChartSeries[]; t: number; s: Settings; set: SetSettings; spot: Spot; wnTables: Record<string, WnTable> | null; fits: Record<string, FitUse> | null; gap: GapFile | null;
-  terrain: Terrain; flat: boolean; bearing: number; runOf: (m: string) => string | null;
-  open: string | null; setOpen: (m: string | null) => void;
-}) {
+/** The models' agreement at time t and the slope figure. The numbers are in the chart's table. */
+function Models({ series, t, s, terrain, flat }: { series: ChartSeries[]; t: number; s: Settings; terrain: Terrain; flat: boolean }) {
   const vals = modelValuesAt(series, t);
   const a = agreementAt(series, t);
-  const choice = choiceOf(s.level, s.wn);
-  const showGap = !!gap && s.gap;
   if (!vals.length) return <div id="ptModels" className="empty">No model has data at this time.</div>;
   const ups = vals.map((v) => v.up ?? 0);
   return (
@@ -176,59 +156,39 @@ function Models({ series, t, s, set, spot, wnTables, fits, gap, terrain, flat, b
         const main = vals.find((v) => v.key === s.a) ?? vals[0]!;
         return <SlopeFigure aspect={asp} slope={terrain.slope} wind={dw(main)} others={vals.filter((v) => v !== main).map(dw)} />;
       })()}
-      <table className="models">
-        <thead>
-          <tr>
-            <th className="m-name">Model <Info info={INFO.model} /></th>
-            <th />
-            <th>{unitLabel()}</th>
-            <th>gust</th>
-            {showGap && <th title="Gap-flow estimate, a separate number">gap ≈</th>}
-          </tr>
-        </thead>
-        <tbody>
-          {vals.map((v) => {
-            const isOpen = open === v.key;
-            const ser = series.find((x) => x.key === v.key)!;
-            const uv = isOpen ? uvAt(ser, t) : null;
-            const mspot: Spot = { ...spot, wn: spot.wn && (wnTables?.[v.key] ?? null), fit: fits?.[v.key] ?? null, now: ser.now ?? null, at: t };
-            const steps = uv ? trace(uv, mspot, choice, short(v.label), runOf(v.key)) : null;
-            const g = showGap ? gapAt(gap, v.key, t) : null;
-            const gt = g && gap && isOpen ? gapText(gap, g, v.key, short(v.label), v.speed) : null;
-            const gf = ser.gf?.[ser.times.findIndex((tt) => tt >= t)] ?? null;
-            return [
-              <tr key={v.key} className={`m-row${v.key === s.a ? " sel" : ""}${isOpen ? " open" : ""}`} onClick={() => setOpen(isOpen ? null : v.key)}
-                aria-expanded={isOpen} tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(isOpen ? null : v.key); } }}>
-                <td className="m-name">
-                  <span className="m-caret">{isOpen ? "▾" : "▸"}</span>
-                  <svg width="12" height="6" aria-hidden><line x1="1" x2="11" y1="3" y2="3" stroke={v.color} strokeWidth="2.5" strokeLinecap="round" /></svg>
-                  {" "}{short(v.label)}<span className="m-grid">{v.label.slice(short(v.label).length)}</span>{v.key === s.a && <span className="m-map" title="The model on the map">map</span>}
-                </td>
-                <td className="m-glyph"><MiniGlyph v={v} terrain={terrain} flat={flat} bearing={bearing} range={[s.smin, s.scale]} /></td>
-                <td className="m-val"><b>{kmh(v.speed)}</b> {v.speed >= 2 ? compass(v.from) : ""}</td>
-                <td className="m-gust">{v.gust != null ? kmh(v.gust) : "–"}{gf != null && gf >= 1.5 && <span className="gusty" title={`${gustiness(gf)}: gust ÷ mean ${gf.toFixed(1)}`}>!</span>}</td>
-                {showGap && <td className="m-gap">{g ? kmh(g.est) : "–"}</td>}
-              </tr>,
-              isOpen && (
-                <tr key={`${v.key}-steps`} className="m-steps">
-                  <td colSpan={7}>
-                    {steps ? <Steps steps={steps} /> : <div className="st-detail">No raw wind at this time.</div>}
-                    {gt && g && (
-                      <div className="st-gap">
-                        <b>Gap flow ~{kmh(g.est)} {compass(g.frm)}</b> · {gt.detail}
-                        {gt.flags.map((f) => <div key={f} className="st-flag">{f}</div>)}
-                      </div>
-                    )}
-                    {v.key !== s.a && <button className="text small" onClick={(e) => { e.stopPropagation(); set({ a: v.key }); }}>Show {short(v.label)} on the map</button>}
-                    {steps && shownStep(steps).key === "model" && choice.on.size > 0 && <div className="st-src">None of the switched-on corrections apply here.</div>}
-                  </td>
-                </tr>
-              ),
-            ];
-          })}
-        </tbody>
-      </table>
-      <div className="st-src">Tap a model to see how its number was made. Gust ! = gusty (gust ≥ 1.5 × mean).</div>
+    </div>
+  );
+}
+
+/** How the opened model's number at time t was made (opened from its row in the chart's table). */
+function Trace({ series, t, s, set, spot, wnTables, fits, gap, runOf, open, onClose }: {
+  series: ChartSeries[]; t: number; s: Settings; set: SetSettings; spot: Spot; wnTables: Record<string, WnTable> | null; fits: Record<string, FitUse> | null; gap: GapFile | null;
+  runOf: (m: string) => string | null; open: string; onClose: () => void;
+}) {
+  const v = modelValuesAt(series, t).find((x) => x.key === open);
+  const ser = series.find((x) => x.key === open);
+  if (!v || !ser) return null;
+  const choice = choiceOf(s.level, s.wn);
+  const uv = uvAt(ser, t);
+  const mspot: Spot = { ...spot, wn: spot.wn && (wnTables?.[v.key] ?? null), fit: fits?.[v.key] ?? null, now: ser.now ?? null, at: t };
+  const steps = uv ? trace(uv, mspot, choice, short(v.label), runOf(v.key)) : null;
+  const g = gap && s.gap ? gapAt(gap, v.key, t) : null;
+  const gt = g && gap ? gapText(gap, g, v.key, short(v.label), v.speed) : null;
+  const gf = ser.gf?.[ser.times.findIndex((tt) => tt >= t)] ?? null;
+  return (
+    <div className="m-steps" id="ptSteps">
+      <div className="st-src"><b>{short(v.label)}</b>{v.label.slice(short(v.label).length)}: {kmh(v.speed)} {unitLabel()} {v.speed >= 2 ? compass(v.from) : ""}
+        {v.gust != null && <> · gust {kmh(v.gust)}</>}{gf != null && gf >= 1.5 && <span className="gusty" title={`${gustiness(gf)}: gust ÷ mean ${gf.toFixed(1)}`}> !</span>}
+        {" "}<button className="text small" onClick={onClose}>Hide</button></div>
+      {steps ? <Steps steps={steps} /> : <div className="st-detail">No raw wind at this time.</div>}
+      {gt && g && (
+        <div className="st-gap">
+          <b>Gap flow ~{kmh(g.est)} {compass(g.frm)}</b> · {gt.detail}
+          {gt.flags.map((f) => <div key={f} className="st-flag">{f}</div>)}
+        </div>
+      )}
+      {v.key !== s.a && <button className="text small" onClick={() => set({ a: v.key })}>Show {short(v.label)} on the map</button>}
+      {steps && shownStep(steps).key === "model" && choice.on.size > 0 && <div className="st-src">None of the switched-on corrections apply here.</div>}
     </div>
   );
 }
@@ -264,7 +224,7 @@ function WxLine({ wx, labels }: { wx: Record<string, PointWx | null> | null; lab
   );
 }
 
-export function Detail({ point, pin, station, suspect = null, decoupled = false, nowWhy = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, lookAlong, labels, s, set, series, loading, setTime, onClose, onBack = null }: Props) {
+export function Detail({ point, pin, station, suspect = null, decoupled = false, nowWhy = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, labels, s, set, series, loading, setTime, onClose, onBack = null }: Props) {
   const header = useHeightVar("--hd-h", 6);
   // opened from the station view's button, which is gone now: the keyboard goes on from the way back
   const back = useRef<HTMLButtonElement>(null);
@@ -276,11 +236,6 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
   const now = Number.isFinite(s.t) ? s.t : Date.now();
   const spot: Spot = { elev: t.elev, wn: wnTables?.[s.a] ?? null, fit: null };
   const models = (series ?? []).filter((x) => x.key !== "obs" && !x.extra).map((x) => x.key);
-  // the latest-reading correction, in the corrections list: used (which reading) or why not
-  const nowUsed = (series ?? []).find((x) => x.now)?.now?.reading, nowRefused = renderUnits(nowWhy ?? (series ?? []).find((x) => x.nowWhy)?.nowWhy ?? "") || null;
-  const nowNote = !station || s.level !== 3 || !fits || !Object.values(fits).some((f) => f.nowcast) ? undefined
-    : nowRefused ? `Not used now: ${nowRefused}.`
-    : nowUsed ? `Used now: ${nowUsed.name} read ${speedText(nowUsed.spd)} at ${new Date(nowUsed.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.` : "";
   // the chart's "every correction" view: the opened model, else the map's
   const focus = open && models.includes(open) ? open : models.includes(s.a) ? s.a : models[0];
   const sun = useMemo(() => ({ lat: point.lat, lng: point.lng }), [point.lat, point.lng]);
@@ -288,12 +243,18 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
   const lines = useMemo(() => {
     if (!series) return null;
     const g = (key: string) => (gap && s.gap ? gapSeries(gap, key, short(labels[key] ?? key), "var(--gap-line)") : null);
-    if (s.chartView === "wind" && s.lines === "corr" && focus) return correctionSeries(series, focus, t.elev, g(focus)) ?? series;
+    if (s.chartView === "charts" && s.lines === "corr" && focus) {
+      const corr = correctionSeries(series, focus, t.elev, g(focus));
+      // wind shows the correction variants; the other panels (and their table columns) keep every model's own data
+      if (corr) return [...corr, ...series.filter((m) => m.key !== "obs" && !m.extra).map((m) => ({ ...m, speed: [], gust: undefined }))];
+    }
     const gl = focus ? g(focus) : null;
     return gl ? [...series, gl] : series;
   }, [series, s.chartView, s.lines, focus, gap, s.gap, labels, t.elev]);
 
-  const windFrom = series ? modelValuesAt(series, now).find((v) => v.key === s.a)?.from ?? null : null;
+  const refused = renderUnits(nowWhy ?? (series ?? []).find((x) => x.nowWhy)?.nowWhy ?? "") || null;
+  const calib = useCalib();
+  const [corr, setCorr] = useState(false);
 
   return (
     <section id="detail" aria-label="Point forecast">
@@ -306,20 +267,22 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
         {Math.abs(((bearing + 180) % 360 + 360) % 360 - 180) >= 0.5 && (
           <div id="ptLook">Map: looking {compass(bearing)} ({compass(wrap360(bearing + 180))}-wind view)</div>
         )}
-        {lookAlong && windFrom != null && <button className="text" id="ptAlong" onClick={() => lookAlong(lookingDownwind(windFrom))}>Look along wind</button>}
         <button id="ptClose" className="icon" title="Close" onClick={onClose}>✕</button>
       </header>
       {station && <Observed st={station} t={now} suspect={suspect} decoupled={decoupled} />}
-      {series && <Models series={series} t={now} s={s} set={set} spot={spot} wnTables={wnTables} fits={fits} gap={gap} terrain={t} flat={flat} bearing={bearing}
-        runOf={runOf} open={open} setOpen={setOpen} />}
+      {station && s.level === 3 && refused && <div id="ptNowWhy" className="st-src">Latest reading not used: {refused}.</div>}
+      {series && <Models series={series} t={now} s={s} terrain={t} flat={flat} />}
       {s.level === 3 && fits?.[s.a]?.err && <ErrLine err={fits[s.a].err!} label={short(labels[s.a] ?? s.a)} />}
-      <Corrections where="point" s={s} set={set} spot={{ ...spot, fit: fits?.[s.a] ?? null }} gap={gap} models={models} labels={labels} fits={fits} nowNote={nowNote} />
       <WxLine wx={wx} labels={labels} />
       <PastPrecip series={series} labels={labels} />
       {snow && <div id="ptSnow" className={snow.reverse ? "reverse" : snow.kind}>{short(labels[s.a] ?? s.a)}: {snowText(snow)}</div>}
-      <Seg name="chartView" className="seg small" value={s.chartView} onChange={(chartView) => set({ chartView })}
-        options={[["wind", "Wind"], ["weather", "Temp, precip & FZL"], ["cloud", "Cloud"], ["gram", "Windgram"]]} />
-      {s.chartView === "wind" && focus && (
+      <div className="chart-switch">
+        <Seg name="chartView" className="seg small" value={s.chartView} onChange={(chartView) => set({ chartView })}
+          options={[["charts", "Charts"], ["gram", "Windgram"]]} />
+        <CorrectionsButton changed={notBest(s)} onClick={() => setCorr(true)} />
+      </div>
+      {corr && <CorrectionsModal s={s} set={set} calib={calib} fit={fits?.[s.a] ?? null} modelLabel={short(labels[s.a] ?? s.a)} onClose={() => setCorr(false)} />}
+      {s.chartView === "charts" && focus && (
         <div className="chart-lines">
           <Seg name="lines" className="seg small" value={s.lines} onChange={(lines) => set({ lines })}
             options={[["models", "All models"], ["corr", `${short(labels[focus] ?? focus)}: every correction`]]} />
@@ -329,15 +292,19 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
         </div>
       )}
       <DayChips current={now} onPick={setTime}
-        times={s.chartView === "gram" ? gramTimes : lines ? allTimes(visiblePanels(PANELS[s.chartView], lines), lines) : []} />
+        times={s.chartView === "gram" ? gramTimes : lines ? allTimes(visiblePanels(SPOT_PANELS, lines), lines) : []} />
       {s.chartView === "gram" && (
         <Windgram lat={point.lat} lng={point.lng} elev={t.elev} model={s.a} labels={labels} band={[s.smin, s.smax]}
-          now={Date.now()} current={now} onPick={setTime} onTimes={setGramTimes} />
+          now={Date.now()} current={now} onPick={setTime} onTimes={setGramTimes} pinned={s.pt} />
       )}
       <div id="chart" style={{ opacity: loading ? 0.5 : 1 }}>
         {lines && s.chartView !== "gram" && (
-          <Chart series={lines} panels={PANELS[s.chartView]} now={Date.now()} current={now} onPick={setTime}
-            band={s.filter ? [s.smin, s.smax] : null} elev={t.elev} sun={sun} />
+          <Chart series={lines} panels={SPOT_PANELS} now={Date.now()} current={now} onPick={setTime}
+            band={s.filter ? [s.smin, s.smax] : null} elev={t.elev} sun={sun} pinned={s.pt}
+            pickable={models} openKey={open} onRowPick={(k) => { setOpen(open === k ? null : k); }}
+            belowTable={series && open && models.includes(open) && (
+              <Trace series={series} t={now} s={s} set={set} spot={spot} wnTables={wnTables} fits={fits} gap={gap} runOf={runOf} open={open} onClose={() => setOpen(null)} />
+            )} />
         )}
       </div>
     </section>
