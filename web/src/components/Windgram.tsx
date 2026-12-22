@@ -5,7 +5,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { TOUCH_QUERY, dayTicks, spacedTicks, SCRUB_PX, clampToDay, fmtDayTick, fmtReadoutTime } from "../lib/chart";
+import { TOUCH_QUERY, dayTicks, spacedTicks, SCRUB_PX, fmtDayTick, fmtReadoutTime } from "../lib/chart";
 import { compass } from "../lib/data";
 import { short } from "../lib/corrections";
 import { dirVec } from "../lib/glyph";
@@ -17,6 +17,8 @@ import {
   OM_MODELS, TOP, cloudColor, column, freezingAt, gramModel, indexAt, overRed, parseProfile, profileUrl, speedColor,
   type Cell, type Windgram as Gram,
 } from "../lib/windgram";
+import { pinLetter } from "../lib/settings";
+import { TZ } from "../lib/format";
 import { Seg } from "./Controls";
 
 const HOUR = 3600e3;
@@ -37,7 +39,12 @@ interface Props {
   now: number;
   current: number;
   onPick?: (t: number) => void;
+  /** Pinned times (ms): a lettered line each (A, B, C), matching the time bar flags. */
+  pinned?: number[];
 }
+
+const clockFmt = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, hour: "numeric", minute: "2-digit", hour12: false });
+const fmtClock = (t: number) => clockFmt.format(t);
 
 async function fetchProfile(model: string, lat: number, lng: number): Promise<Gram> {
   const r = await fetch(profileUrl(model, lat, lng));
@@ -89,7 +96,7 @@ const fmtCellRow = (c: Cell): string =>
     c.rh != null ? `RH ${Math.round(c.rh)}%` : null,
     c.cloud != null ? `cloud ${Math.round(c.cloud)}%` : null].filter(Boolean).join(" · ");
 
-export function Windgram({ lat, lng, elev, model, labels, band, now, current, onPick, onTimes }: Props) {
+export function Windgram({ lat, lng, elev, model, labels, band, now, current, onPick, onTimes, pinned = [] }: Props) {
   const [pickModel, setModel] = useState<string | null>(null);
   const m = pickModel ?? gramModel(model);
   const [shade, setShade] = useState<"wind" | "cloud">("cloud");
@@ -97,6 +104,8 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
   const svgRef = useRef<SVGSVGElement>(null);
   const lastPick = useRef<number | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
+  /** Relative slide: the pointer x and cursor time where the drag began. */
+  const drag = useRef<{ x: number; t: number } | null>(null);
   const [hover, setHover] = useState<number | null>(null);
   const touch = useMemo(() => typeof matchMedia === "function" && matchMedia(TOUCH_QUERY).matches, []);
   const q = useQuery({
@@ -122,14 +131,28 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
   const fz = useMemo(() => (g ? g.times.map((_, i) => freezingAt(g, i, floor)) : []), [g, floor]);
   const night = useMemo(() => (g && t1 > t0 ? [nights(t0, t1, lat, lng), nights(t0, t1, lat, lng, CIVIL_ALT)] : null), [g, t0, t1, lat, lng]);
 
+  // sunrise / sunset instants (the edges of the night stretches inside the range), labelled when 40 px apart
+  const sunTimes = useMemo(() => (night ? night[0].flatMap(([a, b]) => [
+    ...(a > t0 ? [{ t: a, rise: false }] : []), ...(b < t1 ? [{ t: b, rise: true }] : []),
+  ]).sort((p, q) => p.t - q.t) : []), [night, t0, t1]);
+  const sunLabel = useMemo(() => {
+    const out = new Set<number>();
+    let last = -1e9;
+    for (const { t } of sunTimes) { const px = x(t); if (px - last >= 40) { out.add(t); last = px; } }
+    return out;
+  }, [sunTimes, W, t0, t1]);
+
   const tAt = (clientX: number) => {
     const px = clientX - (svgRef.current?.getBoundingClientRect().left ?? 0);
     const t = t0 + ((px - M.l) / (W - M.l - M.r)) * (t1 - t0);
     return Math.round(Math.min(t1, Math.max(t0, t)) / HOUR) * HOUR;
   };
   const pick = (e: PointerEvent) => {
-    // touch / pen: stay inside the chosen day (change day with the chips)
-    const t = clampToDay(tAt(e.clientX), current);
+    // touch / pen: move the cursor by the drag distance (not to the finger), across all days
+    const d = drag.current;
+    if (!d || !g) return;
+    const raw = d.t + ((e.clientX - d.x) / (W - M.l - M.r)) * (t1 - t0);
+    const t = g.times[indexAt(g, Math.min(t1, Math.max(t0, raw)))];
     if (t !== lastPick.current) { lastPick.current = t; onPick?.(t); }
   };
   const hit = {
@@ -137,6 +160,7 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
     // (> SCRUB_PX, more horizontal than vertical) moves the time; taps and vertical scrolls do nothing.
     onPointerDown: (e: PointerEvent<SVGRectElement>) => {
       lastPick.current = null;
+      drag.current = null;
       if (e.pointerType === "mouse") { if (e.button === 0) onPick?.(tAt(e.clientX)); return; }
       start.current = { x: e.clientX, y: e.clientY };
     },
@@ -148,11 +172,12 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
         const dx = Math.abs(e.clientX - s.x), dy = Math.abs(e.clientY - s.y);
         if (dx <= SCRUB_PX || dx <= dy) return;
         e.currentTarget.setPointerCapture(e.pointerId);
+        drag.current = { x: e.clientX, t: current };
       }
       pick(e);
     },
-    onPointerUp: () => { start.current = null; },
-    onPointerCancel: () => { start.current = null; },
+    onPointerUp: () => { start.current = null; drag.current = null; },
+    onPointerCancel: () => { start.current = null; drag.current = null; },
     onPointerLeave: () => { start.current = null; setHover(null); },
   };
 
@@ -197,8 +222,22 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
               );
             })}
             {night?.map((ns, k) => ns.map(([a, b]) => (
-              <rect key={`n${k}-${a}`} x={x(a)} width={Math.max(0, x(b) - x(a))} y={M.t} height={y(lo) - M.t} className={k ? "night dark" : "night"} />
+              <rect key={`n${k}-${a}`} x={x(a)} width={Math.max(0, x(b) - x(a))} y={M.t} height={y(lo) - M.t} className={k ? "gram-night dark" : "gram-night"} />
             )))}
+            {/* day band along the top of the grid: gold by day, navy by night, mid-blue in twilight */}
+            {night && (
+              <g className="gram-band">
+                <rect x={M.l} y={M.t - 6} width={W - M.l - M.r} height={5} className="gram-day-band" />
+                {night[0].map(([a, b]) => <rect key={`bn${a}`} x={x(a)} width={Math.max(0, x(b) - x(a))} y={M.t - 6} height={5} className="gram-night-band" />)}
+                {night[1].map(([a, b]) => <rect key={`bc${a}`} x={x(a)} width={Math.max(0, x(b) - x(a))} y={M.t - 6} height={5} className="gram-dark-band" />)}
+                {sunTimes.map(({ t, rise }) => (
+                  <g key={`s${t}`}>
+                    <line x1={x(t)} x2={x(t)} y1={M.t - 6} y2={y(lo)} className="gram-sunline" />
+                    {sunLabel.has(t) && <text x={x(t) + (rise ? 2 : -2)} y={M.t + 9} textAnchor={rise ? "start" : "end"} className="gram-suntxt">{rise ? "↑" : "↓"}{fmtClock(t)}</text>}
+                  </g>
+                ))}
+              </g>
+            )}
             {/* ground under the spot */}
             <rect x={M.l} width={W - M.l - M.r} y={y(floor)} height={Math.max(0, y(lo) - y(floor))} className="gram-ground" />
             {zTicks.map((z) => (
@@ -227,6 +266,13 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
               <g key={t}>
                 <line x1={x(t)} x2={x(t)} y1={M.t} y2={y(lo)} className="grid gram-day" />
                 <text x={x(t) + 3} y={H - 6} className="tick">{fmtDayTick(t)}</text>
+              </g>
+            ))}
+            {pinned.map((t, i) => t >= t0 && t <= t1 && (
+              <g key={`p${i}`} className="gram-pin">
+                <line x1={x(t)} x2={x(t)} y1={M.t} y2={y(lo)} />
+                <rect x={x(t) - 5} y={y(lo) - 13} width={10} height={12} rx={2} />
+                <text x={x(t)} y={y(lo) - 4} textAnchor="middle">{pinLetter(i)}</text>
               </g>
             ))}
             {now >= t0 && now <= t1 && <line x1={x(now)} x2={x(now)} y1={M.t} y2={y(lo)} className="now" />}
