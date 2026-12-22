@@ -12,7 +12,7 @@ import { gapRelevant } from "../lib/gap";
 import { choiceOf, mapUniforms, mapWind, readingStatus } from "../lib/pipeline";
 import { wnTableFor, wnTablesFor } from "../lib/windninja";
 import { useDismissed } from "../hooks/useDismissed";
-import { useSettings } from "../hooks/useSettings";
+import { flushSettingsUrl, useSettings } from "../hooks/useSettings";
 import { useThrottled } from "../hooks/useThrottled";
 import type { PinView } from "./PinsTab";
 import { terrainView, useTerrainPyramid } from "../hooks/useTerrain";
@@ -263,7 +263,10 @@ function Main() {
       if (!terrain || !current()) return; // outside the area, or something else was opened or closed meanwhile
     }
     const placeholder = station?.name || name || (map ? nearbyName(map, [lng, lat]) : null) || "Name this place";
-    if (!pointRef.current && PHONE.matches && !history.state?.detail) history.pushState({ detail: 1 }, "", location.href);
+    if (!pointRef.current && PHONE.matches && !history.state?.detail) {
+      flushSettingsUrl(); // the new entry copies the URL: not a stale one
+      history.pushState({ detail: 1 }, "", location.href);
+    }
     setPoint({ id: ++pointIds, lng, lat, nx, ny, terrain, pinId: pin?.id ?? null, stationId: station?.id ?? null, station, placeholder });
   }, [manifest, map, opens]);
 
