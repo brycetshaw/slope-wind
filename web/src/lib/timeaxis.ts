@@ -29,7 +29,7 @@ export function timeAxis(t0: number, t1: number, slow: [number, number][], weigh
     while (lo < hi) { const m = (lo + hi + 1) >> 1; if (arr[m] <= v) lo = m; else hi = m - 1; }
     return lo;
   };
-  if (ts.length < 2) return { pos: (t) => Math.min(1, Math.max(0, (t - t0) / span)), time: (u) => t0 + Math.min(1, Math.max(0, u)) * span };
+  if (ts.length < 2) return { pos: (t) => Math.min(1, Math.max(0, (t - t0) / span)), time: (u) => t0 + Math.min(1, Math.max(0, u)) * (t1 - t0) };
   return {
     pos: (t) => {
       const c = Math.min(t1, Math.max(t0, t));
