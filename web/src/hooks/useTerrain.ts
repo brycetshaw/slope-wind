@@ -28,12 +28,15 @@ interface Entry {
 export function useTerrainPyramid(map: MapLibreMap | null, layer: SlopeWindLayer | null, ready: boolean,
   meta: TerrainMeta | null | undefined, view: number, onError: (msg: string) => void): Tile | null {
   const loaded = useRef(new Map<string, Entry>());
+  const loadedFor = useRef<SlopeWindLayer | null>(null);
   const [coarse, setCoarse] = useState<Tile | null>(null);
   const err = useRef(onError);
   err.current = onError;
 
   useEffect(() => {
     if (!map || !layer?.gl || !ready || !meta) return;
+    // a new layer (the map was made anew after a lost GL context): the old textures are gone
+    if (loadedFor.current !== layer) { loaded.current = new Map(); loadedFor.current = layer; }
     const tiles = loaded.current;
     const push = () => layer.setTiles([...tiles.values()].filter((v) => v.handle).sort((a, b) => a.rank - b.rank).map((v) => v.handle!));
     const now = performance.now();

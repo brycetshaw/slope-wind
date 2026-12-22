@@ -71,7 +71,7 @@ export function useWind(manifest: Manifest | null, a: string, b: string, compare
     enabled: !!manifest && !!need && Number.isFinite(t),
     placeholderData: keepPreviousData,
     staleTime: Infinity,
-    gcTime: MIN, // frames are big; lib/frames keeps the raw tiles
+    gcTime: 15_000, // frames are big (MBs each; a drag across the week made ~200 of them); lib/frames keeps the raw tiles
   }).data ?? null;
 }
 
@@ -222,7 +222,7 @@ export function useSnow(manifest: Manifest | null, model: string, t: number, on:
     enabled: on && !!manifest && !!need && Number.isFinite(t),
     placeholderData: keepPreviousData,
     staleTime: Infinity,
-    gcTime: MIN,
+    gcTime: 15_000,
   }).data ?? null;
 }
 
