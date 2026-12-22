@@ -392,6 +392,22 @@ interface TerrainLike {
   };
 }
 
+/** A wind texture and its mask, reused from one time step to the next; rects: the patches last written. */
+interface WindSlot {
+  nx: number;
+  ny: number;
+  tex: WebGLTexture;
+  mask: WebGLTexture;
+  rects: { x0: number; y0: number; w: number; h: number }[];
+}
+
+let zeroBuf = new Uint8Array(0);
+/** n zero bytes (a shared buffer, grown as needed). */
+function zeros(n: number): Uint8Array {
+  if (zeroBuf.length < n) zeroBuf = new Uint8Array(n);
+  return zeroBuf.subarray(0, n);
+}
+
 export class SlopeWindLayer implements CustomLayerInterface {
   readonly id = "slope-wind";
   readonly type = "custom" as const;
@@ -400,6 +416,8 @@ export class SlopeWindLayer implements CustomLayerInterface {
   windB: WebGLTexture | null = null;
   validA: WebGLTexture | null = null;   // R8 masks: which cells of windA / windB are loaded
   validB: WebGLTexture | null = null;
+  private slotA: WindSlot | null = null;
+  private slotB: WindSlot | null = null;
   wbounds: NormBounds | null = null;    // the wind textures' grid (full, or the overview)
   params: Partial<LayerParams> = {};
   split = 0.5;                // swipe position, fraction of canvas width
@@ -488,24 +506,46 @@ export class SlopeWindLayer implements CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
-  /** A full-size wind texture (zeros) and mask, filled where the field has patches (texSubImage2D per tile). */
-  private windTex(f: Field | null): [WebGLTexture | null, WebGLTexture | null] {
+  /**
+   * Fill a slot's full-size wind texture and mask where the field has patches (texSubImage2D per tile).
+   * The textures are kept while the grid's size stays (every time step would otherwise free and allocate
+   * several MB of GPU memory: on phones that churn ends in a lost WebGL context); only the mask of the
+   * previous patches is cleared (the shader discards where the mask is 0, so stale wind there is unseen).
+   */
+  private fillWind(slot: WindSlot | null, f: Field | null): WindSlot | null {
     const gl = this.gl!;
-    if (!f) return [null, null];
+    if (!f) { this.dropWind(slot); return null; }
     const { nx, ny } = f.grid;
-    const t = this.tex(gl.RGBA16F, gl.RGBA, gl.FLOAT, nx, ny, null, gl.LINEAR);
-    for (const p of f.patches) gl.texSubImage2D(gl.TEXTURE_2D, 0, p.x0, p.y0, p.w, p.h, gl.RGBA, gl.FLOAT, p.data);
-    const m = this.tex(gl.R8, gl.RED, gl.UNSIGNED_BYTE, nx, ny, null, gl.LINEAR);
+    if (!slot || slot.nx !== nx || slot.ny !== ny) {
+      this.dropWind(slot);
+      slot = {
+        nx, ny, rects: [],
+        tex: this.tex(gl.RGBA16F, gl.RGBA, gl.FLOAT, nx, ny, null, gl.LINEAR),
+        mask: this.tex(gl.R8, gl.RED, gl.UNSIGNED_BYTE, nx, ny, null, gl.LINEAR),
+      };
+    }
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.bindTexture(gl.TEXTURE_2D, slot.mask);
+    for (const r of slot.rects) gl.texSubImage2D(gl.TEXTURE_2D, 0, r.x0, r.y0, r.w, r.h, gl.RED, gl.UNSIGNED_BYTE, zeros(r.w * r.h));
     for (const p of f.patches) gl.texSubImage2D(gl.TEXTURE_2D, 0, p.x0, p.y0, p.w, p.h, gl.RED, gl.UNSIGNED_BYTE, p.ok);
-    return [t, m];
+    gl.bindTexture(gl.TEXTURE_2D, slot.tex);
+    for (const p of f.patches) gl.texSubImage2D(gl.TEXTURE_2D, 0, p.x0, p.y0, p.w, p.h, gl.RGBA, gl.FLOAT, p.data);
+    slot.rects = f.patches.map(({ x0, y0, w, h }) => ({ x0, y0, w, h }));
+    return slot;
+  }
+
+  private dropWind(slot: WindSlot | null): void {
+    if (slot) { this.gl?.deleteTexture(slot.tex); this.gl?.deleteTexture(slot.mask); }
   }
 
   /** The wind (or snow transport) fields to draw: A, and B for compare / the prior week. Both on the same grid. */
   setWind(a: Field | null, b: Field | null): void {
-    const gl = this.gl!;
-    for (const t of [this.windA, this.windB, this.validA, this.validB]) if (t) gl.deleteTexture(t);
-    [this.windA, this.validA] = this.windTex(a);
-    [this.windB, this.validB] = this.windTex(b);
+    this.slotA = this.fillWind(this.slotA, a);
+    this.slotB = this.fillWind(this.slotB, b);
+    this.windA = this.slotA?.tex ?? null;
+    this.validA = this.slotA?.mask ?? null;
+    this.windB = this.slotB?.tex ?? null;
+    this.validB = this.slotB?.mask ?? null;
     const g = (a ?? b)?.grid;
     this.wbounds = g ? normBounds(g) : null;
     this.map?.triggerRepaint();

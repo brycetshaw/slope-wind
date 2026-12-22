@@ -1,5 +1,5 @@
 import type { Map as MapLibreMap } from "maplibre-gl";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { SlopeWindLayer } from "../lib/layer";
 
 /** Drag handle splitting the map between model A (left) and B (right). */
@@ -7,6 +7,8 @@ export function Swipe({ map, layer, hidden, labelA, labelB }: {
   map: MapLibreMap | null; layer: SlopeWindLayer | null; hidden: boolean; labelA: string; labelB: string;
 }) {
   const [split, setSplit] = useState(layer?.split ?? 0.5);
+  // a map made anew (after a lost GL context) has a new layer: give it the handle's position
+  useEffect(() => { if (layer) { layer.split = split; map?.triggerRepaint(); } }, [layer]); // eslint-disable-line react-hooks/exhaustive-deps
   const start = (e: React.PointerEvent) => {
     if (!map || !layer) return;
     e.preventDefault();

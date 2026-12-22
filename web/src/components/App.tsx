@@ -2,7 +2,7 @@
 // MapLibre and the WebGL layer are driven imperatively from effects; everything else is React.
 
 import maplibregl from "maplibre-gl";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { setUnit } from "../lib/units";
 import { useMap } from "../hooks/useMap";
 import { usePins } from "../hooks/usePins";
@@ -12,7 +12,8 @@ import { gapRelevant } from "../lib/gap";
 import { choiceOf, mapUniforms, mapWind, readingStatus } from "../lib/pipeline";
 import { wnTableFor, wnTablesFor } from "../lib/windninja";
 import { useDismissed } from "../hooks/useDismissed";
-import { useSettings } from "../hooks/useSettings";
+import { flushSettingsUrl, useSettings } from "../hooks/useSettings";
+import { useThrottled } from "../hooks/useThrottled";
 import type { PinView } from "./PinsTab";
 import { terrainView, useTerrainPyramid } from "../hooks/useTerrain";
 import { keyTimes, stepKey } from "../lib/keytimes";
@@ -75,11 +76,34 @@ type ModelPoint = PointState & { terrain: Terrain };
 
 let pointIds = 0;
 
+/** How often the map, the URL and the network follow a dragged time at most (the cursor and chart readouts follow every step). */
+const MAP_TIME_MS = 200;
+
+/** An error anywhere used to unmount everything, leaving the black page: offer a reload instead. */
+class Boundary extends Component<{ children: ReactNode }, { err: Error | null }> {
+  state = { err: null as Error | null };
+  static getDerivedStateFromError(err: Error) { return { err }; }
+  componentDidCatch(err: Error) { console.error(err); }
+  render() {
+    if (!this.state.err) return this.props.children;
+    return (
+      <div role="alert" style={{ position: "fixed", inset: 0, display: "grid", placeContent: "center", gap: 12, color: "#eee", textAlign: "center", padding: 24 }}>
+        <p>Something went wrong.</p>
+        <button type="button" onClick={() => location.reload()}>Reload</button>
+      </div>
+    );
+  }
+}
+
 export function App() {
+  return <Boundary><Main /></Boundary>;
+}
+
+function Main() {
   const [toastState, toast] = useToast();
   const toastStay = useCallback((msg: string) => toast(msg, 0), [toast]);
   const mapEl = useRef<HTMLDivElement>(null);
-  const { map, layer, ready, bearing, view } = useMap(mapEl, wide);
+  const { map, layer, ready, bearing, view, lost, remount } = useMap(mapEl, wide);
   const [s, set] = useSettings();
   setUnit(s.units);  // before anything below formats a speed: lib/units.ts holds the unit for the display text
   const manifest = useManifest(toastStay);
@@ -103,6 +127,9 @@ export function App() {
   const times = useMemo(() => hourlyTimes(manifest), [manifest]);
   const keyed = useMemo(() => keyTimes(times), [times]);
   const setTime = useCallback((t: number) => { if (times.length) set({ t: clampTime(times, t) }); }, [times, set]);
+  // the time the map and the loads follow: a drag steps s.t many times a second; each step meant new
+  // frames, a texture upload and a burst of requests (rate-limited here, the last step always applied)
+  const tMap = useThrottled(s.t, MAP_TIME_MS);
 
   // when the data changes: keep the models and the time valid
   useEffect(() => {
@@ -128,8 +155,8 @@ export function App() {
     ...(pinsShown ? spots.map((p) => [p.lng, p.lat] as const) : []),
   ], [modelPoint, pinsShown, spots]);
   const need = useNeed(map, ready, view, manifest, points);
-  const wind = useWind(manifest, s.a, s.b, s.compare !== "off" && !snowView, s.t, need);
-  const snow = useSnow(manifest, s.a, s.t, snowView, need);
+  const wind = useWind(manifest, s.a, s.b, s.compare !== "off" && !snowView, tMap, need);
+  const snow = useSnow(manifest, s.a, tMap, snowView, need);
   useEffect(() => {
     if (!manifest || !layer?.gl || !ready) return;
     if (snowView) layer.setWind(snow?.win.view ?? null, snow?.prior.view ?? null);
@@ -211,7 +238,7 @@ export function App() {
   const pinsDrawn = useMemo(() => (mapView ? pinsOnMap(pins, mapView.box, mapView.zoom, point?.pinId ?? null) : { shown: [], cards: new Set<string>() }),
     [pins, mapView, point?.pinId]);
   const pinsActive = useMemo(() => new Set((pinsShown ? spots : pinsDrawn.shown).map((p) => p.id)), [spots, pinsShown, pinsDrawn]);
-  const pinData = usePinData(manifest, spots, s.a, s.t, pinsActive);
+  const pinData = usePinData(manifest, spots, s.a, tMap, pinsActive);
   const wnFile = useWindNinja();
   const pinViews = useMemo(() => {
     const out = new Map<string, PinView>();
@@ -236,7 +263,10 @@ export function App() {
       if (!terrain || !current()) return; // outside the area, or something else was opened or closed meanwhile
     }
     const placeholder = station?.name || name || (map ? nearbyName(map, [lng, lat]) : null) || "Name this place";
-    if (!pointRef.current && PHONE.matches && !history.state?.detail) history.pushState({ detail: 1 }, "", location.href);
+    if (!pointRef.current && PHONE.matches && !history.state?.detail) {
+      flushSettingsUrl(); // the new entry copies the URL: not a stale one
+      history.pushState({ detail: 1 }, "", location.href);
+    }
     setPoint({ id: ++pointIds, lng, lat, nx, ny, terrain, pinId: pin?.id ?? null, stationId: station?.id ?? null, station, placeholder });
   }, [manifest, map, opens]);
 
@@ -336,8 +366,8 @@ export function App() {
     return classify(q, p, point.terrain);
   }, [snowView, snow, modelPoint, choice, globalFit]);
   const spotWx = useMemo(() => modelPoint && { nx: modelPoint.nx, ny: modelPoint.ny, elev: modelPoint.terrain.elev }, [modelPoint]);
-  const pointWx = useWeather(manifest, s.a, spotWx, s.t);
-  const pointWxAll = useWeatherAll(manifest, spotWx, s.t);
+  const pointWx = useWeather(manifest, s.a, spotWx, tMap);
+  const pointWxAll = useWeatherAll(manifest, spotWx, tMap);
   const runOf = useCallback((m: string) => {
     const mm = manifest?.models[m];
     return mm && manifest ? describeRun(manifest, m, bracket(mm, s.t)) : null;
@@ -420,19 +450,25 @@ export function App() {
   };
   const selectTab = (which: Tab) => { setTab(which); setCollapsed(false); };
   const now = Number.isFinite(s.t) ? s.t : Date.now();
+  const mapNow = Number.isFinite(tMap) ? tMap : Date.now();
   const center = useMemo(() => (map ? map.getCenter() : null), [map, view]);
   // ~400 stations over BC + Alberta: only those in view, none when zoomed far out, thinned so markers don't pile up
   const stationsShown = useMemo(() => {
     if (!map || !stationData) return [];
     const b = map.getBounds();
     const box = { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() };
-    return stationsInView(stationData.stations, box, map.getZoom(), (st) => !!obsAt(st, now), point?.stationId ?? null);
-  }, [map, stationData, view, now, point?.stationId]);
+    return stationsInView(stationData.stations, box, map.getZoom(), (st) => !!obsAt(st, mapNow), point?.stationId ?? null);
+  }, [map, stationData, view, mapNow, point?.stationId]);
   const label = (k: string) => manifest?.models[k]?.label ?? "";
 
   return (
     <>
       <div id="map" ref={mapEl} aria-label="Map" />
+      {lost && (
+        <button type="button" onClick={remount} style={{ position: "fixed", top: "40%", left: "50%", transform: "translateX(-50%)", zIndex: 5, padding: "10px 16px" }}>
+          Map paused. Tap to reload the map
+        </button>
+      )}
       <Heading map={map} />
       <Swipe map={map} layer={layer} hidden={s.compare !== "swipe"} labelA={label(s.a)} labelB={label(s.b)} />
 
@@ -489,7 +525,7 @@ export function App() {
       )}
       {map && provOnMap.map((site) => <ProvMarker key={site.id} map={map} site={site} onClick={(x) => openProv(x, null)} />)}
       {map && stationsShown.filter((st) => s.stations || st.id === point?.stationId).map((st) => (
-        <StationMarker key={st.id} map={map} st={st} t={now} open={st.id === point?.stationId} bearing={bearing} onClick={(x) => openStation(x, false)} />
+        <StationMarker key={st.id} map={map} st={st} t={mapNow} open={st.id === point?.stationId} bearing={bearing} onClick={(x) => openStation(x, false)} />
       ))}
     </>
   );
