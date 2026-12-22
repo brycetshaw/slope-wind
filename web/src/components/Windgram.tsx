@@ -230,7 +230,7 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
                 <rect x={M.l} y={M.t - 6} width={W - M.l - M.r} height={5} className="gram-day-band" />
                 {night[0].map(([a, b]) => <rect key={`bn${a}`} x={x(a)} width={Math.max(0, x(b) - x(a))} y={M.t - 6} height={5} className="gram-night-band" />)}
                 {night[1].map(([a, b]) => <rect key={`bc${a}`} x={x(a)} width={Math.max(0, x(b) - x(a))} y={M.t - 6} height={5} className="gram-dark-band" />)}
-                {sunTimes.map(({ t, rise }) => (
+                {sunTimes.map(({ t }) => (
                   <g key={`s${t}`}>
                     <line x1={x(t)} x2={x(t)} y1={M.t - 6} y2={y(lo)} className="gram-sunline" />
                   </g>
