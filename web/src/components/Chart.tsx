@@ -81,6 +81,24 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
   const all = allTimes(panels, series);
   const shown = series.filter((s) => panels.some((P) => valuesOf(s, P.field)?.length));
 
+  // Readout column widths from the data: the longest cell text (and header) over every model and every time of the view,
+  // so the table never reflows as the cursor moves. Depends on series and panels, not on the cursor.
+  const cellOf = (s: ChartSeries, P: Panel, t: number): string | null => {
+    const txt = valueAt(s, P, t, fmtCell);
+    return txt == null ? null : P.field === "precip" ? txt.replace(/ cm snow/g, " cm ❄") : txt;
+  };
+  const colCh = useMemo(() => {
+    const ch: Record<string, number> = {};
+    for (const P of panels) {
+      let n = uText(P.short || P.title.split(",")[0]).length;
+      for (const s of shown) for (const t of all) n = Math.max(n, cellOf(s, P, t)?.length ?? 1);
+      ch[P.field] = n + 1;
+    }
+    ch.time = Math.max(0, ...all.map((t) => fmtReadoutTime(t).length)) + 1;
+    return ch;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [series, which]);
+
   const W = width || 360, heights = panels.map((P) => P.h ?? (panels.length === 1 ? 130 : 96));
   const H = M.t + heights.reduce((a, b) => a + b, 0) + (panels.length - 1) * GAP + M.b;
   const t0 = span ? span[0] : all.length ? Math.min(...all) : 0, t1 = span ? span[1] : all.length ? Math.max(...all) : 0;
@@ -150,8 +168,8 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
       {!span && <div className="readout-wrap"><table className="readout">
         <thead>
           <tr>
-            <th className="ro-time">{fmtReadoutTime(current)}</th>
-            {panels.map((P) => <th key={P.field} className={`ro-${P.field}`}>{uText(P.short || P.title.split(",")[0])}</th>)}
+            <th className="ro-time" style={{ minWidth: `${colCh.time}ch` }}>{fmtReadoutTime(current)}</th>
+            {panels.map((P) => <th key={P.field} className={`ro-${P.field}`} style={{ minWidth: `${colCh[P.field]}ch` }}>{uText(P.short || P.title.split(",")[0])}</th>)}
           </tr>
         </thead>
         <tbody>
@@ -163,7 +181,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
                 onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onRowPick?.(s.key); } },
               } : {})}>
               <td className="ro-label"><Key color={s.color} />{pickable.includes(s.key) && <span className="m-caret">{openKey === s.key ? "▾" : "▸"}</span>}<Label text={s.label} /></td>
-              {panels.map((P) => <td key={P.field} className={`ro-${P.field}`}>{valueAt(s, P, current, fmtCell) ?? "–"}</td>)}
+              {panels.map((P) => <td key={P.field} className={`ro-${P.field}`} title={P.field === "precip" ? valueAt(s, P, current, fmtCell) ?? undefined : undefined}>{cellOf(s, P, current) ?? "–"}</td>)}
             </tr>
           ))}
         </tbody>

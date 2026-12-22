@@ -177,12 +177,7 @@ svg.chart rect:focus { outline: none; }
 .readout td:first-child { text-align: left; color: var(--text-2); white-space: nowrap; width: 99%; }
 .readout td:first-child i { display: inline-block; width: 10px; height: 3px; vertical-align: middle; margin-right: 5px; }
 .readout .ro-grid { font-size: 11px; opacity: .7; }
-.readout .ro-speed { min-width: 11ch; }
-.readout .ro-temp { min-width: 5.5ch; }
-.readout .ro-precip { min-width: 12ch; }
-.readout .ro-fzl { min-width: 6ch; }
-.readout .ro-cloud, .readout .ro-clow, .readout .ro-cmid, .readout .ro-chigh { min-width: 4.5ch; }
-.readout th.ro-time { min-width: 9ch; }
+
 .readout .m-caret { color: var(--text-2); display: inline-block; width: 12px; font-size: 10px; }
 .readout tr.pick { cursor: pointer; }
 .readout tr.pick:hover, .readout tr.pick.open { background: #ffffff0a; }
