@@ -19,11 +19,14 @@ import {
 } from "../lib/windgram";
 import { pinLetter } from "../lib/settings";
 import { TZ } from "../lib/format";
+import { timeAxis } from "../lib/timeaxis";
 import { Seg } from "./Controls";
 
 const HOUR = 3600e3;
 const M = { l: 40, r: 8, t: 28, b: 20 };
 const H = 300;
+/** Width per hour of night (sun more than 6° down) relative to day and twilight. */
+const NIGHT_W = 0.28;
 
 interface Props {
   lat: number;
@@ -119,40 +122,65 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
   const floor = Math.max(0, Math.floor(elev));
   const W = width || 360;
   const t0 = g?.times[0] ?? 0, t1 = g?.times[g.times.length - 1] ?? 1;
-  const x = (t: number) => M.l + ((t - t0) / (t1 - t0 || 1)) * (W - M.l - M.r);
-  // column edges halfway to the neighbouring times (ECMWF and GDPS go 3-hourly further out)
-  const edge = (i: number, side: -1 | 1): number => {
-    const ts = g!.times, j = i + side;
-    return j < 0 || j >= ts.length ? (side < 0 ? M.l : W - M.r) : (x(ts[i]) + x(ts[j])) / 2;
-  };
   const lo = Math.max(0, floor - 100);
   const y = (z: number) => M.t + ((TOP - z) / (TOP - lo)) * (H - M.t - M.b);
   const cols = useMemo(() => (g ? g.times.map((_, i) => column(g, i, floor)) : []), [g, floor]);
   const fz = useMemo(() => (g ? g.times.map((_, i) => freezingAt(g, i, floor)) : []), [g, floor]);
   const night = useMemo(() => (g && t1 > t0 ? [nights(t0, t1, lat, lng), nights(t0, t1, lat, lng, CIVIL_ALT)] : null), [g, t0, t1, lat, lng]);
 
-  // sunrise / sunset instants (the edges of the night stretches inside the range), labelled when 40 px apart
+  // time axis: full night (beyond civil twilight) is squeezed so daytime gets the plot
+  const ax = useMemo(() => timeAxis(t0, t1, night ? night[1] : [], NIGHT_W), [night, t0, t1]);
+  const PW = W - M.l - M.r;
+  const x = (t: number) => M.l + ax.pos(t) * PW;
+  const tOfX = (px: number) => ax.time((px - M.l) / PW);
+  // column edges halfway to the neighbouring times (ECMWF and GDPS go 3-hourly further out)
+  const edge = (i: number, side: -1 | 1): number => {
+    const ts = g!.times, j = i + side;
+    return j < 0 || j >= ts.length ? (side < 0 ? M.l : W - M.r) : (x(ts[i]) + x(ts[j])) / 2;
+  };
+
+  // sunrise / sunset instants (the edges of the night stretches inside the range)
   const sunTimes = useMemo(() => (night ? night[0].flatMap(([a, b]) => [
     ...(a > t0 ? [{ t: a, rise: false }] : []), ...(b < t1 ? [{ t: b, rise: true }] : []),
   ]).sort((p, q) => p.t - q.t) : []), [night, t0, t1]);
-  const sunLabel = useMemo(() => {
-    const out = new Set<number>();
-    let last = -1e9;
-    for (const { t } of sunTimes) { const px = x(t); if (px - last >= 40) { out.add(t); last = px; } }
+  // labels: a night's sunset and sunrise share one label (one line if the gap is wide, else two lines),
+  // centred on the gap; any label that would overlap the previous one is dropped
+  const sunLabels = useMemo(() => {
+    const CH = 5.2, PAD = 3;
+    const groups: { ts: { t: number; rise: boolean }[] }[] = [];
+    for (const e of sunTimes) {
+      const lastG = groups[groups.length - 1];
+      if (!e.rise || !lastG || lastG.ts.length !== 1 || lastG.ts[0].rise) groups.push({ ts: [e] });
+      else lastG.ts.push(e);
+    }
+    const out: { key: number; cx: number; lines: string[] }[] = [];
+    let right = -1e9;
+    for (const { ts } of groups) {
+      const txt = ts.map(({ t, rise }) => `${rise ? "↑" : "↓"}${fmtClock(t)}`);
+      const xs = ts.map(({ t }) => x(t));
+      const mid = (xs[0] + xs[xs.length - 1]) / 2;
+      const one = txt.join(" ");
+      const lines = ts.length === 2 && (xs[1] - xs[0]) >= one.length * CH + 6 ? [one] : txt;
+      const w = Math.max(...lines.map((l) => l.length)) * CH;
+      const cx = Math.min(W - M.r - w / 2, Math.max(M.l + w / 2, mid));
+      if (cx - w / 2 < right + PAD) continue;
+      right = cx + w / 2;
+      out.push({ key: ts[0].t, cx, lines });
+    }
     return out;
-  }, [sunTimes, W, t0, t1]);
+  }, [sunTimes, W, ax]);
 
   const tAt = (clientX: number) => {
     const px = clientX - (svgRef.current?.getBoundingClientRect().left ?? 0);
-    const t = t0 + ((px - M.l) / (W - M.l - M.r)) * (t1 - t0);
-    return Math.round(Math.min(t1, Math.max(t0, t)) / HOUR) * HOUR;
+    return Math.round(tOfX(px) / HOUR) * HOUR;
   };
   const pick = (e: PointerEvent) => {
     // touch / pen: move the cursor by the drag distance (not to the finger), across all days
     const d = drag.current;
     if (!d || !g) return;
-    const raw = d.t + ((e.clientX - d.x) / (W - M.l - M.r)) * (t1 - t0);
-    const t = g.times[indexAt(g, Math.min(t1, Math.max(t0, raw)))];
+    // the start time's x plus the finger's travel, mapped back through the (non-linear) axis
+    const raw = tOfX(x(d.t) + (e.clientX - d.x));
+    const t = g.times[indexAt(g, raw)];
     if (t !== lastPick.current) { lastPick.current = t; onPick?.(t); }
   };
   const hit = {
@@ -260,8 +288,10 @@ export function Windgram({ lat, lng, elev, model, labels, band, now, current, on
                 </g>
               );
             })))}
-            {sunTimes.filter(({ t }) => sunLabel.has(t)).map(({ t, rise }) => (
-              <text key={`st${t}`} x={x(t) + (rise ? 2 : -2)} y={M.t + 9} textAnchor={rise ? "start" : "end"} className="gram-suntxt">{rise ? "↑" : "↓"}{fmtClock(t)}</text>
+            {sunLabels.map(({ key, cx, lines }) => (
+              <text key={`st${key}`} x={cx} textAnchor="middle" className="gram-suntxt">
+                {lines.map((l, k) => <tspan key={k} x={cx} y={M.t + 9 + k * 10}>{l}</tspan>)}
+              </text>
             ))}
             {fzPath && <path d={fzPath} className="gram-fz" />}
             {spacedTicks(dayTicks(t0, t1), x).map((t) => (
