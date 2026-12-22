@@ -327,11 +327,6 @@ export function hoursOfDay(d: number): number[] {
   while (out.length < 25 && hourOf(out[out.length - 1] + HOUR_MS) !== 0) out.push(out[out.length - 1] + HOUR_MS);
   return out;
 }
-/** Move t into the day containing `ref` (the windgram's touch picks still use it). */
-export function clampToDay(t: number, ref: number): number {
-  const hs = hoursOfDay(dayStart(ref));
-  return Math.min(hs[hs.length - 1], Math.max(hs[0], t));
-}
 /** Relative slide: the time `startT` moved by a drag of `dx` px over a plot `plotW` px wide spanning t0..t1, to the hour, kept in range. */
 export function slideTime(startT: number, dx: number, plotW: number, t0: number, t1: number): number {
   const t = startT + (dx / (plotW || 1)) * (t1 - t0);

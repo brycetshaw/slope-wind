@@ -295,7 +295,7 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
         times={s.chartView === "gram" ? gramTimes : lines ? allTimes(visiblePanels(SPOT_PANELS, lines), lines) : []} />
       {s.chartView === "gram" && (
         <Windgram lat={point.lat} lng={point.lng} elev={t.elev} model={s.a} labels={labels} band={[s.smin, s.smax]}
-          now={Date.now()} current={now} onPick={setTime} onTimes={setGramTimes} />
+          now={Date.now()} current={now} onPick={setTime} onTimes={setGramTimes} pinned={s.pt} />
       )}
       <div id="chart" style={{ opacity: loading ? 0.5 : 1 }}>
         {lines && s.chartView !== "gram" && (
