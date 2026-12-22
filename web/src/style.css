@@ -599,3 +599,15 @@ svg.chart .picked { fill: var(--accent); stroke: #fff; stroke-width: 1.5; }
 .addpin-actions { display: flex; gap: 8px; justify-content: flex-end; }
 .addpin-error { margin: 0; color: #ff8a80; font-size: 13px; }
 @media (max-width: 700px) { .addpin-bar { bottom: calc(var(--tb-h, 110px) + 22px + 12px); } }
+
+/* windgram: day / night. Night columns darken the grid (twilight a step lighter); the band above it shows day (gold), twilight and night. */
+svg.chart rect.gram-night { fill: #050a1c; fill-opacity: .22; }
+svg.chart rect.gram-night.dark { fill-opacity: .26; }
+svg.chart .gram-day-band { fill: #f2c94c; }
+svg.chart .gram-night-band { fill: #6a7fb8; }
+svg.chart .gram-dark-band { fill: #1a2244; }
+svg.chart .gram-sunline { stroke: #f2c94c; stroke-width: 1; stroke-dasharray: 1 3; opacity: .8; }
+svg.chart .gram-suntxt { font-size: 9px; fill: #f6dd8a; paint-order: stroke; stroke: #000; stroke-opacity: .6; stroke-width: 2px; }
+svg.chart .gram-pin line { stroke: #f2a65a; stroke-width: 1.5; }
+svg.chart .gram-pin rect { fill: #f2a65a; }
+svg.chart .gram-pin text { font-size: 9px; font-weight: 700; fill: #1a1006; }
