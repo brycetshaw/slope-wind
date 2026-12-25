@@ -26,6 +26,7 @@ from __future__ import annotations
 import http.client
 import json
 import re
+import socket
 import subprocess
 from typing import ClassVar
 
@@ -60,12 +61,51 @@ class Failed(NotAvailable):
     """Http gave up after its retries: the server is in trouble, which says nothing about the file."""
 
 
+class Later(NotAvailable):
+    """Not to be had now, but the run has it: ask again next pass."""
+
+
 class Outage(Exception):
     """A QuickHttp request failed for any reason but a 404: upstream is in trouble, not out of data."""
 
 
 class OutOfTime(Outage):
     """QuickHttp's deadline has passed; nothing was asked."""
+
+
+CONNECT_S = 10.0
+
+
+class _Https(http.client.HTTPSConnection):
+    """Gives up connecting after CONNECT_S for all of a host's addresses together, not for each of them."""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self._create_connection = self._reach
+
+    def _reach(self, address, timeout, source_address=None):
+        end, err = time.monotonic() + CONNECT_S, OSError(f"no address for {address[0]}")
+        found = socket.getaddrinfo(*address, type=socket.SOCK_STREAM)
+        for i, (*_, to) in enumerate(found):
+            left = end - time.monotonic()
+            if left <= 0:
+                break
+            try:
+                # a share of what is left, so that a dead address doesn't use it all
+                sock = socket.create_connection(to[:2], max(1.0, left / min(3, len(found) - i)), source_address)
+                sock.settimeout(timeout)
+                return sock
+            except OSError as e:
+                err = e
+        raise err
+
+
+class _HttpsHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_Https, req)
+
+
+_once = urllib.request.build_opener(_HttpsHandler)
 
 
 @dataclass
@@ -82,15 +122,16 @@ class Http:
             time.sleep(gap - dt)
         self._last[host] = time.time()
 
-    def get(self, url: str, rng: tuple[int, int | None] | None = None, head=False) -> bytes:
-        for attempt in range(4):
+    def get(self, url: str, rng: tuple[int, int | None] | None = None, head=False, once=False) -> bytes:
+        """once: a single try that soon gives up connecting, for a server that another one stands in for."""
+        for attempt in range(1 if once else 4):
             self._wait(url)
             req = urllib.request.Request(url, headers={"User-Agent": UA}, method="HEAD" if head else "GET")
             if rng:
                 req.add_header("Range", f"bytes={rng[0]}-{'' if rng[1] is None else rng[1]}")
             try:
                 self.requests += 1
-                with urllib.request.urlopen(req, timeout=60) as r:
+                with (_once.open(req, timeout=30) if once else urllib.request.urlopen(req, timeout=60)) as r:
                     data = b"" if head else r.read()
                 self.bytes += len(data)
                 return data
@@ -98,14 +139,15 @@ class Http:
                 if e.code in (400, 403, 404):  # client errors don't get better on retry
                     raise NotAvailable(url) from None
                 err = e
-                if e.code == 429:  # rate limit (Open-Meteo counts per position per minute): wait it out
+                if e.code == 429 and not once:  # rate limit (Open-Meteo counts per position per minute): wait it out
                     ra = e.headers.get("Retry-After") if e.headers else None
                     time.sleep(min(float(ra) if ra and ra.isdigit() else 60.0, 300.0))
                     continue
-            except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            except (OSError, http.client.HTTPException) as e:  # a body cut short is an IncompleteRead
                 err = e
-            time.sleep(2 ** attempt)
-        raise Failed(f"{url}: {err}")
+            if not once:
+                time.sleep(2 ** attempt)
+        raise Failed(f"{url}: {err!r}")
 
     def exists(self, url: str) -> bool:
         try:
@@ -625,13 +667,21 @@ class Ecmwf(Model):
         """The places to ask, best first. One that failed is left out for a while, unless none is left."""
         return [b for b in self.bases if self.down.get(b, 0) <= time.monotonic()] or list(self.bases)
 
+    def _ask(self, http, base, url: str, **kw) -> bytes:
+        # with another place to turn to, one short try is enough
+        return http.get(url, **kw, **({"once": True} if isinstance(http, Http) and base != self.bases[-1] else {}))
+
+    def _mark_down(self, base: str, e: Exception):
+        self.down[base] = time.monotonic() + self.DOWN_S
+        log.warning("%s: %s; not asked again for %.0f min", self.key, e, self.DOWN_S / 60)
+
     def _index_file(self, base, run, lead, tmp) -> Path:
         return tmp / f"ecmwf_{run:%Y%m%d%H}_{lead}_{self.bases.index(base)}.index"
 
     def _index(self, http, base, run, lead, tmp) -> dict:
         p = self._index_file(base, run, lead, tmp)
         if not p.exists():  # read once per step, for all its fields
-            p.write_bytes(http.get(self._url(base, run, lead).replace(".grib2", ".index")))
+            p.write_bytes(self._ask(http, base, self._url(base, run, lead).replace(".grib2", ".index")))
         out = {}
         for line in p.read_text().splitlines():
             if line.strip():
@@ -641,8 +691,9 @@ class Ecmwf(Model):
 
     def _get(self, http, run, lead, tmp, fields: dict) -> dict:
         """fields: name -> (param, levelist or None). Missing fields raise NotAvailable. A step's index and bytes
-        come from one place; the next one is asked if the step isn't there or the server is in trouble."""
-        err = None
+        come from one place; the next one is asked if the step isn't there or the server is in trouble. The mirror
+        can have a run hours before the origin, so while a place can't be asked, a 404 elsewhere says nothing."""
+        err, unsure = None, len(self._up()) < len(self.bases)
         for base in self._up():
             try:
                 return self._get_from(http, base, run, lead, tmp, fields)
@@ -652,8 +703,10 @@ class Ecmwf(Model):
                 if not isinstance(err, Outage):  # an outage anywhere: the file may well exist
                     err = e
                 if isinstance(e, (Failed, Outage)):
-                    self.down[base] = time.monotonic() + self.DOWN_S
-                    log.warning("%s: %s; not asked again for %.0f min", self.key, e, self.DOWN_S / 60)
+                    unsure = True
+                    self._mark_down(base, e)
+        if unsure and not isinstance(err, Outage):
+            raise (Later if isinstance(http, Http) else Outage)(str(err)) from err
         raise err
 
     def _get_from(self, http, base, run, lead, tmp, fields: dict) -> dict:
@@ -676,7 +729,7 @@ class Ecmwf(Model):
         p = tmp / f"ecmwf_{tag}.grib2"
         if not p.exists():
             raw = tmp / f"ecmwf_{tag}.ccsds.grib2"
-            raw.write_bytes(http.get(self._url(base, run, lead), rng=(off, off + n - 1)))
+            raw.write_bytes(self._ask(http, base, self._url(base, run, lead), rng=(off, off + n - 1)))
             # GDAL here has no libaec: repack CCSDS (template 5.42) as simple packing
             r = subprocess.run(["grib_set", "-r", "-s", "packingType=grid_simple", str(raw), str(p)],
                                capture_output=True, text=True)
@@ -687,7 +740,15 @@ class Ecmwf(Model):
         return p
 
     def complete(self, http, run):
-        return any(http.exists(self._url(b, run, self.leads[-1]).replace(".grib2", ".index")) for b in self._up())
+        for base in self._up():
+            try:
+                self._ask(http, base, self._url(base, run, self.leads[-1]).replace(".grib2", ".index"), head=True)
+                return True
+            except Failed as e:
+                self._mark_down(base, e)
+            except NotAvailable:
+                pass
+        return False
 
     def fetch(self, http, run, lead, level, tmp):
         f = {"10m": {"u": ("10u", None), "v": ("10v", None)}, "700": {"u": ("u", "700"), "v": ("v", "700")}}[level]

@@ -1,6 +1,7 @@
 // How far apart the models are at a spot. Models of different resolution fail in different
 // directions, so we never average them: we show the range and say whether they agree.
 
+import { dayStart } from "./chart";
 import { compass } from "./data";
 import { MODELS } from "./models";
 import type { ChartSeries } from "./types";
@@ -61,19 +62,26 @@ export function modelValuesAt(series: ChartSeries[], t: number, gapH = 6): Model
 
 /** With this many other models on a day, the stand-ins (lib/models) don't count. */
 const ENOUGH = 3;
+/** The first day they may, today being 0: the days before are what the other models are for. */
+const FROM_DAY = 4;
+/** Gusts (km/h) from which a spot is blown out. */
+export const BLOWN_OUT_GUST = 55;
 const NONE: ReadonlySet<string> = new Set();
 
 /**
- * The models that don't count on a day, for wind, gusts, direction, agreement and sky alike: the stand-ins, when at
- * least ENOUGH of the others have wind for half of `hours` (the day's hours being judged) or more. One answer for the
- * whole day, so that no model comes and goes within a verdict. lib/spotsummary dayCounts gives it for a time.
+ * The models that don't count on a day, for wind, gusts, direction, agreement and sky alike: a stand-in without a fit of
+ * its own never does (raw wind decides no day). One with a fit does before FROM_DAY only if no other model has any wind,
+ * and from then on if fewer than ENOUGH of the others have wind for half of `hours` (the day's hours being judged) or
+ * more. One answer for the whole day, so that no model comes and goes within a verdict. lib/spotsummary dayCounts gives
+ * it for a time.
  */
-export function notCounted(series: readonly ChartSeries[], hours: readonly number[]): ReadonlySet<string> {
+export function notCounted(series: readonly ChartSeries[], hours: readonly number[], now = Date.now()): ReadonlySet<string> {
   const standIns = series.filter((s) => MODELS[s.key]?.standIn);
   if (!standIns.length) return NONE;
-  const others = models(series).filter((s) => !standIns.includes(s))
-    .filter((s) => { const n = hours.filter((t) => modelValuesAt([s], t).length).length; return n > 0 && n * 2 >= hours.length; });
-  return others.length >= ENOUGH ? new Set(standIns.map((s) => s.key)) : NONE;
+  const cover = models(series).filter((s) => !standIns.includes(s)).map((s) => hours.filter((t) => modelValuesAt([s], t).length).length).filter((n) => n > 0);
+  const day = hours.length ? Math.round((dayStart(hours[0]!) - dayStart(now)) / (24 * HOUR)) : 0;
+  const enough = day < FROM_DAY ? cover.length > 0 : cover.filter((n) => n * 2 >= hours.length).length >= ENOUGH;
+  return new Set(standIns.filter((s) => enough || s.unfitted).map((s) => s.key));
 }
 
 /** What counts of the series: these models left out, and gusts that are only shown (lib/models) moved aside, not lost. */
@@ -81,11 +89,15 @@ export const counting = (series: readonly ChartSeries[], out: ReadonlySet<string
   series.filter((s) => !out.has(s.key))
     .map((s) => (s.gust && MODELS[s.key]?.gustsShownOnly ? { ...s, gust: undefined, uncountedGust: s.gust } : s));
 
-/** A verdict's gusts in words, from the values it was made of; a gust that isn't counted is named as that. */
-export function gustsText(gust: number | null, values: readonly Pick<ModelValue, "uncountedGust">[]): string {
-  if (gust != null) return `gusts ${fmtSpeed(gust)}`;
-  const shown = values.flatMap((v) => v.uncountedGust ?? []);
-  return shown.length ? `gusts ${fmtSpeed(Math.max(...shown))}, not counted` : "gusts not known";
+/** The highest gust over these hours from a model whose gusts are only shown, if it would blow the spot out.
+ * Not from one without a fit: raw wind decides no day. */
+export function uncountedPeak(series: readonly ChartSeries[], hours: readonly number[]): { key: string; gust: number } | null {
+  let top: { key: string; gust: number } | null = null;
+  for (const s of series) {
+    if (!MODELS[s.key]?.gustsShownOnly || s.unfitted) continue;
+    for (const t of hours) for (const { gust } of modelValuesAt([s], t)) if (gust != null && Math.round(gust) >= BLOWN_OUT_GUST && gust > (top?.gust ?? 0)) top = { key: s.key, gust };
+  }
+  return top;
 }
 
 /** Agreement between the models at time t. */

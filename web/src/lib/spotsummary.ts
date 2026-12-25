@@ -2,10 +2,13 @@
 
 import { dayStart, hoursOfDay } from "./chart";
 import { thisHour } from "./format";
+import { short } from "./corrections";
+import { modelLabel } from "./models";
 import { SITES } from "./provisional";
 import { notCounted, type ModelValue } from "./spread";
 import { mergeSpots, type Spot } from "./spots";
 import type { ChartSeries, Pin } from "./types";
+import { fmtSpeed } from "./units";
 import { daylight, dayVerdict, tooGustyForGreat, windWord, type DayVerdict, type Verdict, type Word } from "./verdict";
 
 /**
@@ -27,7 +30,7 @@ export function dirsAt(pin: Pin | null, lat: number, lng: number): Pick<Spot, "a
 
 /** A day's verdict (lib/verdict dayVerdict), today's from this hour on: null once today's daylight is over. */
 export function judgeDay(series: ChartSeries[], spot: Parameters<typeof dayVerdict>[1], day: number, nextDay: number, now = Date.now()): DayVerdict | null {
-  return dayVerdict(series, spot, day === dayStart(now) ? thisHour(now) : day, nextDay, day);
+  return dayVerdict(series, spot, day === dayStart(now) ? thisHour(now) : day, nextDay, day, now);
 }
 
 /**
@@ -43,7 +46,7 @@ export function dayCounts(series: readonly ChartSeries[], place: { lat: number; 
     const end = hoursOfDay(day).at(-1)! + 3600e3;
     const lit = (from: number) => daylight(from, end, place.lat, place.lng).hours;
     const left = lit(day === dayStart(now) ? thisHour(now) : day);
-    const out = notCounted(series, left.length ? left : lit(day));
+    const out = notCounted(series, left.length ? left : lit(day), now);
     days.set(day, out);
     return out;
   };
@@ -56,6 +59,16 @@ export function gustWords({ word, hi }: Pick<Verdict, "word" | "hi">): { long: W
     return word === "Strong" ? { long: "Strong gusts", short: "Strong gusts" } : { long: "Blown out by gusts", short: "Gusted out" };
   }
   return { long: word, short: word };
+}
+
+/** A verdict's gusts in words; a gust that doesn't count is named as that. */
+export function gustsText({ gust, uncountedGust }: Pick<Verdict, "gust" | "uncountedGust">): string | null {
+  return gust != null ? `gusts ${fmtSpeed(gust)}` : uncountedGust != null ? `gusts ${fmtSpeed(uncountedGust)}, not counted` : null;
+}
+
+/** "GFS alone: gusts to 75": a day's gust that is over the limit but doesn't count, or null. */
+export function uncountedText({ uncountedPeak: p }: Pick<DayVerdict, "uncountedPeak">): string | null {
+  return p && `${short(modelLabel(p.key))}${p.alone ? " alone" : ""}: gusts to ${fmtSpeed(p.gust)}`;
 }
 
 /** A day's highest gust when it has to be said beside the verdict's own: too big for a great day, and higher. */

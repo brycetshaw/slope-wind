@@ -2,7 +2,7 @@
 // series for the point chart.
 
 import {
-  HOUR, aspectOf, cloudSeriesAt, gustSeriesAt, keyToMs, loadManifest, metSeriesAt, seriesAt, slopeWind,
+  HOUR, aspectOf, cloudSeriesAt, gustSeriesAt, kept, keyToMs, loadManifest, metSeriesAt, seriesAt, slopeWind, type Reads,
 } from "./data";
 import { fmtRun, thisHour } from "./format";
 import { accumulate, atTime, pointWeather, precipSummary, snowFraction, totals } from "./met";
@@ -18,11 +18,11 @@ import type {
 } from "./types";
 
 export { BLEND } from "./pipeline";
-/** Chart series colours on the dark surface, fixed per model. The last two were searched for: each is at least 17 (OKLab
- * ΔE) from every other model and the station line in normal vision, and 10 for red- and green-blind eyes. */
+/** Chart series colours on the dark surface, fixed per model. The last two were searched for: each is at least 20 (OKLab
+ * ΔE) from every other model and the station line in normal vision, and 10 for red- and green-blind eyes, with a contrast of 4.5 or more. */
 export const MODEL_COLORS: Record<string, string> = {
   hrdps: "#338ced", rrfs: "#e76624", gdps: "#00a888", rdps: "#d28e05", ecmwf: "#e24d8b",
-  aifs: "#8848b0", gfs: "#905820",
+  aifs: "#e49cfc", gfs: "#d8fc3c",
 };
 const OTHER_COLOR = "#9887ef";
 
@@ -72,19 +72,11 @@ export function describeRun(manifest: Manifest, model: string, br: Bracket | nul
 
 // ---------------------------------------------------------------- weather at a point
 
-function cached<T>(cache: Map<string, Promise<T | null>>, k: string, load: () => Promise<T | null>): Promise<T | null> {
-  let p = cache.get(k);
-  if (!p) {
-    if (cache.size > 300) cache.delete(cache.keys().next().value!);
-    // a failed read is not kept, so the next one that asks reads again
-    p = load().catch(() => { if (cache.get(k) === p) cache.delete(k); return null; });
-    cache.set(k, p);
-  }
-  return p;
-}
+/** A point's read, null when it failed (lib/data kept: not asked for again at once). */
+const cached = <T>(reads: Reads<T | null>, k: string, load: () => Promise<T | null>): Promise<T | null> => kept(reads, k, load).catch(() => null);
 
-const metCache = new Map<string, Promise<MetSeries | null>>();
-const cloudCache = new Map<string, Promise<CloudSeries | null>>();
+const metCache: Reads<MetSeries | null> = new Map();
+const cloudCache: Reads<CloudSeries | null> = new Map();
 const pointKey = (m: Manifest, model: string, nx: number, ny: number) => `${m.updated}|${model}|${nx.toFixed(7)},${ny.toFixed(7)}`;
 
 export const metFor = (m: Manifest, model: string, nx: number, ny: number) =>
@@ -157,6 +149,9 @@ export function windLine(s: WindSeries, gAt: ReadonlyMap<number, number | null> 
   return v;
 }
 
+/** Whether a model still waits for a fit of its own (also while the fits aren't known). */
+export const unfitted = (fit: FitUse | null | undefined): boolean => !fit || fit.source === "default";
+
 /** A model's chart colour. */
 export const modelColor = (k: string): string => MODEL_COLORS[k] || OTHER_COLOR;
 
@@ -213,7 +208,7 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
       const g0 = gAt.get(tt), m10 = Math.hypot(s.u10[j], s.v10[j]) * 3.6;
       return g0 == null || m10 < 5 ? null : g0 / m10;
     }) : undefined;
-    series.push({ ...base(models[i]), times: s.times, ...main, gf, variants, uv: s.times.map((_, j) => [s.u10[j], s.v10[j], s.u700[j], s.v700[j]]), ...(now ? { now } : {}), ...(ice.why && nf ? { nowWhy: ice.why } : {}) });
+    series.push({ ...base(models[i]), times: s.times, unfitted: unfitted(fits?.[models[i]]), ...main, gf, variants, uv: s.times.map((_, j) => [s.u10[j], s.v10[j], s.u700[j], s.v700[j]]), ...(now ? { now } : {}), ...(ice.why && nf ? { nowWhy: ice.why } : {}) });
   });
   const mets = await metsP;
   const nowMs = Date.now(), from = thisHour() - 48 * HOUR;

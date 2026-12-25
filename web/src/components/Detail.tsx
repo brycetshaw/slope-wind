@@ -35,6 +35,7 @@ import { SpotSummary } from "./SpotSummary";
 import { DayNav, DayView } from "./DayView";
 import { SITES, pinName } from "../lib/provisional";
 import { dayCounts, dirsAt, judgeDay } from "../lib/spotsummary";
+import { MODELS } from "../lib/models";
 import { thisHour } from "../lib/format";
 import { DayChips } from "./DayChips";
 import { renderUnits, fmtSpeed, unitLabel } from "../lib/units";
@@ -251,7 +252,7 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
   const sun = useMemo(() => ({ lat: point.lat, lng: point.lng }), [point.lat, point.lng]);
   const hour = thisHour();
   const unfitted = useMemo(() => Object.fromEntries(Object.entries(s.level === 3 ? fits ?? {} : {})
-    .flatMap(([k, f]) => (f.source === "default" ? [[k, f.blend[2] > 0 ? "no fit yet, fixed blend" : "no fit yet, raw wind"]] : []))), [fits, s.level]);
+    .flatMap(([k, f]) => (MODELS[k]?.standIn && f.source === "default" ? [[k, f.blend[2] > 0 ? "no fit yet: fixed blend, not counted" : "no fit yet: raw wind, not counted"]] : []))), [fits, s.level]);
   const skip = useMemo(() => dayCounts(series ?? [], sun, hour), [series, sun, hour]);
   const [gramTimes, setGramTimes] = useState<number[]>([]);
   const lines = useMemo(() => {
@@ -304,7 +305,7 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
       ) : (
       <>
       {station && <Observed st={station} t={now} suspect={suspect} decoupled={decoupled} />}
-      <SpotSummary lat={point.lat} lng={point.lng} pin={pin} series={series} t={now} setTime={setTime} onDay={onDay} loading={loading} failed={failed} wx={wx} labels={labels} unfitted={unfitted} />
+      <SpotSummary lat={point.lat} lng={point.lng} pin={pin} series={series} t={now} setTime={setTime} onDay={onDay} loading={loading} failed={failed} wx={wx} labels={labels} />
       <button id="ptMore" type="button" className="text" aria-expanded={more} onClick={toggleMore}>{more ? "Less detail ▾" : "More detail ▸"}</button>
       {more && (
         <>

@@ -10,7 +10,7 @@ import { TZ, thisHour } from "../lib/format";
 import { daylightLeft, isGood, outlookCells, outlookDays, rankOutlook, RANK_RULE } from "../lib/outlook";
 import type { Choice } from "../lib/pipeline";
 import type { Spot } from "../lib/spots";
-import { gustWords, peakBeyond } from "../lib/spotsummary";
+import { gustsText, gustWords, uncountedText, peakBeyond } from "../lib/spotsummary";
 import type { Manifest } from "../lib/types";
 import { fmtSpeed, getUnit, unitLabel } from "../lib/units";
 import { GREAT_GUST_UNDER, type DayVerdict } from "../lib/verdict";
@@ -68,8 +68,9 @@ function describe(d: DayVerdict, day: string): string {
       ? `Great day (${word === d.word ? `${word.toLowerCase()} wind` : word.toLowerCase()}, sunny)${d.gustsLost ? ", but gusts may be missing" : ""}`
       : `${word}${d.sky === "unknown" ? "" : `, ${d.sky}`}`}`,
     `${speed} ${unitLabel()} from ${compass(d.from)}${d.suits === "not" ? ", not a direction this spot works in" : ""}`,
-    d.gust == null ? "gust unknown" : `gusts to ${fmtSpeed(d.gust)} ${unitLabel()}`,
+    d.gust == null ? gustsText(d) ?? "gust unknown" : `gusts to ${fmtSpeed(d.gust)} ${unitLabel()}`,
     ...(peak ? [`Gusts to ${fmtSpeed(peak.gust)} ${unitLabel()} around ${hourFmt.format(peak.at)}`] : []),
+    ...(d.uncountedPeak ? [uncountedText(d)!] : []),
     d.confidenceText,
     ...(d.partial ? ["forecast covers only part of the day"] : []),
     d.start != null ? `${hourFmt.format(d.start)} to ${hourFmt.format(d.end!)}` : `at ${hourFmt.format(d.at)}`,
@@ -129,6 +130,7 @@ export function Cell({ d, day, oneModel, over, stop = false, onOpen, onFocus }: 
           <span>{d.suits === "not" && "✕"}{compass(d.from)}</span>
         </span>
         {peak && <span className="ol-sub">peak {fmtSpeed(peak.gust)}</span>}
+        {d.uncountedPeak && <span className="ol-sub">{uncountedText(d)}</span>}
         {notes.length > 0 && <span className="ol-note">{notes.map((n) => <span key={n}>{n}</span>)}</span>}
       </button>
     </td>

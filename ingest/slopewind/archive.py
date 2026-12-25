@@ -27,7 +27,7 @@ import time
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
-from . import verify
+from . import qc, verify
 from .sources import ENABLED, Http, NotAvailable
 from .store import DATA, read_json
 
@@ -39,19 +39,23 @@ OM_MODELS = {"hrdps": "gem_hrdps_continental", "rdps": "gem_regional", "gdps": "
 EVERY_H = float(os.environ.get("SW_ARCHIVE_EVERY_H", "24"))
 TOPUP_DAYS = 4
 HISTORY_DAYS = 35  # for a model with no history yet, so its fit needn't wait for weeks of our own runs
+RETRY_H = 1.0  # after a failure
+# Weighted calls an hour, of the 5,000 that Open-Meteo allows (snowverify and the browser share them). Four models
+# at 405 stations take 3,240 with their profiles.
+CALLS_PER_HOUR = float(os.environ.get("SW_ARCHIVE_CALLS_PER_HOUR", "4000"))
 STATE = DATA / "state" / "archive.json"
 VARS = ("wind_speed_10m,wind_direction_10m,wind_speed_700hPa,wind_direction_700hPa,wind_gusts_10m,"
         # 0.24: stability between the ground and 700 hPa, and convective energy
         "temperature_2m,temperature_700hPa,geopotential_height_700hPa,cape")
 # 0.35: temperature at the pressure levels between the ground and 700 hPa, for decouple.py (is there an
 # isothermal or inverted layer?). A request of its own so each stays at <= 10 variables (Open-Meteo counts
-# a call with more as several). ECMWF's models have no 950, 900, 800 or 750 hPa on Open-Meteo. Levels below the
+# a call with more as several). ECMWF has no 950, 900, 800 or 750 hPa on Open-Meteo. Levels below the
 # model's ground come back extrapolated; decouple.py drops them by height.
 # Fetched from the forecast API's past days (up to 92), the same stitched runs as the archive: it answered
 # while the archive host hung on 11 Dec 2026, and a top-up there is one request per batch either way.
 PROF = os.environ.get("SW_ARCHIVE_PROF", "1") != "0"
 PROF_URL = os.environ.get("SW_PROF_URL", "https://api.open-meteo.com/v1/forecast")
-PROF_LEVELS = {m: verify.PROF_LEVELS for m in OM_MODELS} | {m: (1000, 925, 850) for m in ("ecmwf", "aifs")}
+PROF_LEVELS = {m: verify.PROF_LEVELS for m in OM_MODELS if m not in qc.NO_VOTE} | {"ecmwf": (1000, 925, 850)}  # only decouple.py wants them
 
 
 def _uv(spd, frm):
@@ -156,41 +160,75 @@ def proffill(days: float, models: list[str], open_only: bool = True) -> dict:
     return rep
 
 
+def _weight(n: int, days: int, variables: int) -> float:
+    """Open-Meteo's weighted calls for n positions (snowverify.weight)."""
+    return n * max(1.0, days / 14) * max(1.0, variables / 10)
+
+
+def _open(stations: list[dict]) -> list[dict]:
+    """The stations the fits are made on; all of them before the first calibration."""
+    cal = read_json(DATA / "verify" / "calib.json", {})
+    op = {sid for m in (cal.get("models") or {}).values() for sid, st in (m.get("stations") or {}).items() if st.get("open")}
+    return [s for s in stations if str(s["id"]) in op] or stations
+
+
 def update(days: float | None = None, http: Http | None = None, force: bool = False,
            prof: tuple | None = None) -> dict | None:
     """Fill fc_arch for the last `days` (default: a daily top-up of the last few days). prof: models whose
-    profile temperatures to fetch too (None: every model)."""
-    state = read_json(STATE, {})
-    if days is None and not force and time.time() - state.get("last", 0) < EVERY_H * 3600:
+    profile temperatures to fetch too (None: every model that has them).
+
+    The top-up is per model: a day after its last, an hour after a failure. A model with no history yet gets
+    HISTORY_DAYS at the open stations first. One that would take the last hour over CALLS_PER_HOUR waits for a
+    later pass."""
+    state, now = read_json(STATE, {}), time.time()
+    due_at = state.get("next") or {}
+    calls = [c for c in state.get("calls", []) if c[0] > now - 3600]
+    everyone = read_json(DATA / "stations.json", {}).get("stations") or []
+    if not everyone:
         return None
-    stations = read_json(DATA / "stations.json", {}).get("stations") or []
-    if not stations:
-        return None
-    http = http or Http()
     end = datetime.now(timezone.utc)
-    rep = {}
+    rep: dict = {}
     with closing(verify.connect()) as c:
         for model in (k for k in OM_MODELS if k in ENABLED):
-            had = c.execute("SELECT 1 FROM fc_arch WHERE model = ? LIMIT 1", (model,)).fetchone()
-            start = end - timedelta(days=days or (TOPUP_DAYS if had else HISTORY_DAYS))
+            new = days is None and not c.execute("SELECT 1 FROM fc_arch WHERE model = ? LIMIT 1", (model,)).fetchone()
+            # a state from before the top-up was per model has only "last"
+            at = due_at.get(model, 0 if new else state.get("last", 0) + EVERY_H * 3600)
+            if days is None and not force and now < at:
+                continue
+            stations = _open(everyone) if new else everyone
+            span = days or (HISTORY_DAYS if new else TOPUP_DAYS)
+            start = end - timedelta(days=span)
+            with_prof = PROF and model in PROF_LEVELS and (prof is None or model in prof)
+            cost = _weight(len(stations), math.ceil(span) + 1, VARS.count(",") + 1)
+            if with_prof:
+                cost += _weight(len(stations), math.ceil(span) + 1, len(PROF_LEVELS[model]))
+            if days is None and calls and sum(n for _, n in calls) + cost > CALLS_PER_HOUR:
+                rep.setdefault("waiting", []).append(model)
+                continue
+            http = http or Http()
+            calls.append([time.time(), cost])
             try:
                 rows = fetch(http, model, stations, start, end)
             except (NotAvailable, OSError, ValueError, KeyError) as e:
                 log.warning("archive %s: %s", model, e)
                 rep[f"{model}_error"] = str(e)[:200]
+                due_at[model] = time.time() + RETRY_H * 3600
                 continue
             with c:
                 c.executemany("INSERT OR REPLACE INTO fc_arch(model, t, station, u10, v10, u7, v7, gust, t2, t7, z7, cape)"
                               " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
             rep[model] = len(rows)
-            if PROF and (prof is None or model in prof):
+            due_at[model] = time.time() + EVERY_H * 3600
+            if with_prof:
                 try:
                     rep[f"{model}_prof"] = update_prof(c, http, model, stations, start, end)
                 except (NotAvailable, OSError, ValueError, KeyError) as e:
                     log.warning("archive %s profile: %s", model, e)
                     rep[f"{model}_prof_error"] = str(e)[:200]
+    if http is None or not any(k != "waiting" for k in rep):
+        return None
     rep["requests"] = http.requests
     STATE.parent.mkdir(parents=True, exist_ok=True)
-    STATE.write_text(json.dumps({"last": time.time()}))
+    STATE.write_text(json.dumps({"last": state.get("last", now), "next": due_at, "calls": calls}))
     log.info("archive: %s", rep)
     return rep

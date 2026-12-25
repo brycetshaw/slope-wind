@@ -153,7 +153,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
   const table = tableOpen ? tableRows(series, panels, all) : null;
   const out = skip?.(current);
   const notesOf = (s: ChartSeries): string[] => (!skip || s.key === "obs" || s.extra || !s.speed?.length ? [] : [
-    out?.has(s.key) ? "not counted this day" : s.gust && MODELS[s.key]?.gustsShownOnly ? "gusts not counted" : "", unfitted?.[s.key] ?? "",
+    unfitted?.[s.key] ?? (out?.has(s.key) ? "not counted this day" : s.gust && MODELS[s.key]?.gustsShownOnly ? "gusts not counted" : ""),
   ].filter(Boolean));
   const curIn = current >= t0 && current <= t1;
 
@@ -175,7 +175,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
                 tabIndex: 0, "aria-expanded": openKey === s.key,
                 onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onRowPick?.(s.key); } },
               } : {})}>
-              <td className="ro-label"><Key color={s.color} />{pickable.includes(s.key) && <span className="m-caret">{openKey === s.key ? "▾" : "▸"}</span>}<Label text={s.label} />{notesOf(s).map((n) => <span key={n} className="ro-grid"> {n}</span>)}</td>
+              <td className="ro-label"><Key color={s.color} />{pickable.includes(s.key) && <span className="m-caret">{openKey === s.key ? "▾" : "▸"}</span>}<Label text={s.label} />{notesOf(s).map((n) => <small key={n}>{n}</small>)}</td>
               {panels.map((P) => <td key={P.field} className={`ro-${P.field}`} style={{ minWidth: `${colCh[P.field]}ch` }} title={P.field === "precip" ? valueAt(s, P, current, fmtCell) ?? undefined : undefined}>{valueAt(s, P, current, fmtReadoutCell) ?? "–"}</td>)}
             </tr>
           ))}

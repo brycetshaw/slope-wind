@@ -6,7 +6,7 @@ import { cellPos, cloudChannels } from "./data";
 import { dirsAt, judgeDay } from "./spotsummary";
 import type { Spot } from "./spots";
 import { nights } from "./sun";
-import { modelColor, windLine } from "./point";
+import { modelColor, unfitted, windLine } from "./point";
 import type { Choice } from "./pipeline";
 import type { FitUse } from "./calib";
 import type { ChartSeries, Manifest, Terrain, WindSeries } from "./types";
@@ -180,7 +180,7 @@ export function spotFiles(manifest: Manifest, models: readonly string[], nx: num
 export function spotSeries(manifest: Manifest, raw: RawSpot, t: Terrain, choice: Choice,
   wnTables: Record<string, WnTable> | null, fits: Record<string, FitUse>): ChartSeries[] {
   return Object.entries(raw.models).map(([k, r]) => ({
-    key: k, label: manifest.models[k]?.label ?? k, color: modelColor(k), times: r.wind?.times ?? [],
+    key: k, label: manifest.models[k]?.label ?? k, color: modelColor(k), times: r.wind?.times ?? [], unfitted: unfitted(fits[k]),
     ...(r.wind ? windLine(r.wind, r.gust, { elev: t.elev, wn: wnTables?.[k] ?? null, fit: fits[k] ?? null }, t, choice) : {}),
     ...(r.cloud ? { ctimes: r.cloud.times, cloud: r.cloud.total ?? undefined } : {}),
   }));

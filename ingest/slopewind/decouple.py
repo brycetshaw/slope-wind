@@ -39,7 +39,7 @@ from datetime import datetime, timezone
 
 import numpy as np
 
-from . import calib, verify
+from . import calib, qc, verify
 from .store import DATA, read_json, write_json
 
 log = logging.getLogger(__name__)
@@ -352,7 +352,7 @@ def run(days: float = calib.DAYS, tests: bool = True, sens: bool = False) -> dic
                             "< 1 C/km or warms (station thermometer at the bottom, model pressure levels above)"},
            "models": {}, "stations": {}, "flags": {}}
     votes: dict = {}
-    for mk in sorted(by):
+    for mk in sorted(set(by) - qc.NO_VOTE):
         rs = by.pop(mk)  # one model in memory at a time
         d = calib.Data(rs, elev, {}, mk, None, calib.model_ground(mk, meta), coords)
         glob = (cal.get("models", {}).get(mk) or {}).get("global") or {}

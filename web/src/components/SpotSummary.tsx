@@ -11,9 +11,8 @@ import { compass } from "../lib/data";
 import { thisHour, TZ } from "../lib/format";
 import { weatherRange, weatherText } from "../lib/met";
 import { pinReference } from "../lib/pins";
-import { counting, gustsText, modelValuesAt } from "../lib/spread";
-import { MODELS } from "../lib/models";
-import { dayCounts, dirsAt, gustWords, judgeDay, peakBeyond, speedBehind } from "../lib/spotsummary";
+import { counting, modelValuesAt } from "../lib/spread";
+import { dayCounts, dirsAt, gustsText, gustWords, uncountedText, judgeDay, peakBeyond, speedBehind } from "../lib/spotsummary";
 import { agoLabel, fmtObsWind } from "../lib/stations";
 import type { ChartSeries, Pin, PointWx } from "../lib/types";
 import { fmtSpeed, unitLabel } from "../lib/units";
@@ -91,11 +90,9 @@ interface Props {
   failed: boolean;
   wx: Record<string, PointWx | null> | null;
   labels: Record<string, string>;
-  /** Models without a fit, and what is shown instead. */
-  unfitted?: Record<string, string>;
 }
 
-export function SpotSummary({ lat, lng, pin, series, t, setTime, onDay, loading, failed, wx, labels, unfitted = {} }: Props) {
+export function SpotSummary({ lat, lng, pin, series, t, setTime, onDay, loading, failed, wx, labels }: Props) {
   const spot = useMemo(() => ({ lat, lng, ...dirsAt(pin, lat, lng) }), [lat, lng, pin]);
   // today's verdicts are from this hour on, so they are looked at again as it passes
   const hour = thisHour(), today = dayStart(hour), selected = dayStart(t);
@@ -122,10 +119,7 @@ export function SpotSummary({ lat, lng, pin, series, t, setTime, onDay, loading,
 
   const values = series ? modelValuesAt(counting(series, skip(t)), t) : [];
   const v = verdict(values, spot);
-  // the stand-ins' first day: raw wind beside corrected wind
-  const raw = values.filter((m) => MODELS[m.key]?.standIn && unfitted[m.key]);
   const notes = v ? [v.confidenceText,
-    ...raw.map((m) => `${short(labels[m.key] ?? m.label)}: ${unfitted[m.key]}`),
     day?.gustsLost && "Gusts may be missing for part of this day",
     day?.partial && "The forecast covers only part of this day"].filter(Boolean) : [];
 
@@ -136,7 +130,7 @@ export function SpotSummary({ lat, lng, pin, series, t, setTime, onDay, loading,
         <>
           <div className="ss-main">
             <span className="ss-word">{gustWords(v).long}</span>
-            <span className="ss-wind">{fmtSpeed(speedBehind(values, v))} {unitLabel()}, {gustsText(v.gust, values)}</span>
+            <span className="ss-wind">{fmtSpeed(speedBehind(values, v))} {unitLabel()}, {gustsText(v) ?? "gusts not known"}</span>
           </div>
           {day?.great && (
             <div className="ss-great">
@@ -145,6 +139,7 @@ export function SpotSummary({ lat, lng, pin, series, t, setTime, onDay, loading,
               {day.gustsLost && <span className="ss-warn"> · gusts may be missing</span>}
             </div>
           )}
+          {day?.uncountedPeak && <div className="ss-warn">{uncountedText(day)}</div>}
           <Direction v={v} />
           <div className={`ss-conf ${v.confidence}`}>{notes.join(". ")}</div>
         </>
@@ -165,6 +160,7 @@ export function SpotSummary({ lat, lng, pin, series, t, setTime, onDay, loading,
               )}
               {/* from force 6, whatever the word: "Too light 6 km/h" alone would hide gusts of 50 */}
               <ChipGusts v={dv} />
+              {dv.uncountedPeak && <span className="ss-lost">{uncountedText(dv)}</span>}
               {dv.great && <span className="ss-sun"><span aria-hidden="true">☀</span> Great</span>}
               {dv.great && dv.gustsLost && <span className="ss-lost">gusts may be missing</span>}
               {dv.partial && <span className="ss-part">part of day</span>}

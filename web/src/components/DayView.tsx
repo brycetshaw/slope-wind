@@ -14,9 +14,9 @@ import {
   tempSentences, windSentence, wordBands, type DayRow, type Flow,
 } from "../lib/dayview";
 import { hourOf, thisHour, TZ } from "../lib/format";
-import { counting, gustsText, modelValuesAt } from "../lib/spread";
+import { counting, modelValuesAt } from "../lib/spread";
 import { MODELS } from "../lib/models";
-import { dayCounts, dirsAt, gustWords, judgeDay, peakBeyond, speedBehind } from "../lib/spotsummary";
+import { dayCounts, dirsAt, gustsText, gustWords, uncountedText, judgeDay, peakBeyond, speedBehind } from "../lib/spotsummary";
 import { nights } from "../lib/sun";
 import type { ChartSeries, Pin } from "../lib/types";
 import { convert, fmtSpeed, unitLabel } from "../lib/units";
@@ -306,14 +306,15 @@ interface Props {
 
 function Heading({ v, series, day, res }: { v: DayVerdict; series: ChartSeries[]; day: number; res: (t: number) => number }) {
   const [mark, text] = SUITS[v.suits];
-  const values = modelValuesAt(series, v.at), speed = speedBehind(values, v), peak = peakBeyond(v);
+  const speed = speedBehind(modelValuesAt(series, v.at), v), peak = peakBeyond(v);
   return (
     <>
       <div className="ss-main">
         <span className="ss-word">{gustWords(v).long}</span>
-        <span className="ss-wind">{fmtSpeed(speed)} {unitLabel()}, {gustsText(v.gust, values)}</span>
+        <span className="ss-wind">{fmtSpeed(speed)} {unitLabel()}, {gustsText(v) ?? "gusts not known"}</span>
       </div>
       {peak && <div className="ss-warn">Peak gust {fmtSpeed(peak.gust)} {unitLabel()} {atWhen({ t: peak.at, res: res(peak.at) })}</div>}
+      {v.uncountedPeak && <div className="ss-warn">{uncountedText(v)}</div>}
       {v.great && <div className="ss-great"><span aria-hidden="true">☀</span> <b>Great day</b>{v.gustsLost && <span className="ss-warn"> · gusts may be missing</span>}</div>}
       <div className={`ss-dir ${v.suits}`}>
         {v.hi < 2 ? "Calm" : <>From <b>{compass(v.from)}</b></>} <span><span aria-hidden="true">{mark}</span> {text}</span>
@@ -348,7 +349,7 @@ function ModelTable({ series, out, unfitted, rows, spot, at, labels }: {
           const peak = modelPeak(s, rows);
           return (
             <tr key={s.key}>
-              <th scope="row">{short(labels[s.key] ?? s.label)}{out.has(s.key) && <small>not counted this day</small>}{unfitted[s.key] && <small>{unfitted[s.key]}</small>}</th>
+              <th scope="row">{short(labels[s.key] ?? s.label)}{(unfitted[s.key] || out.has(s.key)) && <small>{unfitted[s.key] ?? "not counted this day"}</small>}</th>
               <td>{v ? gustWords(v).short : "no data"}</td>
               <td>
                 {x ? <>{fmtSpeed(x.speed)} {x.speed >= 2 ? compass(x.from) : ""}{v?.suits === "not" && <span className="dv-no" title="wrong direction"> ✕</span>}
@@ -393,6 +394,7 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
   // the models that count today; the table shows the others too
   const counted = useMemo(() => series && counting(series, out), [series, out]);
   const rows = useMemo(() => (counted ? dayRows(counted, spot, day) : []), [counted, spot, day]);
+  const standIns = !!series?.some((s) => MODELS[s.key]?.standIn);
   const v = useMemo(() => (series ? judgeDay(series, spot, day, nextDay(day), hour) : null), [series, spot, day, hour]);
   // a new day starts at the top
   const top = useRef<HTMLDivElement>(null);
@@ -436,7 +438,7 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
               best={best} levels={levels}
               areas={[{ cls: "dv-gustband", lo: vals((r) => r.gust?.lo), hi: vals((r) => r.gust?.hi) }, { cls: "dv-windband", lo: vals((r) => r.wind?.lo), hi: vals((r) => r.wind?.hi) }]}
               lines={[{ cls: "dv-gustline", values: vals((r) => r.gust?.mid) }, { cls: "dv-windline", values: vals((r) => r.wind?.mid) }]} />
-            <p className="dv-key"><span><i className="wind" />wind</span><span><i className="gust" />gusts</span><span>shade: the models counted, line: middle one</span><span>{unitLabel()}</span>
+            <p className="dv-key"><span><i className="wind" />wind</span><span><i className="gust" />gusts</span><span>shade: {standIns ? "the models counted" : "all models"}, line: middle one</span><span>{unitLabel()}</span>
               {best && <span><i className="best" />best stretch</span>}<span>Light, Good, Strong: the wind. Blown out from {fmtSpeed(BLOWN_OUT_GUST)} in the gusts or {fmtSpeed(BLOWN_OUT_MEAN)} in the wind</span></p>
           </section>
 
@@ -465,8 +467,8 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
 
           <section aria-label="Cloud">
             <h3>Cloud</h3>
-            <p className="dv-say">{cloudSentence(judged, skyOf(series, spot, rest ? hour : day, nextDay(day)), clouds, name)}</p>
-            <HourTable cols={cols} caption="Total cloud, %, middle of the models counted"
+            <p className="dv-say">{cloudSentence(judged, skyOf(series, spot, rest ? hour : day, nextDay(day), hour), clouds, name)}</p>
+            <HourTable cols={cols} caption={`Total cloud, %, middle of ${standIns ? "the models counted" : "all models"}`}
               lines={[{ name: "All", cell: (r) => cloudCell(r.cloud.total) }]} />
             {clouds.each.filter((m) => m.layered).map((m) => {
               const s = series.find((x) => x.key === m.key)!;
