@@ -231,17 +231,58 @@ export function cellPos(g: Grid, nx: number, ny: number): { cx: number; cy: numb
   return { cx, cy, wx: Math.min(1, Math.max(0, fx - cx)), wy: Math.min(1, Math.max(0, fy - cy)) };
 }
 
+// ---------------------------------------------------------------- the files behind a point
+// Every reader of series/ and met/ goes through here: the point view, its weather, the pins and the outlook share what
+// is loaded, and a failed file is one failure for all of them.
+
+/** How long to wait before reading a file again after it has failed this many times. */
+export const retryAfter = (failures: number): number => [30e3, 60e3][failures - 1] ?? 120e3;
+/** The wait after a second failure. */
+export const RETRY_AFTER_MS = retryAfter(2);
+/** Files kept: the least recently asked for go first. */
+const KEEP_FILES = 800;
+interface Kept { p: Promise<Uint8Array>; failures: number; failedAt: number | null }
+const files = new Map<string, Kept>();
+let stale: () => void = () => {};
+/** `f` is called when a file has another length than the manifest says: the data changed under us. */
+export const onStaleFile = (f: () => void): void => { stale = f; };
+/** Forget every file (tests: what a file holds changes only with its manifest). */
+export const clearFiles = (): void => files.clear();
+/** Read this one again at the next asking, without waiting. */
+export const forgetFile = (updated: string, path: string): void => { files.delete(`${updated}|${path}`); };
+
+/**
+ * A data file of `length` bytes under the manifest stamped `updated`: read once and kept. After a failure (a wrong
+ * length is one) askings get that failure until retryAfter has passed, and only then is it read again.
+ */
+export function file(updated: string, path: string, length: number): Promise<Uint8Array> {
+  const k = `${updated}|${path}`, old = files.get(k);
+  if (old && (old.failedAt == null || Date.now() - old.failedAt < retryAfter(old.failures))) {
+    files.delete(k);
+    files.set(k, old);
+    return old.p;
+  }
+  const kept = { failures: old?.failures ?? 0, failedAt: null } as Kept;
+  kept.p = bin(path).then((b) => {
+    if (b.length === length) return b;
+    stale();
+    throw new Error("stale");
+  });
+  kept.p.catch(() => { kept.failures++; kept.failedAt = Date.now(); });
+  files.delete(k);
+  if (files.size >= KEEP_FILES) files.delete(files.keys().next().value!);
+  files.set(k, kept);
+  return kept.p;
+}
+
 /** n-channel (default 4) int16 time series at a point from series/{model}/{prefix}{bx}_{by}.bin. */
 async function blockSeries(manifest: Manifest, model: string, nx: number, ny: number, prefix: string, T: number, n = 4): Promise<number[][]> {
   const g = manifest.grid;
   const B = manifest.series_block;
   const { cx, cy, wx, wy } = cellPos(g, nx, ny);
-  const blocks = new Map<string, Promise<Uint8Array>>();
   const cell = async (x: number, y: number) => {
     const id = `${prefix}${Math.floor(x / B)}_${Math.floor(y / B)}`;
-    if (!blocks.has(id)) blocks.set(id, bin(`series/${model}/${id}.bin`));
-    const b = await blocks.get(id)!;
-    if (b.length !== T * B * B * n * 2) throw new Error("stale");
+    const b = await file(manifest.updated, `series/${model}/${id}.bin`, T * B * B * n * 2);
     const a = new Int16Array(b.buffer, b.byteOffset, b.length / 2);
     const lx = x % B, ly = y % B;
     return (t: number, k: number) => a[((t * B + ly) * B + lx) * n + k];
@@ -268,32 +309,11 @@ export async function seriesAt(manifest: Manifest, model: string, nx: number, ny
   return { times: mm.times, u10: sc(u10), v10: sc(v10), u700: sc(u700), v700: sc(v700) };
 }
 
-/** A read that failed is asked for again only after this long. */
-export const RETRY_AFTER_MS = 60e3;
-/** Reads kept at once: a list of pins asks for every model at each of them, at every time step. */
-const KEEP_READS = 1000;
-export type Reads<T> = Map<string, { p: Promise<T>; failed: number | null }>;
-
-/** The read kept under k, or a new one. A failure is kept too, for RETRY_AFTER_MS, and then read once more. */
-export function kept<T>(reads: Reads<T>, k: string, load: () => Promise<T>): Promise<T> {
-  const old = reads.get(k);
-  if (old && (old.failed == null || Date.now() - old.failed < RETRY_AFTER_MS)) return old.p;
-  if (reads.size >= KEEP_READS) reads.delete(reads.keys().next().value!);
-  const read = { p: load(), failed: null as number | null };
-  read.p.catch(() => { read.failed = Date.now(); });
-  reads.set(k, read);
-  return read.p;
-}
-
-const hgtReads: Reads<Int16Array> = new Map();
-/** Model ground height (m) at a point, from met/{model}/hgt.bin. */
+/** Model ground height (m) at a point, from met/{model}/hgt.bin. The ground doesn't change with a new run. */
 export async function modelHeightAt(manifest: Manifest, model: string, nx: number, ny: number): Promise<number> {
   const g = manifest.grid;
-  const a = await kept(hgtReads, model, async () => {
-    const b = await bin(`met/${model}/hgt.bin`);
-    if (b.length !== g.nx * g.ny * 2) throw new Error("stale");
-    return new Int16Array(b.buffer, b.byteOffset, b.length / 2);
-  });
+  const b = await file("", `met/${model}/hgt.bin`, g.nx * g.ny * 2);
+  const a = new Int16Array(b.buffer, b.byteOffset, b.length / 2);
   const { cx, cy, wx, wy } = cellPos(g, nx, ny);
   const z = (x: number, y: number) => a[y * g.nx + x];
   return (z(cx, cy) * (1 - wx) + z(cx + 1, cy) * wx) * (1 - wy) + (z(cx, cy + 1) * (1 - wx) + z(cx + 1, cy + 1) * wx) * wy;

@@ -1,3 +1,4 @@
+import { clearFiles } from "./data";
 import { environmentManager, focusManager, QueriesObserver, QueryClient } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -101,6 +102,7 @@ it("gives a spot the same series as the point view, reading each block file once
 
 it("keeps what the point view keeps when a file fails: the sky of a model without wind, if its weather loaded", async () => {
   broken = (p) => /hrdps\/\d+_\d+\.bin$/.test(p);
+  clearFiles(); // the point view keeps what it read
   const sky = await both(at(10, 9));
   const a = sky.mine.find((x) => x.key === "hrdps")!, b = sky.view.find((x) => x.key === "hrdps")!;
   expect(sky.failed).toBe(true);
@@ -108,6 +110,7 @@ it("keeps what the point view keeps when a file fails: the sky of a model withou
   expect(a.cloud!.length).toBe(KEYS.length);
   // with the weather gone too, the point view has no HRDPS at all
   broken = (p) => /hrdps\/m?\d+_\d+\.bin$/.test(p);
+  clearFiles();
   const none = await both(at(10, 5));
   expect([none.mine, none.view].map((s) => s.map((x) => x.key))).toEqual([["rrfs"], ["rrfs"]]);
   broken = () => false;

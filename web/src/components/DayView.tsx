@@ -3,6 +3,7 @@
 // forecast. Numbers and sentences are lib/dayview's, from the series the point view already has; only the windgram
 // (Open-Meteo, when opened) and the avalanche forecast are asked for here.
 
+import type { Missing } from "../hooks/queries";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AVALANCHE_SHOW, AVALANCHE_SITE, fetchAvalanche, forDay, type Forecast, freshFor, nextRead, type Para } from "../lib/avalanche";
@@ -302,6 +303,8 @@ interface Props {
   current: number;
   /** Models without a fit, and what is shown instead. */
   unfitted: Record<string, string>;
+  /** What of the forecast didn't load. */
+  missing?: Missing | null;
 }
 
 function Heading({ v, series, day, res }: { v: DayVerdict; series: ChartSeries[]; day: number; res: (t: number) => number }) {
@@ -333,8 +336,8 @@ function Heading({ v, series, day, res }: { v: DayVerdict; series: ChartSeries[]
   );
 }
 
-function ModelTable({ series, out, unfitted, rows, spot, at, labels }: {
-  series: ChartSeries[]; out: ReadonlySet<string>; unfitted: Record<string, string>; rows: DayRow[]; spot: ReturnType<typeof dirsAt>; at: number; labels: Record<string, string>;
+function ModelTable({ series, out, unfitted, rows, spot, at, labels, missing }: {
+  series: ChartSeries[]; out: ReadonlySet<string>; unfitted: Record<string, string>; rows: DayRow[]; spot: ReturnType<typeof dirsAt>; at: number; labels: Record<string, string>; missing: Missing | null;
 }) {
   const now = modelValuesAt(series, at), counted = modelValuesAt(counting(series, new Set()), at);
   const list = series.filter((s) => s.key !== "obs" && !s.extra && s.speed?.length);
@@ -347,21 +350,23 @@ function ModelTable({ series, out, unfitted, rows, spot, at, labels }: {
           const v = x ? verdict(counted.filter((m) => m.key === s.key), spot) : null; // its word, from what of it counts
           const only = !out.has(s.key) && MODELS[s.key]?.gustsShownOnly ? ", not counted" : "";
           const peak = modelPeak(s, rows);
+          const none = missing?.gust.includes(s.key) ? "gusts didn’t load" : "no gusts";
           return (
             <tr key={s.key}>
               <th scope="row">{short(labels[s.key] ?? s.label)}{(unfitted[s.key] || out.has(s.key)) && <small>{unfitted[s.key] ?? "not counted this day"}</small>}</th>
               <td>{v ? gustWords(v).short : "no data"}</td>
               <td>
                 {x ? <>{fmtSpeed(x.speed)} {x.speed >= 2 ? compass(x.from) : ""}{v?.suits === "not" && <span className="dv-no" title="wrong direction"> ✕</span>}
-                  <small>{x.gust == null ? "no gusts" : `gust ${fmtSpeed(x.gust)}${only}`}</small></> : "–"}
+                  <small>{x.gust == null ? none : `gust ${fmtSpeed(x.gust)}${only}`}</small></> : "–"}
               </td>
               <td>
                 {peak ? <>{fmtSpeed(peak.speed)}{peak.at.res > 1 ? "" : ` at ${clock(peak.at.t)}`}
-                  <small>{peak.gust == null ? "no gusts" : `gust ${fmtSpeed(peak.gust)}${only}`}</small></> : "not reached"}
+                  <small>{peak.gust == null ? none : `gust ${fmtSpeed(peak.gust)}${only}`}</small></> : "not reached"}
               </td>
             </tr>
           );
         })}
+        {missing?.wind.map((k) => <tr key={k}><th scope="row">{short(labels[k] ?? k)}</th><td colSpan={3}>data missing</td></tr>)}
       </tbody>
     </table>
   );
@@ -387,7 +392,7 @@ function Levels({ lat, lng, elev, day, model, labels, band, pinned, current, set
   );
 }
 
-export function DayView({ lat, lng, elev, pin, series, loading, failed, day, setTime, model, labels, band, pinned, current, unfitted }: Props) {
+export function DayView({ lat, lng, elev, pin, series, loading, failed, day, setTime, model, labels, band, pinned, current, unfitted, missing = null }: Props) {
   const spot = useMemo(() => ({ lat, lng, ...dirsAt(pin, lat, lng) }), [lat, lng, pin]);
   const hour = thisHour();
   const out = useMemo(() => dayCounts(series ?? [], spot, hour)(day), [series, spot, day, hour]);
@@ -433,7 +438,8 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
             <h3>Wind through the day</h3>
             {rest && <p className="hint">Sentences and tables are from {clock(judged[0]!.t)} on; the charts show the whole day.</p>}
             <p className="dv-say">{windSentence(judged)}</p>
-            <p className="dv-say">{gustSentence(judged, v)}</p>
+            {/* "no model gives gusts" would be wrong when theirs didn't load */}
+            <p className="dv-say">{missing?.gust.length && !judged.some((r) => r.gust) ? "Gusts didn’t load for this day." : gustSentence(judged, v)}</p>
             <DayChart rows={rows} place={spot} now={Date.now()} label="Wind and gusts through the day, range across models"
               best={best} levels={levels}
               areas={[{ cls: "dv-gustband", lo: vals((r) => r.gust?.lo), hi: vals((r) => r.gust?.hi) }, { cls: "dv-windband", lo: vals((r) => r.wind?.lo), hi: vals((r) => r.wind?.hi) }]}
@@ -462,7 +468,7 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
           <section aria-label="Models">
             <h3>What the models say</h3>
             {v && <p className="dv-say">{v.confidenceText}.</p>}
-            <ModelTable series={series} out={out} unfitted={unfitted} rows={judged} spot={spot} at={at} labels={labels} />
+            <ModelTable series={series} out={out} unfitted={unfitted} rows={judged} spot={spot} at={at} labels={labels} missing={missing} />
           </section>
 
           <section aria-label="Cloud">

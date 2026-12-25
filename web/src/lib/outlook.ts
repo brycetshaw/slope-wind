@@ -2,7 +2,7 @@
 // model file read once and shared by the spots in its block, and the order of the rows.
 
 import { dayStart, hoursOfDay } from "./chart";
-import { cellPos, cloudChannels } from "./data";
+import { cellPos, cloudChannels, retryAfter } from "./data";
 import { dirsAt, judgeDay } from "./spotsummary";
 import type { Spot } from "./spots";
 import { nights } from "./sun";
@@ -53,8 +53,7 @@ export const reader = (client: { getQueryState: (k: string[]) => { data: unknown
     return (q?.data as Uint8Array | undefined) ?? (q?.errorUpdateCount ? null : undefined);
   };
 
-/** How long to wait before reading a file again after it has failed this many times. */
-export const retryAfter = (failures: number): number => [30e3, 60e3][failures - 1] ?? 120e3;
+export { retryAfter };
 
 /**
  * The query for one block file, shared by every spot and tab that needs it. A read still queued is dropped when the
