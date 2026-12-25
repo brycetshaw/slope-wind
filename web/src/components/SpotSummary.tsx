@@ -82,6 +82,8 @@ interface Props {
   /** The selected time. */
   t: number;
   setTime: (t: number) => void;
+  /** A day chip was tapped: open its daily view. */
+  onDay?: (day: number) => void;
   loading: boolean;
   /** The forecast request failed. */
   failed: boolean;
@@ -89,7 +91,7 @@ interface Props {
   labels: Record<string, string>;
 }
 
-export function SpotSummary({ lat, lng, pin, series, t, setTime, loading, failed, wx, labels }: Props) {
+export function SpotSummary({ lat, lng, pin, series, t, setTime, onDay, loading, failed, wx, labels }: Props) {
   const spot = useMemo(() => ({ lat, lng, ...dirsAt(pin, lat, lng) }), [lat, lng, pin]);
   // today's verdicts are from this hour on, so they are looked at again as it passes
   const hour = thisHour(), today = dayStart(hour), selected = dayStart(t);
@@ -144,7 +146,7 @@ export function SpotSummary({ lat, lng, pin, series, t, setTime, loading, failed
       {days.length > 0 && (
         <div className="ss-days" role="group" aria-label="Coming days">
           {days.map(({ d, v: dv, speed }) => (
-            <button key={d} ref={d === selected ? on : undefined} type="button" className={dv.partial ? "partial" : undefined} aria-pressed={d === selected} onClick={() => setTime(dv.at)}>
+            <button key={d} ref={d === selected ? on : undefined} type="button" className={dv.partial ? "partial" : undefined} aria-pressed={d === selected} onClick={() => { setTime(dv.at); onDay?.(d); }}>
               <span className="ss-wd">{fmtDayTick(d)}</span>
               <b>{gustWords(dv).short}</b>
               <span>{fmtSpeed(speed)} {unitLabel()}</span>

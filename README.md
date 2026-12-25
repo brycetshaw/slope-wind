@@ -300,7 +300,8 @@ LAN only for now (`http://cube:8097`).
   dismissed, or within 1 km or has the same name as a pin, isn't listed separately. A compass badge shows the directions
   a spot works in (lit) and the really good ones (bright), with a needle for the wind now. Spots with rideable wind
   (mean 12 km/h or more and under 45, gusts under 55; `web/src/lib/verdict.ts`) from within 45 degrees of an acceptable direction sort into
-  "Good now", preferred matches first (`web/src/lib/spots.ts`). A provisional site's `winds` are its acceptable directions; a pin never given any borrows the
+  "Good now", preferred matches first (a preferred direction gusting 45 or more sorts with the acceptable ones;
+  `web/src/lib/spots.ts`). A provisional site's `winds` are its acceptable directions; a pin never given any borrows the
   nearest site's within 1 km. Wind and slope numbers are for the selected time and model; clicking flies there.
   Provisional sites are drawn on the map as dashed circles, thinned to one per 24 px (`prov=0` in the URL hides them).
   Not verified spots: Jasper bans land kiting, Banff/Yoho/Kootenay need a check.
@@ -319,6 +320,18 @@ LAN only for now (`http://cube:8097`).
   that fails, or has another length than the manifest says, is read again after 30 s, 60 s, then every 2 min (not while
   the page is hidden), and its rows say "data missing" with a Retry until then. 26 pins on 25 blocks, 25 Dec: 350
   requests, 7 MB as sent, 15 MB unpacked.
+- Daily view (`components/DayView`, `lib/dayview.ts`): tapping a day chip in the spot view, or an Outlook cell, opens
+  one spot's day: the verdict (the same `judgeDay` and `gustWords`), wind and gusts hour by hour across models with a
+  sentence on when it builds, peaks, gusts and drops, direction at 10 m and 700 mb, each model, cloud, temperature and
+  the avalanche forecast. Back, previous and next day (Escape, left and right arrows); on a phone the back gesture leaves the
+  day first. It uses the series already loaded; only the windgram (Open-Meteo, when opened) asks for more. Where models
+  step 3 or 6 hours, it names a part of the day, not an hour.
+- Avalanche forecast (`lib/avalanche.ts`, `AVALANCHE_SHOW`): by default only a link to avalanche.ca's map, and nothing is
+  requested. `"ratings"` shows their danger ratings, issue and validity times, issuer, link and any special public
+  warning, `"full"` adds their message and highlights, asked from `api.avalanche.ca` by the browser (CSP
+  `connect-src`), kept for an hour in memory only. It never reaches the kiting verdict. Their
+  [terms of use](https://avalanche.ca/terms-of-use) don't allow reproduction without written consent, so showing more
+  than the link waits for that.
 
 ## Verification (v2)
 

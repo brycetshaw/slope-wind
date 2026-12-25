@@ -73,7 +73,7 @@ function describe(d: DayVerdict, day: string): string {
     d.confidenceText,
     ...(d.partial ? ["forecast covers only part of the day"] : []),
     d.start != null ? `${hourFmt.format(d.start)} to ${hourFmt.format(d.end!)}` : `at ${hourFmt.format(d.at)}`,
-  ].join(". ");
+  ].join(". ").replace(/\.\./g, "."); // an hour already ends in one ("3 p.m.")
 }
 
 const STEP: Record<string, [rows: number, cells: number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };

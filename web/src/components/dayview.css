@@ -1,0 +1,74 @@
+/* The daily view (DayView), inside the point view's panel. */
+#detail header { flex-wrap: wrap; }
+.dv-nav { flex-basis: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+.dv-nav button, .dv-steps button { height: 32px; }
+.dv-steps { display: flex; align-items: center; gap: 6px; }
+.dv-steps button { width: 40px; font-size: 18px; line-height: 1; padding: 0; }
+.dv-steps b { min-width: 52px; text-align: center; white-space: nowrap; }
+.dv-steps button:disabled { opacity: .35; cursor: default; }
+@media (max-width: 700px) { .dv-nav button, .dv-steps button { height: 40px; } .dv-steps button { width: 44px; } }
+
+#dayview { display: flex; flex-direction: column; gap: 6px; }
+#dayview section { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 4px; }
+#dayview h2 { margin: 0; font-size: 13px; font-weight: 400; color: var(--text-2); }
+#dayview h3 { margin: 0 0 4px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--text-2); }
+.dv-say { margin: 0 0 4px; font-size: 14.5px; line-height: 1.35; }
+.dv-bestline { font-size: 14.5px; }
+
+.dv-chart svg { display: block; }
+.dv-night { fill: #000; opacity: .45; }
+.dv-best { fill: #ffd23f; opacity: .13; stroke: #ffd23f; stroke-opacity: .9; }
+.dv-grid { stroke: var(--line); stroke-width: .5; }
+.dv-tick { fill: var(--text-2); font-size: 10.5px; }
+.dv-level { stroke: #777; stroke-dasharray: 2 3; }
+.dv-levelname { fill: var(--text-2); font-size: 10px; }
+.dv-gustlimit .dv-level { stroke: #e9a23b; stroke-dasharray: none; }
+.dv-gustlimit .dv-levelname { fill: #e9a23b; }
+#dayview h4 { margin: 8px 0 2px; font-size: 12.5px; }
+.dv-windband { fill: #338ced; opacity: .35; }
+.dv-gustband { fill: #e9a23b; opacity: .22; }
+.dv-windline, .dv-gustline, .dv-aloftline { fill: none; stroke-width: 2.25; stroke-linecap: round; }
+.dv-windline { stroke: #6db0f7; }
+.dv-gustline { stroke: #e9a23b; stroke-dasharray: 5 4; }
+.dv-aloftline { stroke: #c9b6ff; }
+.dv-now { stroke: #fff; stroke-width: 1; opacity: .6; }
+.dv-key { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 2px 0 0; font-size: 11.5px; color: var(--text-2); }
+.dv-key i { display: inline-block; width: 14px; height: 3px; vertical-align: 3px; margin-right: 4px; background: #6db0f7; }
+.dv-key i.gust { background: #e9a23b; }
+.dv-key i.aloft { background: #c9b6ff; }
+.dv-key i.best { height: 10px; vertical-align: -1px; background: #ffd23f33; border: 1px solid #ffd23f; }
+
+.dv-hours { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; }
+.dv-hours caption { caption-side: bottom; text-align: left; font-size: 11.5px; color: var(--text-2); padding-top: 2px; }
+.dv-hours thead th { font-weight: 400; font-size: 10.5px; color: var(--text-2); }
+.dv-hours tbody th { width: 48px; text-align: left; font-weight: 600; font-size: 11.5px; }
+.dv-hours thead td { width: 48px; }
+.dv-hours td { padding: 2px 0; white-space: nowrap; }
+.dv-hours small { display: block; color: var(--text-2); font-size: 11px; }
+.dv-arrow { display: block; width: 1em; margin: 0 auto; font-weight: 700; font-size: 15px; line-height: 1.1; }
+.dv-cloud { display: block; margin: 0 1px; border-radius: 3px; }
+
+.dv-models { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.dv-models th, .dv-models td { text-align: left; padding: 3px 4px 3px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.dv-models thead th { font-weight: 400; font-size: 11px; color: var(--text-2); }
+.dv-models small { display: block; color: var(--text-2); font-size: 11px; }
+.dv-no { color: #ff9a8c; }
+
+.dv-gram { margin-top: 6px; }
+.dv-gram summary { cursor: pointer; font-size: 13px; color: var(--text-2); padding: 4px 0; }
+.dv-gram.off :is(.gram-daylabel, svg.chart, .gram-readout, .legend-row) { display: none; }
+
+.dv-av-region { margin: 0 0 4px; font-size: 12px; color: var(--text-2); }
+.dv-av-state { margin: 0 0 4px; font-size: 14.5px; }
+.dv-av-text { margin: 0 0 4px; font-size: 13.5px; }
+.dv-av-notice { margin: 0 0 4px; font-size: 13.5px; font-weight: 600; border-left: 3px solid #ed1c24; padding-left: 8px; }
+.dv-ratings { margin: 0 0 6px; }
+/* their words carry the rating; the colour only helps */
+.dv-rating { display: flex; justify-content: space-between; gap: 8px; padding: 3px 8px; border-left: 10px solid #888; background: var(--surface-2); margin-bottom: 2px; }
+.dv-rating dt { color: var(--text-2); }
+.dv-rating dd { margin: 0; font-weight: 700; }
+.dv-rating.low { border-left-color: #50b848; }
+.dv-rating.moderate { border-left-color: #fff300; }
+.dv-rating.considerable { border-left-color: #f7941e; }
+.dv-rating.high { border-left-color: #ed1c24; }
+.dv-rating.extreme { border-left-color: #000; outline: 1px solid #ed1c24; }
