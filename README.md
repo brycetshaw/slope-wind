@@ -278,7 +278,7 @@ LAN only for now (`http://cube:8097`).
   directions are sent (stay `null`: the pin borrows the nearest site's). Save errors show inside the modal; on success the
   Spots tab opens. The point and station views no longer have a pin form (`web/src/components/AddPin.tsx`, `lib/addpin.ts`).
 - Spots tab (0.48, replaces the Pins and Provisional tabs): one list of the shared pins and the provisional sites
-  (`web/src/lib/provisional.json`: 35 researched kite-skiing candidates, with directions, reasons, details and sources;
+  (`web/src/lib/provisional.json`: the researched kite-skiing candidates Bryce kept in the spot review, with directions, reasons, details and sources;
   "Add to pins" makes a shared pin, "Bad idea" hides it in this browser's localStorage, with undo). A site that is
   dismissed, or within 1 km or has the same name as a pin, isn't listed separately. A compass badge shows the directions
   a spot works in (lit) and the really good ones (bright), with a needle for the wind now. Spots with kiteable wind
