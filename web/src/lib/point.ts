@@ -76,7 +76,8 @@ function cached<T>(cache: Map<string, Promise<T | null>>, k: string, load: () =>
   let p = cache.get(k);
   if (!p) {
     if (cache.size > 300) cache.delete(cache.keys().next().value!);
-    p = load().catch(() => null);
+    // a failed read is not kept, so the next one that asks reads again
+    p = load().catch(() => { if (cache.get(k) === p) cache.delete(k); return null; });
     cache.set(k, p);
   }
   return p;

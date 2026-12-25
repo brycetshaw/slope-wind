@@ -272,7 +272,9 @@ const hgtCache = new Map<string, Promise<Int16Array>>();
 /** Model ground height (m) at a point, from met/{model}/hgt.bin. */
 export async function modelHeightAt(manifest: Manifest, model: string, nx: number, ny: number): Promise<number> {
   if (!hgtCache.has(model)) {
-    hgtCache.set(model, bin(`met/${model}/hgt.bin`).then((b) => new Int16Array(b.buffer, b.byteOffset, b.length / 2)));
+    const p = bin(`met/${model}/hgt.bin`).then((b) => new Int16Array(b.buffer, b.byteOffset, b.length / 2));
+    hgtCache.set(model, p);
+    p.catch(() => hgtCache.delete(model)); // a failed read is not kept
   }
   const a = await hgtCache.get(model)!;
   const g = manifest.grid;
