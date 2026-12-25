@@ -9,7 +9,8 @@ import { blockQuery, limiter, reader, spotFiles, spotSeries, type Block, type Ra
 import type { Choice } from "../lib/pipeline";
 import { fromFile, loadPinFile, pinQuery, terrainVersion } from "../lib/pinterrain";
 import { spotFits } from "../lib/point";
-import { modelValuesAt } from "../lib/spread";
+import { modelValuesAt, without } from "../lib/spread";
+import { dayCounts } from "../lib/spotsummary";
 import type { Spot } from "../lib/spots";
 import type { ChartSeries, Manifest, Terrain } from "../lib/types";
 import { wnTablesFor } from "../lib/windninja";
@@ -131,7 +132,7 @@ export function useSpotSeries(manifest: Manifest | null, spots: readonly Spot[],
 }
 
 /**
- * The highest gust any model has at a spot and time (km/h; null: unknown), for the spot list. Gusts only move a spot
+ * The highest gust any model that counts that day has at a spot and time (km/h; null: unknown), for the spot list. Gusts only move a spot
  * that is kiteable on its mean wind, so only those need asking for. They are given out together, once every spot asked
  * for has its own or has failed (or after GUST_WAIT_MS), so that rows don't move one at a time as files arrive.
  */
@@ -159,7 +160,9 @@ export function useListGusts(manifest: Manifest | null, choice: Choice | undefin
     at: (id: string, t: number): number | null => {
       const s = states.get(id);
       if (!ids.has(id) || !s || s === "error" || !Number.isFinite(t)) return null;
-      const gusts = modelValuesAt(s.series, t).flatMap((v) => v.gust ?? []);
+      const place = spots.find((p) => p.id === id);
+      const series = place ? without(s.series, dayCounts(s.series, place)(t)) : s.series;
+      const gusts = modelValuesAt(series, t).flatMap((v) => v.gust ?? []);
       return gusts.length ? Math.max(...gusts) : null;
     },
   };

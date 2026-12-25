@@ -602,6 +602,14 @@ total-wind chart shades the range from the lowest to the highest model, and the 
 whether the models agree at the selected time (speeds within 30 % or 8 km/h, directions within
 about 45°; direction ignored below 10 km/h), e.g. "3 models disagree: 12–40 km/h".
 
+**AIFS and GFS stand in** (`standIn` in `web/src/lib/models.ts`): they count towards the wind, gusts, direction,
+agreement and sky only on days with fewer than three of the other five models, that is with wind for at least
+half the daylight hours being judged (`notCounted` in `web/src/lib/spread.ts`). It is decided once per local day, so
+the summary at a selected time, the day chips, the daily view and the outlook count the same models (`dayCounts` in
+`web/src/lib/spotsummary.ts`). The tables always show both, marked "not counted this day" where they aren't. Added to
+a day that five models already cover they turned sunny days into mixed ones and moved words both ways, and against
+849 measured station-days they made the day's word right slightly less often (58.0 % to 56.7 %).
+
 ## Snow transport (v2, an indicator, not an avalanche forecast)
 
 Map view "Snow transport" (Show → Snow transport). The ingest (`snow.py`) writes, for every stored hour

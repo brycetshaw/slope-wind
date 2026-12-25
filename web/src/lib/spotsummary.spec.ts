@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { dayStart } from "./chart";
+import { dayStart, hoursOfDay } from "./chart";
 import { SITES } from "./provisional";
-import { dirsAt, gustWords, judgeDay, speedBehind } from "./spotsummary";
+import { dayCounts, dirsAt, gustWords, judgeDay, speedBehind } from "./spotsummary";
+import { agreementAt, without } from "./spread";
 import type { ChartSeries } from "./types";
 import { verdict } from "./verdict";
 
@@ -54,6 +55,44 @@ describe("judgeDay", () => {
       expect(v).toMatchObject({ word: "Good", gustsLost: true, great: false });
       expect(v.confidenceText).toContain("60 km/h earlier");
     }
+  });
+});
+
+describe("AIFS and GFS stand in only on days few other models reach", () => {
+  const place = { lat: 51.05, lng: -115.18, acceptable: ["W" as const], preferred: [] };
+  const day = dayStart(Date.parse("2026-12-26T19:00:00Z")), two = [day, hoursOfDay(day).at(-1)! + HOUR];
+  const noon = (d: number) => two[d]! + 12 * HOUR;
+  /** Hourly to `end`: wind and sky the same throughout. */
+  const model = (key: string, speed: number, cloud: number, end = noon(1) + 11 * HOUR): ChartSeries => {
+    const times = Array.from({ length: (end - day) / HOUR + 1 }, (_, i) => day + i * HOUR);
+    const all = (v: number) => times.map(() => v);
+    return { key, label: key, color: "", times, speed: all(speed), from: all(270), gust: all(speed + 5), ctimes: times, cloud: all(cloud) };
+  };
+  // three of the usual models reach the first day; RDPS ends in the second morning, with under half its daylight
+  const usual = [model("rdps", 25, 95, noon(1) - 2 * HOUR), model("gdps", 25, 5), model("ecmwf", 25, 5)];
+  const series = [...usual, model("aifs", 5, 95), model("gfs", 5, 95)];
+  const judge = (s: ChartSeries[], d: number) => judgeDay(s, place, two[d]!, two[d]! + 24 * HOUR, day);
+
+  it("changes nothing on a day three others reach: word, sky, great, agreement", () => {
+    expect(judge(series, 0)).toEqual(judge(usual, 0));
+    expect(judge(series, 0)).toMatchObject({ word: "Good", great: true, sky: "sunny", models: 3, confidence: "agree" });
+  });
+
+  it("counts them for the whole of a day fewer reach, its first hours included", () => {
+    expect(judge(series, 1)).toMatchObject({ great: false, sky: "overcast", confidence: "disagree" });
+    const skip = dayCounts(series, place, day);
+    expect([...skip(noon(0))]).toEqual(["aifs", "gfs"]);
+    // RDPS still has wind at 9 a.m., so five models then
+    expect(agreementAt(without(series, skip(noon(1) - 3 * HOUR)), noon(1) - 3 * HOUR)!.n).toBe(5);
+  });
+
+  it("decides today from the hours left, as today's verdict does", () => {
+    const morning = [model("rdps", 25, 5, noon(0) - 1 * HOUR), ...series.slice(1)];
+    expect(dayCounts(morning, place, day)(noon(0)).size).toBe(0);
+    const early = [model("rdps", 25, 5, noon(0) + 1 * HOUR), ...series.slice(1)];
+    expect(dayCounts(early, place, day)(noon(0)).size).toBe(2);
+    expect(dayCounts(early, place, noon(0) + 2 * HOUR)(noon(0)).size).toBe(0);
+    expect(judgeDay(early, place, two[0]!, two[1]!, noon(0) + 2 * HOUR)!.models).toBe(4);
   });
 });
 

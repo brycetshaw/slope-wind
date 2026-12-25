@@ -14,8 +14,8 @@ import {
   tempSentences, windSentence, wordBands, type DayRow, type Flow,
 } from "../lib/dayview";
 import { hourOf, thisHour, TZ } from "../lib/format";
-import { modelValuesAt } from "../lib/spread";
-import { dirsAt, gustWords, judgeDay, peakBeyond, speedBehind } from "../lib/spotsummary";
+import { modelValuesAt, without } from "../lib/spread";
+import { dayCounts, dirsAt, gustWords, judgeDay, peakBeyond, speedBehind } from "../lib/spotsummary";
 import { nights } from "../lib/sun";
 import type { ChartSeries, Pin } from "../lib/types";
 import { convert, fmtSpeed, unitLabel } from "../lib/units";
@@ -329,8 +329,8 @@ function Heading({ v, series, day, res }: { v: DayVerdict; series: ChartSeries[]
   );
 }
 
-function ModelTable({ series, rows, spot, at, labels }: {
-  series: ChartSeries[]; rows: DayRow[]; spot: ReturnType<typeof dirsAt>; at: number; labels: Record<string, string>;
+function ModelTable({ series, out, rows, spot, at, labels }: {
+  series: ChartSeries[]; out: ReadonlySet<string>; rows: DayRow[]; spot: ReturnType<typeof dirsAt>; at: number; labels: Record<string, string>;
 }) {
   const now = modelValuesAt(series, at);
   const list = series.filter((s) => s.key !== "obs" && !s.extra && s.speed?.length);
@@ -344,7 +344,7 @@ function ModelTable({ series, rows, spot, at, labels }: {
           const peak = modelPeak(s, rows);
           return (
             <tr key={s.key}>
-              <th scope="row">{short(labels[s.key] ?? s.label)}</th>
+              <th scope="row">{short(labels[s.key] ?? s.label)}{out.has(s.key) && <small>not counted this day</small>}</th>
               <td>{v ? gustWords(v).short : "no data"}</td>
               <td>
                 {x ? <>{fmtSpeed(x.speed)} {x.speed >= 2 ? compass(x.from) : ""}{v?.suits === "not" && <span className="dv-no" title="wrong direction"> ✕</span>}
@@ -385,7 +385,10 @@ function Levels({ lat, lng, elev, day, model, labels, band, pinned, current, set
 export function DayView({ lat, lng, elev, pin, series, loading, failed, day, setTime, model, labels, band, pinned, current }: Props) {
   const spot = useMemo(() => ({ lat, lng, ...dirsAt(pin, lat, lng) }), [lat, lng, pin]);
   const hour = thisHour();
-  const rows = useMemo(() => (series ? dayRows(series, spot, day) : []), [series, spot, day]);
+  const out = useMemo(() => dayCounts(series ?? [], spot, hour)(day), [series, spot, day, hour]);
+  // the models that count today; the table shows the others too
+  const counted = useMemo(() => series && without(series, out), [series, out]);
+  const rows = useMemo(() => (counted ? dayRows(counted, spot, day) : []), [counted, spot, day]);
   const v = useMemo(() => (series ? judgeDay(series, spot, day, nextDay(day), hour) : null), [series, spot, day, hour]);
   // a new day starts at the top
   const top = useRef<HTMLDivElement>(null);
@@ -406,8 +409,8 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
     ...wordBands().filter((l) => near || l.word !== "Blown out"),
     ...(rows.some((r) => r.gust) ? [{ from: BLOWN_OUT_GUST, word: "Gust limit", cls: "dv-gustlimit" }] : []),
   ];
-  const head = v && series ? { speed: speedBehind(modelValuesAt(series, v.at), v), from: v.from, at: v.at } : undefined;
-  const clouds = cloudModels(series ?? [], judged);
+  const head = v && counted ? { speed: speedBehind(modelValuesAt(counted, v.at), v), from: v.from, at: v.at } : undefined;
+  const clouds = cloudModels(counted ?? [], judged);
   const name = (k: string) => short(labels[k] ?? k);
   const vals = (f: (r: DayRow) => number | null | undefined) => rows.map((r) => f(r) ?? null);
 
@@ -415,7 +418,7 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
     <div id="dayview" ref={top} style={{ opacity: loading ? 0.5 : 1 }}>
       <h2 className="dv-date">{titleFmt.format(day)}</h2>
       {!series ? <p className="ss-none">{failed ? "The forecast couldn’t be loaded." : "Loading…"}</p>
-        : v ? <Heading v={v} series={series} day={day} res={res} />
+        : v ? <Heading v={v} series={counted!} day={day} res={res} />
           : <p className="ss-none">{day === dayStart(hour) && has ? "Today’s daylight is over." : "No forecast for this day’s daylight."}</p>}
 
       {series && has && (
@@ -429,7 +432,7 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
               best={best} levels={levels}
               areas={[{ cls: "dv-gustband", lo: vals((r) => r.gust?.lo), hi: vals((r) => r.gust?.hi) }, { cls: "dv-windband", lo: vals((r) => r.wind?.lo), hi: vals((r) => r.wind?.hi) }]}
               lines={[{ cls: "dv-gustline", values: vals((r) => r.gust?.mid) }, { cls: "dv-windline", values: vals((r) => r.wind?.mid) }]} />
-            <p className="dv-key"><span><i className="wind" />wind</span><span><i className="gust" />gusts</span><span>shade: all models, line: middle one</span><span>{unitLabel()}</span>
+            <p className="dv-key"><span><i className="wind" />wind</span><span><i className="gust" />gusts</span><span>shade: the models counted, line: middle one</span><span>{unitLabel()}</span>
               {best && <span><i className="best" />best stretch</span>}<span>Light, Good, Strong: the wind. Blown out from {fmtSpeed(BLOWN_OUT_GUST)} in the gusts or {fmtSpeed(BLOWN_OUT_MEAN)} in the wind</span></p>
           </section>
 
@@ -453,13 +456,13 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
           <section aria-label="Models">
             <h3>What the models say</h3>
             {v && <p className="dv-say">{v.confidenceText}.</p>}
-            <ModelTable series={series} rows={judged} spot={spot} at={at} labels={labels} />
+            <ModelTable series={series} out={out} rows={judged} spot={spot} at={at} labels={labels} />
           </section>
 
           <section aria-label="Cloud">
             <h3>Cloud</h3>
             <p className="dv-say">{cloudSentence(judged, skyOf(series, spot, rest ? hour : day, nextDay(day)), clouds, name)}</p>
-            <HourTable cols={cols} caption="Total cloud, %, middle of all models"
+            <HourTable cols={cols} caption="Total cloud, %, middle of the models counted"
               lines={[{ name: "All", cell: (r) => cloudCell(r.cloud.total) }]} />
             {clouds.each.filter((m) => m.layered).map((m) => {
               const s = series.find((x) => x.key === m.key)!;

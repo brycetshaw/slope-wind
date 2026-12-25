@@ -16,12 +16,13 @@
 // Several models are never averaged. Too light, Light and Good are the middle model's mean (the windier of the two
 // when even); Strong and Blown out come from the model with the highest mean or gust, because one that sees too much
 // wind is worth a warning. The direction is that of the model that set the word, and the full range is always
-// returned. A model with no gusts is unknown, not calm: it adds nothing to the gust figure.
+// returned. A model with no gusts is unknown, not calm: it adds nothing to the gust figure. Some models only count on
+// days that few others reach (lib/spread notCounted).
 
 import { beaufort } from "./beaufort";
 import { atTime } from "./met";
 import { matchOf, type Match, type Spot } from "./spots"; // spots imports windWord back; both only at call time
-import { agreement, agreementText, modelValuesAt, type ModelValue } from "./spread";
+import { agreement, agreementText, modelValuesAt, notCounted, without, type ModelValue } from "./spread";
 import { nights } from "./sun";
 import type { ChartSeries } from "./types";
 import { fmtSpeed, unitLabel } from "./units";
@@ -127,7 +128,7 @@ export function verdict(values: readonly Pick<ModelValue, "speed" | "from" | "gu
 }
 
 /** The whole hours of [t0, t1) with the sun up, and the nights around them. */
-function daylight(t0: number, t1: number, lat: number, lng: number): { hours: number[]; dark: [number, number][] } {
+export function daylight(t0: number, t1: number, lat: number, lng: number): { hours: number[]; dark: [number, number][] } {
   const dark = nights(t0, t1, lat, lng);
   return { hours: hoursOf(t0, t1).filter((t) => !dark.some(([a, b]) => t >= a && t < b)), dark };
 }
@@ -151,9 +152,11 @@ function skyOver(series: readonly ChartSeries[], hours: readonly number[]): Sky 
   return c < SUNNY_BELOW ? "sunny" : c >= OVERCAST_FROM ? "overcast" : "mixed";
 }
 
-/** The sky over the daylight hours of [t0, t1) (a local day, ms) at a place. */
-export const skyOf = (series: readonly ChartSeries[], place: { lat: number; lng: number }, t0: number, t1: number): Sky =>
-  skyOver(series, daylight(t0, t1, place.lat, place.lng).hours);
+/** The sky over the daylight hours of [t0, t1) (a local day, ms) at a place, from the models that count then. */
+export function skyOf(series: readonly ChartSeries[], place: { lat: number; lng: number }, t0: number, t1: number): Sky {
+  const { hours } = daylight(t0, t1, place.lat, place.lng);
+  return skyOver(without(series, notCounted(series, hours)), hours);
+}
 
 export interface DayVerdict extends Verdict {
   /** The hour the verdict is for (ms), inside the stretch when there is one. */
@@ -245,10 +248,12 @@ function comparable(rows: readonly Row[], spot: Dirs): Row[] {
 /**
  * A day's verdict at a spot: its best stretch of daylight, at least MIN_HOURS long. [t0, t1) is the local day (ms),
  * or what is left of it; `gustsFrom` is then the day's start, so gusts a model had earlier are still missed.
- * Null without daylight or without a model in it.
+ * Only the models that count on the day are looked at (lib/spread notCounted). Null without daylight or without a
+ * model in it.
  */
-export function dayVerdict(series: ChartSeries[], spot: Dirs & { lat: number; lng: number }, t0: number, t1: number, gustsFrom = t0): DayVerdict | null {
+export function dayVerdict(all: ChartSeries[], spot: Dirs & { lat: number; lng: number }, t0: number, t1: number, gustsFrom = t0): DayVerdict | null {
   const { hours, dark } = daylight(t0, t1, spot.lat, spot.lng);
+  const series = without(all, notCounted(all, hours));
   const sky = skyOver(series, hours);
   const rows = hours.flatMap((t): Row[] => {
     const vals = modelValuesAt(series, t), v = verdict(vals, spot, sky);

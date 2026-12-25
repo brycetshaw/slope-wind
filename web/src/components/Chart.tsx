@@ -30,6 +30,8 @@ export interface ChartProps {
   band?: [number, number] | null;
   /** The spot, for night shading (sunset to sunrise, darker after civil twilight). */
   sun?: { lat: number; lng: number } | null;
+  /** The models that don't count on the day of a time (lib/spotsummary dayCounts): marked in the table, left out of the range. */
+  skip?: (t: number) => ReadonlySet<string>;
   /** Station view: a fixed time span, no legend, readout or table (the view has its own), gaps marked. */
   span?: [number, number] | null;
   /** Pinned times (ms), drawn as labelled A / B / C lines like the time bar's flags. */
@@ -65,7 +67,7 @@ function Label({ text }: { text: string }) {
   return m ? <span className="ro-name">{m[1]} <span className="ro-grid">{m[2]}</span></span> : <span className="ro-name">{text}</span>;
 }
 
-export function Chart({ series, panels: which = WIND_PANELS, now, current, onPick, band = null, sun = null, span = null, pinned = [], pickable = [], openKey = null, onRowPick, belowTable }: ChartProps) {
+export function Chart({ series, panels: which = WIND_PANELS, now, current, onPick, band = null, sun = null, skip, span = null, pinned = [], pickable = [], openKey = null, onRowPick, belowTable }: ChartProps) {
   const [root, width] = useWidth<HTMLDivElement>();
   const touch = useMemo(() => typeof matchMedia === "function" && matchMedia(TOUCH_QUERY).matches, []);
   const [hover, setHover] = useState<number | null>(null);
@@ -146,6 +148,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
 
 
   const table = tableOpen ? tableRows(series, panels, all) : null;
+  const out = skip?.(current);
   const curIn = current >= t0 && current <= t1;
 
   return (
@@ -166,7 +169,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
                 tabIndex: 0, "aria-expanded": openKey === s.key,
                 onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onRowPick?.(s.key); } },
               } : {})}>
-              <td className="ro-label"><Key color={s.color} />{pickable.includes(s.key) && <span className="m-caret">{openKey === s.key ? "▾" : "▸"}</span>}<Label text={s.label} /></td>
+              <td className="ro-label"><Key color={s.color} />{pickable.includes(s.key) && <span className="m-caret">{openKey === s.key ? "▾" : "▸"}</span>}<Label text={s.label} />{out?.has(s.key) && <span className="ro-grid"> not counted this day</span>}</td>
               {panels.map((P) => <td key={P.field} className={`ro-${P.field}`} style={{ minWidth: `${colCh[P.field]}ch` }} title={P.field === "precip" ? valueAt(s, P, current, fmtCell) ?? undefined : undefined}>{valueAt(s, P, current, fmtReadoutCell) ?? "–"}</td>)}
             </tr>
           ))}
@@ -192,7 +195,7 @@ export function Chart({ series, panels: which = WIND_PANELS, now, current, onPic
           // speeds are km/h inside; the speed axis is laid out (and ticked) in the chosen unit, f converts a value onto it
           const f = isSpeed ? unitFactor() : 1;
           const axis = panelAxis(P, series.flatMap((s) => [...(valuesOf(s, P.field) || []), ...(isSpeed && span ? s.gust || [] : [])].map((v) => v == null ? v : v * f)), 10 * f);
-          const spread = isSpeed ? spreadBand(series) : null;
+          const spread = isSpeed ? spreadBand(series, skip) : null;
           const { lo, hi } = axis;
           const y = (v: number) => top + 12 + ((hi - v * f) / (hi - lo)) * (PH - 12);
           const bandY = P.band && band ? [y(Math.min(band[1], hi / f)), y(Math.max(band[0], 0))] : null;

@@ -15,7 +15,7 @@ import { wrap360 } from "../lib/heading";
 import { PRECIP_WINDOWS, windowText } from "../lib/met";
 import { choiceOf, shownStep, trace, type Spot, type Step } from "../lib/pipeline";
 import { uvAt } from "../lib/point";
-import { agreementAt, agreementText, modelValuesAt, gustiness, type ModelValue } from "../lib/spread";
+import { agreementAt, agreementText, modelValuesAt, without, gustiness, type ModelValue } from "../lib/spread";
 import { snowText, type SnowHere } from "../lib/snow";
 import { gapAt, gapSeries, gapText, type GapFile } from "../lib/gap";
 import type { WnTable } from "../lib/windninja";
@@ -34,7 +34,8 @@ import { Windgram } from "./Windgram";
 import { SpotSummary } from "./SpotSummary";
 import { DayNav, DayView } from "./DayView";
 import { SITES, pinName } from "../lib/provisional";
-import { dirsAt, judgeDay } from "../lib/spotsummary";
+import { dayCounts, dirsAt, judgeDay } from "../lib/spotsummary";
+import { thisHour } from "../lib/format";
 import { DayChips } from "./DayChips";
 import { renderUnits, fmtSpeed, unitLabel } from "../lib/units";
 
@@ -153,9 +154,9 @@ function Steps({ steps }: { steps: Step[] }) {
 }
 
 /** The models' agreement at time t and the slope figure. The numbers are in the chart's table. */
-function Models({ series, t, s, terrain, flat }: { series: ChartSeries[]; t: number; s: Settings; terrain: Terrain; flat: boolean }) {
-  const vals = modelValuesAt(series, t);
-  const a = agreementAt(series, t);
+function Models({ series, out, t, s, terrain, flat }: { series: ChartSeries[]; out: ReadonlySet<string>; t: number; s: Settings; terrain: Terrain; flat: boolean }) {
+  const counted = without(series, out), vals = modelValuesAt(counted, t);
+  const a = agreementAt(counted, t);
   if (!vals.length) return <div id="ptModels" className="empty">No model has data at this time.</div>;
   const ups = vals.map((v) => v.up ?? 0);
   return (
@@ -167,8 +168,8 @@ function Models({ series, t, s, terrain, flat }: { series: ChartSeries[]; t: num
       {!flat && (() => {
         const asp = (Math.atan2(terrain.de, terrain.dn) * 180) / Math.PI;
         const dw = (v: ModelValue) => ({ speed: v.speed, from: v.from, ...(v.up == null || v.cross == null ? relToSlope(v.from, v.speed, asp) : { up: v.up, cross: v.cross }) });
-        const main = vals.find((v) => v.key === s.a) ?? vals[0]!;
-        return <SlopeFigure aspect={asp} slope={terrain.slope} wind={dw(main)} others={vals.filter((v) => v !== main).map(dw)} />;
+        const main = modelValuesAt(series, t).find((v) => v.key === s.a) ?? vals[0]!;
+        return <SlopeFigure aspect={asp} slope={terrain.slope} wind={dw(main)} others={vals.filter((v) => v.key !== main.key).map(dw)} />;
       })()}
     </div>
   );
@@ -248,6 +249,8 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
   // the chart's "every correction" view: the opened model, else the map's
   const focus = open && models.includes(open) ? open : models.includes(s.a) ? s.a : models[0];
   const sun = useMemo(() => ({ lat: point.lat, lng: point.lng }), [point.lat, point.lng]);
+  const hour = thisHour();
+  const skip = useMemo(() => dayCounts(series ?? [], sun, hour), [series, sun, hour]);
   const [gramTimes, setGramTimes] = useState<number[]>([]);
   const lines = useMemo(() => {
     if (!series || !more) return null;
@@ -304,7 +307,7 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
       {more && (
         <>
         {station && s.level === 3 && refused && <div id="ptNowWhy" className="st-src">Latest reading not used: {refused}.</div>}
-        {series && <Models series={series} t={now} s={s} terrain={t} flat={flat} />}
+        {series && <Models series={series} out={skip(now)} t={now} s={s} terrain={t} flat={flat} />}
         {s.level === 3 && fits?.[s.a]?.err && <ErrLine err={fits[s.a].err!} label={short(labels[s.a] ?? s.a)} />}
         <PastPrecip series={series} labels={labels} />
         {snow && <div id="ptSnow" className={snow.reverse ? "reverse" : snow.kind}>{short(labels[s.a] ?? s.a)}: {snowText(snow)}</div>}
@@ -332,7 +335,7 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
         <div id="chart" style={{ opacity: loading ? 0.5 : 1 }}>
           {lines && s.chartView !== "gram" && (
             <Chart series={lines} panels={SPOT_PANELS} now={Date.now()} current={now} onPick={setTime}
-              band={s.filter ? [s.smin, s.smax] : null} sun={sun} pinned={s.pt}
+              band={s.filter ? [s.smin, s.smax] : null} sun={sun} pinned={s.pt} skip={skip}
               pickable={models} openKey={open} onRowPick={(k) => { setOpen(open === k ? null : k); }}
               belowTable={series && open && models.includes(open) && (
                 <Trace series={series} t={now} s={s} set={set} spot={spot} wnTables={wnTables} fits={fits} gap={gap} runOf={runOf} open={open} onClose={() => setOpen(null)} />

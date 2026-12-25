@@ -1,12 +1,12 @@
 // What the spot summary (components/SpotSummary) needs on top of lib/verdict. No rules of its own.
 
-import { dayStart } from "./chart";
+import { dayStart, hoursOfDay } from "./chart";
 import { thisHour } from "./format";
 import { SITES } from "./provisional";
-import type { ModelValue } from "./spread";
+import { notCounted, type ModelValue } from "./spread";
 import { mergeSpots, type Spot } from "./spots";
 import type { ChartSeries, Pin } from "./types";
-import { dayVerdict, tooGustyForGreat, windWord, type DayVerdict, type Verdict, type Word } from "./verdict";
+import { daylight, dayVerdict, tooGustyForGreat, windWord, type DayVerdict, type Verdict, type Word } from "./verdict";
 
 /**
  * The wind speed to put beside a verdict's word: that of the model that set the word, which is the one whose
@@ -28,6 +28,25 @@ export function dirsAt(pin: Pin | null, lat: number, lng: number): Pick<Spot, "a
 /** A day's verdict (lib/verdict dayVerdict), today's from this hour on: null once today's daylight is over. */
 export function judgeDay(series: ChartSeries[], spot: Parameters<typeof dayVerdict>[1], day: number, nextDay: number, now = Date.now()): DayVerdict | null {
   return dayVerdict(series, spot, day === dayStart(now) ? thisHour(now) : day, nextDay, day);
+}
+
+/**
+ * For any time, the models that don't count on its day (lib/spread notCounted), from the same hours judgeDay judges:
+ * today's from this hour on, or all of them once none is left. So a selected time, its day's chip and the outlook
+ * count the same models.
+ */
+export function dayCounts(series: readonly ChartSeries[], place: { lat: number; lng: number }, now = Date.now()): (t: number) => ReadonlySet<string> {
+  const days = new Map<number, ReadonlySet<string>>();
+  return (t) => {
+    const day = dayStart(t), known = days.get(day);
+    if (known) return known;
+    const end = hoursOfDay(day).at(-1)! + 3600e3;
+    const lit = (from: number) => daylight(from, end, place.lat, place.lng).hours;
+    const left = lit(day === dayStart(now) ? thisHour(now) : day);
+    const out = notCounted(series, left.length ? left : lit(day));
+    days.set(day, out);
+    return out;
+  };
 }
 
 /** The word as shown, saying so when the gusts and not the wind set it: in full, and short enough for a day's chip. */

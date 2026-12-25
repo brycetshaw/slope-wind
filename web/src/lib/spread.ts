@@ -2,6 +2,7 @@
 // directions, so we never average them: we show the range and say whether they agree.
 
 import { compass } from "./data";
+import { MODELS } from "./models";
 import type { ChartSeries } from "./types";
 import { fmtSpeed, unitLabel } from "./units";
 
@@ -34,7 +35,7 @@ export function agreement(vals: { speed: number; from: number }[]): Agreement | 
   return { n: vals.length, lo, hi, from, dirSpread, agree };
 }
 
-const models = (series: ChartSeries[]) => series.filter((s) => s.key !== "obs" && !s.extra && s.speed?.length);
+const models = (series: readonly ChartSeries[]) => series.filter((s) => s.key !== "obs" && !s.extra && s.speed?.length);
 
 export interface ModelValue { key: string; label: string; color: string; speed: number; from: number; gust: number | null; up: number | null; cross: number | null }
 
@@ -58,10 +59,28 @@ export function modelValuesAt(series: ChartSeries[], t: number, gapH = 6): Model
   return out.filter((v) => Number.isFinite(v.speed));
 }
 
-const valuesAt = (series: ChartSeries[], t: number) => modelValuesAt(series, t);
+/** With this many other models on a day, the stand-ins (lib/models) don't count. */
+const ENOUGH = 3;
+const NONE: ReadonlySet<string> = new Set();
+
+/**
+ * The models that don't count on a day, for wind, gusts, direction, agreement and sky alike: the stand-ins, when at
+ * least ENOUGH of the others have wind for half of `hours` (the day's hours being judged) or more. One answer for the
+ * whole day, so that no model comes and goes within a verdict. lib/spotsummary dayCounts gives it for a time.
+ */
+export function notCounted(series: readonly ChartSeries[], hours: readonly number[]): ReadonlySet<string> {
+  const standIns = series.filter((s) => MODELS[s.key]?.standIn);
+  if (!standIns.length) return NONE;
+  const others = models(series).filter((s) => !standIns.includes(s))
+    .filter((s) => { const n = hours.filter((t) => modelValuesAt([s], t).length).length; return n > 0 && n * 2 >= hours.length; });
+  return others.length >= ENOUGH ? new Set(standIns.map((s) => s.key)) : NONE;
+}
+
+/** The series without these models. */
+export const without = (series: readonly ChartSeries[], out: ReadonlySet<string>): ChartSeries[] => series.filter((s) => !out.has(s.key));
 
 /** Agreement between the models at time t. */
-export const agreementAt = (series: ChartSeries[], t: number) => agreement(valuesAt(series, t));
+export const agreementAt = (series: ChartSeries[], t: number) => agreement(modelValuesAt(series, t));
 
 /** "Models agree: 25–32 km/h W" / "Models disagree: 12–40 km/h, directions 70° apart". */
 export function agreementText(a: Agreement | null): string | null {
@@ -72,13 +91,13 @@ export function agreementText(a: Agreement | null): string | null {
   return `${a.n} models disagree: ${range}${dir}`;
 }
 
-/** Lowest-to-highest model speed at every time where at least two models have a value. */
-export function spreadBand(series: ChartSeries[]): { times: number[]; lo: number[]; hi: number[] } {
+/** Lowest-to-highest speed of the models that count (`skip`: those that don't, at a time) wherever two have a value. */
+export function spreadBand(series: ChartSeries[], skip: (t: number) => ReadonlySet<string> = () => NONE): { times: number[]; lo: number[]; hi: number[] } {
   const ms = models(series);
   const times = [...new Set(ms.flatMap((s) => s.times))].sort((a, b) => a - b);
   const out = { times: [] as number[], lo: [] as number[], hi: [] as number[] };
   for (const t of times) {
-    const v = ms.map((s) => s.speed![s.times.indexOf(t)]).filter((x) => x != null && Number.isFinite(x));
+    const no = skip(t), v = ms.filter((s) => !no.has(s.key)).map((s) => s.speed![s.times.indexOf(t)]).filter((x) => x != null && Number.isFinite(x));
     if (v.length < 2) continue;
     out.times.push(t); out.lo.push(Math.min(...v)); out.hi.push(Math.max(...v));
   }
