@@ -575,6 +575,9 @@ class Ecmwf(Model):
     JSON-lines .index ({param, levtype, levelist, _offset, _length}); we byte-range single fields."""
 
     met_res_km = 25.0  # no surface height in the open data per step: DEM smoothed to this
+    # Steps 93-144 name the gust 10fg3: the maximum over the 3 h before. 10fg is the maximum since the
+    # previous post-processing step: 1 h up to step 90, 6 h from step 150.
+    ALIASES: ClassVar[dict] = {("10fg", None): ("10fg3", None)}
 
     def _url(self, run: datetime, lead: int) -> str:
         d, hh = run.strftime("%Y%m%d"), run.strftime("%H")
@@ -595,6 +598,8 @@ class Ecmwf(Model):
         idx = self._index(http, run, lead)
         out = {}
         for name, key in fields.items():
+            if key not in idx:
+                key = self.ALIASES.get(key, key)
             if key not in idx:
                 raise NotAvailable(f"ecmwf {run:%Y%m%d%H} +{lead}: {key} not in index")
             off, n = idx[key]
