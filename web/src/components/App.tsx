@@ -356,14 +356,12 @@ function Main() {
     return classify(q, p, point.terrain);
   }, [snowView, snow, modelPoint, choice, globalFit]);
   const spotWx = useMemo(() => modelPoint && { nx: modelPoint.nx, ny: modelPoint.ny, elev: modelPoint.terrain.elev }, [modelPoint]);
-  // the point view shows one manifest: weather and run names follow the series on screen
-  const shownManifest = seriesQ.manifest ?? manifest;
-  const pointWx = useWeather(shownManifest, s.a, spotWx, tMap);
-  const pointWxAll = useWeatherAll(shownManifest, spotWx, tMap);
+  const pointWx = useWeather(manifest, s.a, spotWx, tMap);
+  const pointWxAll = useWeatherAll(manifest, spotWx, tMap);
   const runOf = useCallback((m: string) => {
-    const mm = shownManifest?.models[m];
-    return mm && shownManifest ? describeRun(shownManifest, m, bracket(mm, s.t)) : null;
-  }, [shownManifest, s.t]);
+    const mm = manifest?.models[m];
+    return mm && manifest ? describeRun(manifest, m, bracket(mm, s.t)) : null;
+  }, [manifest, s.t]);
   const labels = useMemo(() => Object.fromEntries(Object.entries(manifest?.models ?? {}).map(([k, m]) => [k, m.label])), [manifest]);
 
   const closeDetail = useCallback(() => { opens(); setPoint(null); }, [opens]);
@@ -512,7 +510,7 @@ function Main() {
       {modelPoint && pointInfo && (
         <Detail key={modelPoint.id} point={modelPoint} onBack={station ? closeForecast : null} pin={pin} station={station} nowWhy={readingSt.why} suspect={suspect} decoupled={decoupled} snow={pointSnow} wnTables={wnAvail} fits={pointFits} wx={pointWxAll} runOf={runOf}
           day={point!.day} onDay={openDay} dayBack={dayBack}
-          gap={gapFile} bearing={bearing} labels={labels} s={s} set={set} series={baseSeries} loading={loading} failed={seriesQ.isError} oldSince={seriesQ.oldSince} setTime={setTime}
+          gap={gapFile} bearing={bearing} labels={labels} s={s} set={set} series={baseSeries} loading={loading} failed={seriesQ.isError} setTime={setTime}
           onClose={requestClose} />
       )}
 

@@ -4,16 +4,15 @@
 
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { bin, cellPos, loadManifest, toNorm } from "../lib/data";
+import { loadManifest, toNorm } from "../lib/data";
 import { fromFile, loadPinFile, pinKey, pinQuery, readKept, terrainVersion, writeKept, type PinTerrain } from "../lib/pinterrain";
 import { needKey, snowAt, windAt, type Need, type SnowFrame } from "../lib/frames";
 import { choiceKey, type Choice, type Reading } from "../lib/pipeline";
 import { loadWindNinja, type WnFile, type WnTable } from "../lib/windninja";
 import { loadGap, type GapFile } from "../lib/gap";
-import { pointSeries, weatherAt, type PointSeriesResult } from "../lib/point";
-import { retryAfter, type Block } from "../lib/outlook";
+import { pointSeries, weatherAt } from "../lib/point";
 import { loadStations } from "../lib/stations";
-import type { ChartSeries, Manifest, Pin, PointWx, Station, Terrain, TerrainMeta } from "../lib/types";
+import type { Manifest, Pin, PointWx, Station, Terrain, TerrainMeta } from "../lib/types";
 import { loadAxis, loadCalib, loadDecouple, loadQc, loadTune, type FitUse, type Tune } from "../lib/calib";
 
 const MIN = 60e3;
@@ -84,175 +83,23 @@ export interface SpotQuery {
   terrain: Terrain;
 }
 
-// ---------------------------------------------------------------- re-reading a spot's series
-// lib/point pointSeries leaves out what it couldn't read instead of failing. So what was read is kept, only the files
-// that failed are asked for again, and an answer never takes away what an earlier one had.
-
-/** A model's files at a point by kind, and whether its series has what they hold. */
-const FILES = {
-  wind: { prefix: "", keys: "keys", n: 4, has: (s: ChartSeries) => !!s.speed },
-  gust: { prefix: "g", keys: "gustKeys", n: 1, has: (s: ChartSeries) => !!s.gust },
-  weather: { prefix: "m", keys: "metKeys", n: 4, has: (s: ChartSeries) => !!s.wtimes },
-  cloud: { prefix: "c", keys: "cloudKeys", n: 4, has: (s: ChartSeries) => !!s.ctimes },
-} as const;
-/** What is asked for again. M2: add "weather" and "cloud" once lib/point no longer remembers a failed read of theirs. */
-const REREAD: readonly (keyof typeof FILES)[] = ["wind", "gust"];
-
-/** The files behind each thing the manifest lists and the series lack: one group per model and kind. */
-function missingFiles(manifest: Manifest, series: readonly ChartSeries[], nx: number, ny: number, choice: Choice,
-  kinds: readonly (keyof typeof FILES)[] = REREAD): Block[][] {
-  const B = manifest.series_block, { cx, cy } = cellPos(manifest.grid, nx, ny);
-  return Object.entries(manifest.models).flatMap(([model, m]) => {
-    const s = series.find((x) => x.key === model);
-    if (!m.keys.length) return [];
-    return kinds.flatMap((kind) => {
-      const f = FILES[kind], T = m[f.keys]?.length;
-      if (!T || (kind === "gust" && choice.base === "700") || (s && f.has(s))) return [];
-      const file = (x: number, y: number) => `series/${model}/${f.prefix}${Math.floor(x / B)}_${Math.floor(y / B)}.bin`;
-      const paths = new Set([file(cx, cy), file(cx + 1, cy), file(cx, cy + 1), file(cx + 1, cy + 1)]);
-      return [[...paths].map((path) => ({ path, length: T * B * B * f.n * 2 }))];
-    });
-  });
-}
-
-/** The fields that come and go together. */
-const GROUPS: readonly (readonly (keyof ChartSeries)[])[] = [
-  ["times", "speed", "from", "up", "cross", "gust", "variants", "gf", "uv", "now", "nowWhy"],
-  ["wtimes", "temp", "fzl", "ptimes", "precip", "prain", "psnow", "psum"],
-  ["ctimes", "cloud", "clow", "cmid", "chigh"],
-];
-
-/**
- * A later read of the same manifest, keeping what the earlier one had and it doesn't. Both are the same files, so this
- * never mixes runs. In the manifest's model order, as pointSeries gives them, with the station's observations first.
- */
-function keepRead(old: readonly ChartSeries[], next: readonly ChartSeries[]): ChartSeries[] {
-  const keys = [...new Set([...old, ...next].map((s) => s.key))];
-  return keys.map((key) => {
-    const o = old.find((x) => x.key === key), n = next.find((x) => x.key === key);
-    if (!o || !n) return (n ?? o)!;
-    const lost = GROUPS.filter((g) => g.some((k) => o[k] !== undefined && n[k] === undefined));
-    if (!lost.length) return n;
-    const out: ChartSeries = { ...n };
-    for (const g of lost) for (const k of g) Object.assign(out, { [k]: o[k] });
-    return out;
-  });
-}
-
-/** pointSeries' order: the station's observations, then the models as the manifest lists them. */
-const inOrder = (series: ChartSeries[], manifest: Manifest): ChartSeries[] => {
-  const keys = Object.keys(manifest.models);
-  return [...series].sort((a, b) => keys.indexOf(a.key) - keys.indexOf(b.key));
-};
-
-/** How long a new manifest with files still missing is waited for before it is shown anyway: the first re-read. */
-const SWITCH_AFTER = 25e3;
-
-export interface Held {
-  /** The spot and how it is read. */
-  place: string;
-  /** The query that read it. */
-  query: string;
-  /** The one manifest everything here comes from. */
-  manifest: Manifest;
-  series: ChartSeries[];
-  /** What couldn't be read. */
-  missing: Block[][];
-  /** Those of its files read since. */
-  back: Set<string>;
-  /** A newer manifest that was tried and not yet shown, and when. */
-  tried?: { updated: string; at: number };
-}
-
-/**
- * One read of a spot's series. `held` is what is shown for this spot, all from one manifest; `query` tells a re-read of
- * the same thing from a new question. On the same manifest what was read is kept and only the failed files are asked
- * for again. A newer manifest replaces it whole: once every file has arrived, or after a re-read with what there is,
- * and never when nothing of it can be read.
- */
-export async function readSeries(held: Held | undefined, place: string, query: string, manifest: Manifest, nx: number, ny: number,
-  choice: Choice, read: () => Promise<PointSeriesResult>, file: (path: string) => Promise<Uint8Array> = bin,
-  now: number = Date.now()): Promise<Held> {
-  if (held && held.manifest.updated === manifest.updated && held.query === query && held.missing.length) {
-    await Promise.all(held.missing.flat().filter((b) => !held.back.has(b.path)).map((b) =>
-      file(b.path).then((bytes) => { if (bytes.length === b.length) held.back.add(b.path); }, () => {})));
-    if (!held.missing.some((g) => g.every((b) => held.back.has(b.path)))) return held;
-  }
-  let r: PointSeriesResult;
-  try {
-    r = await read();
-  } catch (e) {
-    if (held) return held;
-    throw e;
-  }
-  const m = r.manifest ?? manifest;
-  const same = held?.manifest.updated === m.updated;
-  if (held && !same && missingFiles(m, r.series, nx, ny, choice, ["wind", "gust", "weather", "cloud"]).length) {
-    const tried = held.tried?.updated === m.updated ? held.tried : { updated: m.updated, at: now };
-    const nothing = !r.series.some((s) => m.models[s.key] && s.speed);
-    if (nothing || now - tried.at < SWITCH_AFTER) return { ...held, tried };
-  }
-  return {
-    place, query, manifest: m, back: new Set(),
-    series: same ? inOrder(keepRead(held!.series, r.series), m) : r.series,
-    // from the series themselves: what an earlier read of this manifest got isn't missing
-    missing: missingFiles(m, same ? keepRead(held!.series, r.series) : r.series, nx, ny, choice),
-  };
-}
-
 /** All models' series for the point chart (and the station's observations, if it's a station). */
 export function usePointSeries(manifest: Manifest | null, spot: SpotQuery | null, choice: Choice, station: Station | null, wnTables: Record<string, WnTable> | null = null,
   fits: Record<string, FitUse> | null = null, reading: Reading | null = null) {
   const client = useQueryClient();
   const last = station?.times[station.times.length - 1];
-  // only the open place is kept
-  const held = useRef<Held | null>(null);
-  // the same place read the same way: what an answer for it had is not dropped by a later one
-  const place = JSON.stringify([spot?.id, choiceKey(choice), station?.id]);
-  const open = useRef(place);
-  open.current = place;
-  if (held.current && held.current.place !== place) held.current = null;
-  const queryKey = ["series", manifest?.updated, spot?.id, choiceKey(choice), station?.id, last, wnTables ? JSON.stringify(wnTables) : null, fits ? JSON.stringify(fits) : null, reading?.at, reading?.spd];
-  const q = useQuery({
-    queryKey,
+  return useQuery({
+    queryKey: ["series", manifest?.updated, spot?.id, choiceKey(choice), station?.id, last, wnTables ? JSON.stringify(wnTables) : null, fits ? JSON.stringify(fits) : null, reading?.at, reading?.spd],
     queryFn: async () => {
-      const h = await readSeries(held.current?.place === place ? held.current : undefined, place, JSON.stringify(queryKey), manifest!, spot!.nx, spot!.ny, choice, async () => {
-        const r = await pointSeries(manifest!, spot!.nx, spot!.ny, spot!.terrain, choice, station, wnTables, fits, reading);
-        if (r.manifest) client.setQueryData(keys.manifest, r.manifest); // the data changed under us
-        return r;
-      });
-      if (open.current === place) held.current = h;
-      return h;
+      const r = await pointSeries(manifest!, spot!.nx, spot!.ny, spot!.terrain, choice, station, wnTables, fits, reading);
+      if (r.manifest) client.setQueryData(keys.manifest, r.manifest); // the data changed under us
+      return r.series;
     },
-    // what failed, or a newer manifest not yet shown, is asked for again while the view is open and the page visible
-    refetchInterval: (x) => (x.state.data?.tried || x.state.data?.missing.length ? retryAfter(x.state.dataUpdateCount)
-      : x.state.status === "error" ? retryAfter(x.state.errorUpdateCount) : false),
-    structuralSharing: false,
     enabled: !!manifest && !!spot,
     placeholderData: keepPreviousData,
     staleTime: Infinity,
     gcTime: 5 * MIN,
   });
-  // a cached answer shown again is what is held
-  if (!held.current && q.data?.place === place) held.current = q.data;
-  // the manifest of what is on screen, and whether it has been behind a newer one for over a minute
-  const shown = q.data?.manifest ?? null;
-  const behind = !!shown && !!manifest && shown.updated !== manifest.updated;
-  const [late, setLate] = useState(false);
-  useEffect(() => {
-    setLate(false);
-    if (!behind) return;
-    const timer = setTimeout(() => setLate(true), MIN);
-    return () => clearTimeout(timer);
-  }, [behind, shown?.updated, place]);
-  return {
-    data: q.data?.series,
-    manifest: shown,
-    oldSince: behind && late ? Date.parse(shown.updated) : null,
-    // a re-read behind a view that already shows this spot is not "loading"
-    isFetching: q.isFetching && (!q.data || q.isPlaceholderData),
-    isError: q.isError && !q.data,
-  };
 }
 
 /** Weather for one model at a spot and time; the previous value stays while the next one loads. */

@@ -4,7 +4,6 @@
 // has an "i" with what it does, its source and limits; each model's row opens to show, step by
 // step, how its number was made. The map's model is only highlighted here, never the only answer.
 
-import { TZ } from "../lib/format";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ErrRange, FitUse } from "../lib/calib";
 import type { SetSettings } from "../hooks/useSettings";
@@ -75,8 +74,6 @@ interface Props {
   set: SetSettings;
   series: ChartSeries[] | null;
   loading: boolean;
-  /** The data shown is from this time and a newer forecast hasn't loaded; null otherwise. */
-  oldSince?: number | null;
   /** The series request failed. */
   failed: boolean;
   setTime: (t: number) => void;
@@ -229,9 +226,7 @@ function PastPrecip({ series, labels }: { series: ChartSeries[] | null | undefin
   );
 }
 
-const clockTime = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
-
-export function Detail({ point, pin, station, suspect = null, decoupled = false, nowWhy = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, labels, s, set, series, loading, failed, oldSince = null, setTime, day, onDay, dayBack, onClose, onBack = null }: Props) {
+export function Detail({ point, pin, station, suspect = null, decoupled = false, nowWhy = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, labels, s, set, series, loading, failed, setTime, day, onDay, dayBack, onClose, onBack = null }: Props) {
   const header = useHeightVar("--hd-h", 6);
   // opened from the station view's button, which is gone now: the keyboard goes on from the way back
   const back = useRef<HTMLButtonElement>(null);
@@ -298,7 +293,6 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
         <button id="ptClose" className="icon" title="Close" onClick={onClose}>✕</button>
         {day != null && <DayNav day={day} series={series} backLabel={dayBack.label} onBack={dayBack.go} onDay={goDay} />}
       </header>
-      {oldSince != null && <p className="hint">Showing the forecast from {clockTime.format(oldSince).replace(/\./g, "").toLowerCase()}; the newer one hasn’t loaded.</p>}
       {day != null ? (
         <DayView lat={point.lat} lng={point.lng} elev={t.elev} pin={pin} series={series} loading={loading} failed={failed} day={day}
           setTime={setTime} model={s.a} labels={labels} band={[s.smin, s.smax]} pinned={s.pt} current={now} />
