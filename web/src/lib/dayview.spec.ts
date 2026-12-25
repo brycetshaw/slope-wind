@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cloudModels, cloudSentence, dayRows, directionSentence, gustSentence, levelsSentence, windSentence } from "./dayview";
+import { aloftSentence, cloudModels, cloudSentence, dayRows, directionSentence, gustSentence, levelsSentence, windSentence } from "./dayview";
 import type { ChartSeries } from "./types";
 
 const HOUR = 3600e3;
@@ -43,7 +43,7 @@ describe("daily view sentences", () => {
     const calm = model({ wind: () => 8, gust: () => 14 });
     const wild = { ...model({ wind: () => 8, gust: (h) => (h === 15 ? 48 : 14) }), key: "ecmwf" };
     const r = dayRows([calm, { ...calm, key: "rdps" }, wild], BANFF, DAY);
-    expect(gustSentence(r)).toBe("Not especially gusty: gusts to 14 km/h. The gustiest model reaches 48 km/h at 3 pm.");
+    expect(gustSentence(r)).toBe("Not especially gusty: gusts to 14 km/h in the middle model. The gustiest model reaches 48 km/h at 3 pm.");
   });
 
   it("says when the direction turns and whether the levels agree", () => {
@@ -65,6 +65,54 @@ describe("daily view sentences", () => {
     const clear = { ...model({ wind: () => 20, low: () => 0 }), key: "gdps", clow: undefined, cmid: undefined, chigh: undefined };
     const thick = { ...model({ wind: () => 20, low: () => 100 }), key: "rrfs" };
     const r = dayRows([clear, { ...clear, key: "rdps" }, thick], BANFF, DAY);
-    expect(cloudSentence(r, "sunny", cloudModels([clear, clear, thick], r))).toBe("Sunny, steady. Models disagree: 0 to 100 % cloud. rrfs, with layers, has mostly low cloud.");
+    expect(cloudSentence(r, "sunny", cloudModels([clear, clear, thick], r))).toBe("Uncertain: most models sunny, rrfs overcast. The day’s rating goes by the middle model: sunny. rrfs, the only one with layers, has mostly low cloud.");
+  });
+});
+
+/** Wilcox Pass, Sat 26 Dec 2026, as the point view had it on the 25th: 10 am to 7 pm in Alberta, corrected 10 m, raw 700 mb. */
+describe("Wilcox Pass, 26 Dec", () => {
+  const ten = Date.parse("2026-12-26T10:00:00-06:00");
+  const times = Array.from({ length: 10 }, (_, i) => ten + i * HOUR);
+  const real = (key: string, speed: number[], from: number[], gust: number[] | null, uv700: number[][], cloud: number[], layers?: number[][]): ChartSeries => ({
+    key, label: key, color: "", times, speed, from, gust: gust ?? undefined, uv: uv700.map(([u, v]) => [0, 0, u!, v!]),
+    ctimes: times, cloud, clow: layers?.[0], cmid: layers?.[1], chigh: layers?.[2],
+  });
+  const series = [
+    real("HRDPS", [10, 13, 15, 16, 14, 13, 14, 13, 11, 11], [138, 147, 155, 163, 167, 177, 180, 184, 191, 194], [11, 13, 15, 16, 14, 13, 14, 13, 11, 11],
+      [[1.6, 8], [1.7, 10.3], [2, 11.1], [3.1, 13.2], [4.4, 13.4], [5.4, 14.3], [5.8, 14.5], [6.4, 13.4], [6.9, 11.5], [7, 10.8]], [50, 49, 32, 6, 5, 0, 0, 1, 0, 0]),
+    real("RRFS", [20, 21, 23, 24, 24, 25, 21, 17, 12, 13], [136, 134, 134, 134, 177, 177, 177, 126, 126, 126], null,
+      [[4.6, 13.2], [2.7, 14.9], [0.9, 16.6], [3.1, 19.4], [5.3, 22.2], [7.5, 25], [7.5, 22.4], [7.5, 19.9], [7.4, 17.3], [7.9, 16.1]], [98, 98, 98, 98, 100, 100, 100, 96, 96, 96],
+      [[78, 14, 14, 14, 98, 98, 98, 96, 96, 96], [14, 86, 86, 86, 99, 99, 99, 92, 92, 92], [98, 98, 98, 98, 100, 100, 100, 0, 0, 0]]),
+    real("RDPS", [13, 16, 18, 20, 22, 23, 21, 19, 17, 17], [146, 144, 144, 144, 146, 146, 146, 149, 149, 149], [11, 18, 18, 18, 44, 44, 44, 33, 33, 33],
+      [[3.3, 9.3], [3.1, 11.4], [3, 13.5], [3.9, 13.9], [4.8, 14.2], [5.8, 14.6], [5.9, 12.9], [6, 11.2], [6.1, 9.5], [6.4, 9.3]], [11, 20, 20, 20, 15, 15, 15, 35, 35, 35]),
+    real("GDPS", [11, 13, 16, 17, 19, 21, 19, 17, 15, 15], [147, 144, 144, 144, 146, 146, 146, 148, 148, 148], [9, 16, 16, 16, 21, 21, 21, 15, 15, 15],
+      [[2.8, 7.4], [2.7, 9.5], [2.5, 11.6], [3.4, 12.4], [4.3, 13.1], [5.1, 13.9], [5.3, 12.3], [5.5, 10.7], [5.6, 9.1], [6.2, 8.6]], [39, 36, 36, 36, 17, 17, 17, 19, 19, 19]),
+    real("ECMWF", [17, 18, 20, 19, 19, 19, 18, 18, 18, 17], [137, 137, 137, 137, 137, 142, 142, 142, 142, 142], [45, 45, 45, 45, 45, 46, 46, 46, 46, 46],
+      [[0.4, 10.6], [-1, 11.7], [-2.4, 12.9], [-0.7, 12.7], [1, 12.4], [2.8, 12.2], [4.5, 11.9], [6.2, 11.7], [7.9, 11.4], [8, 10.5]], [95, 95, 95, 95, 95, 95, 98, 98, 98, 98]),
+  ];
+  const place = { lat: 52.25494, lng: -117.24102 };
+  const r = dayRows(series, place, Date.parse("2026-12-26T00:00:00-06:00"));
+  const at2 = ten + 4 * HOUR;
+
+  it("puts one ground wind on the page: the corrected one, at 10 m and in the sentences", () => {
+    const row = r.find((x) => x.t === at2)!;
+    expect(row.low!.speed).toBe(row.wind!.mid);
+    expect(row.low!.speed).toBe(19);
+  });
+
+  it("says when a day that goes from Light to Good builds and peaks", () => {
+    expect(windSentence(r)).toBe("Builds from 11 am, strongest from noon to dark (21 km/h, gusts 44).");
+  });
+
+  it("lets the gusts carry the wind aloft to the ground", () => {
+    expect(aloftSentence(r)).toBe("Strong aloft, reaching the ground in gusts (to 46 km/h), rising aloft: 13 to 21 km/h at 10 m, 36 to 55 km/h at 700 mb.");
+  });
+
+  it("explains a heading direction that isn't the day's", () => {
+    expect(directionSentence(r, { speed: 19, from: 137, at: at2 })).toBe("From the SSE all day. The heading’s 19 km/h SE is from one model at 2 pm, the one behind the day’s word.");
+  });
+
+  it("is uncertain about a sky the models split on", () => {
+    expect(cloudSentence(r, "sunny", cloudModels(series, r))).toBe("Uncertain: most models sunny, RRFS and ECMWF overcast. The day’s rating goes by the middle model: sunny. RRFS, the only one with layers, has cloud at several levels.");
   });
 });

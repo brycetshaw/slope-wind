@@ -10,7 +10,7 @@ import { areaPath, axisTicks, daysIn, dayStart, fmtDayTick, hoursOfDay, linePath
 import { short } from "../lib/corrections";
 import { compass } from "../lib/data";
 import {
-  aloftSentence, atWhen, clock, cloudModels, cloudSentence, dayRows, directionSentence, gustSentence, levelsSentence, modelPeak, span,
+  aloftSentence, atWhen, clock, cloudModels, cloudOf, cloudSentence, dayRows, directionSentence, gustSentence, levelsSentence, modelPeak, span,
   tempSentences, windSentence, wordBands, type DayRow, type Flow,
 } from "../lib/dayview";
 import { hourOf, thisHour, TZ } from "../lib/format";
@@ -19,7 +19,7 @@ import { dirsAt, gustWords, judgeDay, peakBeyond, speedBehind } from "../lib/spo
 import { nights } from "../lib/sun";
 import type { ChartSeries, Pin } from "../lib/types";
 import { convert, fmtSpeed, unitLabel } from "../lib/units";
-import { BLOWN_OUT_GUST, rideable, skyOf, verdict, type DayVerdict, type Suits } from "../lib/verdict";
+import { BLOWN_OUT_GUST, BLOWN_OUT_MEAN, rideable, skyOf, verdict, type DayVerdict, type Suits } from "../lib/verdict";
 import { Windgram } from "./Windgram";
 import "./dayview.css";
 
@@ -106,21 +106,25 @@ function useWidth(): [React.RefObject<HTMLDivElement | null>, number] {
 interface Line { cls: string; values: (number | null)[] }
 interface Area { cls: string; lo: (number | null)[]; hi: (number | null)[] }
 
-const M = { l: 30, r: 8, t: 8, b: 18 };
+const M = { l: 30, t: 8, b: 18 };
+/** Room right of the plot for the names of its levels. */
+const NAMES = 58;
 
 /** One day against speed: night shaded, ranges as areas, lines, the verdict's word levels and its best stretch. */
 function DayChart({ rows, place, lines, areas = [], levels = [], best, now, label, height = 170 }: {
   rows: DayRow[]; place: { lat: number; lng: number }; lines: Line[]; areas?: Area[];
-  levels?: { from: number; word: string }[]; best?: [number, number] | null; now: number; label: string; height?: number;
+  levels?: { from: number; word: string; cls?: string }[]; best?: [number, number] | null; now: number; label: string; height?: number;
 }) {
   const [ref, width] = useWidth();
   const W = width || 340;
   const times = rows.map((r) => r.t), t0 = times[0]!, t1 = times[times.length - 1]! + HOUR;
   const dark = useMemo(() => nights(t0, t1, place.lat, place.lng), [t0, t1, place.lat, place.lng]);
-  const all = [...lines.flatMap((l) => l.values), ...areas.flatMap((a) => a.hi)].flatMap((v) => (v == null ? [] : [convert(v)]));
+  const all = [...lines.flatMap((l) => l.values), ...areas.flatMap((a) => a.hi), ...levels.map((l) => l.from)].flatMap((v) => (v == null ? [] : [convert(v)]));
+  // the same plot width in both charts, so their hours line up
+  const right = W - NAMES;
   // room for the Good level even on a calm day, so a light day looks light
   const raw = Math.max(convert(30), ...all), step = niceStep(raw), top = Math.ceil(raw / step) * step;
-  const x = (t: number) => M.l + ((t - t0) / (t1 - t0)) * (W - M.l - M.r);
+  const x = (t: number) => M.l + ((t - t0) / (t1 - t0)) * (right - M.l);
   const y = (v: number) => M.t + (1 - Math.min(1, convert(v) / top)) * (height - M.t - M.b);
   const yRaw = (v: number) => M.t + (1 - v / top) * (height - M.t - M.b);
   const path = (a: Area) => {
@@ -128,6 +132,9 @@ function DayChart({ rows, place, lines, areas = [], levels = [], best, now, labe
     return areaPath(idx.map((i) => times[i]!), idx.map((i) => a.lo[i]!), idx.map((i) => a.hi[i]!), x, y, 1);
   };
   const hourStep = W < 420 ? 6 : 3;
+  // each name beside its line, moved up where two lines are too close for two names
+  let last = Infinity;
+  const named = [...levels].sort((a, b) => a.from - b.from).map((l) => ({ ...l, ly: (last = Math.min(y(l.from) + 3, last - 11)) }));
   return (
     <div ref={ref} className="dv-chart">
       <svg width={W} height={height} role="img" aria-label={label}>
@@ -135,17 +142,15 @@ function DayChart({ rows, place, lines, areas = [], levels = [], best, now, labe
         {best && <rect className="dv-best" x={x(best[0])} width={Math.max(2, x(best[1]) - x(best[0]))} y={M.t} height={height - M.t - M.b} />}
         {axisTicks({ lo: 0, hi: top, step }).map((v) => (
           <g key={v}>
-            <line className="dv-grid" x1={M.l} x2={W - M.r} y1={yRaw(v)} y2={yRaw(v)} />
+            <line className="dv-grid" x1={M.l} x2={right} y1={yRaw(v)} y2={yRaw(v)} />
             <text className="dv-tick" x={M.l - 4} y={yRaw(v) + 3} textAnchor="end">{v}</text>
           </g>
         ))}
         {areas.map((a) => <path key={a.cls} className={a.cls} d={path(a)} />)}
-        {levels.filter((l) => convert(l.from) < top).map((l, i, shown) => (
-          <g key={l.word}>
-            <line className="dv-level" x1={M.l} x2={W - M.r} y1={y(l.from)} y2={y(l.from)} />
-            {/* lines close together: every other name goes to the left, so they don't run into each other */}
-            <text className="dv-levelname" x={i > 0 && y(shown[i - 1]!.from) - y(l.from) < 11 && i % 2 ? M.l + 2 : W - M.r - 2} y={y(l.from) - 2}
-              textAnchor={i > 0 && y(shown[i - 1]!.from) - y(l.from) < 11 && i % 2 ? "start" : "end"}>{l.word}</text>
+        {named.map((l) => (
+          <g key={l.word} className={l.cls}>
+            <line className="dv-level" x1={M.l} x2={right} y1={y(l.from)} y2={y(l.from)} />
+            <text className="dv-levelname" x={right + 4} y={l.ly}>{l.word}</text>
           </g>
         ))}
         {lines.map((l) => <path key={l.cls} className={l.cls} d={linePath(times, l.values, x, y, 1)} />)}
@@ -288,11 +293,12 @@ function Heading({ v, series, day, res }: { v: DayVerdict; series: ChartSeries[]
         {v.hi < 2 ? "Calm" : <>From <b>{compass(v.from)}</b></>} <span><span aria-hidden="true">{mark}</span> {text}</span>
       </div>
       {/* a "best" stretch of a day with no rideable wind would read as advice to go */}
+      {/* a part of the day is named by its last hour, not by the moment after it */}
       {rideable(v.word) && (
         <div className="dv-bestline">
           {v.start != null
-            ? <>Best <b>{span({ t: v.start, res: res(v.start) }, { t: v.end!, res: res(v.end! - HOUR) })}</b>{day === dayStart(thisHour()) && " (from now on)"}</>
-            : <>No two good hours in a row; the best is {clock(v.at)}</>}
+            ? <>Best <b>{span({ t: v.start, res: res(v.start) }, { t: res(v.start) > 1 || res(v.end! - HOUR) > 1 ? v.end! - HOUR : v.end!, res: res(v.end! - HOUR) })}</b>{day === dayStart(thisHour()) && " (from now on)"}</>
+            : <>No two good hours in a row; the best is {atWhen({ t: v.at, res: res(v.at) })}</>}
         </div>
       )}
       <div className={`ss-conf ${v.confidence}`}>{[v.confidenceText, v.partial && "The forecast covers only part of this day"].filter(Boolean).join(". ")}</div>
@@ -307,7 +313,7 @@ function ModelTable({ series, rows, spot, at, labels }: {
   const list = series.filter((s) => s.key !== "obs" && !s.extra && s.speed?.length);
   return (
     <table className="dv-models">
-      <thead><tr><th scope="col">Model</th><th scope="col">At {clock(at)}</th><th scope="col">Wind (gust)</th><th scope="col">Day’s peak</th></tr></thead>
+      <thead><tr><th scope="col">Model</th><th scope="col">{atWhen({ t: at, res: rows.find((r) => r.t === at)?.res ?? 1 }).replace(/^./, (c) => c.toUpperCase())}</th><th scope="col">Wind (gust)</th><th scope="col">Day’s peak</th></tr></thead>
       <tbody>
         {list.map((s) => {
           const x = now.find((m) => m.key === s.key);
@@ -367,6 +373,13 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
   const res = (t: number) => rows.find((r) => r.t === t)?.res ?? 1;
   const at = v?.at ?? rows.filter((r) => r.light)[Math.floor(rows.filter((r) => r.light).length / 2)]?.t ?? day + 12 * HOUR;
   const best: [number, number] | null = v && v.start != null && rideable(v.word) ? [v.start, v.end!] : null;
+  // the mean wind's 45 is drawn only when some model gets near it: beside the gust line it would read as a gust limit
+  const near = rows.some((r) => r.wind && r.wind.hi >= BLOWN_OUT_MEAN - 10);
+  const levels = [
+    ...wordBands().filter((l) => near || l.word !== "Blown out"),
+    ...(rows.some((r) => r.gust) ? [{ from: BLOWN_OUT_GUST, word: "Gust limit", cls: "dv-gustlimit" }] : []),
+  ];
+  const head = v && series ? { speed: speedBehind(modelValuesAt(series, v.at), v), from: v.from, at: v.at } : undefined;
   const clouds = cloudModels(series ?? [], rows);
   const name = (k: string) => short(labels[k] ?? k);
   const vals = (f: (r: DayRow) => number | null | undefined) => rows.map((r) => f(r) ?? null);
@@ -385,18 +398,18 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
             <p className="dv-say">{windSentence(rows)}</p>
             <p className="dv-say">{gustSentence(rows)}</p>
             <DayChart rows={rows} place={spot} now={Date.now()} label="Wind and gusts through the day, range across models"
-              best={best} levels={wordBands()}
+              best={best} levels={levels}
               areas={[{ cls: "dv-gustband", lo: vals((r) => r.gust?.lo), hi: vals((r) => r.gust?.hi) }, { cls: "dv-windband", lo: vals((r) => r.wind?.lo), hi: vals((r) => r.wind?.hi) }]}
               lines={[{ cls: "dv-gustline", values: vals((r) => r.gust?.mid) }, { cls: "dv-windline", values: vals((r) => r.wind?.mid) }]} />
             <p className="dv-key"><span><i className="wind" />wind</span><span><i className="gust" />gusts</span><span>shade: all models, line: middle one</span><span>{unitLabel()}</span>
-              {best && <span><i className="best" />best stretch</span>}<span>word levels are for the wind; gusts from {fmtSpeed(BLOWN_OUT_GUST)} are blown out too</span></p>
+              {best && <span><i className="best" />best stretch</span>}<span>Light, Good, Strong: the wind. Blown out from {fmtSpeed(BLOWN_OUT_GUST)} in the gusts or {fmtSpeed(BLOWN_OUT_MEAN)} in the wind</span></p>
           </section>
 
           <section aria-label="Direction">
             <h3>Direction</h3>
-            <p className="dv-say">{directionSentence(rows)}</p>
+            <p className="dv-say">{directionSentence(rows, head)}</p>
             <p className="dv-say">{levelsSentence(rows)}</p>
-            <HourTable cols={cols} caption={`From, and ${unitLabel()}. 700 mb is about 3,000 m. Raw models, no corrections.`}
+            <HourTable cols={cols} caption={`From, and ${unitLabel()}, middle of the models. 10 m: corrected, as in the verdict. 700 mb (about 3,000 m): raw.${cols.some((r) => r.res > 1) ? " Some hours here are filled in between 3 to 6 hour model steps." : ""}`}
               lines={[{ name: "10 m", cell: (r) => flowCell(r.low) }, { name: "700 mb", cell: (r) => flowCell(r.aloft) }]} />
             <Levels lat={lat} lng={lng} elev={elev} day={day} model={model} labels={labels} band={band} pinned={pinned} current={current} setTime={setTime} />
           </section>
@@ -406,7 +419,7 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
             <p className="dv-say">{aloftSentence(rows)}</p>
             <DayChart rows={rows} place={spot} now={Date.now()} height={130} label="Wind speed at 10 m and 700 mb through the day"
               lines={[{ cls: "dv-aloftline", values: vals((r) => r.aloft?.speed) }, { cls: "dv-windline", values: vals((r) => r.low?.speed) }]} />
-            <p className="dv-key"><span><i className="wind" />10 m</span><span><i className="aloft" />700 mb</span><span>middle model, raw, {unitLabel()}</span></p>
+            <p className="dv-key"><span><i className="wind" />10 m, corrected</span><span><i className="aloft" />700 mb, raw</span><span>middle model, {unitLabel()}</span></p>
           </section>
 
           <section aria-label="Models">
@@ -418,8 +431,19 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
           <section aria-label="Cloud">
             <h3>Cloud</h3>
             <p className="dv-say">{cloudSentence(rows, skyOf(series, spot, day, nextDay(day)), clouds, name)}</p>
-            <HourTable cols={cols} caption={`Cloud cover, %. All: middle model. Layers: ${clouds.layers.length ? `${clouds.layers.map(name).join(", ")} only` : "no model gives them for this day"}.`}
-              lines={[{ name: "All", cell: (r) => cloudCell(r.cloud.total) }, { name: "High", cell: (r) => cloudCell(r.cloud.high) }, { name: "Mid", cell: (r) => cloudCell(r.cloud.mid) }, { name: "Low", cell: (r) => cloudCell(r.cloud.low) }]} />
+            <HourTable cols={cols} caption="Total cloud, %, middle of all models"
+              lines={[{ name: "All", cell: (r) => cloudCell(r.cloud.total) }]} />
+            {clouds.each.filter((m) => m.layered).map((m) => {
+              const s = series.find((x) => x.key === m.key)!;
+              return (
+                <div key={m.key}>
+                  <h4>{name(m.key)} alone, by height</h4>
+                  <HourTable cols={cols} caption={`${name(m.key)}’s own cloud, %. Its total averages ${Math.round(m.total)} % in daylight.`}
+                    lines={(["total", "high", "mid", "low"] as const).map((k) => ({ name: k[0]!.toUpperCase() + k.slice(1), cell: (r: DayRow) => cloudCell(cloudOf(s, r.t)[k]) }))} />
+                </div>
+              );
+            })}
+            {!clouds.each.some((m) => m.layered) && <p className="hint">No model gives low, mid and high cloud for this day.</p>}
           </section>
 
           <section aria-label="Temperature">

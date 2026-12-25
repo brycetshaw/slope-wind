@@ -2,6 +2,7 @@
 // about what is good to kite: the day's verdict and the words are lib/verdict's. Hours are local days (lib/chart),
 // speeds km/h until the text is made. Missing is null, never zero.
 
+import { beaufort } from "./beaufort";
 import { hoursOfDay } from "./chart";
 import { compass } from "./data";
 import { hourOf } from "./format";
@@ -11,7 +12,7 @@ import { modelValuesAt } from "./spread";
 import { nights } from "./sun";
 import type { ChartSeries } from "./types";
 import { fmtSpeed, unitLabel } from "./units";
-import { tooGustyForGreat, windWord, type Sky } from "./verdict";
+import { OVERCAST_FROM, SUNNY_BELOW, tooGustyForGreat, windWord, type Sky } from "./verdict";
 
 const HOUR = 3600e3;
 /** A model step is at most this long where we still read between its hours (as lib/spread does). */
@@ -34,7 +35,7 @@ export interface DayRow {
   gust: Range | null;
   /** Middle mean wind of the models that have gusts, to compare the gust with. */
   gustWind: number | null;
-  /** The raw model winds at 10 m and 700 mb. */
+  /** 10 m: the corrected wind the verdict uses, `wind.mid` with the models' direction. 700 mb: the raw models. */
   low: Flow | null;
   aloft: Flow | null;
   cloud: Cloud;
@@ -59,13 +60,15 @@ export function meanDir(dirs: readonly number[]): number | null {
   return Math.hypot(x, y) < 1e-6 ? null : ((Math.atan2(x, y) * 180) / Math.PI + 360) % 360;
 }
 
-function flow(vectors: readonly (readonly [number, number])[]): Flow | null {
-  const v = vectors.map(([u, n]) => ({ speed: Math.hypot(u, n) * 3.6, from: ((Math.atan2(-u, -n) * 180) / Math.PI + 360) % 360 }));
+function flow(v: readonly { speed: number; from: number }[], speed = middle(v.map((x) => x.speed))): Flow | null {
   if (!v.length) return null;
   const moving = v.filter((x) => x.speed >= 2);
   const from = meanDir((moving.length ? moving : v).map((x) => x.from)) ?? v[0]!.from;
-  return { speed: middle(v.map((x) => x.speed))!, from, spread: Math.max(0, ...moving.map((x) => angle(x.from, from))) };
+  return { speed: speed!, from, spread: Math.max(0, ...moving.map((x) => angle(x.from, from))) };
 }
+
+/** A raw model wind from its components (m/s). */
+const polar = (u: number, n: number) => ({ speed: Math.hypot(u, n) * 3.6, from: ((Math.atan2(-u, -n) * 180) / Math.PI + 360) % 360 });
 
 /** The step (h) of a series around t, or null outside it. */
 function stepAt(times: readonly number[], t: number): number | null {
@@ -96,8 +99,8 @@ export function dayRows(series: readonly ChartSeries[], place: { lat: number; ln
       wind: range(vals.map((v) => v.speed)),
       gust: range(gusty.map((v) => v.gust!)),
       gustWind: middle(gusty.map((v) => v.speed)),
-      low: flow(uv.map((x) => [x[0]!, x[1]!] as const)),
-      aloft: flow(uv.map((x) => [x[2]!, x[3]!] as const)),
+      low: flow(vals),
+      aloft: flow(uv.map((x) => polar(x[2]!, x[3]!))),
       cloud: { total: mid((s) => at(s.ctimes, s.cloud)), low: mid((s) => at(s.ctimes, s.clow)), mid: mid((s) => at(s.ctimes, s.cmid)), high: mid((s) => at(s.ctimes, s.chigh)) },
       temp: range(temps),
       fzl: mid((s) => at(s.wtimes, s.fzl)),
@@ -124,10 +127,12 @@ export const atWhen = (r: When): string => (r.res > 1 ? inPart(r.t) : `at ${cloc
 const when = (r: When): string => (r.res > 1 ? part(r.t) : clock(r.t));
 /** "1 to 4 pm", "11 am to 2 pm", "around midday", "from midday to the afternoon". */
 export function span(a: When, b: When): string {
-  const x = when(a), y = when(b);
-  if (x === y) return x.startsWith("the ") ? `in ${x}` : `around ${x}`;
+  // one style: if either end is too coarse for an hour, both are parts of the day
+  const coarse = a.res > 1 || b.res > 1;
+  const x = coarse ? part(a.t) : clock(a.t), y = coarse ? part(b.t) : clock(b.t);
+  if (x === y) return coarse ? inPart(a.t) : `around ${x}`;
   const sx = x.match(/^(\d+) ([ap]m)$/), sy = y.match(/ ([ap]m)$/);
-  if (a.res > 1 || b.res > 1) return `from ${x} to ${y}`;
+  if (coarse) return `from ${x} to ${y}`;
   return sx && sy && sx[2] === sy[1] ? `${sx[1]} to ${y}` : `${x} to ${y}`;
 }
 
@@ -157,7 +162,10 @@ export function windSentence(rows: readonly DayRow[]): string {
   const top = gusts.length ? Math.max(...gusts) : null;
   const missing = gaps(light, (r) => !!r.wind);
   if (swing < Math.max(8, 0.25 * peak)) {
-    return `Little change through the day: ${spread(low, peak)}.${missing}`;
+    const from = windWord(low, null), to = windWord(peak, null);
+    if (from === to) return `Little change through the day: ${spread(low, peak)}.${missing}`;
+    // a change of word is worth telling, unless the wind just sits on the line between two
+    if (swing < 4) return `${spread(low, peak)} all day, on the line between ${from} and ${to}.${missing}`;
   }
   const n = m.length, i = m.indexOf(peak), near = peak - Math.max(4, 0.2 * swing), half = peak - 0.5 * swing;
   let a = i, b = i;
@@ -201,22 +209,40 @@ export function gustSentence(rows: readonly DayRow[]): string {
   const peak = got.find((r) => r.gust!.hi === most)!;
   const big = tooGustyForGreat(most) ? fmtSpeed(most) !== fmtSpeed(top) : most >= 30 && most >= 1.3 * top;
   const worst = big ? ` The gustiest model reaches ${speed(most)} ${atWhen(peak)}.` : "";
+  // beside another model's bigger number, say whose the first one is
+  const whose = big ? " in the middle model" : "";
   const count = gusty.filter(Boolean).length;
-  if (!count) return `Not especially gusty: gusts to ${speed(top)}.${worst}`;
-  if (count >= 0.8 * got.length) return `Gusty all day: gusts to ${speed(top)}.${worst}`;
+  if (!count) return `Not especially gusty: gusts to ${speed(top)}${whose}.${worst}`;
+  if (count >= 0.8 * got.length) return `Gusty all day: gusts to ${speed(top)}${whose}.${worst}`;
   let best = [0, -1], start = 0;
   gusty.forEach((g, i) => {
     if (!g) start = i + 1;
     else if (i - start > best[1]! - best[0]!) best = [start, i];
   });
   const [a, b] = best as [number, number];
-  return `Gusty ${span(got[a]!, got[b]!)}${count > b - a + 1 ? " and at other times" : ""}, gusts to ${speed(top)}.${worst}`;
+  return `Gusty ${span(got[a]!, got[b]!)}${count > b - a + 1 ? " and at other times" : ""}, gusts to ${speed(top)}${whose}.${worst}`;
 }
 
 // ---------------------------------------------------------------- direction and levels
 
-/** Where the 10 m wind comes from over the daylight hours, and whether it turns. */
-export function directionSentence(rows: readonly DayRow[]): string {
+/** The one model behind the day's word, as the heading shows it. */
+export interface Head { speed: number; from: number; at: number }
+
+/**
+ * Where the 10 m wind comes from over the daylight hours, and whether it turns. The heading is one model at one hour,
+ * so where its direction or speed isn't what the models' middle shows, that is said.
+ */
+export function directionSentence(rows: readonly DayRow[], head?: Head): string {
+  const text = direction(rows);
+  const row = head && rows.find((r) => r.t === head.at);
+  if (!row?.low || !row.wind) return text;
+  const off = compass(head!.from) !== compass(meanDir(rows.flatMap((r) => (r.light && r.low && r.low.speed >= CALM ? [r.low.from] : []))) ?? head!.from);
+  const faster = fmtSpeed(head!.speed) !== fmtSpeed(row.wind.mid);
+  if (!off && !faster) return text;
+  return `${text} The heading’s ${speed(head!.speed)} ${compass(head!.from)} is from one model ${atWhen(row)}, the one behind the day’s word.`;
+}
+
+function direction(rows: readonly DayRow[]): string {
   const all = rows.filter((r) => r.light && r.low);
   if (!all.length) return "No direction forecast for this day.";
   const got = all.filter((r) => r.low!.speed >= CALM);
@@ -245,25 +271,30 @@ export function levelsSentence(rows: readonly DayRow[]): string {
   const share = same.filter(Boolean).length / got.length;
   const low = compass(meanDir(got.map((r) => r.low!.from)) ?? got[0]!.low!.from);
   const aloft = compass(meanDir(got.map((r) => r.aloft!.from)) ?? got[0]!.aloft!.from);
-  if (share >= 0.75) return "Same direction at 10 m and 700 mb.";
+  if (share >= 0.75) return "About the same direction at 10 m and 700 mb.";
   if (share <= 0.25) return `The levels differ: ${low} at 10 m, ${aloft} at 700 mb.`;
   const a = same.indexOf(true), b = same.lastIndexOf(true);
   return `The levels only agree part of the day (${span(got[a]!, got[b]!)}); 700 mb is mostly ${aloft}, 10 m ${low}.`;
 }
 
-/** How the 700 mb wind (about 3,000 m) compares with the 10 m wind. */
+/** How the 700 mb wind (about 3,000 m) compares with the wind and gusts at the ground. */
 export function aloftSentence(rows: readonly DayRow[]): string {
   const got = rows.filter((r) => r.light && r.low && r.aloft);
   if (!got.length) return "No 700 mb forecast for this day.";
   const lows = got.map((r) => r.low!.speed), ups = got.map((r) => r.aloft!.speed);
-  const avg = (x: number[]) => x.reduce((a, b) => a + b, 0) / x.length;
   const low = avg(lows), up = avg(ups), third = Math.max(1, Math.floor(got.length / 3));
   const change = avg(ups.slice(-third)) - avg(ups.slice(0, third));
-  const what = up >= 30 && low < 0.5 * up ? "Strong aloft but not reaching the ground"
-    : up >= 30 && low >= 0.5 * up ? "Strong aloft and reaching the ground"
-      : low >= 15 && low > 1.2 * up ? "Windier at the ground than aloft: a local or channelled wind"
-        : up < 20 && low < 15 ? "Light at both levels"
-          : "Somewhat stronger aloft than at the ground";
+  const gusts = got.flatMap((r) => (r.gust ? [r.gust.hi] : []));
+  const gust = gusts.length ? Math.max(...gusts) : null;
+  const gusty = gust != null && beaufort(gust) >= 6;
+  const windy = beaufort(Math.max(...lows)) >= 4;
+  const what = up >= 30 && low >= 0.5 * up ? "Strong aloft and reaching the ground"
+    : up >= 30 && gusty ? `Strong aloft, reaching the ground in gusts (to ${speed(gust)})`
+      : up >= 30 && windy ? "Strong aloft, only partly reaching the ground"
+        : up >= 30 ? `Strong aloft but not reaching the ground${gust == null ? " in the wind (gusts not known)" : ""}`
+          : low >= 15 && low > 1.2 * up ? "Windier at the ground than aloft: a local or channelled wind"
+            : up < 20 && low < 15 ? `Light at both levels${gusty ? `, but gusts to ${speed(gust)} at the ground` : ""}`
+              : "Somewhat stronger aloft than at the ground";
   return `${what}${change >= 10 ? ", rising aloft" : change <= -10 ? ", easing aloft" : ""}: ${spread(Math.min(...lows), Math.max(...lows))} at 10 m, ${spread(Math.min(...ups), Math.max(...ups))} at 700 mb.`;
 }
 
@@ -272,35 +303,32 @@ export function aloftSentence(rows: readonly DayRow[]): string {
 const SKY: Record<Sky, string> = { sunny: "Sunny", mixed: "Mixed sun and cloud", overcast: "Overcast", unknown: "" };
 
 export interface CloudModels {
-  /** Lowest and highest model's mean total cloud over daylight, %; null without any. */
-  lo: number | null;
-  hi: number | null;
-  /** The models that give low / mid / high layers that day (not all do). */
-  layers: string[];
-  /** Their own mean total cloud. */
-  layerTotal: number | null;
+  /** Each model that covers half the daylight: its mean total cloud, %, and whether it gives low / mid / high layers. */
+  each: { key: string; total: number; layered: boolean }[];
 }
 
 const avg = (x: readonly number[]): number => (x.length ? x.reduce((a, b) => a + b, 0) / x.length : 0);
 
+/** One model's cloud at t; null where it has none. */
+export function cloudOf(s: ChartSeries, t: number): Cloud {
+  const at = (a: readonly (number | null)[] | null | undefined) => (s.ctimes && a ? atTime(s.ctimes, a, t) : null);
+  return { total: at(s.cloud), low: at(s.clow), mid: at(s.cmid), high: at(s.chigh) };
+}
+
 export function cloudModels(series: readonly ChartSeries[], rows: readonly DayRow[]): CloudModels {
   const light = rows.filter((r) => r.light);
-  const over = (s: ChartSeries, a: readonly (number | null)[] | null | undefined) => light.flatMap((r) => {
-    const v = s.ctimes && a ? atTime(s.ctimes, a, r.t) : null;
-    return v == null ? [] : [v];
-  });
-  const each = models(series).flatMap((s) => {
-    const total = over(s, s.cloud);
-    // half the daylight, as the verdict's sky asks
-    return total.length && total.length * 2 >= light.length
-      ? [{ key: s.key, total: avg(total), layered: [s.clow, s.cmid, s.chigh].some((a) => over(s, a).length) }] : [];
-  });
-  const layered = each.filter((m) => m.layered);
   return {
-    lo: each.length ? Math.min(...each.map((m) => m.total)) : null, hi: each.length ? Math.max(...each.map((m) => m.total)) : null,
-    layers: layered.map((m) => m.key), layerTotal: layered.length ? avg(layered.map((m) => m.total)) : null,
+    each: models(series).flatMap((s) => {
+      const got = light.map((r) => cloudOf(s, r.t));
+      const total = got.flatMap((c) => c.total ?? []);
+      // half the daylight, as the verdict's sky asks
+      return total.length && total.length * 2 >= light.length
+        ? [{ key: s.key, total: avg(total), layered: got.some((c) => c.low != null || c.mid != null || c.high != null) }] : [];
+    }),
   };
 }
+
+const list = (x: readonly string[]): string => (x.length < 2 ? x.join("") : `${x.slice(0, -1).join(", ")} and ${x[x.length - 1]}`);
 
 /** `sky` is the verdict's (lib/verdict skyOf), so the word matches the rest of the app. */
 export function cloudSentence(rows: readonly DayRow[], sky: Sky, m: CloudModels, name: (key: string) => string = (k) => k): string {
@@ -311,18 +339,30 @@ export function cloudSentence(rows: readonly DayRow[], sky: Sky, m: CloudModels,
   const third = Math.max(1, Math.floor(total.length / 3));
   const change = avg(total.slice(-third)) - avg(total.slice(0, third));
   const trend = change >= 25 ? "increasing" : change <= -25 ? "decreasing" : "steady";
-  const split = m.lo != null && m.hi! - m.lo >= 50;
+  const sunny = m.each.filter((x) => x.total < SUNNY_BELOW), overcast = m.each.filter((x) => x.total >= OVERCAST_FROM);
+  const split = sunny.length > 0 && overcast.length > 0;
+  const lo = Math.min(...m.each.map((x) => x.total)), hi = Math.max(...m.each.map((x) => x.total));
+
   const levels = ([["low", "low"], ["mid", "mid-level"], ["high", "high"]] as const)
     .map(([k, label]) => [label, avg(got.flatMap((r) => r.cloud[k] ?? []))] as const).sort((a, b) => b[1] - a[1]);
   const [first, second] = [levels[0]!, levels[1]!];
   const kind = first[1] < 20 ? "" : first[1] - second[1] >= 20 ? `mostly ${first[0]} cloud` : "cloud at several levels";
-  // layers from a model that sees a different sky from the middle one are said to be that model's
-  const apart = m.layerTotal != null && Math.abs(m.layerTotal - avg(total)) >= 30;
-  const who = m.layers.map(name).join(" and ");
-  const where = !kind ? "" : apart || split ? ` ${who}, with layers, has ${kind}.`
+  const layered = m.each.filter((x) => x.layered);
+  // layers from models that see a different sky from the middle one are said to be theirs
+  const apart = layered.length > 0 && Math.abs(avg(layered.map((x) => x.total)) - avg(total)) >= 30;
+  const who = `${list(layered.map((x) => name(x.key)))}${layered.length === 1 ? ", the only one with layers, has" : ", with layers, have"}`;
+  const where = !kind ? "" : apart || split ? ` ${who} ${kind}.`
     : sky === "sunny" ? ` A little ${first[0]} cloud.` : ` ${kind[0]!.toUpperCase()}${kind.slice(1)}.`;
-  const doubt = split ? ` Models disagree: ${Math.round(m.lo!)} to ${Math.round(m.hi!)} % cloud.` : "";
-  return `${SKY[sky]}, ${trend}.${doubt}${where}${gaps(light, (r) => r.cloud.total != null)}`;
+  const rest = gaps(light, (r) => r.cloud.total != null);
+
+  if (split) {
+    const side = (x: typeof sunny, word: string) =>
+      `${x.length > m.each.length / 2 ? "most models" : list(x.map((y) => name(y.key)))} ${word}`;
+    const [a, b] = overcast.length > sunny.length ? [side(overcast, "overcast"), side(sunny, "sunny")] : [side(sunny, "sunny"), side(overcast, "overcast")];
+    return `Uncertain: ${a}, ${b}. The day’s rating goes by the middle model: ${SKY[sky].toLowerCase()}.${where}${rest}`;
+  }
+  const doubt = hi - lo >= 50 ? ` Models disagree: ${Math.round(lo)} to ${Math.round(hi)} % cloud.` : "";
+  return `${SKY[sky]}, ${trend}.${doubt}${where}${rest}`;
 }
 
 /** Low and high at the spot's elevation in daylight (the middle model), and the freezing level. */
