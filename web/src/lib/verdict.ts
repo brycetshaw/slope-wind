@@ -153,7 +153,7 @@ export interface DayVerdict extends Verdict {
   coverage: number;
   partial: boolean;
   /** A model had blown-out gusts earlier this day but no gusts in this stretch: its calmer look may only be missing
-   * data. Said in confidenceText; never `great`. */
+   * data. Said in confidenceText, and not `great` unless another model has gusts all through the stretch. */
   gustsLost: boolean;
   /** Daylight hours that are blown out, in the stretch or not: worth saying beside a good verdict. */
   blownOutHours: number;
@@ -167,7 +167,7 @@ function score(v: Verdict): number {
   return 10 + dir * 10 + { Light: 0, Strong: 2, Good: 4 }[v.word as "Light" | "Good" | "Strong"] + (v.suits === "preferred" ? 1 : 0);
 }
 
-interface Row { t: number; v: Verdict; s: number; cover: number }
+interface Row { t: number; vals: ModelValue[]; v: Verdict; s: number; cover: number }
 
 /** From the best score down, the longest run of hours at least that good; the first MIN_HOURS long wins. */
 function bestStretch(rows: readonly Row[]): Row[] {
@@ -185,21 +185,44 @@ function bestStretch(rows: readonly Row[]): Row[] {
   return best;
 }
 
+/** What an hour has data for: its models, and which of them have gusts. */
+const sources = (r: Row): string => r.vals.map((m) => m.key + (m.gust != null ? "+gust" : "")).sort().join();
+
+/** Two hours' scores from only the models both have (and only the gusts both have); null if they share none. */
+function likeWithLike(a: Row, b: Row, spot: Dirs): [number, number] | null {
+  const on = (x: Row, y: Row) => {
+    const v = verdict(x.vals.flatMap((m) => {
+      const o = y.vals.find((n) => n.key === m.key);
+      return o ? [o.gust == null ? { ...m, gust: null } : m] : [];
+    }), spot);
+    return v && score(v);
+  };
+  const sa = on(a, b), sb = on(b, a);
+  return sa == null || sb == null ? null : [sa, sb];
+}
+
 const worst = (rows: readonly Row[]): number => Math.min(...rows.map((r) => r.s));
 
 /**
- * Drops the hours that look better than the better-covered ones: when a model's forecast ends mid-day, the wind it saw
- * disappears with it. Such hours can extend a stretch, not beat it. (Better-covered hours too few to make a stretch
- * don't count.)
+ * Drops the hours that only look better because a model came or went. Hour h holds hour t back when they have
+ * different sources and h is at least as good on the models they share (on a tie, or with none shared, when h is the
+ * better covered). t may then score no more than such hours really did, taking the best score MIN_HOURS of them reach;
+ * if it scores more, it is dropped. An improvement that the shared models show too is never held back.
+ *
+ * Pairwise judgements over changing models can run in a circle, so no winner is picked from them: each hour is
+ * tested once against all the others as they came, dropped or not, and the kept hours are then ranked by their one
+ * full score. So the order of the hours can't matter, and since an hour is only dropped for lower-scoring ones, the
+ * lowest always stay and there is always an answer.
  */
-function comparable(rows: readonly Row[]): Row[] {
-  let kept: Row[] = [];
-  for (const cover of [...new Set(rows.map((r) => r.cover))].sort((a, b) => b - a)) {
-    const top = bestStretch(kept);
-    const cap = top.length >= MIN_HOURS ? worst(top) : Infinity;
-    kept = [...kept, ...rows.filter((r) => r.cover === cover && r.s <= cap)].sort((a, b) => a.t - b.t);
-  }
-  return kept;
+function comparable(rows: readonly Row[], spot: Dirs): Row[] {
+  return rows.filter((t) => {
+    const holds = rows.filter((h) => {
+      if (sources(h) === sources(t)) return false;
+      const shared = likeWithLike(h, t, spot);
+      return shared && shared[0] !== shared[1] ? shared[0] > shared[1] : h.cover > t.cover;
+    }).map((h) => h.s).sort((a, b) => b - a);
+    return holds.length < MIN_HOURS || t.s <= holds[MIN_HOURS - 1]!;
+  });
 }
 
 /**
@@ -210,11 +233,11 @@ export function dayVerdict(series: ChartSeries[], spot: Dirs & { lat: number; ln
   const { hours, dark } = daylight(t0, t1, spot.lat, spot.lng);
   const sky = skyOver(series, hours);
   const rows = hours.flatMap((t): Row[] => {
-    const v = verdict(modelValuesAt(series, t), spot, sky);
+    const vals = modelValuesAt(series, t), v = verdict(vals, spot, sky);
     // hours with some gusts outrank hours with none, then more models, then more of them with gusts
-    return v ? [{ t, v, s: score(v), cover: (v.gustModels ? 1e4 : 0) + v.models * 100 + v.gustModels }] : [];
+    return v ? [{ t, vals, v, s: score(v), cover: (v.gustModels ? 1e4 : 0) + v.models * 100 + v.gustModels }] : [];
   });
-  const best = bestStretch(comparable(rows));
+  const best = bestStretch(comparable(rows, spot));
   if (!best.length) return null;
   // speak for the stretch with its weakest hours, which every hour in it matches or beats; of those, the best covered
   const low = best.filter((r) => r.s === worst(best)), cover = Math.max(...low.map((r) => r.cover));
@@ -225,13 +248,14 @@ export function dayVerdict(series: ChartSeries[], spot: Dirs & { lat: number; ln
   const sunset = dark.find(([a]) => a > last)?.[0] ?? t1;
   const coverage = rows.length / hours.length, partial = coverage < 0.5;
   const lost = lostGust(series, best, t0);
+  const gustsKnown = best.every((r) => r.v.gust != null);
   return {
     ...v, at, start: isStretch ? first : null, end: isStretch ? Math.min(last + HOUR, sunset, t1) : null,
     coverage, partial, gustsLost: lost != null,
     confidenceText: lost == null ? v.confidenceText
       : `${v.confidenceText}. Gusts here may be missing: ${fmtSpeed(lost)} ${unitLabel()} earlier, from a model with none now`,
     blownOutHours: rows.filter((r) => r.v.word === "Blown out").length,
-    great: v.great && isStretch && !partial && lost == null,
+    great: v.great && isStretch && !partial && (lost == null || gustsKnown),
   };
 }
 

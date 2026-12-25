@@ -119,6 +119,56 @@ describe("a day", () => {
     expect(hour(d.end!)).toBeGreaterThan(16);
   });
 
+  it("counts an improvement the remaining models show themselves", () => {
+    const rises = (key: string, until: number) => model(key, 1, until, (h) => (h < 12 ? 5 : 25), () => 28);
+    for (const until of [11, 24]) {
+      const d = dayVerdict([rises("a", until), rises("b", 24), rises("c", 24), rises("d", 24)], spot, T0, T1)!;
+      expect(d).toMatchObject({ word: "Good", great: true });
+      expect(hour(d.start!)).toBe(12);
+    }
+  });
+
+  it("after a blown-out model ends, is great only if another model has gusts for the stretch", () => {
+    const day = (gust: number | null) => dayVerdict([model("hrdps", 1, 12, () => 24, () => 50),
+      model("other", 1, 24, (h) => (h < 13 ? 15 : 25), () => gust)], spot, T0, T1)!;
+    expect(day(null)).toMatchObject({ word: "Good", gust: null, gustsLost: true, great: false });
+    expect(day(30)).toMatchObject({ word: "Good", gust: 30, gustsLost: true, great: true });
+    expect(hour(day(null).start!)).toBe(13);
+  });
+
+  // a model with data only from hour `from`
+  const joins = (s: ChartSeries, from: number): ChartSeries =>
+    ({ ...s, times: s.times.slice(from), speed: s.speed!.slice(from), from: s.from!.slice(from), gust: s.gust!.slice(from) });
+
+  it("treats a model joining mid-day the same way", () => {
+    // it brings blown-out gusts: the morning was no better, only less well known
+    const d = dayVerdict([model("rrfs", 1, 24, () => 25), joins(model("hrdps", 1, 24, () => 24, () => 50), 13)], spot, T0, T1)!;
+    expect(d).toMatchObject({ word: "Blown out", great: false });
+    expect(hour(d.start!)).toBe(13);
+    // it brings wind, but the model there all day was windier in the morning
+    const e = dayVerdict([model("rrfs", 1, 24, (h) => (h < 13 ? 15 : 5)), joins(model("hrdps", 1, 24, () => 25), 13)], spot, T0, T1)!;
+    expect(e.word).toBe("Light");
+    expect(hour(e.end!)).toBe(13);
+  });
+
+  it("goes by coverage when the hours share no model", () => {
+    const early = [model("a", 1, 12, () => 14), model("b", 1, 12, () => 15)];
+    const d = dayVerdict([...early, joins(model("c", 1, 24, () => 25), 13)], spot, T0, T1)!;
+    expect(d).toMatchObject({ word: "Light", models: 2 });
+  });
+
+  it("gives one answer when the pairwise comparisons run in a circle", () => {
+    // three pairs of hours, two models each: b prefers the second to the first, c the third to the second, a the first
+    // to the third
+    const gaps = (key: string, at: number[]): ChartSeries =>
+      ({ key, label: key, color: "", times: at.map((_, i) => T0 + (9 + i) * H), speed: at, from: at.map(() => 270) });
+    const a = gaps("a", [25, 25, NaN, NaN, 14, 14]), b = gaps("b", [5, 5, 14, 14, NaN, NaN]), c = gaps("c", [NaN, NaN, 5, 5, 40, 40]);
+    const want = dayVerdict([a, b, c], spot, T0, T1)!;
+    expect(want.word).toBe("Strong");
+    expect(hour(want.start!)).toBe(13);
+    for (const order of [[b, c, a], [c, b, a], [a, c, b]]) expect(dayVerdict(order, spot, T0, T1)).toEqual(want);
+  });
+
   it("says when blown-out gusts earlier in the day are missing from the stretch", () => {
     const d = dayVerdict([model("hrdps", 1, 9, () => 24, () => 50), model("rrfs", 1, 24, () => 25)], spot, T0, T1)!;
     expect(d).toMatchObject({ word: "Good", gust: null, gustsLost: true, great: false });
