@@ -4,7 +4,7 @@ For each model, look at complete runs inside the lookback window, newest first.
 For each lead, skip it if that valid hour is already stored from a run at least
 as new. So the first pass fills the forecast from the latest run, and older runs
 only add past hours (their first few leads) that newer runs don't cover. That is
-the archive: every downloaded hour is kept until it is older than HISTORY_DAYS.
+the archive: every downloaded hour is kept until it is older than HISTORY_DAYS, and up to PRUNE_LATE_H longer (prune).
 
 Precipitation is the exception: a run's lead 0 has none, so that hour keeps the older run's rate
 (carry_precip), or has it fetched from an older run once all forecasts are out (repair_pass).
@@ -43,6 +43,8 @@ log = logging.getLogger(__name__)
 
 LOOKBACK_H = int(os.environ.get("SW_LOOKBACK_HOURS", 72))
 HISTORY_DAYS = float(os.environ.get("SW_HISTORY_DAYS", 7))
+# dropping an old hour rebuilds the whole model, so without new data it waits until one is this much too old
+PRUNE_LATE_H = 6
 # models whose gusts are not fetched (RRFS's gust sits in the big 3 km file: ~8 MB per hour)
 NO_GUST = {m for m in os.environ.get("SW_NO_GUST", "").split(",") if m}
 FMT = "%Y%m%d%H"
@@ -116,6 +118,8 @@ def publish(m: dict, pub: dict, key: str, now: datetime):
     mm, was = m["models"][key], pub["models"].get(key)
     build = DATA / "state" / "publish" / "build"
     try:
+        if build.with_name("next").exists():
+            raise FileExistsError("an old state/publish/next can't be cleared")  # the commit would fail
         build.mkdir(parents=True)  # fails if an old build couldn't be cleared: never commit its files
         due = _due(m, pub, key)
         if due:
@@ -279,13 +283,17 @@ def _stab_met(model, key: str, http: Http, run: datetime, lead: int, tmp: Path, 
         log.exception("%s stability record failed", key)
 
 
-def prune(m: dict, now: datetime):
-    """Take hours older than HISTORY_DAYS out of m. Their files go once the browser has been told (sweep)."""
-    cutoff = _cutoff(now)
-    for mm in m["models"].values():
-        for f in ("hours", "met", "cloud", "gust", "mslp", "psfc"):
-            for k in [k for k in mm.get(f, {}) if _parse(k) < cutoff]:
-                del mm[f][k]
+def prune(m: dict, pub: dict, key: str, now: datetime):
+    """Take a model's hours older than HISTORY_DAYS out of m, if it gets rebuilt anyway or one of them is more
+    than PRUNE_LATE_H too old. Their files go once the browser has been told (sweep)."""
+    mm, cutoff = m["models"][key], _cutoff(now)
+    maps = [mm.get(f, {}) for f in ("hours", "met", "cloud", "gust", "mslp", "psfc")]
+    late = cutoff - timedelta(hours=PRUNE_LATE_H)
+    if not _due(m, pub, key) and all(_parse(min(h)) >= late for h in maps if h):
+        return
+    for h in maps:
+        for k in [k for k in h if _parse(k) < cutoff]:
+            del h[k]
 
 
 def _before(keys, key: str) -> str | None:
@@ -432,6 +440,7 @@ def repair_pass(keys, m: dict, pub: dict, http: Http, now: datetime, rebuilt=())
     for key in keys:
         if key in rebuilt or not apply_precip(key, m["models"][key]):
             continue
+        prune(m, pub, key, now)
         try:
             publish(m, pub, key, now)
         except Exception:  # noqa: BLE001 - redone next pass
@@ -618,7 +627,6 @@ def _run_once(models, max_hours: int | None) -> dict:
         log.exception("tile migration failed")
         m.pop("tiles", None)
     pub = copy.deepcopy(m)
-    prune(m, now)
     try:
         st = stations.update(http)
         if st:
@@ -644,6 +652,7 @@ def _run_once(models, max_hours: int | None) -> dict:
         report["models"][key] = st
         if key not in m["models"]:
             continue
+        prune(m, pub, key, now)
         if _due(m, pub, key):  # a rebuild: put repairs in first
             rebuilt.add(key)
             try:
@@ -655,9 +664,11 @@ def _run_once(models, max_hours: int | None) -> dict:
         except Exception:  # the site keeps what it had of this model
             log.exception("%s not published", key)
             st["error"] = "not published"
-    for key in [k for k in m["models"] if k not in report["models"] and m["models"][k] != pub["models"][k]]:
-        try:  # a model not fetched this pass that lost old hours
-            publish(m, pub, key, now)
+    for key in [k for k in m["models"] if k not in report["models"]]:
+        try:  # not fetched this pass, but its old hours go too
+            prune(m, pub, key, now)
+            if m["models"][key] != pub["models"][key]:
+                publish(m, pub, key, now)
         except Exception:
             log.exception("%s not published", key)
     try:

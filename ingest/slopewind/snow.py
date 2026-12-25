@@ -120,7 +120,11 @@ def build(model: str, mm: dict, g: G.Grid | None = None, data: Path | None = Non
     """Rewrite snow/{model}/*.bin (and its tiles) for every stored wind hour; returns the number changed.
 
     Works through the grid BAND rows at a time; each hour's rows go to a staging file on disk
-    (snow/{model}/.stage, hours x the whole grid), then each hour is compared with what's stored."""
+    (snow/{model}/.stage, hours x the whole grid), then each hour is compared with what's stored.
+
+    New hours at the end leave the earlier ones alone. Dropping the oldest hour really changes nearly all of
+    them: it was part of the prior window of every hour up to 8 days after it, and the loose snow it brought
+    fades over days (measured on live HRDPS and GDPS: 34-45 % and 12-24 % of the values)."""
     keys = sorted(mm.get("hours", {}))
     if not keys:
         return 0
@@ -161,8 +165,8 @@ def build(model: str, mm: dict, g: G.Grid | None = None, data: Path | None = Non
                     same = False
                 if same:
                     continue
-                write_bin(out / f"{k}.bin", buf)
                 tiles.write(out / k, np.frombuffer(buf, "<i2").reshape(g.ny, g.nx, 8))  # what the browser loads
+                write_bin(out / f"{k}.bin", buf)  # last: a killed pass must not leave it standing for old tiles
                 written += 1
     finally:
         stage.unlink(missing_ok=True)
