@@ -4,14 +4,14 @@
 
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { loadManifest, toNorm } from "../lib/data";
+import { bin, cellPos, loadManifest, toNorm } from "../lib/data";
 import { fromFile, loadPinFile, pinKey, pinQuery, readKept, terrainVersion, writeKept, type PinTerrain } from "../lib/pinterrain";
 import { needKey, snowAt, windAt, type Need, type SnowFrame } from "../lib/frames";
 import { choiceKey, type Choice, type Reading } from "../lib/pipeline";
 import { loadWindNinja, type WnFile, type WnTable } from "../lib/windninja";
 import { loadGap, type GapFile } from "../lib/gap";
-import { pointSeries, weatherAt } from "../lib/point";
-import { retryAfter } from "../lib/outlook";
+import { pointSeries, weatherAt, type PointSeriesResult } from "../lib/point";
+import { retryAfter, type Block } from "../lib/outlook";
 import { loadStations } from "../lib/stations";
 import type { ChartSeries, Manifest, Pin, PointWx, Station, Terrain, TerrainMeta } from "../lib/types";
 import { loadAxis, loadCalib, loadDecouple, loadQc, loadTune, type FitUse, type Tune } from "../lib/calib";
@@ -84,31 +84,124 @@ export interface SpotQuery {
   terrain: Terrain;
 }
 
-/** Whether a model's wind, gusts, weather or cloud that the manifest lists did not arrive (a file failed to read). */
-function incomplete(manifest: Manifest, series: readonly ChartSeries[], choice: Choice): boolean {
-  return Object.entries(manifest.models).some(([k, m]) => {
-    const s = series.find((x) => x.key === k);
-    return !!m.keys.length && (!s?.speed || (!!m.gustKeys?.length && choice.base !== "700" && !s.gust)
-      || (!!m.metKeys?.length && !s.wtimes) || (!!m.cloudKeys?.length && !s.ctimes));
+// ---------------------------------------------------------------- re-reading a spot's series
+// lib/point pointSeries leaves out what it couldn't read instead of failing. So what was read is kept, only the files
+// that failed are asked for again, and an answer never takes away what an earlier one had.
+
+/** A model's files at a point by kind, and whether its series has what they hold. */
+const FILES = {
+  wind: { prefix: "", keys: "keys", n: 4, has: (s: ChartSeries) => !!s.speed },
+  gust: { prefix: "g", keys: "gustKeys", n: 1, has: (s: ChartSeries) => !!s.gust },
+  weather: { prefix: "m", keys: "metKeys", n: 4, has: (s: ChartSeries) => !!s.wtimes },
+  cloud: { prefix: "c", keys: "cloudKeys", n: 4, has: (s: ChartSeries) => !!s.ctimes },
+} as const;
+/** What is asked for again. M2: add "weather" and "cloud" once lib/point no longer remembers a failed read of theirs. */
+const REREAD: readonly (keyof typeof FILES)[] = ["wind", "gust"];
+
+/** The files behind each thing the manifest lists and the series lack: one group per model and kind. */
+function missingFiles(manifest: Manifest, series: readonly ChartSeries[], nx: number, ny: number, choice: Choice): Block[][] {
+  const B = manifest.series_block, { cx, cy } = cellPos(manifest.grid, nx, ny);
+  return Object.entries(manifest.models).flatMap(([model, m]) => {
+    const s = series.find((x) => x.key === model);
+    if (!m.keys.length) return [];
+    return REREAD.flatMap((kind) => {
+      const f = FILES[kind], T = m[f.keys]?.length;
+      if (!T || (kind === "gust" && choice.base === "700") || (s && f.has(s))) return [];
+      const file = (x: number, y: number) => `series/${model}/${f.prefix}${Math.floor(x / B)}_${Math.floor(y / B)}.bin`;
+      const paths = new Set([file(cx, cy), file(cx + 1, cy), file(cx, cy + 1), file(cx + 1, cy + 1)]);
+      return [[...paths].map((path) => ({ path, length: T * B * B * f.n * 2 }))];
+    });
   });
 }
-const partial = new WeakSet<object>();
+
+/** The fields that come and go together. */
+const GROUPS: readonly (readonly (keyof ChartSeries)[])[] = [
+  ["times", "speed", "from", "up", "cross", "gust", "variants", "gf", "uv", "now", "nowWhy"],
+  ["wtimes", "temp", "fzl", "ptimes", "precip", "prain", "psnow", "psum"],
+  ["ctimes", "cloud", "clow", "cmid", "chigh"],
+];
+
+/**
+ * The next answer, keeping what the old one had and it doesn't, for each model the manifest still lists. A model's wind
+ * stays whole (never one run's gusts on another's wind) until the new one has at least as much.
+ */
+function keepRead(old: readonly ChartSeries[], next: readonly ChartSeries[], manifest: Manifest, choice: Choice): ChartSeries[] {
+  const listed = Object.entries(manifest.models).filter(([, m]) => m.keys.length);
+  const models = listed.flatMap(([key, m]) => {
+    const o = old.find((x) => x.key === key), n = next.find((x) => x.key === key);
+    if (!o || !n) return n ?? o ?? [];
+    const lost = [
+      !!o.speed && (!n.speed || (!!o.gust && !n.gust && !!m.gustKeys?.length && choice.base !== "700")),
+      !!o.wtimes && !n.wtimes && !!m.metKeys?.length,
+      !!o.ctimes && !n.ctimes && !!m.cloudKeys?.length,
+    ];
+    if (!lost.includes(true)) return n;
+    const out: ChartSeries = { ...n };
+    GROUPS.forEach((g, i) => { if (lost[i]) for (const k of g) Object.assign(out, { [k]: o[k] }); });
+    return out;
+  });
+  return [...models, ...next.filter((x) => !listed.some(([k]) => k === x.key))];
+}
+
+export interface Held {
+  /** The query that read it. */
+  query: string;
+  updated: string;
+  series: ChartSeries[];
+  /** What the last full read couldn't get. */
+  missing: Block[][];
+  /** Those of its files read since. */
+  back: Set<string>;
+}
+
+/**
+ * One read of a spot's series. `held` is what was last read for this spot; `query` tells a re-read of the same thing
+ * from a new question. A re-read asks only for the files that failed, and reads everything only once they are there.
+ */
+export async function readSeries(held: Held | undefined, query: string, manifest: Manifest, nx: number, ny: number, choice: Choice,
+  read: () => Promise<PointSeriesResult>, file: (path: string) => Promise<Uint8Array> = bin): Promise<Held> {
+  if (held && held.query === query && held.missing.length) {
+    await Promise.all(held.missing.flat().filter((b) => !held.back.has(b.path)).map((b) =>
+      file(b.path).then((bytes) => { if (bytes.length === b.length) held.back.add(b.path); }, () => {})));
+    if (!held.missing.some((g) => g.every((b) => held.back.has(b.path)))) return held;
+  }
+  let r: PointSeriesResult;
+  try {
+    r = await read();
+  } catch (e) {
+    if (held) return held;
+    throw e;
+  }
+  const m = r.manifest ?? manifest;
+  return {
+    query, updated: m.updated, back: new Set(),
+    series: held ? keepRead(held.series, r.series, m, choice) : r.series,
+    missing: missingFiles(m, r.series, nx, ny, choice),
+  };
+}
 
 /** All models' series for the point chart (and the station's observations, if it's a station). */
 export function usePointSeries(manifest: Manifest | null, spot: SpotQuery | null, choice: Choice, station: Station | null, wnTables: Record<string, WnTable> | null = null,
   fits: Record<string, FitUse> | null = null, reading: Reading | null = null) {
   const client = useQueryClient();
   const last = station?.times[station.times.length - 1];
+  const held = useRef(new Map<string, Held>());
+  // the same place read the same way: what an answer for it had is not dropped by a later one
+  const place = JSON.stringify([spot?.id, choiceKey(choice), station?.id]);
+  const queryKey = ["series", manifest?.updated, spot?.id, choiceKey(choice), station?.id, last, wnTables ? JSON.stringify(wnTables) : null, fits ? JSON.stringify(fits) : null, reading?.at, reading?.spd];
   const q = useQuery({
-    queryKey: ["series", manifest?.updated, spot?.id, choiceKey(choice), station?.id, last, wnTables ? JSON.stringify(wnTables) : null, fits ? JSON.stringify(fits) : null, reading?.at, reading?.spd],
+    queryKey,
     queryFn: async () => {
-      const r = await pointSeries(manifest!, spot!.nx, spot!.ny, spot!.terrain, choice, station, wnTables, fits, reading);
-      if (r.manifest) client.setQueryData(keys.manifest, r.manifest); // the data changed under us
-      if (incomplete(r.manifest ?? manifest!, r.series, choice)) partial.add(r.series);
-      return r.series;
+      const h = await readSeries(held.current.get(place), JSON.stringify(queryKey), manifest!, spot!.nx, spot!.ny, choice, async () => {
+        const r = await pointSeries(manifest!, spot!.nx, spot!.ny, spot!.terrain, choice, station, wnTables, fits, reading);
+        if (r.manifest) client.setQueryData(keys.manifest, r.manifest); // the data changed under us
+        return r;
+      });
+      held.current.set(place, h);
+      return h.series;
     },
-    // what failed is read again while the view is open and the page visible, on the outlook's timing
-    refetchInterval: (x) => (x.state.data && partial.has(x.state.data) ? retryAfter(x.state.dataUpdateCount)
+    // what failed is asked for again while the view is open and the page visible, on the outlook's timing
+    refetchInterval: (x) => (held.current.get(place)?.missing.length ? retryAfter(x.state.dataUpdateCount)
       : x.state.status === "error" ? retryAfter(x.state.errorUpdateCount) : false),
     structuralSharing: false,
     enabled: !!manifest && !!spot,
@@ -117,7 +210,7 @@ export function usePointSeries(manifest: Manifest | null, spot: SpotQuery | null
     gcTime: 5 * MIN,
   });
   // a re-read behind a view that already shows this spot is not "loading"
-  return { ...q, isFetching: q.isFetching && (!q.data || q.isPlaceholderData) };
+  return { ...q, isFetching: q.isFetching && (!q.data || q.isPlaceholderData), isError: q.isError && !q.data };
 }
 
 /** Weather for one model at a spot and time; the previous value stays while the next one loads. */

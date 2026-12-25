@@ -5,7 +5,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AVALANCHE_SHOW, AVALANCHE_SITE, fetchAvalanche, forDay, type Forecast, freshFor, type Para } from "../lib/avalanche";
+import { AVALANCHE_SHOW, AVALANCHE_SITE, fetchAvalanche, forDay, type Forecast, freshFor, nextRead, type Para } from "../lib/avalanche";
 import { areaPath, axisTicks, daysIn, dayStart, fmtDayTick, hoursOfDay, linePath, niceStep } from "../lib/chart";
 import { short } from "../lib/corrections";
 import { compass } from "../lib/data";
@@ -258,7 +258,8 @@ function AvalancheFetched({ lat, lng, day, highlights }: { lat: number; lng: num
     gcTime: HOUR, retry: 1, refetchOnWindowFocus: false,
     // never kept past the time it is valid until: read again then, if the view is still open
     staleTime: (x) => freshFor(x.state.data, x.state.dataUpdatedAt),
-    refetchInterval: (x) => (x.state.data?.validUntil != null ? freshFor(x.state.data, x.state.dataUpdatedAt) : false),
+    refetchInterval: (x) => (x.state.data?.validUntil != null
+      ? nextRead(x.state.data, x.state.dataUpdatedAt, x.state.errorUpdatedAt, x.state.errorUpdateCount, Date.now()) : false),
   });
   const link = <a href={AVALANCHE_SITE} target="_blank" rel="noopener noreferrer">Check avalanche.ca</a>;
   return q.data ? <AvalancheView forecast={q.data} day={day} now={Date.now()} highlights={highlights} />

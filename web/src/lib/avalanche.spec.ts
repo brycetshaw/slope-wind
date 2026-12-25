@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { forDay, freshFor, parseAvalanche, plainText, richText } from "./avalanche";
+import { forDay, freshFor, nextRead, parseAvalanche, plainText, richText } from "./avalanche";
 
 const band = (value: string, display: string) => ({ rating: { value, display } });
 const day = (date: string, alp: string) => ({ date: { value: date }, ratings: { alp: band("x", alp), tln: band("moderate", "2 - Moderate"), btl: band("low", "1 - Low") } });
@@ -50,6 +50,13 @@ describe("avalanche forecast", () => {
   it("is not kept past the time it is valid until", () => {
     expect(freshFor(f, at("2026-12-25T15:40:00-07:00"))).toBe(20 * 60e3);
     expect(freshFor(f, at("2026-12-25T09:00:00-07:00"))).toBe(3600e3);
+  });
+
+  it("counts from the read, and waits longer after each failure", () => {
+    const read = at("2026-12-25T15:59:00-07:00");
+    expect(nextRead(f, read, 0, 0, read + 20e3)).toBe(40e3);
+    const failed = read + 60e3;
+    expect([1, 2, 9].map((n) => nextRead(f, read, failed, n, failed))).toEqual([3 * 60e3, 6 * 60e3, 3600e3]);
   });
 
   it("is none where the API has no forecast, and an error on an unreadable answer", () => {

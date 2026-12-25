@@ -151,6 +151,15 @@ export function freshFor(f: Forecast | null | undefined, at: number): number {
   return left > 0 ? Math.min(3600e3, left) : 5 * 60e3; // already expired when read: ask again soon
 }
 
+/**
+ * How long from `now` until it is read again (ms): counted from when it was read, so never past its valid-until time.
+ * After failed reads, at least a few minutes, doubling up to an hour.
+ */
+export function nextRead(f: Forecast, readAt: number, failedAt: number, failures: number, now: number): number {
+  if (failedAt > readAt && failures > 0) return Math.max(1000, failedAt + Math.min(3600e3, 3 * 60e3 * 2 ** (failures - 1)) - now);
+  return Math.max(1000, readAt + freshFor(f, readAt) - now);
+}
+
 export async function fetchAvalanche(lat: number, lng: number): Promise<Forecast | null> {
   const r = await fetch(avalancheUrl(lat, lng), { signal: AbortSignal.timeout(15_000) });
   if (!r.ok) throw new Error(`avalanche.ca ${r.status}`);
