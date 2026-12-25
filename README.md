@@ -329,7 +329,8 @@ LAN only for now (`http://cube:8097`).
 - Avalanche forecast (`lib/avalanche.ts`, `AVALANCHE_SHOW`): by default only a link to avalanche.ca's map, and nothing is
   requested. `"ratings"` shows their danger ratings, issue and validity times, issuer, link and any special public
   warning, `"full"` adds their message and highlights, asked from `api.avalanche.ca` by the browser (CSP
-  `connect-src`), kept for an hour in memory only. It never reaches the kiting verdict. Their
+  `connect-src`), kept in memory only, for an hour and never past its valid-until time. With no current ratings,
+  `"ratings"` says so and links the forecast. It never reaches the kiting verdict. Their
   [terms of use](https://avalanche.ca/terms-of-use) don't allow reproduction without written consent, so showing more
   than the link waits for that.
 

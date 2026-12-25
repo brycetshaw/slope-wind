@@ -13,7 +13,7 @@ import { modelValuesAt } from "./spread";
 import { nights } from "./sun";
 import type { ChartSeries } from "./types";
 import { fmtSpeed, unitLabel } from "./units";
-import { OVERCAST_FROM, rideable, SUNNY_BELOW, tooGustyForGreat, windWord, type Sky, type Verdict } from "./verdict";
+import { OVERCAST_FROM, SUNNY_BELOW, tooGustyForGreat, windWord, type Sky, type Verdict } from "./verdict";
 
 const HOUR = 3600e3;
 /** A model step is at most this long where we still read between its hours (as lib/spread does). */
@@ -156,9 +156,8 @@ function gaps(light: readonly DayRow[], has: (r: DayRow) => boolean, what = "for
   const got = light.filter(has);
   if (got.length === light.length) return "";
   const first = got[0]!, last = got[got.length - 1]!;
-  if (first !== light[0]) return ` No ${what} before ${clock(first.t)}.`;
-  if (last !== light[light.length - 1]) return ` No ${what} after ${clock(last.t)}.`;
-  return ` Part of the day has no ${what}.`;
+  const ends = [first !== light[0] && `before ${clock(first.t)}`, last !== light[light.length - 1] && `after ${clock(last.t)}`].filter(Boolean);
+  return ends.length ? ` No ${what} ${ends.join(" or ")}.` : ` Part of the day has no ${what}.`;
 }
 
 // ---------------------------------------------------------------- wind
@@ -309,13 +308,12 @@ export function aloftSentence(rows: readonly DayRow[]): string {
   const change = avg(ups.slice(-third)) - avg(ups.slice(0, third));
   const gusts = got.flatMap((r) => (r.gust ? [r.gust.hi] : []));
   const gust = gusts.length ? Math.max(...gusts) : null;
-  // "not reaching" only when the gusts too are well under the wind aloft and under anything that can be ridden (a gale counts: it gets there)
-  const inGusts = gust != null && (rideable(windWord(Math.min(gust, 30), null)) || gust >= 0.75 * up);
   const unsure = gusts.length < got.length ? " (gusts not known for all of the day)" : "";
-  const windy = beaufort(Math.max(...lows)) >= 4;
-  const what = up >= 30 && low >= 0.5 * up ? "Strong aloft and reaching the ground"
-    : up >= 30 && inGusts ? `Strong aloft, reaching the ground in gusts (to ${speed(gust)})`
-      : up >= 30 && windy ? "Strong aloft, only partly reaching the ground"
+  // at the ground: a wind the verdict would call Good or more, not merely Light
+  const good = (v: number) => !["Too light", "Light"].includes(windWord(Math.min(v, 30), null));
+  const what = up >= 30 && low >= 0.5 * up && good(low) ? "Strong aloft and reaching the ground"
+    : up >= 30 && gust != null && good(gust) ? `Strong aloft, partly reaching the ground in gusts (to ${speed(gust)})`
+      : up >= 30 && good(Math.max(...lows)) ? "Strong aloft, only partly reaching the ground"
         : up >= 30 ? (unsure ? `Strong aloft, light wind at the ground${unsure}` : "Strong aloft but not reaching the ground")
           : low >= 15 && low > 1.2 * up ? "Windier at the ground than aloft: a local or channelled wind"
             : up < 20 && low < 15 ? `Light at both levels${gust != null && beaufort(gust) >= 6 ? `, but gusts to ${speed(gust)} at the ground` : ""}`
