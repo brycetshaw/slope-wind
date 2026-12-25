@@ -49,8 +49,9 @@ killed before the commit has changed nothing; one killed after it is completed a
 the live manifest is newer by then (an older image ran in between): then it is dropped. Replaced
 directories move to `state/publish/old-*`; what can't be deleted at once (on shfs, while a file in it is
 open) goes on a later pass. A model whose build fails stays as it was, and its hours are fetched again next
-pass. Hourly files are deleted only when older than `SW_HISTORY_DAYS` (or switched off), after the manifest
-that drops them is out. A missing or damaged `manifest.json` is read from `manifest.json.gz`. While it builds, a model's
+pass. Dropping an old hour means rebuilding the whole model (nearly every snow hour changes with it), so
+hours older than `SW_HISTORY_DAYS` go when new data rebuilds the model anyway, or once one is more than 6 h
+too old (`PRUNE_LATE_H`). Their files are deleted after the manifest that drops them is out. A missing or damaged `manifest.json` is read from `manifest.json.gz`. While it builds, a model's
 series take their space twice (HRDPS at BC + Alberta: about 4.5 GB), one model at a time. Only one pass
 runs at a time (`state/ingest.lock`): a manual `once` during the loop's pass stops with an error.
 

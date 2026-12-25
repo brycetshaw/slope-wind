@@ -555,6 +555,69 @@ def gust_selfcheck() -> list[tuple[str, bool]]:
     return res
 
 
+def snow_rewrite_selfcheck() -> list[tuple[str, bool]]:
+    """Offline: snow.build on top of stored files gives what a build from nothing gives, and writes only the
+    hours whose content changed: with hours added, with the oldest dropped, and after a kill halfway."""
+    import tempfile
+    from pathlib import Path
+    from unittest import mock
+
+    from . import grid as G
+    from . import snow, tiles
+    from .store import write_bin
+
+    g, rng = G.Grid(0, 0, 1, 1, 10, 9), np.random.default_rng(3)
+    keys = [f"202612{1 + h // 24:02d}{h % 24:02d}" for h in range(0, 240, 3)]
+    res = []
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        def store(k):
+            write_bin(root / "wind" / "m" / f"{k}.bin", rng.integers(-2500, 2500, (g.ny, g.nx, 4)).astype("<i2").tobytes())
+            met = np.stack([np.full((g.ny, g.nx), x) for x in (-800, -1500, 3000, 100)], -1)
+            write_bin(root / "met" / "m" / f"{k}.bin", met.astype("<i2").tobytes())
+
+        def build(ks):
+            return snow.build("m", {"hours": {k: 1 for k in ks}, "met": {k: 1 for k in ks}}, g=g, data=root)
+
+        def files():
+            d = root / "snow" / "m"
+            return {str(p.relative_to(d)): p.read_bytes() for p in d.rglob("*") if p.is_file()}
+
+        def as_new(ks):
+            """Whether what is stored is what a build from nothing writes."""
+            have = files()
+            (root / "snow" / "m").rename(root / "aside")
+            build(ks)
+            same = files() == have
+            (root / "snow" / "m").rename(root / f"new{len(res)}-{len(ks)}")
+            (root / "aside").rename(root / "snow" / "m")
+            return same
+
+        def changed(before, after):
+            return sum(before.get(f"{k}.bin") != after.get(f"{k}.bin") for k in keys if f"{k}.bin" in after)
+
+        for k in keys:
+            store(k)
+        build(keys[:-4])
+        n = build(keys)
+        res.append((f"snow transport: 4 hours added, {n} written, as a build from nothing", n == 4 and as_new(keys)))
+        before = files()
+        n = build(keys[1:])
+        res.append((f"snow transport: the oldest hour dropped, only the {n} hours that differ written, as a build from nothing",
+                    n == changed(before, files()) > 60 and as_new(keys[1:])))
+        for k in keys[40:]:
+            store(k)
+        with mock.patch.object(tiles, "write", mock.Mock(side_effect=_Killed("tiles"))):
+            try:
+                build(keys[1:])
+            except _Killed:
+                pass
+        build(keys[1:])
+        res.append(("snow transport: killed before an hour's tiles, the next build writes them", as_new(keys[1:])))
+    return res
+
+
 def precip_selfcheck() -> list[tuple[str, bool]]:
     """Offline: whole ingest passes over steady rain, for hourly and 3-hourly models, summed as
     web/src/lib/met.ts does (each rate covers the time since the frame before). Then what a browser
@@ -794,6 +857,9 @@ def precip_selfcheck() -> list[tuple[str, bool]]:
                 out += [f"{x} tiles {h}" for h in mm["hours"] if not (root / "wind" / x / h / "o.bin").exists()]
             return out
 
+        def files_of(kind, x):
+            return {p.stem for p in (ingest.DATA / kind / x).glob("[0-9]*.bin")}
+
         @contextlib.contextmanager
         def steps(before):
             """Call before(name) ahead of every slow or visible step of a pass. "swap" is a rename that puts
@@ -823,7 +889,7 @@ def precip_selfcheck() -> list[tuple[str, bool]]:
                 if name != "swap":  # between two swaps is the moment that is left
                     seen.extend(wrong())
             with steps(look):
-                one_pass(keys, week + 5)   # only old hours to drop
+                one_pass(keys, week + 7)   # only old hours to drop
                 up.runs |= set(later)
                 _, m, _ = one_pass(keys, week + 16)
             left = {p.stem for x in keys for p in (ingest.DATA / "wind" / x).glob("*.bin")}
@@ -1015,9 +1081,44 @@ def precip_selfcheck() -> list[tuple[str, bool]]:
                 ok.append(False)
             res.append((f"on a full disk a dead build is cleared and no pass is stopped {ok}", len(ok) == 4 and all(ok)))
 
+        # F2: without new data, old hours wait until one is more than PRUNE_LATE_H past the limit.
+        with data("prune", first) as up:
+            one_pass(keys, 16)
+            built, ok = dict.fromkeys(keys, 0), True
+            for h in range(week, week + 24):
+                _, m, b = one_pass(keys, h)
+                for x in keys:
+                    built[x] += b[x]
+                    ok &= min(min(m["models"][x][f]) for f in ("hours", "met", "cloud", "gust")) >= k(h - week - ingest.PRUNE_LATE_H)
+                ok &= not wrong()
+            res.append((f"a day without new data: rebuilds {built}, no hour over {ingest.PRUNE_LATE_H} h past the limit",
+                        ok and all(1 <= n <= 4 for n in built.values())))
+            one_pass(keys, week + 24)
+            up.runs.add(k(week + 24))
+            _, m, b = one_pass(keys, week + 28)
+            res.append(("new data drops every old hour in the same single rebuild", not wrong() and all(
+                b[x] == 1 and min(m["models"][x]["hours"]) >= k(28) and min(files_of("wind", x)) >= k(28) for x in keys)))
+
+        # A leftover next that can't be cleared: nothing is built that couldn't be committed.
+        with data("stuck", first) as up:
+            one_pass(keys, 16)
+            nxt = ingest.DATA / "state" / "publish" / "next"
+            nxt.mkdir()
+            (nxt / "held").touch()
+            up.runs.add(k(24))
+            with mock.patch.object(shutil, "rmtree", held_rmtree), mock.patch.object(os, "rename", full_rename), \
+                    mock.patch.object(series, "stage", wraps=series.stage) as stage:
+                one_pass(keys, 28)
+            ok = nxt.exists() and not stage.called and not wrong()
+            shutil.rmtree(nxt)  # closed again
+            _, m, _ = one_pass(keys, 28.25)
+            res.append(("a next that can't be cleared stops the building, not the pass",
+                        ok and not wrong() and all(m["models"][x]["hours"][k(24)] == [k(24), 0] for x in keys)))
+        res += snow_rewrite_selfcheck()
+
         # A damaged manifest.json, then no manifest at all: hours upstream no longer has must not go.
         def files(kind="wind"):
-            return {p.stem for p in (ingest.DATA / kind / key).glob("[0-9]*.bin")}
+            return files_of(kind, key)
 
         with data("lost", first) as up:
             _, m0, _ = one_pass([key], 16)
