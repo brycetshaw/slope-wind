@@ -858,6 +858,16 @@ def precip_selfcheck() -> list[tuple[str, bool]]:
             nxt.parent.mkdir(parents=True, exist_ok=True)
             os.rename(away, nxt)
             live = (ingest.DATA / "manifest.json").read_bytes()
+
+            def killed_rmtree(p, *a, **kw):
+                next(Path(p).rglob("*.bin")).unlink()
+                raise _Killed("rmtree")
+            try:  # killed again while it is being deleted: what is left of it must not pass for a commit
+                with mock.patch.object(shutil, "rmtree", killed_rmtree):
+                    ingest.finish_publish()
+                ok = False
+            except _Killed:
+                ok &= not list(nxt.glob("manifest.json*")) and not wrong()
             ingest.finish_publish()
             ok &= (ingest.DATA / "manifest.json").read_bytes() == live and not wrong() and not nxt.exists()
             _, m1, _ = one_pass([key], 124.25)
@@ -906,6 +916,48 @@ def precip_selfcheck() -> list[tuple[str, bool]]:
             ok.append(not list((ingest.DATA / "state" / "publish").glob("*")))
             res.append((f"directories that can't be deleted hold up no model, pass or restart, and go later {ok}",
                         len(ok) == 7 and all(ok)))
+
+        # A build killed halfway, then a disk too full for a new directory (and with files held open, for a
+        # rename): the build's space is freed, and passes still get to the end.
+        real_mkdir, real_rename = os.mkdir, os.rename
+
+        def full_mkdir(p, *a, **kw):
+            if "publish" in Path(p).parts and not Path(p).exists():
+                raise OSError(errno.ENOSPC, "No space left on device", str(p))
+            return real_mkdir(p, *a, **kw)
+
+        def full_rename(a, b, **kw):
+            if "publish" in Path(b).parts:
+                raise OSError(errno.ENOSPC, "No space left on device", str(b))
+            return real_rename(a, b, **kw)
+
+        with data("full", first) as up:
+            one_pass(keys, 16)
+            up.runs.add(k(24))
+            try:
+                with mock.patch.object(snow, "build", mock.Mock(side_effect=_Killed("snow"))):
+                    one_pass(keys, 28)
+            except _Killed:
+                pass
+            build, ok = ingest.DATA / "state" / "publish" / "build", []
+            ok.append(any(build.rglob("*.bin")))
+            try:
+                with mock.patch.object(os, "mkdir", full_mkdir), mock.patch.object(os, "rename", full_rename):
+                    with mock.patch.object(shutil, "rmtree", held_rmtree):
+                        one_pass(keys, 28.25)
+                    ok.append(not wrong())
+                    for p in build.rglob(".fuse_hidden*"):
+                        p.unlink()  # closed again
+                    one_pass(keys, 28.5)
+                    ok.append(not wrong() and not build.exists())
+            except OSError:
+                ok.append(False)
+            try:
+                _, m, _ = one_pass(keys, 28.75)  # there is space again
+                ok.append(not wrong() and all(m["models"][x]["hours"][k(24)] == [k(24), 0] for x in keys))
+            except OSError:
+                ok.append(False)
+            res.append((f"on a full disk a dead build is cleared and no pass is stopped {ok}", len(ok) == 4 and all(ok)))
 
         # A damaged manifest.json, then no manifest at all: hours upstream no longer has must not go.
         def files(kind="wind"):

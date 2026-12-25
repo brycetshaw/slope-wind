@@ -26,6 +26,7 @@ import resource
 import shutil
 import tempfile
 import time
+import uuid
 import zlib
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -115,6 +116,7 @@ def publish(m: dict, pub: dict, key: str, now: datetime):
     mm, was = m["models"][key], pub["models"].get(key)
     build = DATA / "state" / "publish" / "build"
     try:
+        build.mkdir(parents=True)  # fails if an old build couldn't be cleared: never commit its files
         due = _due(m, pub, key)
         if due:
             series.stage(key, {kind: sorted(mm.get(f, {})) for kind, f in SERIES.items()}, due, build / "series" / key)
@@ -142,19 +144,29 @@ def publish(m: dict, pub: dict, key: str, now: datetime):
         log.exception("%s: deleting old hours failed", key)
 
 
+def _aside(name: str) -> Path:
+    """A new name to move a directory to; _clean deletes it. No directory is made for it: the disk may be full."""
+    return DATA / "state" / "publish" / f"old-{name}-{uuid.uuid4().hex}"
+
+
 def _discard(path: Path):
-    """Move a directory out of the way under a name of its own, and delete it if that works now. On cube's
-    shfs a directory can't be deleted while some process has a file in it open, but it can be renamed."""
-    if path.exists():
-        old = DATA / "state" / "publish" / "old"
-        old.mkdir(parents=True, exist_ok=True)
-        os.rename(path, Path(tempfile.mkdtemp(dir=old)) / path.name)
-        _clean()
+    """Delete a build or a next, or at least get it out of the way: on cube's shfs a directory can't be deleted
+    while some process has a file in it open, but it can be renamed. Never raises: clean-up must not stop a pass."""
+    if not path.exists():
+        return
+    try:
+        remove(path / "manifest.json")  # first, so that a half-deleted next is no commit
+        shutil.rmtree(path, ignore_errors=True)
+        if path.exists():
+            os.rename(path, _aside(path.name))
+    except OSError:
+        log.exception("could not clear %s", path)
 
 
 def _clean():
     """Best effort: what can't be deleted yet goes on a later pass."""
-    shutil.rmtree(DATA / "state" / "publish" / "old", ignore_errors=True)
+    for p in (DATA / "state" / "publish").glob("old*"):
+        shutil.rmtree(p, ignore_errors=True)
 
 
 def finish_publish(own: bool = False):
@@ -165,15 +177,14 @@ def finish_publish(own: bool = False):
     published since. manifest.json moves last, so a half-installed next still has it and is no older than
     the live one. own: this process has just committed it, whatever the clock says."""
     d = DATA / "state" / "publish"
-    nxt, old = d / "next", d / "old"
+    nxt = d / "next"
     updated = _read_manifest(nxt / "manifest.json").get("updated", "")
     if updated and (own or updated >= _read_manifest(DATA / "manifest.json").get("updated", "")):
         for src in (nxt / "series").glob("*"):
             live = DATA / "series" / src.name
             live.parent.mkdir(exist_ok=True)
             if live.exists():
-                old.mkdir(exist_ok=True)
-                os.rename(live, Path(tempfile.mkdtemp(dir=old)) / src.name)
+                os.rename(live, _aside(src.name))
             os.rename(src, live)
         for name in ("manifest.json.gz", "manifest.json"):  # browsers get the .gz
             if (nxt / name).exists():

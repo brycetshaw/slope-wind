@@ -47,7 +47,7 @@ manifest in `state/publish/build` (after minutes of series and snow work), renam
 the commit, and then puts it live: two directory renames and two file renames (`finish_publish`). A pass
 killed before the commit has changed nothing; one killed after it is completed at the next start, unless
 the live manifest is newer by then (an older image ran in between): then it is dropped. Replaced
-directories move to `state/publish/old`; what can't be deleted at once (on shfs, while a file in it is
+directories move to `state/publish/old-*`; what can't be deleted at once (on shfs, while a file in it is
 open) goes on a later pass. A model whose build fails stays as it was, and its hours are fetched again next
 pass. Hourly files are deleted only when older than `SW_HISTORY_DAYS` (or switched off), after the manifest
 that drops them is out. A missing or damaged `manifest.json` is read from `manifest.json.gz`. While it builds, a model's
