@@ -319,7 +319,8 @@ LAN only for now (`http://cube:8097`).
   reads the `series/` files of every model once per 8×8-cell block, six at a time and only while the tab is open. A file
   that fails, or has another length than the manifest says, is read again after 30 s, 60 s, then every 2 min (not while
   the page is hidden), and its rows say "data missing" with a Retry until then. 26 pins on 25 blocks, 25 Dec: 350
-  requests, 7 MB as sent, 15 MB unpacked.
+  requests, 7 MB as sent, 15 MB unpacked. An open spot or daily view that is missing wind or gusts reads again on the
+  same timing.
 - Daily view (`components/DayView`, `lib/dayview.ts`): tapping a day chip in the spot view, or an Outlook cell, opens
   one spot's day: the verdict (the same `judgeDay` and `gustWords`), wind and gusts hour by hour across models with a
   sentence on when it builds, peaks, gusts and drops, direction at 10 m and 700 mb, each model, cloud, temperature and
@@ -329,7 +330,8 @@ LAN only for now (`http://cube:8097`).
 - Avalanche forecast (`lib/avalanche.ts`, `AVALANCHE_SHOW`): by default only a link to avalanche.ca's map, and nothing is
   requested. `"ratings"` shows their danger ratings, issue and validity times, issuer, link and any special public
   warning, `"full"` adds their message and highlights, asked from `api.avalanche.ca` by the browser (CSP
-  `connect-src`), kept for an hour in memory only. It never reaches the kiting verdict. Their
+  `connect-src`), kept in memory only, for an hour and never past its valid-until time. With no current ratings,
+  `"ratings"` says so and links the forecast. It never reaches the kiting verdict. Their
   [terms of use](https://avalanche.ca/terms-of-use) don't allow reproduction without written consent, so showing more
   than the link waits for that.
 

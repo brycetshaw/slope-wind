@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { forDay, parseAvalanche, plainText } from "./avalanche";
+import { forDay, freshFor, parseAvalanche, plainText, richText } from "./avalanche";
 
 const band = (value: string, display: string) => ({ rating: { value, display } });
 const day = (date: string, alp: string) => ({ date: { value: date }, ratings: { alp: band("x", alp), tln: band("moderate", "2 - Moderate"), btl: band("low", "1 - Low") } });
@@ -40,6 +40,16 @@ describe("avalanche forecast", () => {
     const link = (href: string) => parseAvalanche({ ...answer, notifications: [{ type: "spaw", content: `<a href="${href}">SPAW</a>` }] })!.warnings[0]!.url;
     expect(link("https://parks.canada.ca/spaw")).toBe("https://parks.canada.ca/spaw");
     for (const bad of ["http://avalanche.ca/spaw", "javascript:alert(1)", "https://avalanche.ca.evil.com/x"]) expect(link(bad)).toBe("https://avalanche.ca/forecasts/abc");
+  });
+
+  it("keeps https links in highlights and only the words of others", () => {
+    expect(richText('<p>See <a class="x" href="https://avalanche.ca/a?b=1&amp;c=2">the <b>page</b></a>, <a href="javascript:x">not this</a>.</p>'))
+      .toEqual([["See ", { text: "the page", url: "https://avalanche.ca/a?b=1&c=2" }, ", not this."]]);
+  });
+
+  it("is not kept past the time it is valid until", () => {
+    expect(freshFor(f, at("2026-12-25T15:40:00-07:00"))).toBe(20 * 60e3);
+    expect(freshFor(f, at("2026-12-25T09:00:00-07:00"))).toBe(3600e3);
   });
 
   it("is none where the API has no forecast, and an error on an unreadable answer", () => {

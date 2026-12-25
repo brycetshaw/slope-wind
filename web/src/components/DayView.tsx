@@ -5,7 +5,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AVALANCHE_SHOW, AVALANCHE_SITE, fetchAvalanche, forDay, type Forecast } from "../lib/avalanche";
+import { AVALANCHE_SHOW, AVALANCHE_SITE, fetchAvalanche, forDay, type Forecast, freshFor, type Para } from "../lib/avalanche";
 import { areaPath, axisTicks, daysIn, dayStart, fmtDayTick, hoursOfDay, linePath, niceStep } from "../lib/chart";
 import { short } from "../lib/corrections";
 import { compass } from "../lib/data";
@@ -207,7 +207,15 @@ const cloudCell = (v: number | null) => (v == null ? "–" : <span className="dv
 // Self-contained: AvalancheSection and lib/avalanche.ts, nothing else depends on them. AVALANCHE_SHOW picks how much
 // is shown. The publisher's words and ratings are shown as given; asked by the browser only, kept in memory for the visit.
 
-const Highlights = ({ text }: { text: string[] }) => <>{text.map((p, i) => <p key={i} className="dv-av-text">{p}</p>)}</>;
+const Highlights = ({ text }: { text: Para[] }) => (
+  <>
+    {text.map((p, i) => (
+      <p key={i} className="dv-av-text">
+        {p.map((s, j) => (typeof s === "string" ? s : <a key={j} href={s.url} target="_blank" rel="noopener noreferrer">{s.text}</a>))}
+      </p>
+    ))}
+  </>
+);
 
 export function AvalancheView({ forecast: f, day, now, highlights }: { forecast: Forecast; day: number; now: number; highlights: boolean }) {
   const on = forDay(f, day, now);
@@ -223,7 +231,9 @@ export function AvalancheView({ forecast: f, day, now, highlights }: { forecast:
       {on.state === "expired" && <p className="dv-av-state">This avalanche forecast has expired. No current rating.</p>}
       {on.state === "ahead" && <p className="dv-av-state">No avalanche forecast this far ahead yet.</p>}
       {on.state === "unrated" && <p className="dv-av-state">No avalanche rating for this date.</p>}
-      {on.state === "none-current" && <p className="dv-av-state">No current danger ratings for this region.</p>}
+      {on.state === "none-current" && (
+        <p className="dv-av-state">No current danger ratings for this region. <a href={f.url} target="_blank" rel="noopener noreferrer">See the forecast</a></p>
+      )}
       {/* a special public warning stays for as long as the source gives it */}
       {f.warnings.map((w, i) => (
         <p key={i} className="dv-av-notice">
@@ -232,7 +242,7 @@ export function AvalancheView({ forecast: f, day, now, highlights }: { forecast:
       ))}
       {highlights && on.state !== "expired" && <Highlights text={f.message} />}
       {/* with no ratings to show, the issuer's own words are what there is */}
-      {((highlights && on.state === "rated") || on.state === "none-current") && <Highlights text={f.highlights} />}
+      {highlights && (on.state === "rated" || on.state === "none-current") && <Highlights text={f.highlights} />}
       <p className="hint">
         {when && `${when}. `}Avalanche forecast by {f.issuer || "the issuer named on avalanche.ca"}, via Avalanche Canada.{" "}
         <a href={f.url} target="_blank" rel="noopener noreferrer">Read the full forecast</a>
@@ -245,7 +255,10 @@ function AvalancheFetched({ lat, lng, day, highlights }: { lat: number; lng: num
   const q = useQuery({
     queryKey: ["avalanche", lat.toFixed(3), lng.toFixed(3)],
     queryFn: () => fetchAvalanche(lat, lng),
-    staleTime: HOUR, gcTime: HOUR, retry: 1, refetchOnWindowFocus: false,
+    gcTime: HOUR, retry: 1, refetchOnWindowFocus: false,
+    // never kept past the time it is valid until: read again then, if the view is still open
+    staleTime: (x) => freshFor(x.state.data, x.state.dataUpdatedAt),
+    refetchInterval: (x) => (x.state.data?.validUntil != null ? freshFor(x.state.data, x.state.dataUpdatedAt) : false),
   });
   const link = <a href={AVALANCHE_SITE} target="_blank" rel="noopener noreferrer">Check avalanche.ca</a>;
   return q.data ? <AvalancheView forecast={q.data} day={day} now={Date.now()} highlights={highlights} />

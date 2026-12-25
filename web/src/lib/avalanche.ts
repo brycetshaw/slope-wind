@@ -28,6 +28,8 @@ export interface Rating {
   text: string;
 }
 
+export type Para = (string | { text: string; url: string })[];
+
 export interface Forecast {
   region: string;
   issuer: string;
@@ -36,12 +38,12 @@ export interface Forecast {
   issued: number | null;
   validUntil: number | null;
   timezone: string;
-  /** Plain-text paragraphs. */
-  highlights: string[];
+  /** Paragraphs of plain text and safe links. */
+  highlights: Para[];
   /** Any special public avalanche warning: its words and where it leads. */
   warnings: { text: string; url: string }[];
-  /** Their own message, plain text. */
-  message: string[];
+  /** Their own message, the same way. */
+  message: Para[];
   /** One per calendar date of the forecast's own time zone (YYYY-MM-DD). */
   days: { date: string; ratings: Rating[] }[];
 }
@@ -65,19 +67,41 @@ export function plainText(html: unknown): string[] {
     .split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
 }
 
+/** The address if it is plain https, with no name or password in it; else null. */
+function httpsUrl(href: string | undefined): URL | null {
+  try {
+    const u = new URL((href ?? "").replace(/&amp;/gi, "&"));
+    return u.protocol === "https:" && !u.username && !u.password ? u : null;
+  } catch {
+    return null;
+  }
+}
+
+/** plainText, keeping each https link as its words and address. Any other link stays as words only. */
+export function richText(html: unknown): Para[] {
+  if (typeof html !== "string") return [];
+  const urls: string[] = [];
+  // links are marked with control characters, which the text itself may not bring
+  const marked = html.replace(/[\x01-\x03]/g, "").replace(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi, (_, attrs: string, inner: string) => {
+    const u = httpsUrl(attrs.match(/(?:^|\s)href\s*=\s*["']([^"']*)["']/i)?.[1]);
+    return u ? `\x01${urls.push(u.href) - 1}\x02${inner}\x03` : inner;
+  });
+  return plainText(marked).map((line) => line.split(/\x01(\d+)\x02([^\x01-\x03]*)\x03/).reduce<Para>((out, part, i, all) => {
+    const clean = part.replace(/\x01\d*\x02?|[\x02\x03]/g, "");
+    if (i % 3 === 0) { if (clean) out.push(clean); }
+    else if (i % 3 === 2) { const url = urls[+all[i - 1]!]; if (clean) out.push(url ? { text: clean, url } : clean); }
+    return out;
+  }, []));
+}
+
 /** Hosts a warning's link may lead to: Avalanche Canada and the agencies that issue its forecasts. */
 const ISSUERS = ["avalanche.ca", "parks.canada.ca", "pc.gc.ca", "alberta.ca", "avalanchequebec.ca"];
 
 /** The first link in their HTML, if it is https to one of those; else null. */
 function issuerLink(html: unknown): string | null {
   const href = typeof html === "string" ? html.match(/<a\b[^>]*?\shref\s*=\s*["']([^"']*)["']/i)?.[1] : undefined;
-  if (!href) return null;
-  try {
-    const u = new URL(href);
-    return u.protocol === "https:" && !u.username && ISSUERS.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`)) ? u.href : null;
-  } catch {
-    return null;
-  }
+  const u = httpsUrl(href);
+  return u && ISSUERS.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`)) ? u.href : null;
 }
 
 const dateIn = (t: number, tz: string): string => {
@@ -108,8 +132,8 @@ export function parseAvalanche(json: unknown): Forecast | null {
     });
     return ratings.length ? [{ date: dateIn(t, timezone), ratings }] : [];
   });
-  const highlights = plainText(r.highlights);
-  const message = plainText(r.message);
+  const highlights = richText(r.highlights);
+  const message = richText(r.message);
   const url = str(d.url).startsWith("https://avalanche.ca/") ? str(d.url) : AVALANCHE_SITE;
   const warnings = (Array.isArray(d.notifications) ? d.notifications : []).filter((n: any) => n?.type === "spaw")
     .map((n: any) => ({ text: plainText(n.content).join(" ") || "Special public avalanche warning", url: issuerLink(n.content) ?? url }));
@@ -119,6 +143,12 @@ export function parseAvalanche(json: unknown): Forecast | null {
     url,
     issued: time(r.dateIssued), validUntil: time(r.validUntil), timezone, highlights, message, warnings, days,
   };
+}
+
+/** How long an answer read at `at` may be kept: an hour, and never past the time it is valid until. */
+export function freshFor(f: Forecast | null | undefined, at: number): number {
+  const left = f?.validUntil == null ? Infinity : f.validUntil - at;
+  return left > 0 ? Math.min(3600e3, left) : 5 * 60e3; // already expired when read: ask again soon
 }
 
 export async function fetchAvalanche(lat: number, lng: number): Promise<Forecast | null> {

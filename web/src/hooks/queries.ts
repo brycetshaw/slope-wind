@@ -11,8 +11,9 @@ import { choiceKey, type Choice, type Reading } from "../lib/pipeline";
 import { loadWindNinja, type WnFile, type WnTable } from "../lib/windninja";
 import { loadGap, type GapFile } from "../lib/gap";
 import { pointSeries, weatherAt } from "../lib/point";
+import { retryAfter } from "../lib/outlook";
 import { loadStations } from "../lib/stations";
-import type { Manifest, Pin, PointWx, Station, Terrain, TerrainMeta } from "../lib/types";
+import type { ChartSeries, Manifest, Pin, PointWx, Station, Terrain, TerrainMeta } from "../lib/types";
 import { loadAxis, loadCalib, loadDecouple, loadQc, loadTune, type FitUse, type Tune } from "../lib/calib";
 
 const MIN = 60e3;
@@ -83,23 +84,40 @@ export interface SpotQuery {
   terrain: Terrain;
 }
 
+/** Whether a model's wind, gusts, weather or cloud that the manifest lists did not arrive (a file failed to read). */
+function incomplete(manifest: Manifest, series: readonly ChartSeries[], choice: Choice): boolean {
+  return Object.entries(manifest.models).some(([k, m]) => {
+    const s = series.find((x) => x.key === k);
+    return !!m.keys.length && (!s?.speed || (!!m.gustKeys?.length && choice.base !== "700" && !s.gust)
+      || (!!m.metKeys?.length && !s.wtimes) || (!!m.cloudKeys?.length && !s.ctimes));
+  });
+}
+const partial = new WeakSet<object>();
+
 /** All models' series for the point chart (and the station's observations, if it's a station). */
 export function usePointSeries(manifest: Manifest | null, spot: SpotQuery | null, choice: Choice, station: Station | null, wnTables: Record<string, WnTable> | null = null,
   fits: Record<string, FitUse> | null = null, reading: Reading | null = null) {
   const client = useQueryClient();
   const last = station?.times[station.times.length - 1];
-  return useQuery({
+  const q = useQuery({
     queryKey: ["series", manifest?.updated, spot?.id, choiceKey(choice), station?.id, last, wnTables ? JSON.stringify(wnTables) : null, fits ? JSON.stringify(fits) : null, reading?.at, reading?.spd],
     queryFn: async () => {
       const r = await pointSeries(manifest!, spot!.nx, spot!.ny, spot!.terrain, choice, station, wnTables, fits, reading);
       if (r.manifest) client.setQueryData(keys.manifest, r.manifest); // the data changed under us
+      if (incomplete(r.manifest ?? manifest!, r.series, choice)) partial.add(r.series);
       return r.series;
     },
+    // what failed is read again while the view is open and the page visible, on the outlook's timing
+    refetchInterval: (x) => (x.state.data && partial.has(x.state.data) ? retryAfter(x.state.dataUpdateCount)
+      : x.state.status === "error" ? retryAfter(x.state.errorUpdateCount) : false),
+    structuralSharing: false,
     enabled: !!manifest && !!spot,
     placeholderData: keepPreviousData,
     staleTime: Infinity,
     gcTime: 5 * MIN,
   });
+  // a re-read behind a view that already shows this spot is not "loading"
+  return { ...q, isFetching: q.isFetching && (!q.data || q.isPlaceholderData) };
 }
 
 /** Weather for one model at a spot and time; the previous value stays while the next one loads. */

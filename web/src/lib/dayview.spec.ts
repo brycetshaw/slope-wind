@@ -72,10 +72,17 @@ describe("daily view sentences", () => {
 describe("daily view never says more than it knows", () => {
   const aloft = (s: ReturnType<typeof model>) => aloftSentence(rows(s));
 
-  it("reaches the ground in gusts when the gusts can be ridden", () => {
-    expect(aloft(model({ wind: () => 8, gust: () => 34 }))).toContain("reaching the ground in gusts (to 34 km/h)");
-    expect(aloft(model({ wind: () => 8, gust: () => 75 }))).toContain("reaching the ground in gusts (to 75 km/h)");
-    expect(aloft(model({ wind: () => 4, gust: () => 8 }))).toContain("not reaching the ground");
+  it("says reaching, partly in gusts or not reaching by the verdict's words", () => {
+    expect(aloft(model({ wind: () => 30, gust: () => 40 }))).toContain("Strong aloft and reaching the ground");
+    expect(aloft(model({ wind: () => 8, gust: () => 34 }))).toContain("partly reaching the ground in gusts (to 34 km/h)");
+    expect(aloft(model({ wind: () => 8, gust: () => 75 }))).toContain("partly reaching the ground in gusts (to 75 km/h)");
+    expect(aloft(model({ wind: () => 8, gust: () => 19 }))).toContain("not reaching the ground");
+  });
+
+  it("names both ends of a gap", () => {
+    const s = model({ wind: () => 10, gust: (h) => (h >= 12 && h <= 14 ? 30 : NaN) });
+    const some = { ...s, gust: s.gust!.map((g) => (Number.isNaN(g) ? null : g)) };
+    expect(gustSentence(rows(some))).toContain("No gust forecast before noon or after 2 pm.");
   });
 
   it("is never not gusty under a word the gusts set", () => {
@@ -136,7 +143,7 @@ describe("Wilcox Pass, 26 Dec", () => {
   });
 
   it("lets the gusts carry the wind aloft to the ground", () => {
-    expect(aloftSentence(r)).toBe("Strong aloft, reaching the ground in gusts (to 46 km/h), rising aloft: 13 to 21 km/h at 10 m, 36 to 55 km/h at 700 mb.");
+    expect(aloftSentence(r)).toBe("Strong aloft, partly reaching the ground in gusts (to 46 km/h), rising aloft: 13 to 21 km/h at 10 m, 36 to 55 km/h at 700 mb.");
   });
 
   it("explains a heading direction that isn't the day's", () => {
