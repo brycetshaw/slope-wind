@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { usePinnedWinds } from "../hooks/usePinnedWinds";
+import { useListGusts } from "../hooks/useSpotSeries";
 import type { WindCtx } from "../lib/point";
 import type { PinsApi } from "../hooks/usePins";
 import type { SetSettings } from "../hooks/useSettings";
@@ -11,7 +12,7 @@ import { weatherText } from "../lib/met";
 import type { PinExtras } from "../lib/pins";
 import { DIRS, SITES, type Dir, type ProvSite } from "../lib/provisional";
 import { pinLabel, pinLetter, type Settings } from "../lib/settings";
-import { DIR_DEG, matchOf, rankAcross, rankSpots, tierOf, type Spot, type Tier } from "../lib/spots";
+import { DIR_DEG, matchOf, rankAcross, rankSpots, tierOf, type Spot, type Tier, type WindNow } from "../lib/spots";
 import type { GlyphInfo, Terrain } from "../lib/types";
 import { Glyph } from "./Glyph";
 import { fmtSpeed, unitLabel } from "../lib/units";
@@ -138,8 +139,10 @@ function PinnedCols({ times, at, model, loading }: { times: number[]; at: (t: nu
   );
 }
 
-function SpotRow({ spot, view, tier, bearing, range, busy, pinned, onOpen, onAdd, onDismiss, onRename, onDelete, onSaveDirs }: {
+function SpotRow({ spot, view, tier, gust, bearing, range, busy, pinned, onOpen, onAdd, onDismiss, onRename, onDelete, onSaveDirs }: {
   spot: Spot; view: PinView | undefined; tier: 0 | 1 | 2; bearing: number; range: WindRange; busy: boolean;
+  /** Undefined: gusts not asked for (the wind alone rules the spot out); "wait": on their way; null: unknown. */
+  gust: number | "wait" | null | undefined;
   pinned: { times: number[]; at: (t: number) => Cell; model: string; loading: boolean } | null;
   onOpen: () => void; onAdd: () => void; onDismiss: () => void; onRename: () => void; onDelete: () => void;
   onSaveDirs: (patch: PinExtras) => Promise<void>;
@@ -160,7 +163,7 @@ function SpotRow({ spot, view, tier, bearing, range, busy, pinned, onOpen, onAdd
       <span className="pin-wind">
         {tier < 2 && <span className="chip on">{best ? "Great" : "Good"}</span>}
         {!view ? "–" : !w ? (t ? "no data" : "outside area") : (
-          <><Glyph info={info!} bearing={bearing} range={range} size={34} /><b>{fmtSpeed(w.speed)}</b> {unitLabel()} {compass(w.from)} <span className="bft">· {bftLabel(w.speed)}</span></>
+          <><Glyph info={info!} bearing={bearing} range={range} size={34} /><b>{fmtSpeed(w.speed)}</b> {unitLabel()} {compass(w.from)} <span className="bft">· {bftLabel(w.speed)}</span> {gust !== undefined && <span className="pin-wx">{gust === "wait" ? "gust …" : gust === null ? "gusts unknown" : `gust ${fmtSpeed(gust)}`}</span>}</>
         )}
       </span>
       <div className="pin-sub">
@@ -216,13 +219,20 @@ export function PinsTab({ hidden, api, spots, views, bearing, range, s, set, dis
   const pt = s.pt;
   const terrainOf = useCallback((id: string) => views.get(id)?.terrain, [views]);
   const { winds: pinnedWind, loading } = usePinnedWinds(ctx, s.a, pt, spots, terrainOf, !hidden && shown && pt.length > 0);
-  const windNow = (id: string) => views.get(id)?.info.wind;
+  // gusts, so a spot blown out by them isn't called good; unknown until they are all in (hooks/useSpotSeries useListGusts)
+  const meanNow = (id: string) => views.get(id)?.info.wind;
+  const gustable = spots.filter((p) => [meanNow(p.id), ...pt.map((t) => pinnedWind.get(p.id)?.get(t))].some((w) => w && tierOf(p, w) < 2));
+  const gusts = useListGusts(ctx?.manifest ?? null, ctx?.choice, gustable, terrainOf, !hidden && shown);
+  const gustAt = gusts.at;
+  const gusted = (w: WindNow, id: string, t: number): WindNow => ({ from: w.from, speed: w.speed, gust: gustAt(id, t) });
+  const windNow = (id: string) => { const w = meanNow(id); return w && gusted(w, id, s.t); };
+  const windThen = (id: string, t: number) => { const w = pinnedWind.get(id)?.get(t); return w && gusted(w, id, t); };
   const across = pt.length > 0;
-  let ranked = across ? rankAcross(spots, pt, (id, t) => pinnedWind.get(id)?.get(t), windNow)
+  let ranked = across ? rankAcross(spots, pt, windThen, windNow)
     : rankSpots(spots, windNow).map((r) => ({ ...r, good: r.tier < 2 ? 1 : 0 }));
-  // while pinned winds load, rows keep their last place and group (no jumping); new spots go last
+  // while pinned winds (and then their gusts) load, rows keep their last place and group (no jumping); new spots go last
   const last = useRef<{ ids: string[]; good: ReadonlySet<string> } | null>(null);
-  if (across && loading && last.current) {
+  if (across && (loading || gusts.holding) && last.current) {
     const { ids, good: was } = last.current;
     const at = (id: string) => { const i = ids.indexOf(id); return i < 0 ? ids.length : i; };
     ranked = ranked.map((r) => ({ ...r, good: was.has(r.spot.id) ? 1 : 0 })).sort((a, b) => at(a.spot.id) - at(b.spot.id));
@@ -237,15 +247,16 @@ export function PinsTab({ hidden, api, spots, views, bearing, range, s, set, dis
     at: (t: number): Cell => {
       const row = pinnedWind.get(spot.id);
       if (!row?.has(t)) return undefined;
-      const w = row.get(t);
+      const w = windThen(spot.id, t);
       return w ? tierOf(spot, w) : null;
     },
   } : null);
+  const gustOf = (id: string) => (!gusts.asked || !gustable.some((p) => p.id === id) ? undefined : gusts.pending(id) ? "wait" : gustAt(id, s.t));
   const gone = SITES.filter((x) => dismissed.has(x.id));
   const list = (rs: typeof ranked) => (
     <ul className="spot-list">
       {rs.map(({ spot, tier }) => (
-        <SpotRow key={spot.id} spot={spot} tier={tier} view={views.get(spot.id)} bearing={bearing} range={range} busy={busy.has(spot.id)} pinned={pinnedOf(spot)}
+        <SpotRow key={spot.id} spot={spot} tier={tier} gust={gustOf(spot.id)} view={views.get(spot.id)} bearing={bearing} range={range} busy={busy.has(spot.id)} pinned={pinnedOf(spot)}
           onOpen={() => onOpen(spot)} onAdd={() => add(spot.site!)} onDismiss={() => setDismissed(spot.id, true)}
           onRename={() => rename(spot)} onDelete={() => remove(spot)} onSaveDirs={(patch) => saveDirs(spot, patch)} />
       ))}

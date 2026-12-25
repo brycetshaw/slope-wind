@@ -4,16 +4,18 @@
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
+import { pinFitUse } from "../lib/calib";
 import { toNorm } from "../lib/data";
 import { windAt, type Need } from "../lib/frames";
+import { pinReference } from "../lib/pins";
 import { windHere, type WindCtx } from "../lib/point";
 import type { WindNow } from "../lib/spots";
 import { pointTiles } from "../lib/tiles";
-import type { Terrain } from "../lib/types";
+import type { Pin, Terrain } from "../lib/types";
 import { wnTableFor } from "../lib/windninja";
-import { useWindNinja } from "./queries";
+import { useCalib, useStations, useTune, useWindNinja } from "./queries";
 
-interface SpotAt { id: string; lng: number; lat: number }
+interface SpotAt { id: string; lng: number; lat: number; pin: Pin | null }
 
 export interface PinnedWinds {
   /** Spot id → (pinned time → wind there, or null: no data for the model then). A time not in it is still loading. */
@@ -40,7 +42,7 @@ export function usePinnedWinds(ctx: WindCtx | null, model: string, times: readon
     gcTime: 60e3, // frames are big; lib/frames keeps the raw tiles
   }).data;
   const loading = on && times.length > 0 && (!got || got.model !== model || got.times.join(",") !== times.join(","));
-  const wnFile = useWindNinja();
+  const wnFile = useWindNinja(), stations = useStations(), calib = useCalib(), tune = useTune();
   const winds = useMemo(() => {
     const out = new Map<string, Map<number, WindNow | null>>();
     if (!ctx || !got || got.model !== model) return out; // another model's winds would mislead
@@ -49,16 +51,17 @@ export function usePinnedWinds(ctx: WindCtx | null, model: string, times: readon
       if (terrain === undefined) continue; // terrain not known yet
       const [nx, ny] = toNorm(p.lng, p.lat);
       const wn = wnTableFor(wnFile, p.id, null, model);
+      const ref = pinReference(p.pin, stations?.stations ?? []); // the reference station's fit, as the list's wind now
       const row = new Map<number, WindNow | null>();
       got.times.forEach((t, i) => {
         if (!times.includes(t)) return; // unpinned since
         const f = got.frames[i];
-        const w = f ? windHere({ ...ctx, frame: f }, nx, ny, terrain, wn) : null;
+        const w = f ? windHere({ ...ctx, frame: f }, nx, ny, terrain, wn, ref && pinFitUse(calib, tune, model, ref, wn)) : null;
         row.set(t, w && { from: w.from, speed: w.speed });
       });
       out.set(p.id, row);
     }
     return out;
-  }, [on, ctx, got, times, spots, terrainOf, wnFile, model]);
+  }, [on, ctx, got, times, spots, terrainOf, wnFile, model, stations, calib, tune]);
   return { winds, loading };
 }

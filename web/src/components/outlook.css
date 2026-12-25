@@ -1,0 +1,56 @@
+/* The Outlook tab. Its table needs more room than the other tabs: the panel widens (and on a phone grows) for it,
+   and the table scrolls inside it with the day row and the spot names held in place. */
+#panel.outlook-open { display: flex; flex-direction: column; overflow: hidden; width: min(860px, calc(100% - 20px)); max-height: calc(100% - var(--tb-h, 119px) - 43px); }
+#panel.outlook-open > header { flex: none; }
+#panel.collapsed #outlook { display: none; }
+/* the padding keeps a focused cell clear of the day row and the spot names */
+#outlook { overflow: auto; min-height: 0; overscroll-behavior: contain; scroll-padding: 40px 4px 4px 110px; }
+/* the point view sits to the right on a wide screen: leave it the room */
+@media (min-width: 701px) { body.detail-open #panel.outlook-open { width: min(860px, max(300px, calc(100% - 490px))); } }
+
+/* the words above the table stay put when the days are scrolled sideways */
+.ol-head { position: sticky; left: 0; padding: 0 12px 4px; }
+.ol-head .hint { margin: 2px 0; }
+.ol-head .row { margin-top: 4px; font-size: 12.5px; }
+.ol-legend { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 2px 0; font-size: 11.5px; color: var(--text-2); }
+.ol-key { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -3px; margin-right: 4px; }
+.ol-key.great { background: #ffd23f; color: #1c1600; }
+.ol-key.great .ol-sun { display: block; margin: .5px; }
+.ol-key.good { background: #1f7a52; }
+.ol-key.nodir { border: 2px solid #3fbf85; }
+.ol-key.unsure { border: 2px dashed var(--text-2); }
+
+.ol-table { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: max-content; font-variant-numeric: tabular-nums; }
+.ol-table th, .ol-table td { border-bottom: 1px solid var(--line); padding: 2px; }
+.ol-table thead th { position: sticky; top: 0; z-index: 2; background: var(--surface); width: 66px; min-width: 66px; font-size: 11.5px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
+.ol-table .ol-name { position: sticky; left: 0; z-index: 1; background: var(--surface); width: 104px; min-width: 104px; max-width: 104px; padding: 2px 6px 2px 12px; text-align: left; font-size: 12.5px; line-height: 1.25; overflow-wrap: anywhere; box-shadow: 1px 0 0 var(--line); }
+.ol-table thead .ol-name { z-index: 3; }
+.ol-table thead small { display: block; font-weight: 400; font-size: 10px; }
+.ol-name small { display: block; color: var(--text-2); font-weight: 400; font-size: 10.5px; }
+.ol-name small.ol-warn { color: #f2a65a; }
+.ol-name small .text { display: block; height: 24px; margin-top: 2px; padding: 0 8px; font-size: 11.5px; color: var(--text); }
+.ol-table td { height: 58px; vertical-align: stretch; }
+.ol-none { text-align: center; color: var(--text-2); }
+.ol-msg { padding-left: 8px !important; color: var(--text-2); font-size: 12px; text-align: left; }
+
+.ol-cell { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; width: 62px; height: 100%; min-height: 56px; padding: 2px 0; border: 2px solid transparent; border-radius: 6px; background: none; color: var(--text); font-size: 11px; line-height: 1.15; cursor: pointer; }
+.ol-cell b { font-size: 13.5px; white-space: nowrap; }
+.ol-word { display: flex; align-items: center; justify-content: center; gap: 2px; text-align: center; }
+.ol-sub, .ol-note { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 4px; white-space: nowrap; font-size: 10.5px; opacity: .85; }
+.ol-note { font-style: italic; font-size: 10px; }
+.ol-sun { fill: currentColor; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; flex: none; }
+.ol-cell:hover { filter: brightness(1.15); }
+.ol-cell:focus-visible { outline: 2px solid #fff; outline-offset: -1px; }
+.ol-cell.great { background: #ffd23f; color: #1c1600; border-color: #fff; font-weight: 700; box-shadow: 0 0 8px #ffd23f88; }
+.ol-cell.good { background: #1f7a52; color: #fff; font-weight: 600; }
+.ol-cell.light { background: #21404a; }
+.ol-cell.nodir { border-color: #3fbf85; font-weight: 600; }
+.ol-cell.wrong, .ol-cell.calm { color: var(--text-2); }
+.ol-cell.blown { background: #43201d; color: #ffb0a4; }
+/* less certain: dashed, faint where the day doesn't stand out anyway */
+.ol-cell.unsure { border-style: dashed; }
+.ol-cell.wrong.unsure, .ol-cell.calm.unsure { border-color: #4a4a4a; }
+.ol-cell.light.unsure, .ol-cell.blown.unsure { border-color: #8a8a8a; }
+.ol-cell.great.unsure { border-color: #1c1600; box-shadow: 0 0 0 1px #ffd23f; }
+.ol-cell.good.unsure { border-color: #cfe9dc; }
+.ol-cell.single { opacity: .7; }

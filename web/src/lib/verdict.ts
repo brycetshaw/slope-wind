@@ -88,9 +88,12 @@ const fits = (s: Suits): boolean => s === "preferred" || s === "acceptable";
 
 /** The verdict from every model's wind at one time (lib/spread modelValuesAt); null with no model. */
 export function verdict(values: readonly Pick<ModelValue, "speed" | "from" | "gust">[], spot: Dirs, sky: Sky = "unknown"): Verdict | null {
-  const vals = values.filter((v) => Number.isFinite(v.speed)).sort((a, b) => a.speed - b.speed);
+  // models tied on speed, so their order can't decide: the direction that suits least stands, then the lower bearing
+  const rank = (v: { from: number }) => ["not", "unknown", "acceptable", "preferred"].indexOf(suitsOf(spot, v.from));
+  const vals = values.filter((v) => Number.isFinite(v.speed))
+    .sort((a, b) => a.speed - b.speed || rank(a) - rank(b) || a.from - b.from);
   if (!vals.length) return null;
-  const mid = middle(vals), lo = vals[0]!.speed, hi = vals[vals.length - 1]!.speed;
+  const mid = vals.find((v) => v.speed === middle(vals).speed)!, lo = vals[0]!.speed, hi = vals[vals.length - 1]!.speed;
   const gusts = vals.flatMap((v) => (v.gust != null && Number.isFinite(v.gust) ? [v.gust] : []));
   const gust = gusts.length ? Math.max(...gusts) : null, gustLo = gusts.length ? Math.min(...gusts) : null;
   const word = windWord(mid.speed, gust, hi);
@@ -152,8 +155,8 @@ export interface DayVerdict extends Verdict {
   /** Share (0-1) of the daylight hours with any model's wind; partial: under half, so never `great`. */
   coverage: number;
   partial: boolean;
-  /** A model had blown-out gusts earlier this day but no gusts in this stretch: its calmer look may only be missing
-   * data. Said in confidenceText, and not `great` unless another model has gusts all through the stretch. */
+  /** A model had blown-out gusts earlier this day but is missing gusts in some hour of this stretch: its calmer look
+   * may only be missing data. Said in confidenceText, and not `great` unless another model has gusts all through the stretch. */
   gustsLost: boolean;
   /** Daylight hours that are blown out, in the stretch or not: worth saying beside a good verdict. */
   blownOutHours: number;
@@ -226,10 +229,11 @@ function comparable(rows: readonly Row[], spot: Dirs): Row[] {
 }
 
 /**
- * A day's verdict at a spot: its best stretch of daylight, at least MIN_HOURS long. [t0, t1) is the local day (ms).
+ * A day's verdict at a spot: its best stretch of daylight, at least MIN_HOURS long. [t0, t1) is the local day (ms),
+ * or what is left of it; `gustsFrom` is then the day's start, so gusts a model had earlier are still missed.
  * Null without daylight or without a model in it.
  */
-export function dayVerdict(series: ChartSeries[], spot: Dirs & { lat: number; lng: number }, t0: number, t1: number): DayVerdict | null {
+export function dayVerdict(series: ChartSeries[], spot: Dirs & { lat: number; lng: number }, t0: number, t1: number, gustsFrom = t0): DayVerdict | null {
   const { hours, dark } = daylight(t0, t1, spot.lat, spot.lng);
   const sky = skyOver(series, hours);
   const rows = hours.flatMap((t): Row[] => {
@@ -247,7 +251,7 @@ export function dayVerdict(series: ChartSeries[], spot: Dirs & { lat: number; ln
   const isStretch = best.length >= MIN_HOURS;
   const sunset = dark.find(([a]) => a > last)?.[0] ?? t1;
   const coverage = rows.length / hours.length, partial = coverage < 0.5;
-  const lost = lostGust(series, best, t0);
+  const lost = lostGust(series, best, gustsFrom);
   const gustsKnown = best.every((r) => r.v.gust != null);
   return {
     ...v, at, start: isStretch ? first : null, end: isStretch ? Math.min(last + HOUR, sunset, t1) : null,

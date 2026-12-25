@@ -18,6 +18,13 @@ it("maps the old chart pages (wind, weather, cloud) to the one charts page", () 
   expect(parseSettings("?cv=gram").chartView).toBe("gram");
 });
 
+it("keeps the open tab through the URL, the map by default and out of the URL", () => {
+  expect(parseSettings("").tab).toBe("map");
+  expect(settingsQuery(parseSettings(""))).not.toContain("tab=");
+  expect(parseSettings("?tab=bogus").tab).toBe("map");
+  expect(parseSettings("?" + settingsQuery(parseSettings("?tab=outlook"))).tab).toBe("outlook");
+});
+
 it("keeps the base map through the URL, topo by default", () => {
   expect(parseSettings("").base).toBe("topo");
   expect(parseSettings("?base=satellite").base).toBe("satellite");

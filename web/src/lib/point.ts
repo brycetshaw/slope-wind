@@ -10,10 +10,11 @@ import { stationSeries } from "./stations";
 import type { WnTable } from "./windninja";
 import type { WindFrame } from "./frames";
 import { sampleField } from "./tiles";
-import type { FitUse } from "./calib";
+import { confidenceOf, errorRange, fitUse, nearestOpenKm, pinFitUse, withPinTurn, type AxisFile, type CalibFile, type FitUse, type Tune } from "./calib";
+import { pinReference } from "./pins";
 import { PRESETS, asUv, available, corrected, correctedGust, iceSuspect, iceWhy, type Choice, type Nowcast, type Reading, type Spot } from "./pipeline";
 import type {
-  Bracket, ChartSeries, CloudSeries, VariantKey, WindVariant, GlyphInfo, Manifest, MetSeries, PointWx, SlopeWind, Station, Terrain,
+  Bracket, ChartSeries, CloudSeries, VariantKey, WindVariant, GlyphInfo, Manifest, MetSeries, Pin, PointWx, SlopeWind, Station, Terrain, WindSeries,
 } from "./types";
 
 export { BLEND } from "./pipeline";
@@ -113,7 +114,48 @@ export async function weatherAt(m: Manifest, model: string, nx: number, ny: numb
   return met ? weatherFrom(met, cl, elev, t) : null;
 }
 
+// ---------------------------------------------------------------- the fits at a spot
+
+/**
+ * Each model's fit at a spot: its own station fit at a station, the reference station's at a pin that names one, else
+ * its global fit. Used by the point view (App) and the outlook, so both correct a spot the same way.
+ */
+export function spotFits(manifest: Manifest, point: { lat: number; lng: number; terrain: Terrain; pinId: string | null; stationId: string | null },
+  pin: Pin | null, sts: Station[], calib: CalibFile | null, tune: Tune | null, axes: AxisFile | null,
+  wnAvail: Record<string, WnTable> | null): Record<string, FitUse> {
+  const sid = point.stationId == null ? null : String(point.stationId);
+  const ref = sid ? null : pinReference(pin, sts);
+  return Object.fromEntries(Object.keys(manifest.models).map((m) => {
+    const fu = sid ? fitUse(calib, tune, m, sid, wnAvail?.[m] ?? null)
+      : withPinTurn(pinFitUse(calib, tune, m, ref, wnAvail?.[m] ?? null), calib, m, sts, axes, { lat: point.lat, lng: point.lng, elev: point.terrain.elev, pinId: point.pinId });
+    // typical windy-hour miss: a station's own fit from its hidden weeks, else the hidden-station table
+    const st = sid ? calib?.models[m]?.stations[sid] : undefined;
+    if (fu.source === "fitted" && fu.station && st?.mae.cv_station_windy != null && (st.mae.cv_n_windy ?? 0) >= 24) {
+      const v = st.mae.cv_station_windy;
+      fu.err = { p50: v, p80: null, label: confidenceOf(v), basis: `this station's own ${st.mae.cv_n_windy} windy hours, each predicted by a fit made without its week (mean miss)` };
+    } else if (fu.source === "fitted" && !fu.station) {
+      fu.err = errorRange(calib, m, point.terrain.elev, nearestOpenKm(calib, m, sts, point.lat, point.lng));
+    }
+    return [m, fu];
+  }));
+}
+
 // ---------------------------------------------------------------- chart series
+
+/** One model's wind (relative to the slope) and gust at each of its steps, corrected as chosen. */
+export function windLine(s: WindSeries, gAt: ReadonlyMap<number, number | null> | null, spot: Spot, t: Terrain, c: Choice, now: Nowcast | null = null): WindVariant {
+  const v: WindVariant = { speed: [], from: [], up: [], cross: [], gust: [] };
+  s.times.forEach((tt, j) => {
+    const r = corrected([s.u10[j], s.v10[j], s.u700[j], s.v700[j]], now && c.on.has("now") ? { ...spot, now, at: tt } : spot, c), sw = slopeWind(asUv(r), 0, t);
+    v.speed.push(sw.speed); v.from.push(sw.from); v.up.push(sw.up); v.cross.push(sw.cross);
+    v.gust!.push(gAt ? correctedGust(gAt.get(tt), r) : null);
+  });
+  if (!gAt || c.base === "700") delete v.gust; // the model's gust is a surface diagnostic
+  return v;
+}
+
+/** A model's chart colour. */
+export const modelColor = (k: string): string => MODEL_COLORS[k] || OTHER_COLOR;
 
 export interface PointSeriesResult {
   series: ChartSeries[];
@@ -141,7 +183,7 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
     results = await Promise.all(models.map((k) => (m.models[k] ? seriesAt(m, k, nx, ny).catch((e: Error) => e) : new Error("gone"))));
   }
   const gusts = await gustsP;
-  const base = (k: string): ChartSeries => ({ key: k, label: m.models[k]?.label ?? k, color: MODEL_COLORS[k] || OTHER_COLOR, times: [] });
+  const base = (k: string): ChartSeries => ({ key: k, label: m.models[k]?.label ?? k, color: modelColor(k), times: [] });
   const series: ChartSeries[] = [];
   // 0.38: an iced or dead sensor reads like a calm in a storm: if any model's plain fit says so, no model is corrected
   const ice = { why: null as string | null };
@@ -159,16 +201,7 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
     // 0.38: at a station, the model's fit corrected by the station's latest reading (only where the model's test passed)
     const nf = fits?.[models[i]]?.nowcast, rf = reading && nf && choice.on.has("fit") && choice.on.has("now") ? readingFits(s, spot, choice, reading) : null;
     const now: Nowcast | null = rf && !icedAny && nf && reading ? { fit: nf, reading, fitted: rf[0] } : null;
-    const line = (c: Choice): WindVariant => {
-      const v: WindVariant = { speed: [], from: [], up: [], cross: [], gust: [] };
-      s.times.forEach((tt, j) => {
-        const r = corrected([s.u10[j], s.v10[j], s.u700[j], s.v700[j]], now && c.on.has("now") ? { ...spot, now, at: tt } : spot, c), sw = slopeWind(asUv(r), 0, t);
-        v.speed.push(sw.speed); v.from.push(sw.from); v.up.push(sw.up); v.cross.push(sw.cross);
-        v.gust!.push(gAt ? correctedGust(gAt.get(tt), r) : null);
-      });
-      if (!gAt || c.base === "700") delete v.gust; // the model's gust is a surface diagnostic
-      return v;
-    };
+    const line = (c: Choice): WindVariant => windLine(s, gAt, spot, t, c, now);
     const main = line(choice);
     const variants: Partial<Record<VariantKey, WindVariant>> = {};
     for (const p of PRESETS) if (!p.needs || available(p.needs, spot)) variants[p.key] = line(p.choice);

@@ -57,6 +57,14 @@ describe("verdict", () => {
     expect(verdict([m(5), m(25)], WEST, "sunny")!.great).toBe(true); // half of them is enough
   });
 
+  it("breaks an exact speed tie the same way in either order, to the direction that doesn't suit", () => {
+    for (const tie of [[m(25, null, 90), m(25, null, 270)], [m(45, null, 270), m(45, null, 90)]]) {
+      for (const vals of [tie, [...tie].reverse()]) {
+        expect(verdict(vals, WEST, "sunny")).toMatchObject({ from: 90, suits: "not", great: false });
+      }
+    }
+  });
+
   it("agrees with the spot list for one model", () => {
     for (const w of [m(8), m(15), m(25, 30), m(25, 41), m(25, 50), m(60)]) {
       expect(tierOf(WEST, w) < 2).toBe(["Light", "Good", "Strong"].includes(verdict([w], WEST)!.word));

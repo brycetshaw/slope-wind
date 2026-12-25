@@ -7,7 +7,7 @@ import { setUnit } from "../lib/units";
 import { useMap } from "../hooks/useMap";
 import { usePins } from "../hooks/usePins";
 import { useAxis, useCalib, useDecouple, useGap, useQc, useManifest, usePinData, usePointSeries, useSnow, useStations, useTune, useWeather, useWeatherAll, useWind, useWindNinja } from "../hooks/queries";
-import { confidenceOf, errorRange, fitUse, nearestOpenKm, pinFitUse, decoupledAt, suspectAt, withPinTurn } from "../lib/calib";
+import { fitUse, pinFitUse, decoupledAt, suspectAt } from "../lib/calib";
 import { gapRelevant } from "../lib/gap";
 import { choiceOf, mapUniforms, mapWind, readingStatus } from "../lib/pipeline";
 import { wnTableFor, wnTablesFor } from "../lib/windninja";
@@ -25,10 +25,11 @@ import { useNeed } from "../hooks/useNeed";
 import { atLevel, classify } from "../lib/snow";
 import { thisHour } from "../lib/format";
 import { applyBase, arrowFeatures, nearbyName, setArrows, setDataBounds, syncRelief } from "../lib/map";
-import { describeRun, glyphInfo, type WindCtx } from "../lib/point";
+import { describeRun, glyphInfo, spotFits, type WindCtx } from "../lib/point";
 import { pinReference, pinsOnMap } from "../lib/pins";
 import { PROV_GAP_PX, SITES, mapSites, pinName, type ProvSite } from "../lib/provisional";
 import { mergeSpots, type Spot } from "../lib/spots";
+import type { Tab } from "../lib/settings";
 import type { Pin, Station, Terrain } from "../lib/types";
 import { upwindLimits } from "../lib/upwind";
 import { Controls } from "./Controls";
@@ -37,6 +38,7 @@ import { StationDetail } from "./StationDetail";
 import { GlyphMarkerBody } from "./Glyph";
 import { Heading } from "./Heading";
 import { MapMarker } from "./MapMarker";
+import { Outlook } from "./Outlook";
 import { PinsTab } from "./PinsTab";
 import { AddPinCrosshair, AddPinModal, type AddPinValues } from "./AddPin";
 import { ProvMarker } from "./ProvMarker";
@@ -50,8 +52,6 @@ import { Toast, useToast } from "./Toast";
 const wide = innerWidth > 700;
 // On a phone the point view fills the screen (style.css); the back gesture closes it too.
 const PHONE = matchMedia("(max-width: 700px)");
-
-type Tab = "map" | "pins" | "stations";
 
 interface PointState {
   /** New for every opened spot. */
@@ -111,8 +111,8 @@ function Main() {
   const pinsApi = usePins(toast);
   const { pins } = pinsApi;
   const [dismissed, setDismissed] = useDismissed();
-  const [collapsed, setCollapsed] = useState(!wide);
-  const [tab, setTab] = useState<Tab>("map");
+  const [collapsed, setCollapsed] = useState(!wide && s.tab === "map"); // a link to a tab opens it
+  const tab = s.tab;
   const [point, setPoint] = useState<PointState | null>(null);
   // add-pin flow: pan under the centre pin ("pick"), then the details modal at the chosen spot
   const [adding, setAdding] = useState<null | "pick" | { lng: number; lat: number }>(null);
@@ -310,27 +310,10 @@ function Main() {
   // (each model's own: the speed-up is relative to the model's grid cell)
   const wnAvail = useMemo(() => (modelPoint && manifest ? wnTablesFor(wnFile, modelPoint.pinId, modelPoint.stationId == null ? null : String(modelPoint.stationId), Object.keys(manifest.models)) : null),
     [modelPoint, manifest, wnFile]);
-  // each model's fit at this spot (its own station fit at a station, the reference station's at a pin that names one, else its global fit)
-  const pointFits = useMemo(() => {
-    const point = modelPoint;
-    if (!point || !manifest) return null;
-    const sid = point.stationId == null ? null : String(point.stationId);
-    const sts = stationData?.stations ?? [];
-    const ref = sid ? null : pinReference(pin, sts);
-    return Object.fromEntries(Object.keys(manifest.models).map((m) => {
-      const fu = sid ? fitUse(calib, tune, m, sid, wnAvail?.[m] ?? null)
-        : withPinTurn(pinFitUse(calib, tune, m, ref, wnAvail?.[m] ?? null), calib, m, sts, axes, { lat: point.lat, lng: point.lng, elev: point.terrain.elev, pinId: point.pinId });
-      // typical windy-hour miss: a station's own fit from its hidden weeks, else the hidden-station table
-      const st = sid ? calib?.models[m]?.stations[sid] : undefined;
-      if (fu.source === "fitted" && fu.station && st?.mae.cv_station_windy != null && (st.mae.cv_n_windy ?? 0) >= 24) {
-        const v = st.mae.cv_station_windy;
-        fu.err = { p50: v, p80: null, label: confidenceOf(v), basis: `this station's own ${st.mae.cv_n_windy} windy hours, each predicted by a fit made without its week (mean miss)` };
-      } else if (fu.source === "fitted" && !fu.station) {
-        fu.err = errorRange(calib, m, point.terrain.elev, nearestOpenKm(calib, m, sts, point.lat, point.lng));
-      }
-      return [m, fu];
-    }));
-  }, [modelPoint, manifest, calib, tune, wnAvail, stationData, axes, pin]);
+  // each model's fit at this spot (lib/point spotFits)
+  const pointFits = useMemo(() => (modelPoint && manifest
+    ? spotFits(manifest, modelPoint, pin, stationData?.stations ?? [], calib, tune, axes, wnAvail) : null),
+    [modelPoint, manifest, calib, tune, wnAvail, stationData, axes, pin]);
   const suspect = station ? suspectAt(qc, String(station.id), Number.isFinite(s.t) ? s.t : Date.now()) : null;
   const decoupled = station ? decoupledAt(dcpl, String(station.id), Number.isFinite(s.t) ? s.t : Date.now()) : false;
   const stationSuspect = useCallback((t: number) => suspectAt(qc, String(point?.stationId), t), [qc, point?.stationId]);
@@ -443,7 +426,7 @@ function Main() {
       return (err as Error).message;
     }
   };
-  const selectTab = (which: Tab) => { setTab(which); setCollapsed(false); };
+  const selectTab = (which: Tab) => { set({ tab: which }); setCollapsed(false); };
   const now = Number.isFinite(s.t) ? s.t : Date.now();
   const mapNow = Number.isFinite(tMap) ? tMap : Date.now();
   const center = useMemo(() => (map ? map.getCenter() : null), [map, view]);
@@ -467,7 +450,7 @@ function Main() {
       <Heading map={map} />
       <Swipe map={map} layer={layer} hidden={s.compare !== "swipe"} labelA={label(s.a)} labelB={label(s.b)} />
 
-      <aside id="panel" className={collapsed ? "collapsed" : undefined}>
+      <aside id="panel" className={collapsed ? "collapsed" : tab === "outlook" ? "outlook-open" : undefined}>
         <header>
           <h1>Slope wind</h1>
           <div className="tabs" role="tablist">
@@ -475,6 +458,7 @@ function Main() {
             <button role="tab" id="tabPins" aria-selected={tab === "pins"} aria-controls="pins" onClick={() => selectTab("pins")}>
               Spots <span id="pinCount">{spots.length ? `(${spots.length})` : ""}</span>
             </button>
+            <button role="tab" id="tabOutlook" aria-selected={tab === "outlook"} aria-controls="outlook" onClick={() => selectTab("outlook")}>Outlook</button>
             <button role="tab" id="tabStations" aria-selected={tab === "stations"} aria-controls="stationsTab" onClick={() => selectTab("stations")}>Stations</button>
           </div>
           <button id="collapse" className="icon" aria-expanded={!collapsed} title={collapsed ? "Show panel" : "Hide panel"}
@@ -483,6 +467,8 @@ function Main() {
         <Controls s={s} set={set} manifest={manifest} hidden={tab !== "map"} fit={globalFit} onAddPin={startAdd} />
         <PinsTab hidden={tab !== "pins"} api={pinsApi} spots={spots} views={pinViews} bearing={bearing} range={[s.smin, s.scale]} s={s} set={set}
           dismissed={dismissed} setDismissed={setDismissed} onOpen={openSpot} onAdd={addProv} toast={toast} ctx={windCtx} shown={pinsShown} />
+        <Outlook hidden={tab !== "outlook"} on={tab === "outlook" && !collapsed} manifest={manifest} choice={choice} spots={spots} views={pinViews}
+          onOpen={(spot, at) => { openSpot(spot); setTime(at); }} />
         <StationsTab hidden={tab !== "stations"} data={stationData} t={now} center={center} onOpen={(st) => openStation(st, true)} />
       </aside>
 
