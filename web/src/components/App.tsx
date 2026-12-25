@@ -7,7 +7,7 @@ import { setUnit } from "../lib/units";
 import { useMap } from "../hooks/useMap";
 import { usePins } from "../hooks/usePins";
 import { useAxis, useCalib, useDecouple, useGap, useQc, useManifest, usePinData, usePointSeries, useSnow, useStations, useTune, useWeather, useWeatherAll, useWind, useWindNinja } from "../hooks/queries";
-import { borrowedTurn, confidenceOf, errorRange, fitUse, nearestOpenKm, pinFitUse, decoupledAt, suspectAt, valleyTurn } from "../lib/calib";
+import { confidenceOf, errorRange, fitUse, nearestOpenKm, pinFitUse, decoupledAt, suspectAt, withPinTurn } from "../lib/calib";
 import { gapRelevant } from "../lib/gap";
 import { choiceOf, mapUniforms, mapWind, readingStatus } from "../lib/pipeline";
 import { wnTableFor, wnTablesFor } from "../lib/windninja";
@@ -318,15 +318,8 @@ function Main() {
     const sts = stationData?.stations ?? [];
     const ref = sid ? null : pinReference(pin, sts);
     return Object.fromEntries(Object.keys(manifest.models).map((m) => {
-      const fu = sid ? fitUse(calib, tune, m, sid, wnAvail?.[m] ?? null) : pinFitUse(calib, tune, m, ref, wnAvail?.[m] ?? null);
-      // 0.33: away from a station (and unless a reference station's fit turns it already), the nearest station's turn where the model's tested rule allows it
-      if (!sid && !fu.turnZ && !fu.arrowZ && fu.source !== "tuned") {
-        const bt = borrowedTurn(calib, m, sts, point.lat, point.lng, point.terrain.elev);
-        if (bt) { fu.turnZ = bt.z; fu.turnFrac = bt.frac; fu.turnAbout = bt.about; }
-        // 0.36: else, at a pin, the turn toward the valley axis where the model's tested rule allows it
-        const vt = bt ? null : valleyTurn(calib, m, axes, point.pinId);
-        if (vt) { fu.axisTurn = { axis: vt.axis, frac: vt.frac }; fu.turnAbout = vt.about; }
-      }
+      const fu = sid ? fitUse(calib, tune, m, sid, wnAvail?.[m] ?? null)
+        : withPinTurn(pinFitUse(calib, tune, m, ref, wnAvail?.[m] ?? null), calib, m, sts, axes, { lat: point.lat, lng: point.lng, elev: point.terrain.elev, pinId: point.pinId });
       // typical windy-hour miss: a station's own fit from its hidden weeks, else the hidden-station table
       const st = sid ? calib?.models[m]?.stations[sid] : undefined;
       if (fu.source === "fitted" && fu.station && st?.mae.cv_station_windy != null && (st.mae.cv_n_windy ?? 0) >= 24) {

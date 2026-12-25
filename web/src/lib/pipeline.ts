@@ -296,8 +296,9 @@ const CORRECTIONS: Correction[] = [
       const what = f.source === "default" ? `${f.how}.`
         : `${f.station ? "" : `${Math.round(spot.elev)} m: `}${pc(w)} of the way to the 700 hPa wind (${freeTxt(st)}), then ×${k.toFixed(2)}. How: ${f.how}.`;
       const turn = f.axisTurn ? ` Direction turned ${f.turnAbout}.`
-        : !f.turnZ ? "" : f.station && f.turnFrac == null ? ` Direction turned by ${fitAt(f)}'s own fit: ${f.turnAbout}.` : ` Direction turned by ${f.turnAbout}.`;
-      const speed = f.arrowZ ? ` Speed from ${fitAt(f)}'s arrow fit (it stretches the wind by direction).`
+        : !f.turnZ ? "" : f.station ? ` Direction turned by ${fitAt(f)}'s own fit: ${f.turnAbout}.` : ` Direction turned by ${f.turnAbout}.`;
+      const speed = f.arrowZ && f.ref ? ` Speed and direction from ${f.ref.name}'s arrow fit (it stretches and turns the wind, by direction).`
+        : f.arrowZ ? ` Speed from ${fitAt(f)}'s arrow fit (it stretches the wind by direction).`
         : f.b != null ? ` Speed grows as speed^${f.b.toFixed(2)} (×${k.toFixed(2)} at ${speedText(POW_S0)}), ${fitAt(f)}'s own power law.` : "";
       return { st: { ...st, w, k, gk: st.gk * k, b: f.b ?? 1, az: f.arrowZ ?? null, tz: f.turnZ ?? null, tf: f.turnFrac ?? 1, ax: f.axisTurn?.axis ?? null, af: f.axisTurn?.frac ?? 0 }, what: what + speed + turn };
     },

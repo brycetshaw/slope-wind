@@ -452,5 +452,19 @@ export function pinFitUse(calib: CalibFile | null, tune: Tune | null, model: str
   return { ...fitUse(calib, tune, model, ref.id, wnTable, ref.name), ref: { id: ref.id, name: ref.name, km: ref.km }, nowcast: null };
 }
 
+/**
+ * The fit away from a station with the turn the model's tested rules allow there: 0.33 the nearest station's, else
+ * (0.36) at a pin toward the valley axis. Neither under a reference station's fit (it was picked by hand, and turns the
+ * wind only by its own fit) nor under your tuning.
+ */
+export function withPinTurn(fu: FitUse, calib: CalibFile | null, model: string, stations: Parameters<typeof borrowedTurn>[2], axes: AxisFile | null,
+  at: { lat: number; lng: number; elev: number; pinId: string | null }): FitUse {
+  if (fu.ref || fu.source === "tuned") return fu;
+  const bt = borrowedTurn(calib, model, stations, at.lat, at.lng, at.elev);
+  if (bt) return { ...fu, turnZ: bt.z, turnFrac: bt.frac, turnAbout: bt.about };
+  const vt = valleyTurn(calib, model, axes, at.pinId);
+  return vt ? { ...fu, axisTurn: { axis: vt.axis, frac: vt.frac }, turnAbout: vt.about } : fu;
+}
+
 /** 700 hPa share of the fitted wind at an elevation. */
 export const fitW = (fu: FitUse, elev: number): number => blendWeight(3, elev, fu.blend);

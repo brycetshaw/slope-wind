@@ -24,10 +24,12 @@ export const cleanName = (name: string): string => name.trim().slice(0, 60);
 
 export const listPins = () => api<Pin[]>("GET");
 export type PinExtras = Pick<Pin, "acceptable" | "preferred" | "description" | "station">;
-export const createPin = (name: string, lng: number, lat: number, extras: PinExtras = {}) => api<Pin>("POST", "", { name: cleanName(name), lat, lng, ...extras });
+/** Station ids are strings to the pins server, but some are numbers in data/stations.json. */
+const wire = (x: PinExtras): PinExtras => (x.station == null ? x : { ...x, station: String(x.station) });
+export const createPin = (name: string, lng: number, lat: number, extras: PinExtras = {}) => api<Pin>("POST", "", { name: cleanName(name), lat, lng, ...wire(extras) });
 export const renamePin = (id: string, name: string) => api<Pin>("PATCH", `/${id}`, { name: cleanName(name) });
 /** Change a pin's acceptable and preferred wind directions, description and reference station (for everyone). */
-export const editPin = (id: string, patch: PinExtras) => api<Pin>("PATCH", `/${id}`, patch);
+export const editPin = (id: string, patch: PinExtras) => api<Pin>("PATCH", `/${id}`, wire(patch));
 export const deletePin = (id: string) => api<unknown>("DELETE", `/${id}`);
 
 /** Same ids, names, directions and reference stations in the same order (positions never change). */
