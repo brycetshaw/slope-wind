@@ -222,6 +222,8 @@ export interface Pin {
   acceptable?: import("./provisional").Dir[] | null;
   preferred?: import("./provisional").Dir[] | null;
   description?: string;
+  /** Id of the weather station that stands for it, picked by hand: the pin uses that station's own fits (lib/calib pinFitUse). */
+  station?: string | null;
 }
 
 /** Everything the slope cursor shows. */

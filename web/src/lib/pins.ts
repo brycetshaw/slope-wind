@@ -2,8 +2,9 @@
 // Pins saved by older versions in this browser (localStorage, ?pins= links) are kept
 // aside as "local" until the user adds them to the shared list.
 
-import { nearView, thinOnScreen, toScreen } from "./stations";
-import type { Pin } from "./types";
+import { haversineKm, suspectAt, type QcFile, type RefStation } from "./calib";
+import { lastWith, nearView, thinOnScreen, toScreen } from "./stations";
+import type { Pin, Station } from "./types";
 
 const API = "api/pins";
 export const LOCAL_KEY = "slopewind.pins";
@@ -22,16 +23,18 @@ async function api<T>(method: string, path = "", body?: unknown): Promise<T> {
 export const cleanName = (name: string): string => name.trim().slice(0, 60);
 
 export const listPins = () => api<Pin[]>("GET");
-export type PinExtras = Pick<Pin, "acceptable" | "preferred" | "description">;
-export const createPin = (name: string, lng: number, lat: number, extras: PinExtras = {}) => api<Pin>("POST", "", { name: cleanName(name), lat, lng, ...extras });
+export type PinExtras = Pick<Pin, "acceptable" | "preferred" | "description" | "station">;
+/** Station ids are strings to the pins server, but some are numbers in data/stations.json. */
+const wire = (x: PinExtras): PinExtras => (x.station == null ? x : { ...x, station: String(x.station) });
+export const createPin = (name: string, lng: number, lat: number, extras: PinExtras = {}) => api<Pin>("POST", "", { name: cleanName(name), lat, lng, ...wire(extras) });
 export const renamePin = (id: string, name: string) => api<Pin>("PATCH", `/${id}`, { name: cleanName(name) });
-/** Change a pin's acceptable and preferred wind directions and description (for everyone). */
-export const editPin = (id: string, patch: PinExtras) => api<Pin>("PATCH", `/${id}`, patch);
+/** Change a pin's acceptable and preferred wind directions, description and reference station (for everyone). */
+export const editPin = (id: string, patch: PinExtras) => api<Pin>("PATCH", `/${id}`, wire(patch));
 export const deletePin = (id: string) => api<unknown>("DELETE", `/${id}`);
 
-/** Same ids, names and directions in the same order (positions never change). */
+/** Same ids, names, directions and reference stations in the same order (positions never change). */
 export const samePins = (a: Pin[], b: Pin[]): boolean =>
-  a.length === b.length && a.every((p, i) => p.id === b[i].id && p.name === b[i].name && p.acceptable?.join() === b[i].acceptable?.join() && p.preferred?.join() === b[i].preferred?.join());
+  a.length === b.length && a.every((p, i) => p.id === b[i].id && p.name === b[i].name && p.acceptable?.join() === b[i].acceptable?.join() && p.preferred?.join() === b[i].preferred?.join() && (p.station ?? null) === (b[i].station ?? null));
 
 const isPin = (p: unknown): p is Pin => !!p && typeof p === "object" && !!(p as Pin).name && Number.isFinite((p as Pin).lat);
 
@@ -62,6 +65,24 @@ export function mergeShareLink(raw: string, local: Pin[], now = Date.now()): Pin
     out.push({ id: `${now.toString(36)}${out.length}`, name: name.slice(0, 60), lat, lng });
   }
   return out;
+}
+
+// ---------------------------------------------------------------- reference station
+
+export interface PinReference extends RefStation {
+  /** Its newest wind reading as reported (km/h, not corrected into the pin's wind), whatever its age; null without one. */
+  reading: { at: number; spd: number; gust: number | null; dir: number | null; /** Why station QC doubts it, if it does. */ suspect: string | null } | null;
+}
+
+/** The station that stands for a pin: name, distance and newest reading. Null if the pin names none, or one not in the list. */
+export function pinReference(pin: Pick<Pin, "lat" | "lng" | "station"> | null, stations: readonly Station[], qc: QcFile | null = null, now = Date.now()): PinReference | null {
+  const st = pin?.station ? stations.find((s) => String(s.id) === pin.station) : undefined; // some ids are numbers in the file
+  if (!pin || !st) return null;
+  const i = lastWith(st, ["spd"], now), id = String(st.id);
+  return {
+    id, name: st.name, km: haversineKm(pin.lat, pin.lng, st.lat, st.lng),
+    reading: i < 0 ? null : { at: st.times[i], spd: st.spd[i]!, gust: st.gust[i] ?? null, dir: st.dir[i] ?? null, suspect: suspectAt(qc, id, st.times[i]) },
+  };
 }
 
 // ---------------------------------------------------------------- on the map

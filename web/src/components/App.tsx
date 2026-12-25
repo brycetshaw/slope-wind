@@ -7,7 +7,7 @@ import { setUnit } from "../lib/units";
 import { useMap } from "../hooks/useMap";
 import { usePins } from "../hooks/usePins";
 import { useAxis, useCalib, useDecouple, useGap, useQc, useManifest, usePinData, usePointSeries, useSnow, useStations, useTune, useWeather, useWeatherAll, useWind, useWindNinja } from "../hooks/queries";
-import { borrowedTurn, confidenceOf, errorRange, fitUse, nearestOpenKm, decoupledAt, suspectAt, valleyTurn } from "../lib/calib";
+import { confidenceOf, errorRange, fitUse, nearestOpenKm, pinFitUse, decoupledAt, suspectAt, withPinTurn } from "../lib/calib";
 import { gapRelevant } from "../lib/gap";
 import { choiceOf, mapUniforms, mapWind, readingStatus } from "../lib/pipeline";
 import { wnTableFor, wnTablesFor } from "../lib/windninja";
@@ -26,7 +26,7 @@ import { atLevel, classify } from "../lib/snow";
 import { thisHour } from "../lib/format";
 import { applyBase, arrowFeatures, nearbyName, setArrows, setDataBounds, syncRelief } from "../lib/map";
 import { describeRun, glyphInfo, type WindCtx } from "../lib/point";
-import { pinsOnMap } from "../lib/pins";
+import { pinReference, pinsOnMap } from "../lib/pins";
 import { PROV_GAP_PX, SITES, mapSites, pinName, type ProvSite } from "../lib/provisional";
 import { mergeSpots, type Spot } from "../lib/spots";
 import type { Pin, Station, Terrain } from "../lib/types";
@@ -247,10 +247,11 @@ function Main() {
       if (!d) continue;
       const [nx, ny] = toNorm(p.lng, p.lat);
       const wn = wnTableFor(wnFile, p.id, null, s.a);
-      out.set(p.id, { terrain: d.terrain, info: { ...glyphInfo(windCtx, d.terrain, nx, ny, wn), wx: d.wx } });
+      const ref = pinReference(p.pin, stationData?.stations ?? []);
+      out.set(p.id, { terrain: d.terrain, info: { ...glyphInfo(windCtx, d.terrain, nx, ny, wn, ref && pinFitUse(calib, tune, s.a, ref, wn)), wx: d.wx } });
     }
     return out;
-  }, [spots, pinData, windCtx, wnFile, s.a]);
+  }, [spots, pinData, windCtx, wnFile, s.a, stationData, calib, tune]);
 
   /** Open the point view; name (a provisional site's) is offered as the pin name. */
   const showPoint = useCallback(async (lng: number, lat: number, pin: Pin | null = null, station: Station | null = null, name: string | null = null) => {
@@ -309,22 +310,16 @@ function Main() {
   // (each model's own: the speed-up is relative to the model's grid cell)
   const wnAvail = useMemo(() => (modelPoint && manifest ? wnTablesFor(wnFile, modelPoint.pinId, modelPoint.stationId == null ? null : String(modelPoint.stationId), Object.keys(manifest.models)) : null),
     [modelPoint, manifest, wnFile]);
-  // each model's fit at this spot (its own station fit at a station, else its global fit)
+  // each model's fit at this spot (its own station fit at a station, the reference station's at a pin that names one, else its global fit)
   const pointFits = useMemo(() => {
     const point = modelPoint;
     if (!point || !manifest) return null;
     const sid = point.stationId == null ? null : String(point.stationId);
     const sts = stationData?.stations ?? [];
+    const ref = sid ? null : pinReference(pin, sts);
     return Object.fromEntries(Object.keys(manifest.models).map((m) => {
-      const fu = fitUse(calib, tune, m, sid, wnAvail?.[m] ?? null);
-      // 0.33: away from a station, the nearest station's turn where the model's tested rule allows it
-      if (!sid && fu.source !== "tuned") {
-        const bt = borrowedTurn(calib, m, sts, point.lat, point.lng, point.terrain.elev);
-        if (bt) { fu.turnZ = bt.z; fu.turnFrac = bt.frac; fu.turnAbout = bt.about; }
-        // 0.36: else, at a pin, the turn toward the valley axis where the model's tested rule allows it
-        const vt = bt ? null : valleyTurn(calib, m, axes, point.pinId);
-        if (vt) { fu.axisTurn = { axis: vt.axis, frac: vt.frac }; fu.turnAbout = vt.about; }
-      }
+      const fu = sid ? fitUse(calib, tune, m, sid, wnAvail?.[m] ?? null)
+        : withPinTurn(pinFitUse(calib, tune, m, ref, wnAvail?.[m] ?? null), calib, m, sts, axes, { lat: point.lat, lng: point.lng, elev: point.terrain.elev, pinId: point.pinId });
       // typical windy-hour miss: a station's own fit from its hidden weeks, else the hidden-station table
       const st = sid ? calib?.models[m]?.stations[sid] : undefined;
       if (fu.source === "fitted" && fu.station && st?.mae.cv_station_windy != null && (st.mae.cv_n_windy ?? 0) >= 24) {
@@ -335,7 +330,7 @@ function Main() {
       }
       return [m, fu];
     }));
-  }, [modelPoint, manifest, calib, tune, wnAvail, stationData, axes]);
+  }, [modelPoint, manifest, calib, tune, wnAvail, stationData, axes, pin]);
   const suspect = station ? suspectAt(qc, String(station.id), Number.isFinite(s.t) ? s.t : Date.now()) : null;
   const decoupled = station ? decoupledAt(dcpl, String(station.id), Number.isFinite(s.t) ? s.t : Date.now()) : false;
   const stationSuspect = useCallback((t: number) => suspectAt(qc, String(point?.stationId), t), [qc, point?.stationId]);

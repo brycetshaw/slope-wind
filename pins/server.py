@@ -9,11 +9,12 @@ so the guardrails are:
     bodies are at most 8 KB of JSON, and there's a cap on live pins
 
 Routes (nginx proxies /api/ here):
-  GET    /api/pins           -> [{id, name, lat, lng, created, updated, acceptable, preferred, description}]
-  POST   /api/pins           {name, lat, lng, acceptable?, preferred?, description?}  -> pin
-  PATCH  /api/pins/<id>      {name?, acceptable?, preferred?, description?}           -> pin
+  GET    /api/pins           -> [{id, name, lat, lng, created, updated, acceptable, preferred, description, station}]
+  POST   /api/pins           {name, lat, lng, acceptable?, preferred?, description?, station?}  -> pin
+  PATCH  /api/pins/<id>      {name?, acceptable?, preferred?, description?, station?}           -> pin
 `acceptable` and `preferred` are lists of the wind directions (from) that work, from N NE E SE S SW W NW.
-`null` resets either to never set. `approved` (0/1) is admin-only and never in the API: existing pins were set to 1 by the migration, new
+`null` resets either to never set.
+`station` is the id of the weather station that stands for the pin ("eccc-WZG"), picked by hand; null: none. `approved` (0/1) is admin-only and never in the API: existing pins were set to 1 by the migration, new
 ones start at 0; flip it with SQL: UPDATE pins SET approved = 1 WHERE id = '...';
   DELETE /api/pins/<id>                        -> {ok: true}
   GET    /api/healthz
@@ -47,6 +48,7 @@ DIRS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 MAX_DESC = 500
 NAME_RE = re.compile(r"^[^\x00-\x1f\x7f]{1,60}$")
 ID_RE = re.compile(r"^[a-z0-9]{6,32}$")
+STATION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")  # the ids in data/stations.json
 
 log = logging.getLogger("pins")
 lock = threading.Lock()
@@ -57,6 +59,7 @@ NEW_COLUMNS = (
     ("preferred", "TEXT"),
     ("description", "TEXT NOT NULL DEFAULT ''"),
     ("approved", "INTEGER NOT NULL DEFAULT 0"),
+    ("station", "TEXT"),  # NULL: no reference station
 )
 
 
@@ -108,6 +111,11 @@ def clean_desc(v) -> str | None:
     return v if len(v) <= MAX_DESC and not re.search(r"[\x00-\x1f\x7f]", v) else None
 
 
+def clean_station(v) -> str | None:
+    """A station id, or None if it isn't shaped like one (whether the station exists isn't known here)."""
+    return v if isinstance(v, str) and STATION_RE.fullmatch(v) else None
+
+
 def connect() -> sqlite3.Connection:
     os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
     db = sqlite3.connect(DB_PATH, check_same_thread=False, isolation_level=None)
@@ -151,7 +159,7 @@ def row(r: sqlite3.Row) -> dict:
             "created": r["created"], "updated": r["updated"],
             "acceptable": None if r["acceptable"] is None else json.loads(r["acceptable"]),
             "preferred": None if r["preferred"] is None else json.loads(r["preferred"]),
-            "description": r["description"]}
+            "description": r["description"], "station": r["station"]}
 
 
 def audit(action: str, pin_id: str, before, after, client: str) -> None:
@@ -253,6 +261,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400, {"error": "Directions must be a list of N, NE, E, SE, S, SW, W, NW."})
             if desc is None:
                 return self.send(400, {"error": f"Description must be at most {MAX_DESC} characters."})
+            station = clean_station(d.get("station"))
+            if station is None and d.get("station") is not None:
+                return self.send(400, {"error": "That isn't a station id."})
             lat, lng = round(float(lat), 5), round(float(lng), 5)
             dup = DB.execute("SELECT * FROM pins WHERE deleted IS NULL AND name = ? AND abs(lat - ?) < 1e-4 "
                              "AND abs(lng - ?) < 1e-4", (name, lat, lng)).fetchone()
@@ -260,9 +271,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, row(dup))
             now = int(time.time())
             new = {"id": secrets.token_hex(6), "name": name, "lat": lat, "lng": lng, "created": now, "updated": now,
-                   "acceptable": acc, "preferred": pref, "description": desc}
-            DB.execute("INSERT INTO pins (id, name, lat, lng, created, updated, deleted, acceptable, preferred, description, approved) "
-                       "VALUES (:id, :name, :lat, :lng, :created, :updated, NULL, :acc, :pref, :desc, 0)",
+                   "acceptable": acc, "preferred": pref, "description": desc, "station": station}
+            DB.execute("INSERT INTO pins (id, name, lat, lng, created, updated, deleted, acceptable, preferred, description, approved, station) "
+                       "VALUES (:id, :name, :lat, :lng, :created, :updated, NULL, :acc, :pref, :desc, 0, :station)",
                        {**new, "acc": None if acc is None else json.dumps(acc), "pref": None if pref is None else json.dumps(pref), "desc": desc})
             audit("create", new["id"], None, new, who)
             return self.send(201, new)
@@ -294,6 +305,11 @@ class Handler(BaseHTTPRequestHandler):
                 if desc is None:
                     return self.send(400, {"error": f"Description must be at most {MAX_DESC} characters."})
                 sets["description"] = desc
+            if "station" in d:
+                station = clean_station(d["station"])
+                if station is None and d["station"] is not None:
+                    return self.send(400, {"error": "That isn't a station id."})
+                sets["station"] = station  # null: no reference station
             if not sets:
                 return self.send(400, {"error": "Nothing to change."})
             sets["updated"] = int(time.time())

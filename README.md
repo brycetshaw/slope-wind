@@ -268,7 +268,9 @@ LAN only for now (`http://cube:8097`).
   Pins saved in a browser by older versions are offered for upload in the Spots tab. Each pin also has
   `acceptable` and `preferred` wind directions (from; N NE E SE S SW W NW; `null` = never set, `[]` = set empty)
   and a `description` (up to 500 characters): `POST /api/pins` takes them on creation and `PATCH /api/pins/<id>`
-  changes any of name, acceptable, preferred, description (bodies up to 8 KB). The `approved` column (0/1) is
+  changes any of name, acceptable, preferred, description, station (bodies up to 8 KB). `station` is the id (as in
+  `data/stations.json`, e.g. `eccc-WZG`) of the one weather station that stands for the pin, picked by hand; `null`
+  = none, and sending `null` clears it. The service checks its shape, not that the station exists. The `approved` column (0/1) is
   admin-only and never in the API: the 0.48 migration (which first copies the db to `pins.db.pre-spots.bak`) set every
   existing pin to 1, new pins start at 0; `UPDATE pins SET approved = 1 WHERE id = '...'` approves one.
 - Add pin (0.50): the Map tab's low-key "Add pin" link (below "How it all works") closes the point view and collapses the
@@ -424,6 +426,10 @@ First pass at ground-truth corrections, built to improve by itself as data accum
 - **Output**: `verify/calib.json` (parameters, scores) and `verify/pairs.json` (30 days of hourly
   forecast/observation pairs, ~0.9 MB gzipped) for the browser.
 - **Map**: **Fitted** in the map panel's Corrections list, under Model (`lev=3`). Global fit everywhere, a station's own fit at that station,
+  and at a pin that names a reference station (`station`), that station's own fit: the step reads "Fitted at Banff CS, 4 km away".
+  Per model, such a pin falls back to the general fit where the station has no usable fit, and for every model if the station isn't in
+  `stations.json`. The latest-reading correction stays at stations. A station is never borrowed automatically for the speed (tested: worse
+  at most spots). The Spots list's pinned-time columns still use the general fit. The fit in use is
   explained as a step in the point view and drawn in the "every correction" chart.
 - **/skill page** (`web/skill/index.html`, `src/skill/`): error by model and level, daily error over
   time, bias by station elevation, a sortable station table, a station chart (observed vs every

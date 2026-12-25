@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { PIN_CARD_ZOOM, mergeShareLink, pinsOnMap } from "./pins";
-import type { Pin } from "./types";
+import { PIN_CARD_ZOOM, mergeShareLink, pinReference, pinsOnMap } from "./pins";
+import type { Pin, Station } from "./types";
 
 // old ?pins= share links: base64url JSON of [name, lat, lng]
 const link = (triples: unknown[]) => btoa(unescape(encodeURIComponent(JSON.stringify(triples)))).replace(/\+/g, "-").replace(/\//g, "_");
@@ -41,5 +41,23 @@ describe("pinsOnMap", () => {
     expect(ids(mid.shown)).toEqual(["a", "b", "c"]);
     expect(mid.cards.size).toBeGreaterThan(0);
     expect(mid.cards.size).toBeLessThan(3);
+  });
+});
+
+describe("pinReference", () => {
+  const st = { id: "eccc-WZG", name: "Banff CS", lat: 51.1934, lng: -115.55249, elev: 1398, network: "", times: [1000, 2000, 3000], spd: [10, 20, null], gust: [15, 37, null], dir: [200, 215, null] } as Station;
+  const pin = { lat: 51.17897, lng: -115.60202 };
+  it("gives the station's name, distance and newest wind reading", () => {
+    const r = pinReference({ ...pin, station: "eccc-WZG" }, [st], null, 5000)!;
+    expect(r.name).toBe("Banff CS");
+    expect(r.km).toBeCloseTo(3.8, 1);
+    expect(r.reading).toEqual({ at: 2000, spd: 20, gust: 37, dir: 215, suspect: null });
+  });
+  it("finds a station whose id is a number in the file", () => {
+    expect(pinReference({ ...pin, station: "42" }, [{ ...st, id: 42 as unknown as string }])?.id).toBe("42");
+  });
+  it("is null without a station, or with an unknown one", () => {
+    expect(pinReference(pin, [st])).toBeNull();
+    expect(pinReference({ ...pin, station: "gone" }, [st])).toBeNull();
   });
 });

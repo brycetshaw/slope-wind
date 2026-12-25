@@ -251,6 +251,10 @@ export const INFO: Record<CorrId | "gap" | "model" | "free", CorrInfo> = {
   },
 };
 
+/** "Banff CS" at a pin that station stands for, else "this station". */
+const fitAt = (f: FitUse) => f.ref?.name ?? "this station";
+const kmAway = (km: number) => (km < 1 ? "under 1 km away" : `${Math.round(km)} km away`);
+
 const wnTable = (spot: Spot) => spot.fit?.wn ?? spot.wn;
 
 const CORRECTIONS: Correction[] = [
@@ -279,7 +283,7 @@ const CORRECTIONS: Correction[] = [
     },
   },
   {
-    id: "fit", label: (spot) => spot.fit?.source === "default" ? "No fit yet: 10 m wind" : spot.fit?.station ? "Fitted to this station" : "Fitted to stations",
+    id: "fit", label: (spot) => spot.fit?.source === "default" ? "No fit yet: 10 m wind" : spot.fit?.ref ? `Fitted at ${spot.fit.ref.name}, ${kmAway(spot.fit.ref.km)}` : spot.fit?.station ? "Fitted to this station" : "Fitted to stations",
     info: INFO.fit,
     gpu: {
       uniforms: { rule: "vec4" }, // lo, hi, wmax, scale
@@ -292,9 +296,10 @@ const CORRECTIONS: Correction[] = [
       const what = f.source === "default" ? `${f.how}.`
         : `${f.station ? "" : `${Math.round(spot.elev)} m: `}${pc(w)} of the way to the 700 hPa wind (${freeTxt(st)}), then ×${k.toFixed(2)}. How: ${f.how}.`;
       const turn = f.axisTurn ? ` Direction turned ${f.turnAbout}.`
-        : !f.turnZ ? "" : f.station ? ` Direction turned by this station's own fit: ${f.turnAbout}.` : ` Direction turned by ${f.turnAbout}.`;
-      const speed = f.arrowZ ? " Speed from this station's arrow fit (it stretches the wind by direction)."
-        : f.b != null ? ` Speed grows as speed^${f.b.toFixed(2)} (×${k.toFixed(2)} at ${speedText(POW_S0)}), this station's own power law.` : "";
+        : !f.turnZ ? "" : f.station ? ` Direction turned by ${fitAt(f)}'s own fit: ${f.turnAbout}.` : ` Direction turned by ${f.turnAbout}.`;
+      const speed = f.arrowZ && f.ref ? ` Speed and direction from ${f.ref.name}'s arrow fit (it stretches and turns the wind, by direction).`
+        : f.arrowZ ? ` Speed from ${fitAt(f)}'s arrow fit (it stretches the wind by direction).`
+        : f.b != null ? ` Speed grows as speed^${f.b.toFixed(2)} (×${k.toFixed(2)} at ${speedText(POW_S0)}), ${fitAt(f)}'s own power law.` : "";
       return { st: { ...st, w, k, gk: st.gk * k, b: f.b ?? 1, az: f.arrowZ ?? null, tz: f.turnZ ?? null, tf: f.turnFrac ?? 1, ax: f.axisTurn?.axis ?? null, af: f.axisTurn?.frac ?? 0 }, what: what + speed + turn };
     },
   },
@@ -467,7 +472,7 @@ export function trace(uv: readonly number[], spot: Spot, choice: Choice, model: 
     if (c.id === "fit") step.source = spot.fit?.about;
     if (d) {
       const [u, v] = out(d.st);
-      Object.assign(step, { detail: d.what + (c.id === "wn" && r.act.has("fit") && spot.fit?.wn ? "; part of this station's fit" : ""), speed: kmh(u, v), from: dirFrom(u, v) });
+      Object.assign(step, { detail: d.what + (c.id === "wn" && r.act.has("fit") && spot.fit?.wn ? `; part of ${fitAt(spot.fit)}'s fit` : ""), speed: kmh(u, v), from: dirFrom(u, v) });
     } else {
       const f = runChain(uv, spot, choice, c.id), fd = f.done.find((x) => x.id === c.id);
       const [u, v] = out(f.st);

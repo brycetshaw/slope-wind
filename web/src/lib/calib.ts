@@ -268,6 +268,8 @@ export interface FitUse {
   wn: WnTable | null;
   source: FitSource;
   station: boolean;
+  /** At a pin: the station standing for it, whose own fit this is (`station` is then true). */
+  ref?: RefStation;
   n: number;
   /** Where the numbers come from, in words (for the point view). */
   about: string;
@@ -288,6 +290,9 @@ export interface FitUse {
   /** 0.38: at a station on a fitted model, the latest-reading correction's shares (ready only). */
   nowcast?: NowcastFit | null;
 }
+
+/** The station a pin names as standing for it, and how far away it is. */
+export interface RefStation { id: string; name: string; km: number }
 
 /** The typical miss of the fitted wind on windy hours at a spot (0.31). */
 export interface ErrRange {
@@ -378,7 +383,7 @@ export function noFitReason(calib: CalibFile | null, model: string): string {
   return `a fit didn't beat the plain blend out of sample by ${km(calib?.margin ?? 0.3)} ${U()} (${km(g.mae.cv_raw)} vs ${km(g.mae.cv_cal)} ${U()})`;
 }
 
-function fitUseBase(calib: CalibFile | null, tune: Tune | null, model: string, stationId: string | null, wnTable: WnTable | null): FitUse {
+function fitUseBase(calib: CalibFile | null, tune: Tune | null, model: string, stationId: string | null, wnTable: WnTable | null, at: string): FitUse {
   const sf = activeStationFit(calib, tune, model, stationId);
   const cm = calib?.models[model];
   const g = activeFit(calib, tune, model);
@@ -388,12 +393,12 @@ function fitUseBase(calib: CalibFile | null, tune: Tune | null, model: string, s
   if (sf) {
     const st = cm?.stations[stationId!];
     const f = sf.fit, own = `${pc(f.w)} of the way to the 700 hPa wind, ×${f.scale.toFixed(2)}${f.wn ? ", on WindNinja's 10 m wind" : ""}`;
-    const about = sf.source === "tuned" ? "your tuning for this station on /skill (this browser only)"
+    const about = sf.source === "tuned" ? `your tuning for ${at} on /skill (this browser only)`
       : st?.mae.cv_station_windy != null && (st.mae.cv_n_windy ?? 0) >= 24
-        ? `this station's own fit on ${sf.n} h of observations; out of sample on its ${st.mae.cv_n_windy} windy hours ${km(st.mae.cv_global_windy)} → ${km(st.mae.cv_station_windy)} ${U()} mean error against the global fit (all hours ${km(st.mae.cv_global)} → ${km(st.mae.cv_station)}; calibration of ${day(calib?.generated)})`
-        : `this station's own fit on ${sf.n} h of observations; out of sample ${km(st?.mae.cv_global)} → ${km(st?.mae.cv_station)} ${U()} mean error against the global fit (calibration of ${day(calib?.generated)})`;
+        ? `${at}'s own fit on ${sf.n} h of observations; out of sample on its ${st.mae.cv_n_windy} windy hours ${km(st.mae.cv_global_windy)} → ${km(st.mae.cv_station_windy)} ${U()} mean error against the global fit (all hours ${km(st.mae.cv_global)} → ${km(st.mae.cv_station)}; calibration of ${day(calib?.generated)})`
+        : `${at}'s own fit on ${sf.n} h of observations; out of sample ${km(st?.mae.cv_global)} → ${km(st?.mae.cv_station)} ${U()} mean error against the global fit (calibration of ${day(calib?.generated)})`;
     const how = sf.source === "tuned" || !st ? `set to ${own}`
-      : `best fit on this station's own data alone: ${pc(st.w_fit)}, ×${st.scale_fit.toFixed(2)}; weighted ${pc(st.weight)} toward it, the rest toward ${g.source === "default" ? "the plain 10 m wind (no global fit for this model yet)" : `the global rule (${rule(g.fit)})`}, because it has ${st.n} h (weight = n ÷ (n + ${calib?.n0 ?? 72} h))${f.wn ? "; applied to WindNinja's 10 m wind" : ""}`;
+      : `best fit on ${at}'s own data alone: ${pc(st.w_fit)}, ×${st.scale_fit.toFixed(2)}; weighted ${pc(st.weight)} toward it, the rest toward ${g.source === "default" ? "the plain 10 m wind (no global fit for this model yet)" : `the global rule (${rule(g.fit)})`}, because it has ${st.n} h (weight = n ÷ (n + ${calib?.n0 ?? 72} h))${f.wn ? "; applied to WindNinja's 10 m wind" : ""}`;
     return { blend: [-1e6, -1e6 + 1, f.w, f.scale], wn: f.wn ? wnTable : null, source: sf.source, station: true, n: sf.n, about, how };
   }
   const about = g.source === "tuned" ? "your tuning on /skill (this browser only)"
@@ -414,8 +419,9 @@ export function arrowC(z: readonly number[], u: number, v: number): [number, num
   return [re, im];
 }
 
-export function fitUse(calib: CalibFile | null, tune: Tune | null, model: string, stationId: string | null, wnTable: WnTable | null): FitUse {
-  const fu = fitUseBase(calib, tune, model, stationId, wnTable);
+/** The fit at a station (null: anywhere else, the global fit). `at` names the station in the explanations. */
+export function fitUse(calib: CalibFile | null, tune: Tune | null, model: string, stationId: string | null, wnTable: WnTable | null, at = "this station"): FitUse {
+  const fu = fitUseBase(calib, tune, model, stationId, wnTable, at);
   const nc = calib?.models[model]?.nowcast;
   if (stationId && nc?.ready && fu.source === "fitted") fu.nowcast = nc;
   const st = stationId ? calib?.models[model]?.stations[stationId] : undefined;
@@ -423,7 +429,7 @@ export function fitUse(calib: CalibFile | null, tune: Tune | null, model: string
   // the turn applies at the station whichever speed fit is used there (it was tested against the model's direction)
   if (st.turn && st.z && !(fu.source === "tuned")) {
     fu.turnZ = st.z;
-    fu.turnAbout = st.dir ? `this station's windy hours turn the wind by direction: on weeks the fit never saw, the median direction error fell from ${st.dir.model.toFixed(0)}° to ${st.dir.turned.toFixed(0)}° (${st.dir.n} hours of ${fmtSpeed(15)} ${U()} or more)` : "fitted on this station's windy hours";
+    fu.turnAbout = st.dir ? `${at}'s windy hours turn the wind by direction: on weeks the fit never saw, the median direction error fell from ${st.dir.model.toFixed(0)}° to ${st.dir.turned.toFixed(0)}° (${st.dir.n} hours of ${fmtSpeed(15)} ${U()} or more)` : `fitted on ${at}'s windy hours`;
   }
   if (fu.station && fu.source === "fitted") {
     const kw = st.speed === "pow" ? st.mae.cv_pow_windy : st.speed === "arrow" ? st.mae.cv_arrow_windy : undefined;
@@ -433,6 +439,31 @@ export function fitUse(calib: CalibFile | null, tune: Tune | null, model: string
       fu.about += `; its ${st.speed === "pow" ? "power law" : "arrow fit"} takes that to ${km(kw)} ${U()} on windy hours`;
   }
   return fu;
+}
+
+/**
+ * The fit at a pin: that of the station standing for it, where the station's own fit is in use for this model
+ * (the same rule as at the station), else the global fit. A fit made on WindNinja's wind needs the pin's own table.
+ * The latest-reading correction stays at stations: it was only tested there.
+ */
+export function pinFitUse(calib: CalibFile | null, tune: Tune | null, model: string, ref: RefStation | null, wnTable: WnTable | null): FitUse {
+  const sf = ref && activeStationFit(calib, tune, model, ref.id);
+  if (!ref || !sf || (sf.fit.wn && !wnTable)) return fitUse(calib, tune, model, null, wnTable);
+  return { ...fitUse(calib, tune, model, ref.id, wnTable, ref.name), ref: { id: ref.id, name: ref.name, km: ref.km }, nowcast: null };
+}
+
+/**
+ * The fit away from a station with the turn the model's tested rules allow there: 0.33 the nearest station's, else
+ * (0.36) at a pin toward the valley axis. Neither under a reference station's fit (it was picked by hand, and turns the
+ * wind only by its own fit) nor under your tuning.
+ */
+export function withPinTurn(fu: FitUse, calib: CalibFile | null, model: string, stations: Parameters<typeof borrowedTurn>[2], axes: AxisFile | null,
+  at: { lat: number; lng: number; elev: number; pinId: string | null }): FitUse {
+  if (fu.ref || fu.source === "tuned") return fu;
+  const bt = borrowedTurn(calib, model, stations, at.lat, at.lng, at.elev);
+  if (bt) return { ...fu, turnZ: bt.z, turnFrac: bt.frac, turnAbout: bt.about };
+  const vt = valleyTurn(calib, model, axes, at.pinId);
+  return vt ? { ...fu, axisTurn: { axis: vt.axis, frac: vt.frac }, turnAbout: vt.about } : fu;
 }
 
 /** 700 hPa share of the fitted wind at an elevation. */

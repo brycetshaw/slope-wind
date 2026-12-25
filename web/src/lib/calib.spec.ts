@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { activeFit, activeStationFit, borrowedTurn, DEFAULT_FIT, emptyTune, fitUse, fitW, type CalibFile, errorRange, decoupledAt, suspectAt, valleyTurn } from "./calib";
-import { corrected } from "./pipeline";
+import { activeFit, activeStationFit, borrowedTurn, DEFAULT_FIT, emptyTune, fitUse, fitW, pinFitUse, withPinTurn, type CalibFile, errorRange, decoupledAt, suspectAt, valleyTurn } from "./calib";
+import { choiceOf, corrected, trace } from "./pipeline";
 import { fitStation, maeScale, stats, type StationPairs } from "./skill";
 
 const calib = (ready: boolean, stReady: boolean): CalibFile => ({
@@ -141,5 +141,55 @@ describe("0.36 valley turn at pins", () => {
   it("weakens the turn where the valley is shallow", () => {
     const shallow = { ...axes, pins: { a: { axis: 90, amp: 1, hmean: 3 } } };
     expect(valleyTurn(cal(rule), "rdps", shallow, "a")?.frac).toBeCloseTo(0.4);
+  });
+});
+
+describe("a pin's reference station", () => {
+  const ref = { id: "s1", name: "Ridge", km: 3.8 };
+  const nowcast = { ready: true } as CalibFile["models"][string]["nowcast"];
+  it("lends the pin its own fit, named in the steps, without the latest-reading correction", () => {
+    const c = calib(true, true);
+    c.models.hrdps.nowcast = nowcast;
+    const own = fitUse(c, null, "hrdps", "s1", null), fu = pinFitUse(c, null, "hrdps", ref, null);
+    expect(fu.blend).toEqual(own.blend);
+    expect(own.nowcast).toBeTruthy();
+    expect(fu.nowcast).toBeNull();
+    const step = trace([10, 0, 20, 0], { elev: 1500, wn: null, fit: fu }, choiceOf(3, false), "HRDPS").find((s) => s.key === "fit")!;
+    expect(step.label).toBe("Fitted at Ridge, 4 km away");
+    expect(step.detail + step.source).not.toContain("this station");
+  });
+  it("leaves the pin on the global fit where the station's isn't in use, or there is no station", () => {
+    const today = fitUse(calib(true, false), null, "hrdps", null, null);
+    expect(pinFitUse(calib(true, false), null, "hrdps", ref, null)).toEqual(today);
+    expect(pinFitUse(calib(true, true), null, "hrdps", { ...ref, id: "gone" }, null)).toEqual(today);
+    expect(pinFitUse(calib(true, true), null, "hrdps", null, null)).toEqual(today);
+  });
+  it("is never turned by the nearest station or the valley axis, which a pin without one still is", () => {
+    const z = [1, 0.2, 0, 0, 0, 0, 0, 0, 0, 0], at = { lat: 50, lng: -120, elev: 2600, pinId: "a" };
+    const axes = { generated: "", r_km: 15, pins: { a: { axis: 90, amp: 4, hmean: 3 } } };
+    const c = calib(true, true), m = c.models.hrdps;
+    m.stations.near = { ...m.stations.s1, turn: true, z };
+    m.valley_turn = { rule: { k: 0.8, s0: 2, hmin: 0, gain: 3, n: 100, worse: 30 }, targets: 1, covered: 1, gain: 3, r_km: 15 };
+    const turned = (r: typeof ref | null, sts: { id: string; name: string; lat: number; lng: number }[]) => withPinTurn(pinFitUse(c, null, "hrdps", r, null), c, "hrdps", sts, axes, at);
+    m.pin_turn = { rule: { max_km: 10, max_dz: 400, frac: 0.5, n: 30, gain: 5, worse: 6 }, targets: 1, donors: 1, bands: [] };
+    const near = [{ id: "near", name: "Near", lat: 50.01, lng: -120 }];
+    expect(turned(null, near).turnZ).toEqual(z);
+    expect(turned(null, []).axisTurn).toBeTruthy();
+    for (const sts of [near, []]) {
+      expect(turned(ref, sts).turnZ).toBeUndefined();
+      expect(turned(ref, sts).axisTurn).toBeUndefined();
+    }
+  });
+  it("says an arrow fit moves the direction too", () => {
+    const c = calib(true, true);
+    Object.assign(c.models.hrdps.stations.s1, { speed: "arrow", turn: false, z: [1, 0.2, 0, 0, 0, 0, 0, 0, 0, 0] });
+    const s = trace([10, 0, 20, 0], { elev: 1500, wn: null, fit: pinFitUse(c, null, "hrdps", ref, null) }, choiceOf(3, false), "HRDPS").find((x) => x.key === "fit")!;
+    expect(s.detail).toContain("Speed and direction from Ridge's arrow fit");
+  });
+  it("needs the pin's own WindNinja table for a fit made on WindNinja's wind", () => {
+    const c = calib(true, true);
+    c.models.hrdps.stations.s1.wn = true;
+    expect(pinFitUse(c, null, "hrdps", ref, null).station).toBe(false);
+    expect(pinFitUse(c, null, "hrdps", ref, { "0": [1, 0] }).station).toBe(true);
   });
 });
