@@ -681,8 +681,8 @@ MODELS: dict[str, Model] = {
                  "ECCC GDPS, 15 km, 3-hourly, 7 days"),
     "ecmwf": Ecmwf("ecmwf", "ECMWF 25 km",
                    _cycles(os.environ.get("SW_ECMWF_CYCLES", "0,12")),
-                   _hours(os.environ.get("SW_ECMWF_LEADS", "0:240:6")), 7.0,
-                   "ECMWF IFS open data (CC-BY-4.0), 0.25°, 6-hourly, 10 days"),
+                   _hours(os.environ.get("SW_ECMWF_LEADS", "0:144:3,150:360:6")), 7.0,
+                   "ECMWF IFS open data (CC-BY-4.0), 0.25°, 3-hourly to 6 days, 6-hourly to 15"),
 }
 ENABLED = [m for m in os.environ.get("SW_MODELS", "hrdps,rrfs,rdps,gdps,ecmwf").split(",") if m in MODELS]
 
