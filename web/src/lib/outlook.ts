@@ -40,20 +40,63 @@ export function limiter(n: number) {
   };
 }
 
-/** Reads one data file; the caller shares and limits these. */
-export type BlockGet = (path: string) => Promise<Uint8Array>;
+/** A data file and the length it must have under this manifest. */
+export interface Block { path: string; length: number }
 
-/** lib/data's blockSeries with the reading passed in, so spots in one block share a file (outlook.spec holds them equal). */
-async function blockValues(manifest: Manifest, get: BlockGet, model: string, nx: number, ny: number, prefix: string, T: number, n: number): Promise<number[][]> {
+/** What is known of a file: its bytes, null (it couldn't be read, or has another length), undefined (not yet). */
+export type Read = (path: string) => Uint8Array | null | undefined;
+
+/** A block file's query as it stands, for spotFiles. */
+export const reader = (client: { getQueryState: (k: string[]) => { data: unknown; errorUpdateCount: number } | undefined }, updated: string): Read =>
+  (path) => {
+    const q = client.getQueryState(["block", updated, path]);
+    return (q?.data as Uint8Array | undefined) ?? (q?.errorUpdateCount ? null : undefined);
+  };
+
+/** How long to wait before reading a file again after it has failed this many times. */
+export const retryAfter = (failures: number): number => [30e3, 60e3][failures - 1] ?? 120e3;
+
+/**
+ * The query for one block file, shared by every spot and tab that needs it. A read still queued is dropped when the
+ * last of them stops asking. A file of another length than the manifest says is an error, never kept (`onStale` is
+ * told how often this file had failed before). A failed file is read again, after ever longer waits, for as long as
+ * it is asked for and the page is visible (react-query's refetchInterval).
+ */
+export function blockQuery(updated: string, b: Block, read: (path: string) => Promise<Uint8Array>,
+  limit: ReturnType<typeof limiter>, onStale: (failures: number) => void) {
+  const queryKey = ["block", updated, b.path];
+  return {
+    queryKey,
+    queryFn: ({ signal, client }: { signal: AbortSignal; client: { getQueryState: (k: string[]) => { errorUpdateCount: number } | undefined } }) =>
+      limit(async () => {
+        if (signal.aborted) throw new Error("no longer wanted");
+        const bytes = await read(b.path);
+        if (bytes.length !== b.length) {
+          onStale(client.getQueryState(queryKey)?.errorUpdateCount ?? 0);
+          throw new Error("stale");
+        }
+        return bytes;
+      }),
+    staleTime: Infinity,
+    gcTime: 10 * 60e3,
+    retry: false as const,
+    retryOnMount: false,
+    notifyOnChangeProps: ["data", "errorUpdatedAt"] as ("data" | "errorUpdatedAt")[],
+    refetchInterval: (q: { state: { data: unknown; errorUpdateCount: number } }) =>
+      (q.state.data === undefined && q.state.errorUpdateCount > 0 ? retryAfter(q.state.errorUpdateCount) : false),
+  };
+}
+
+/** lib/data's blockSeries over files already read (outlook.spec holds them equal). */
+function blockValues(manifest: Manifest, read: Read, model: string, nx: number, ny: number, prefix: string, T: number, n: number): number[][] {
   const B = manifest.series_block;
   const { cx, cy, wx, wy } = cellPos(manifest.grid, nx, ny);
-  const cell = async (x: number, y: number) => {
-    const b = await get(`series/${model}/${prefix}${Math.floor(x / B)}_${Math.floor(y / B)}.bin`);
-    if (b.length !== T * B * B * n * 2) throw new Error("stale");
+  const cell = (x: number, y: number) => {
+    const b = read(`series/${model}/${prefix}${Math.floor(x / B)}_${Math.floor(y / B)}.bin`)!;
     const a = new Int16Array(b.buffer, b.byteOffset, b.length / 2);
     return (t: number, k: number) => a[((t * B + (y % B)) * B + (x % B)) * n + k]!;
   };
-  const [c00, c10, c01, c11] = await Promise.all([cell(cx, cy), cell(cx + 1, cy), cell(cx, cy + 1), cell(cx + 1, cy + 1)]);
+  const c00 = cell(cx, cy), c10 = cell(cx + 1, cy), c01 = cell(cx, cy + 1), c11 = cell(cx + 1, cy + 1);
   const out: number[][] = Array.from({ length: n }, () => []);
   for (let t = 0; t < T; t++) {
     for (let k = 0; k < n; k++) {
@@ -65,7 +108,8 @@ async function blockValues(manifest: Manifest, get: BlockGet, model: string, nx:
 }
 
 export interface RawModel {
-  wind: WindSeries;
+  /** Null: the wind couldn't be read; the model still counts for the sky, as in the point view. */
+  wind: WindSeries | null;
   /** Gust (km/h) by time; null: the model has none (unknown, not calm). */
   gust: Map<number, number | null> | null;
   cloud: { times: number[]; total: (number | null)[] | null } | null;
@@ -75,49 +119,69 @@ export interface RawSpot {
   models: Record<string, RawModel>;
   /** A file the manifest promises couldn't be read: that part is missing, not calm or clear. */
   failed: boolean;
-  /** Some file didn't match the manifest (the ingest is writing, or has written since): read the manifest again. */
-  stale: boolean;
+}
+
+export interface SpotFiles {
+  /** Every file the spot needs, as far as is known: a failed wind adds that model's weather file. */
+  want: Block[];
+  /** waiting: some file not read yet. none: no model's wind could be read. */
+  state: "waiting" | "none" | "ready";
+  /** The spot's data; only when ready. */
+  build: () => RawSpot;
 }
 
 /**
- * Each model's wind, gust and (if asked) cloud at a point, as the point view reads them. A file that fails, or has
- * another length than the manifest says, leaves that part out; with no wind at all this throws.
+ * The files holding each model's wind, gust and (if asked) cloud at a point, and what they say, as the point view
+ * reads them. A file that failed leaves that part out.
  */
-export async function loadSpot(manifest: Manifest, get: BlockGet, models: readonly string[], nx: number, ny: number, withCloud: boolean): Promise<RawSpot> {
-  let failed = false, stale = false;
-  const orNull = <T>(p: Promise<T>): Promise<T | null> => p.catch((e: Error) => {
-    if (e.message === "stale") stale = true;
-    failed = true;
-    return null;
-  });
-  const sc = 1 / manifest.wind_scale;
-  const got = await Promise.all(models.map(async (k) => {
+export function spotFiles(manifest: Manifest, models: readonly string[], nx: number, ny: number, withCloud: boolean, read: Read): SpotFiles {
+  const B = manifest.series_block, { cx, cy } = cellPos(manifest.grid, nx, ny);
+  const want: Block[] = [];
+  let waiting = false, failed = false;
+  /** One kind of one model's data here: the files with its four cells. */
+  const part = (model: string, prefix: string, T: number, n: number) => {
+    const file = (x: number, y: number) => `series/${model}/${prefix}${Math.floor(x / B)}_${Math.floor(y / B)}.bin`;
+    const paths = [...new Set([file(cx, cy), file(cx + 1, cy), file(cx, cy + 1), file(cx + 1, cy + 1)])];
+    const got = paths.map((path) => { want.push({ path, length: T * B * B * n * 2 }); return read(path); });
+    if (got.includes(null)) { failed = true; return "failed" as const; }
+    if (got.includes(undefined)) { waiting = true; return null; }
+    return () => blockValues(manifest, read, model, nx, ny, prefix, T, n);
+  };
+  const parts = models.map((k) => {
     const mm = manifest.models[k]!;
-    const [wind, gust, cloud] = await Promise.all([
-      orNull(blockValues(manifest, get, k, nx, ny, "", mm.keys.length, 4)),
-      mm.gustKeys?.length ? orNull(blockValues(manifest, get, k, nx, ny, "g", mm.gustKeys.length, 1)) : null,
-      withCloud && mm.cloudKeys?.length ? orNull(blockValues(manifest, get, k, nx, ny, "c", mm.cloudKeys.length, 4)) : null,
-    ]);
-    if (!wind) return null;
-    const [u10, v10, u700, v700] = wind.map((a) => a.map((v) => v * sc)) as [number[], number[], number[], number[]];
-    const raw: RawModel = {
-      wind: { times: mm.times, u10, v10, u700, v700 },
-      gust: gust && new Map(mm.gustTimes.map((t, i) => [t, gust[0]![i]! < 0 ? null : gust[0]![i]! * (3.6 / manifest.wind_scale)])),
-      cloud: cloud && { times: mm.cloudTimes, total: cloudChannels(cloud)[0] ?? null },
-    };
-    return [k, raw] as const;
-  }));
-  const ok = got.filter((x) => x !== null);
-  if (models.length && !ok.length) throw new Error(stale ? "stale" : "no wind data");
-  return { models: Object.fromEntries(ok), failed, stale };
+    const wind = part(k, "", mm.keys.length, 4);
+    const gust = mm.gustKeys?.length ? part(k, "g", mm.gustKeys.length, 1) : null;
+    const cloud = withCloud && mm.cloudKeys?.length ? part(k, "c", mm.cloudKeys.length, 4) : null;
+    // pointSeries keeps a model's cloud without its wind as long as its weather loaded
+    const met = wind === "failed" && cloud && mm.metKeys?.length ? part(k, "m", mm.metKeys.length, 4) : null;
+    return { k, mm, wind, gust, cloud, met };
+  });
+  const build = (): RawSpot => {
+    const sc = 1 / manifest.wind_scale;
+    const out = parts.flatMap(({ k, mm, wind, gust, cloud, met }) => {
+      const raw: RawModel = { wind: null, gust: null, cloud: null };
+      if (typeof cloud === "function") raw.cloud = { times: mm.cloudTimes, total: cloudChannels(cloud())[0] ?? null };
+      if (typeof wind === "function") {
+        const [u10, v10, u700, v700] = wind().map((a) => a.map((v) => v * sc)) as [number[], number[], number[], number[]];
+        raw.wind = { times: mm.times, u10, v10, u700, v700 };
+        if (typeof gust === "function") {
+          const g = gust()[0]!;
+          raw.gust = new Map(mm.gustTimes.map((t, i) => [t, g[i]! < 0 ? null : g[i]! * (3.6 / manifest.wind_scale)]));
+        }
+      } else if (!raw.cloud || typeof met !== "function") return [];
+      return [[k, raw] as const];
+    });
+    return { models: Object.fromEntries(out), failed };
+  };
+  return { want, state: waiting ? "waiting" : parts.some((p) => typeof p.wind === "function") ? "ready" : "none", build };
 }
 
 /** The chart series of a spot, as lib/point pointSeries builds them at a pin (no station, no reading). */
 export function spotSeries(manifest: Manifest, raw: RawSpot, t: Terrain, choice: Choice,
   wnTables: Record<string, WnTable> | null, fits: Record<string, FitUse>): ChartSeries[] {
   return Object.entries(raw.models).map(([k, r]) => ({
-    key: k, label: manifest.models[k]?.label ?? k, color: modelColor(k), times: r.wind.times,
-    ...windLine(r.wind, r.gust, { elev: t.elev, wn: wnTables?.[k] ?? null, fit: fits[k] ?? null }, t, choice),
+    key: k, label: manifest.models[k]?.label ?? k, color: modelColor(k), times: r.wind?.times ?? [],
+    ...(r.wind ? windLine(r.wind, r.gust, { elev: t.elev, wn: wnTables?.[k] ?? null, fit: fits[k] ?? null }, t, choice) : {}),
     ...(r.cloud ? { ctimes: r.cloud.times, cloud: r.cloud.total ?? undefined } : {}),
   }));
 }

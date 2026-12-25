@@ -291,7 +291,7 @@ LAN only for now (`http://cube:8097`).
   Not verified spots: Jasper bans land kiting, Banff/Yoho/Kootenay need a check.
   The list also reads gusts: at a spot that is kiteable on its mean wind, the highest gust of any model (with the
   pin's reference station fit, if it has one) can move it out of "Good now". Gusts not yet read, or that no model
-  has, are unknown, not calm.
+  has, are unknown, not calm. The list keeps its order until the gusts are all in (8 s at most), so rows move once.
 - Outlook tab (URL `tab=outlook`): pinned spots as rows (provisional sites behind a checkbox), the next 10 days as
   columns. A cell is the verdict of that day's best daylight stretch, judged and worded as the spot view's day strip
   (`web/src/lib/spotsummary.ts` `judgeDay`, `gustWords`; today from this hour on, "over" once no daylight is left) on
@@ -299,9 +299,11 @@ LAN only for now (`http://cube:8097`).
   day (good wind from a direction that works, sunny) is yellow with a sun; other good days are green, or only outlined
   where the pin has no directions saved; dashed cells are less certain (models split, one model, part of the day, gusts
   missing). Rows: most great days first, then most good days, then most good-wind days with no directions saved, then
-  the soonest. Tapping a cell opens the spot at that time. It reads the `series/` files of every model once per 8×8-cell
-  block, six at a time, once the tab is opened, and keeps the result until the forecast changes (26 pins on 25 blocks,
-  25 Dec: 350 requests, 7 MB as sent, 15 MB unpacked).
+  the soonest. Tapping a cell opens the spot at that time; the grid is one tab stop, with arrow keys between cells. It
+  reads the `series/` files of every model once per 8×8-cell block, six at a time and only while the tab is open. A file
+  that fails, or has another length than the manifest says, is read again after 30 s, 60 s, then every 2 min (not while
+  the page is hidden), and its rows say "data missing" with a Retry until then. 26 pins on 25 blocks, 25 Dec: about 360
+  requests, 7 MB as sent, 15 MB unpacked.
 
 ## Verification (v2)
 
