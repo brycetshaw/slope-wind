@@ -35,7 +35,7 @@ const blownOut = (mean: number, gust: number | null | undefined): boolean =>
   Math.round(mean) >= BLOWN_OUT_MEAN || Math.round(gust ?? 0) >= BLOWN_OUT_GUST;
 /** Gusts (km/h) that rule an hour out of a great day. Lower than BLOWN_OUT_GUST: 45 to 54 is often rideable, never great. */
 export const GREAT_GUST_UNDER = 45;
-const tooGustyForGreat = (gust: number | null | undefined): boolean => Math.round(gust ?? 0) >= GREAT_GUST_UNDER;
+export const tooGustyForGreat = (gust: number | null | undefined): boolean => Math.round(gust ?? 0) >= GREAT_GUST_UNDER;
 /** Mean total cloud (%) over the daylight hours: sunny below the first, overcast from the second. */
 export const SUNNY_BELOW = 30;
 export const OVERCAST_FROM = 85;
@@ -168,8 +168,10 @@ export interface DayVerdict extends Verdict {
    * its calmer look may only be missing data. Said in confidenceText, and not `great` unless another model has gusts
    * all through the stretch. */
   gustsLost: boolean;
-  /** Daylight hours that are blown out, in the stretch or not: worth saying beside a good verdict. */
-  blownOutHours: number;
+  /** Highest gust (km/h) of any daylight hour judged, in the stretch or not, and the first hour (ms) with it; null: no
+   * gusts. Worth saying beside a verdict whose own gust is lower. */
+  peakGust: number | null;
+  peakGustAt: number | null;
 }
 
 /** How good an hour is: wind you can ride from a suiting direction, then an unlisted one, then a wrong one; Strong
@@ -265,12 +267,14 @@ export function dayVerdict(series: ChartSeries[], spot: Dirs & { lat: number; ln
   const coverage = rows.length / hours.length, partial = coverage < 0.5;
   const lost = lostGust(series, best, gustsFrom);
   const gustsKnown = best.every((r) => r.v.gust != null);
+  const peak = rows.reduce<Row | null>((a, r) => (r.v.gust != null && (!a || r.v.gust > a.v.gust!) ? r : a), null);
   return {
     ...v, at, start: isStretch ? first : null, end: isStretch ? Math.min(last + HOUR, sunset, t1) : null,
     coverage, partial, gustsLost: lost != null,
     confidenceText: lost == null ? v.confidenceText
       : `${v.confidenceText}. Gusts here may be missing: ${fmtSpeed(lost)} ${unitLabel()} earlier, from a model with none now`,
-    blownOutHours: rows.filter((r) => r.v.word === "Blown out").length,
+    peakGust: peak?.v.gust ?? null,
+    peakGustAt: peak?.t ?? null,
     great: v.great && isStretch && !partial && (lost == null || gustsKnown) && !best.some((r) => tooGustyForGreat(r.v.gust)),
   };
 }

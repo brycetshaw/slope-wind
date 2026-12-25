@@ -92,14 +92,14 @@ describe("a day", () => {
 
   it("takes the best daylight stretch, ignoring good wind at night", () => {
     const d = dayVerdict([series((h) => (h < 8 ? 30 : h >= 11 && h < 14 ? 25 : 5), () => 10)], spot, T0, T1)!;
-    expect(d).toMatchObject({ word: "Good", great: true, blownOutHours: 0 });
+    expect(d).toMatchObject({ word: "Good", great: true, peakGust: null });
     expect([d.start!, d.at, d.end!].map(hour)).toEqual([11, 12, 14]);
     expect(dayVerdict([series((h) => (h < 8 ? 30 : 5))], spot, T0, T1)!.word).toBe("Too light");
   });
 
-  it("does not let one good hour stand for a blown-out day, and counts the blown-out hours of a mixed one", () => {
+  it("does not let one good hour stand for a blown-out day", () => {
     expect(dayVerdict([series((h) => (h === 12 ? 25 : 50))], spot, T0, T1)!.word).toBe("Blown out");
-    expect(dayVerdict([series((h) => (h < 12 ? 25 : 50))], spot, T0, T1)).toMatchObject({ word: "Good", blownOutHours: 5 });
+    expect(dayVerdict([series((h) => (h < 12 ? 25 : 50))], spot, T0, T1)).toMatchObject({ word: "Good" });
   });
 
   it("reads the sky from daylight cloud only, unknown when missing", () => {

@@ -34,6 +34,8 @@ describe("tierOf", () => {
     expect(tierOf(minnewanka, { from: 90, speed: 22, gust: 55 })).toBe(2);
     expect(tierOf(minnewanka, { from: 90, speed: 22, gust: 41 })).toBe(0); // strong, still kiteable
     expect(tierOf(minnewanka, { from: 90, speed: 22, gust: null })).toBe(0);
+    // tier 0 is the Great badge and the ★: not with gusts too big for a great day
+    expect([44, 45, 50].map((gust) => tierOf(minnewanka, { from: 90, speed: 22, gust }))).toEqual([0, 1, 1]);
   });
 });
 

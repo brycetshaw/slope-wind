@@ -12,11 +12,11 @@ import { thisHour, TZ } from "../lib/format";
 import { weatherRange, weatherText } from "../lib/met";
 import { pinReference } from "../lib/pins";
 import { modelValuesAt } from "../lib/spread";
-import { dirsAt, gustWords, judgeDay, speedBehind } from "../lib/spotsummary";
+import { dirsAt, gustWords, judgeDay, peakBeyond, speedBehind } from "../lib/spotsummary";
 import { agoLabel, fmtObsWind } from "../lib/stations";
 import type { ChartSeries, Pin, PointWx } from "../lib/types";
 import { fmtSpeed, unitLabel } from "../lib/units";
-import { verdict, type Suits, type Verdict } from "../lib/verdict";
+import { verdict, type DayVerdict, type Suits, type Verdict } from "../lib/verdict";
 import "./spotsummary.css";
 
 const HOUR = 3600e3;
@@ -52,6 +52,13 @@ function Reference({ pin }: { pin: Pin }) {
       {r ? <>It read {fmtObsWind(r.spd, r.dir, r.gust)} ({agoLabel(r.at, now) === "now" ? "just now" : agoLabel(r.at, now)}){r.suspect && `; sensor suspect: ${r.suspect}`}.</> : "No wind reading from it."}
     </div>
   );
+}
+
+/** A day chip's gusts: the verdict's own from force 6, and the day's peak when that has to be said too. */
+function ChipGusts({ v }: { v: DayVerdict }) {
+  const own = v.gust != null && beaufort(v.gust) >= 6 ? `gusts ${fmtSpeed(v.gust)}` : null, peak = peakBeyond(v);
+  if (!peak) return own && <span>{own}</span>;
+  return <span>{own ? `${own}, peak ` : "peak gust "}{fmtSpeed(peak.gust)}</span>;
 }
 
 function WxLine({ wx, labels }: { wx: Record<string, PointWx | null> | null; labels: Record<string, string> }) {
@@ -147,7 +154,7 @@ export function SpotSummary({ lat, lng, pin, series, t, setTime, loading, failed
                 </span>
               )}
               {/* from force 6, whatever the word: "Too light 6 km/h" alone would hide gusts of 50 */}
-              {dv.gust != null && beaufort(dv.gust) >= 6 && <span>gusts {fmtSpeed(dv.gust)}</span>}
+              <ChipGusts v={dv} />
               {dv.great && <span className="ss-sun"><span aria-hidden="true">☀</span> Great</span>}
               {dv.great && dv.gustsLost && <span className="ss-lost">gusts may be missing</span>}
               {dv.partial && <span className="ss-part">part of day</span>}

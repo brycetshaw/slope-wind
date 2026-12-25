@@ -12,7 +12,7 @@ import { weatherText } from "../lib/met";
 import type { PinExtras } from "../lib/pins";
 import { DIRS, SITES, type Dir, type ProvSite } from "../lib/provisional";
 import { pinLabel, pinLetter, type Settings } from "../lib/settings";
-import { DIR_DEG, matchOf, rankAcross, rankSpots, tierOf, type Spot, type Tier, type WindNow } from "../lib/spots";
+import { DIR_DEG, rankAcross, rankSpots, tierOf, type Spot, type Tier, type WindNow } from "../lib/spots";
 import type { GlyphInfo, Terrain } from "../lib/types";
 import { Glyph } from "./Glyph";
 import { fmtSpeed, unitLabel } from "../lib/units";
@@ -152,7 +152,7 @@ function SpotRow({ spot, view, tier, gust, bearing, range, busy, pinned, onOpen,
   const info = view?.info;
   const w = info?.wind;
   const wxt = weatherText(info?.wx);
-  const best = tier === 0 || (w && matchOf(spot, w.from) === "preferred");
+  const best = tier === 0; // preferred direction, without gusts too big for great (lib/spots tierOf)
   return (
     <li tabIndex={0} data-id={spot.id} className={spot.pin ? undefined : "prov"} onClick={onOpen} onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) onOpen(); }}>
       <span className="pin-name"><Rosette spot={spot} from={w ? w.from : null} good={tier < 2} />

@@ -10,10 +10,10 @@ import { TZ, thisHour } from "../lib/format";
 import { daylightLeft, isGood, outlookCells, outlookDays, rankOutlook, RANK_RULE } from "../lib/outlook";
 import type { Choice } from "../lib/pipeline";
 import type { Spot } from "../lib/spots";
-import { gustWords } from "../lib/spotsummary";
+import { gustWords, peakBeyond } from "../lib/spotsummary";
 import type { Manifest } from "../lib/types";
 import { fmtSpeed, getUnit, unitLabel } from "../lib/units";
-import type { DayVerdict } from "../lib/verdict";
+import { GREAT_GUST_UNDER, type DayVerdict } from "../lib/verdict";
 import type { PinView } from "./PinsTab";
 import "./outlook.css";
 
@@ -61,7 +61,7 @@ const doubts = (d: DayVerdict, oneModel: boolean): string[] => [
 ];
 
 function describe(d: DayVerdict, day: string): string {
-  const word = gustWords(d).long;
+  const word = gustWords(d).long, peak = peakBeyond(d);
   const speed = fmtSpeed(d.lo) === fmtSpeed(d.hi) ? fmtSpeed(d.hi) : `${fmtSpeed(d.lo)} to ${fmtSpeed(d.hi)}`;
   return [
     `${day}: ${d.great
@@ -69,6 +69,7 @@ function describe(d: DayVerdict, day: string): string {
       : `${word}${d.sky === "unknown" ? "" : `, ${d.sky}`}`}`,
     `${speed} ${unitLabel()} from ${compass(d.from)}${d.suits === "not" ? ", not a direction this spot works in" : ""}`,
     d.gust == null ? "gust unknown" : `gusts to ${fmtSpeed(d.gust)} ${unitLabel()}`,
+    ...(peak ? [`Gusts to ${fmtSpeed(peak.gust)} ${unitLabel()} around ${hourFmt.format(peak.at)}`] : []),
     d.confidenceText,
     ...(d.partial ? ["forecast covers only part of the day"] : []),
     d.start != null ? `${hourFmt.format(d.start)} to ${hourFmt.format(d.end!)}` : `at ${hourFmt.format(d.at)}`,
@@ -115,7 +116,7 @@ export function Cell({ d, day, oneModel, over, stop = false, onOpen, onFocus }: 
     return over ? <td className="ol-none" aria-label={`${day}: over, no daylight left`}>over</td>
       : <td className="ol-none" aria-label={`${day}: no forecast`}>–</td>;
   }
-  const notes = doubts(d, oneModel), label = describe(d, day), word = gustWords(d).short;
+  const peak = peakBeyond(d), notes = doubts(d, oneModel), label = describe(d, day), word = gustWords(d).short;
   return (
     <td>
       <button type="button" className={`ol-cell ${kindOf(d)}${unsure(d) ? " unsure" : ""}${d.models < 2 ? " single" : ""}`} title={label} aria-label={label}
@@ -127,6 +128,7 @@ export function Cell({ d, day, oneModel, over, stop = false, onOpen, onFocus }: 
           {d.gust != null && <span>g{fmtSpeed(d.gust)}</span>}
           <span>{d.suits === "not" && "✕"}{compass(d.from)}</span>
         </span>
+        {peak && <span className="ol-sub">peak {fmtSpeed(peak.gust)}</span>}
         {notes.length > 0 && <span className="ol-note">{notes.map((n) => <span key={n}>{n}</span>)}</span>}
       </button>
     </td>
@@ -184,6 +186,7 @@ export function Outlook({ hidden, on, manifest, choice, spots, views, onOpen }: 
           <span><i className="ol-key unsure" />dashed: less certain</span>
           <span>✕ wrong direction</span>
           <span>g = gust, {unitLabel()}</span>
+          <span>peak: gusts of {fmtSpeed(GREAT_GUST_UNDER)} or more at another hour</span>
         </p>
         <p className="hint">Each day's best daylight stretch. {RANK_RULE} Tap a day to open it.</p>
         {provisional > 0 && <label className="row check"><input type="checkbox" checked={prov} onChange={(e) => setProv(e.target.checked)} /> Include {provisional} provisional sites</label>}
