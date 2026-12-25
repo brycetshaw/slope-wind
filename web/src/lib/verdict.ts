@@ -10,6 +10,8 @@
 //              12 of mean wind: gusts over a near calm are not kiteable, so the word stays and the gust figure tells.
 //   Blown out  BLOWN_OUT_GUST (55) and up in the gusts, whatever the mean, or BLOWN_OUT_MEAN (45) and up in the
 //              mean: this is stricter at the top than kiteable() (force 8, 74), which only sees the mean.
+//   Great      is held to lower gusts (under GREAT_GUST_UNDER, 45) than Blown out: such a day may well be kiteable,
+//              but it is not one to single out.
 //
 // Several models are never averaged. Too light, Light and Good are the middle model's mean (the windier of the two
 // when even); Strong and Blown out come from the model with the highest mean or gust, because one that sees too much
@@ -31,6 +33,9 @@ export const BLOWN_OUT_MEAN = 45;
 export const BLOWN_OUT_GUST = 55;
 const blownOut = (mean: number, gust: number | null | undefined): boolean =>
   Math.round(mean) >= BLOWN_OUT_MEAN || Math.round(gust ?? 0) >= BLOWN_OUT_GUST;
+/** Gusts (km/h) that rule out a great day. Lower than BLOWN_OUT_GUST: 45 to 54 is often rideable, never great. */
+export const GREAT_GUST_UNDER = 45;
+const tooGustyForGreat = (gust: number | null | undefined): boolean => Math.round(gust ?? 0) >= GREAT_GUST_UNDER;
 /** Mean total cloud (%) over the daylight hours: sunny below the first, overcast from the second. */
 export const SUNNY_BELOW = 30;
 export const OVERCAST_FROM = 85;
@@ -75,8 +80,9 @@ export interface Verdict {
   /** The same in words, with the spread. */
   confidenceText: string;
   sky: Sky;
-  /** Good or Strong wind from a direction that suits, under a sunny sky, with at least half the models each having
-   * rideable wind from a direction that suits: one outlier is not a great day. */
+  /** Good or Strong wind from a direction that suits, under a sunny sky, gusts under GREAT_GUST_UNDER (or unknown),
+   * with at least half the models each having rideable wind from a direction that suits: one outlier is not a great
+   * day. */
   great: boolean;
 }
 
@@ -116,7 +122,7 @@ export function verdict(values: readonly Pick<ModelValue, "speed" | "from" | "gu
   return {
     word, lo, hi, gust, gustLo, from: setter.from, suits, models: vals.length, gustModels: gusts.length,
     confidence, confidenceText, sky,
-    great: (word === "Good" || word === "Strong") && fits(suits) && sky === "sunny" && backers * 2 >= vals.length,
+    great: (word === "Good" || word === "Strong") && fits(suits) && sky === "sunny" && !tooGustyForGreat(gust) && backers * 2 >= vals.length,
   };
 }
 
@@ -158,8 +164,8 @@ export interface DayVerdict extends Verdict {
   /** Share (0-1) of the daylight hours with any model's wind; partial: under half, so never `great`. */
   coverage: number;
   partial: boolean;
-  /** A model had blown-out gusts earlier this day but is missing gusts in some hour of this stretch: its calmer look
-   * may only be missing data. Said in confidenceText, and not `great` unless another model has gusts all through the stretch. */
+  /** A model had gusts of GREAT_GUST_UNDER or more earlier this day but is missing gusts in some hour of this stretch:
+   * its calmer look may only be missing data. Said in confidenceText, and never `great`. */
   gustsLost: boolean;
   /** Daylight hours that are blown out, in the stretch or not: worth saying beside a good verdict. */
   blownOutHours: number;
@@ -255,26 +261,26 @@ export function dayVerdict(series: ChartSeries[], spot: Dirs & { lat: number; ln
   const sunset = dark.find(([a]) => a > last)?.[0] ?? t1;
   const coverage = rows.length / hours.length, partial = coverage < 0.5;
   const lost = lostGust(series, best, gustsFrom);
-  const gustsKnown = best.every((r) => r.v.gust != null);
   return {
     ...v, at, start: isStretch ? first : null, end: isStretch ? Math.min(last + HOUR, sunset, t1) : null,
     coverage, partial, gustsLost: lost != null,
     confidenceText: lost == null ? v.confidenceText
       : `${v.confidenceText}. Gusts here may be missing: ${fmtSpeed(lost)} ${unitLabel()} earlier, from a model with none now`,
     blownOutHours: rows.filter((r) => r.v.word === "Blown out").length,
-    great: v.great && isStretch && !partial && (lost == null || gustsKnown),
+    // gusts in any daylight hour count, in the stretch or not
+    great: v.great && isStretch && !partial && lost == null && !rows.some((r) => tooGustyForGreat(r.v.gust)),
   };
 }
 
-/** The highest blown-out gust earlier in the day (night included) from a model with no gust at some hour of the stretch. */
+/** The highest gust too big for a great day, earlier in the day (night included) from a model with no gust at some hour of the stretch. */
 function lostGust(series: ChartSeries[], stretch: readonly Row[], t0: number): number | null {
-  const seen = new Map<string, number>(); // model → its highest blown-out gust so far
+  const seen = new Map<string, number>(); // model → its highest such gust so far
   const inStretch = new Set(stretch.map((r) => r.t));
   let lost: number | null = null;
   for (const t of hoursOf(t0, stretch[stretch.length - 1]!.t + 1)) {
     const gusts = new Map(modelValuesAt(series, t).map((m) => [m.key, m.gust]));
     if (inStretch.has(t)) for (const [k, g] of seen) if (gusts.get(k) == null) lost = Math.max(lost ?? 0, g);
-    for (const [k, g] of gusts) if (g != null && blownOut(0, g)) seen.set(k, Math.max(seen.get(k) ?? 0, g));
+    for (const [k, g] of gusts) if (g != null && tooGustyForGreat(g)) seen.set(k, Math.max(seen.get(k) ?? 0, g));
   }
   return lost;
 }

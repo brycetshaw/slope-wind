@@ -23,14 +23,14 @@ describe("verdict, 23 December 2026", () => {
 
   it("reads Lac des Arcs at its worst hours as strong gusts, not light and not blown out", () => {
     // HRDPS, RRFS (no gust), RDPS, GDPS, ECMWF
-    const v = verdict([m(24, 47), m(27), m(12, 23), m(10, 21), m(13, 45)], WEST)!;
-    expect(v).toMatchObject({ word: "Strong", gust: 47 });
+    const v = verdict([m(24, 47), m(27), m(12, 23), m(10, 21), m(13, 45)], WEST, "sunny")!;
+    expect(v).toMatchObject({ word: "Strong", gust: 47, suits: "acceptable", great: false });
     expect(gustWords(v).long).toBe("Strong gusts");
   });
 
   it("reads Lac des Arcs as strong, with the range and the disagreement", () => {
     const v = verdict(lac, WEST, "sunny")!;
-    expect(v).toMatchObject({ word: "Strong", lo: 8, hi: 27, gust: 47, gustLo: 20, suits: "acceptable", models: 5, gustModels: 4, confidence: "disagree", great: true });
+    expect(v).toMatchObject({ word: "Strong", lo: 8, hi: 27, gust: 47, gustLo: 20, suits: "acceptable", models: 5, gustModels: 4, confidence: "disagree", great: false });
     expect(v.confidenceText).toBe("5 models disagree: 8–27 km/h, gusts 20–47 km/h");
   });
 
@@ -54,6 +54,17 @@ describe("verdict", () => {
     expect(at(25, 270, "overcast")).toMatchObject({ word: "Good", great: false });
     expect(at(25, 90, "sunny")).toMatchObject({ suits: "not", great: false });
     expect(at(8, 270, "sunny")).toMatchObject({ word: "Too light", great: false });
+  });
+
+  it("is not great from gusts of 45, in the hour or anywhere in the day's daylight", () => {
+    expect([44, 45].map((g) => verdict([m(25, g)], WEST, "sunny")!.great)).toEqual([true, false]);
+    const day = (gust: number) => {
+      const times = Array.from({ length: 24 }, (_, h) => Date.parse("2026-12-23T07:00:00Z") + h * 3600e3);
+      const s: ChartSeries = { key: "a", label: "a", color: "", times, speed: times.map(() => 25), from: times.map(() => 270),
+        gust: times.map((_, h) => (h === 12 ? gust : 30)), ctimes: times, cloud: times.map(() => 5) };
+      return dayVerdict([s], { ...WEST, lat: 51.05, lng: -115.2 }, times[0]!, times[0]! + 24 * 3600e3)!.great;
+    };
+    expect([day(44), day(45)]).toEqual([true, false]);
   });
 
   it("takes the direction from the model that set the word, and never calls one outlier great", () => {
@@ -142,11 +153,11 @@ describe("a day", () => {
     }
   });
 
-  it("after a blown-out model ends, is great only if another model has gusts for the stretch", () => {
-    const day = (gust: number | null) => dayVerdict([model("hrdps", 1, 12, () => 24, () => 60),
+  it("is not great after a gusty model ends, whatever the others show", () => {
+    const day = (gust: number | null) => dayVerdict([model("hrdps", 1, 12, () => 24, () => 50),
       model("other", 1, 24, (h) => (h < 13 ? 15 : 25), () => gust)], spot, T0, T1)!;
     expect(day(null)).toMatchObject({ word: "Good", gust: null, gustsLost: true, great: false });
-    expect(day(30)).toMatchObject({ word: "Good", gust: 30, gustsLost: true, great: true });
+    expect(day(30)).toMatchObject({ word: "Good", gust: 30, gustsLost: true, great: false });
     expect(hour(day(null).start!)).toBe(13);
   });
 

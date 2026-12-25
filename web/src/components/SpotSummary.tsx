@@ -4,6 +4,7 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import { useQc, useStations } from "../hooks/queries";
+import { beaufort } from "../lib/beaufort";
 import { daysIn, dayStart, fmtDayTick, fmtReadoutTime, hoursOfDay } from "../lib/chart";
 import { short } from "../lib/corrections";
 import { compass } from "../lib/data";
@@ -124,7 +125,6 @@ export function SpotSummary({ lat, lng, pin, series, t, setTime, loading, failed
             <div className="ss-great">
               <span aria-hidden="true">☀</span> <b>Great day</b>
               {day.start != null && ` ${hourText.format(day.start)} to ${hourText.format(day.end!)}`}
-              {day.gustsLost && <span className="ss-warn"> · gusts may be missing</span>}
             </div>
           )}
           <Direction v={v} />
@@ -145,10 +145,9 @@ export function SpotSummary({ lat, lng, pin, series, t, setTime, loading, failed
                   {dv.suits === "not" && <span role="img" aria-label="wrong direction">✕ </span>}from {compass(dv.from)}
                 </span>
               )}
-              {/* the word came from the gusts, or may have: show them, or "Blown out 8 km/h" reads as a mistake */}
-              {(dv.word === "Strong" || dv.word === "Blown out") && dv.gust != null && <span>gusts {fmtSpeed(dv.gust)}</span>}
+              {/* from force 6, whatever the word: "Too light 6 km/h" alone would hide gusts of 50 */}
+              {dv.gust != null && beaufort(dv.gust) >= 6 && <span>gusts {fmtSpeed(dv.gust)}</span>}
               {dv.great && <span className="ss-sun"><span aria-hidden="true">☀</span> Great</span>}
-              {dv.great && dv.gustsLost && <span className="ss-lost">gusts may be missing</span>}
               {dv.partial && <span className="ss-part">part of day</span>}
             </button>
           ))}
