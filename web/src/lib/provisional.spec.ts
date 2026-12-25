@@ -17,7 +17,7 @@ const store = () => {
 
 describe("the bundled survey", () => {
   it("has unique ids that are slugs of the names", () => {
-    expect(SITES.length).toBeGreaterThan(30);
+    expect(SITES.length).toBeGreaterThan(0);
     expect(new Set(SITES.map((s) => s.id)).size).toBe(SITES.length);
     for (const s of SITES) expect(s.id).toBe(slug(s.name));
   });

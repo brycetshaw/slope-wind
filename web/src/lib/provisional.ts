@@ -1,4 +1,4 @@
-// Provisional pins: researched kite-skiing candidates around Canmore, Golden, Revelstoke, Jasper, Fernie and New Denver (provisional.json), not verified
+// Provisional pins: researched kite-skiing candidates (provisional.json), not verified
 // spots. Each can be added to the shared pins or dismissed as a bad idea (kept in this browser).
 
 import { cleanName } from "./pins";

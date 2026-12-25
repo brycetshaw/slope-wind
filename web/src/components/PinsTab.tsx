@@ -111,7 +111,7 @@ function DirEditor({ spot, onSave, onClose }: { spot: Spot; onSave: (patch: PinE
           description: desc, // directions only when changed here, so ones borrowed from a nearby site aren't saved
           ...(touched ? { acceptable: DIRS.filter((d) => acc.includes(d) || pref.includes(d)), preferred: DIRS.filter((d) => pref.includes(d)) } : {}),
         })}>Save for everyone</button>
-        {spot.pin?.acceptable != null && <button className="text" title="Forget the saved directions; use the nearest listed site's, if any" onClick={() => onSave({ acceptable: null, preferred: null })}>Use nearby site's directions</button>}
+        {spot.pin?.acceptable != null && spot.site && <button className="text" title="Forget the saved directions; use the nearest listed site's" onClick={() => onSave({ acceptable: null, preferred: null })}>Use nearby site's directions</button>}
         <button className="text" onClick={onClose}>Cancel</button>
       </div>
     </div>
