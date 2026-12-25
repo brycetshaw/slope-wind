@@ -459,9 +459,11 @@ First pass at ground-truth corrections, built to improve by itself as data accum
 (`ingest/slopewind/calib.py`, docstring has the details):
 
 - **Model history from day one**: `archive.py` pulls Open-Meteo's historical-forecast archive
-  (first hours of every HRDPS, RDPS, GDPS, ECMWF IFS and AIFS run, 10 m and 700 hPa wind, gust) at every
-  station into table `fc_arch`; a daily top-up keeps it going (~4 requests/day). RRFS and GFS aren't: Open-Meteo's
-  GFS 10 m wind is from the 13 km grid, not the 0.25° files we read, so the GFS fit learns from our own runs only. Our own 0–24 h forecasts replace archive hours wherever we have them.
+  (first hours of every HRDPS, RDPS, GDPS, ECMWF IFS, AIFS and GFS run, 10 m and 700 hPa wind, gust; of those only
+  the models in `SW_MODELS`) at every station into table `fc_arch`; a daily top-up keeps it going (~4 requests per model
+  a day). A model with no history yet gets 35 days at the first top-up, so it has a fit within a day of being switched
+  on. RRFS isn't there. Open-Meteo's GFS 10 m wind is from the model's 13 km grid, not the 0.25° files we read: over one
+  run at the open stations ours was 0.7 km/h lower on average. Our own 0–24 h forecasts replace archive hours wherever we have them.
 - **Observation history**: `python -m slopewind backfill --days 35` also stores past observations
   (avcan: months, in 30-day requests; GeoMet: 30 days; winds.mobi: 7 days). Run it after adding stations.
 - **Fit**: wind = scale · |V10 + w (V700 − V10)|. Globally per model, w = wmax · smoothstep from
@@ -609,6 +611,10 @@ the summary at a selected time, the day chips, the daily view and the outlook co
 `web/src/lib/spotsummary.ts`). The tables always show both, marked "not counted this day" where they aren't. Added to
 a day that five models already cover they turned sunny days into mixed ones and moved words both ways, and against
 849 measured station-days they made the day's word right slightly less often (58.0 % to 56.7 %).
+Checked at the long leads too (8 runs from 25 November to 16 December 2026, about 3,400 station-days each for days 4 to 6
+and 7 to 9, wind only): with their own fits the word's mean miss, in steps, goes from 0.88 to 0.96 on days 4 to 6 (against
+GDPS and ECMWF) and from 1.11 to 1.16 on days 7 to 9 (against ECMWF alone). The loss comes from GFS's gusts, as the highest
+gust sets Strong and Blown out: without them it is 0.87 and 1.09.
 
 ## Snow transport (v2, an indicator, not an avalanche forecast)
 

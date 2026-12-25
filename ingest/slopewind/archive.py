@@ -10,6 +10,7 @@ Differences from our own samples, so the two are kept apart (table fc_arch, src 
   flatter the model a little against our 0-48 h forecasts;
 - Open-Meteo takes the nearest grid cell (elevation=nan: no elevation-based cell choice), we
   interpolate bilinearly on our regridded wind grid.
+- GFS's 10 m wind there is from the model's own 13 km grid, ours from the 0.25 degree files.
 RRFS isn't in the archive.
 
 Open-Meteo is free for non-commercial use (CC BY 4.0, credited in the app). One request per model
@@ -27,16 +28,17 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
 from . import verify
-from .sources import Http, NotAvailable
+from .sources import ENABLED, Http, NotAvailable
 from .store import DATA, read_json
 
 log = logging.getLogger(__name__)
 
 URL = os.environ.get("SW_ARCHIVE_URL", "https://historical-forecast-api.open-meteo.com/v1/forecast")
 OM_MODELS = {"hrdps": "gem_hrdps_continental", "rdps": "gem_regional", "gdps": "gem_global", "ecmwf": "ecmwf_ifs025",
-             "aifs": "ecmwf_aifs025_single"}
+             "aifs": "ecmwf_aifs025_single", "gfs": "gfs_global"}
 EVERY_H = float(os.environ.get("SW_ARCHIVE_EVERY_H", "24"))
 TOPUP_DAYS = 4
+HISTORY_DAYS = 35  # for a model with no history yet, so its fit needn't wait for weeks of our own runs
 STATE = DATA / "state" / "archive.json"
 VARS = ("wind_speed_10m,wind_direction_10m,wind_speed_700hPa,wind_direction_700hPa,wind_gusts_10m,"
         # 0.24: stability between the ground and 700 hPa, and convective energy
@@ -166,10 +168,11 @@ def update(days: float | None = None, http: Http | None = None, force: bool = Fa
         return None
     http = http or Http()
     end = datetime.now(timezone.utc)
-    start = end - timedelta(days=days or TOPUP_DAYS)
     rep = {}
     with closing(verify.connect()) as c:
-        for model in OM_MODELS:
+        for model in (k for k in OM_MODELS if k in ENABLED):
+            had = c.execute("SELECT 1 FROM fc_arch WHERE model = ? LIMIT 1", (model,)).fetchone()
+            start = end - timedelta(days=days or (TOPUP_DAYS if had else HISTORY_DAYS))
             try:
                 rows = fetch(http, model, stations, start, end)
             except (NotAvailable, OSError, ValueError, KeyError) as e:
