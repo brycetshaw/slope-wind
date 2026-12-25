@@ -38,8 +38,8 @@ export interface Forecast {
   timezone: string;
   /** Plain-text paragraphs. */
   highlights: string[];
-  /** Any special public avalanche warning, plain text. */
-  warnings: string[];
+  /** Any special public avalanche warning: its words and where it leads. */
+  warnings: { text: string; url: string }[];
   /** Their own message, plain text. */
   message: string[];
   /** One per calendar date of the forecast's own time zone (YYYY-MM-DD). */
@@ -63,6 +63,21 @@ export function plainText(html: unknown): string[] {
       return n <= 0x10ffff ? String.fromCodePoint(n) : m;
     })
     .split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
+}
+
+/** Hosts a warning's link may lead to: Avalanche Canada and the agencies that issue its forecasts. */
+const ISSUERS = ["avalanche.ca", "parks.canada.ca", "pc.gc.ca", "alberta.ca", "avalanchequebec.ca"];
+
+/** The first link in their HTML, if it is https to one of those; else null. */
+function issuerLink(html: unknown): string | null {
+  const href = typeof html === "string" ? html.match(/<a\b[^>]*?\shref\s*=\s*["']([^"']*)["']/i)?.[1] : undefined;
+  if (!href) return null;
+  try {
+    const u = new URL(href);
+    return u.protocol === "https:" && !u.username && ISSUERS.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`)) ? u.href : null;
+  } catch {
+    return null;
+  }
 }
 
 const dateIn = (t: number, tz: string): string => {
@@ -95,12 +110,13 @@ export function parseAvalanche(json: unknown): Forecast | null {
   });
   const highlights = plainText(r.highlights);
   const message = plainText(r.message);
-  const warnings: string[] = (Array.isArray(d.notifications) ? d.notifications : []).filter((n: any) => n?.type === "spaw").flatMap((n: any) => plainText(n.content));
+  const url = str(d.url).startsWith("https://avalanche.ca/") ? str(d.url) : AVALANCHE_SITE;
+  const warnings = (Array.isArray(d.notifications) ? d.notifications : []).filter((n: any) => n?.type === "spaw")
+    .map((n: any) => ({ text: plainText(n.content).join(" ") || "Special public avalanche warning", url: issuerLink(n.content) ?? url }));
   if (!days.length && !highlights.length && !message.length && !warnings.length) return null;
-  const url = str(d.url);
   return {
     region: str(r.title), issuer: str(r.forecaster) || str(d.owner?.display),
-    url: url.startsWith("https://avalanche.ca/") ? url : AVALANCHE_SITE,
+    url,
     issued: time(r.dateIssued), validUntil: time(r.validUntil), timezone, highlights, message, warnings, days,
   };
 }
@@ -115,7 +131,8 @@ export type ForDay =
   | { state: "expired" }
   | { state: "rated"; ratings: Rating[] }
   | { state: "ahead" } // later than the forecast reaches
-  | { state: "unrated" }; // nothing for this date
+  | { state: "unrated" } // nothing for this date
+  | { state: "none-current" }; // no rating for today or later, though the forecast still stands
 
 /** What the forecast says for the local day starting at `day` (ms). An expired one says nothing about any day. */
 export function forDay(f: Forecast, day: number, now: number): ForDay {
@@ -123,5 +140,7 @@ export function forDay(f: Forecast, day: number, now: number): ForDay {
   const date = dateIn(day + 12 * 3600e3, TZ);
   const hit = f.days.find((d) => d.date === date);
   if (hit) return { state: "rated", ratings: hit.ratings };
-  return f.days.length && date > f.days[f.days.length - 1]!.date ? { state: "ahead" } : { state: "unrated" };
+  const last = f.days[f.days.length - 1]?.date;
+  if (!last || last < dateIn(now, TZ)) return { state: "none-current" };
+  return date > last ? { state: "ahead" } : { state: "unrated" };
 }

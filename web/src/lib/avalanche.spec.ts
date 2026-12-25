@@ -23,12 +23,23 @@ describe("avalanche forecast", () => {
   it("gives the rating for the local date, as published", () => {
     const got = forDay(f, at("2026-12-26T00:00:00-07:00"), at("2026-12-25T09:00:00-07:00"));
     expect(got).toMatchObject({ state: "rated", ratings: [{ band: "Alpine", text: "4 - High" }, { text: "2 - Moderate" }, { text: "1 - Low" }] });
-    expect(f.warnings).toEqual(["SPAW In Effect"]);
+    expect(f.warnings).toEqual([{ text: "SPAW In Effect", url: "https://avalanche.ca/forecasts/abc" }]);
   });
 
   it("says when a day is past what it covers, and when it has expired", () => {
     expect(forDay(f, at("2026-12-29T00:00:00-07:00"), at("2026-12-25T09:00:00-07:00"))).toEqual({ state: "ahead" });
     expect(forDay(f, at("2026-12-26T00:00:00-07:00"), at("2026-12-26T09:00:00-07:00"))).toEqual({ state: "expired" });
+  });
+
+  it("does not call today too far ahead when the region has no current ratings", () => {
+    const old = parseAvalanche({ ...answer, report: { ...answer.report, validUntil: "2027-03-01T23:00:00Z", dangerRatings: [day("2026-12-12T23:00:00Z", "No Rating")] } })!;
+    expect(forDay(old, at("2026-12-25T00:00:00-07:00"), at("2026-12-25T09:00:00-07:00"))).toEqual({ state: "none-current" });
+  });
+
+  it("links a warning only over https to avalanche.ca or an issuer", () => {
+    const link = (href: string) => parseAvalanche({ ...answer, notifications: [{ type: "spaw", content: `<a href="${href}">SPAW</a>` }] })!.warnings[0]!.url;
+    expect(link("https://parks.canada.ca/spaw")).toBe("https://parks.canada.ca/spaw");
+    for (const bad of ["http://avalanche.ca/spaw", "javascript:alert(1)", "https://avalanche.ca.evil.com/x"]) expect(link(bad)).toBe("https://avalanche.ca/forecasts/abc");
   });
 
   it("is none where the API has no forecast, and an error on an unreadable answer", () => {

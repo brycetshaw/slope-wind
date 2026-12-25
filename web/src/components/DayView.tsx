@@ -10,7 +10,7 @@ import { areaPath, axisTicks, daysIn, dayStart, fmtDayTick, hoursOfDay, linePath
 import { short } from "../lib/corrections";
 import { compass } from "../lib/data";
 import {
-  aloftSentence, atWhen, clock, cloudModels, cloudOf, cloudSentence, dayRows, directionSentence, gustSentence, levelsSentence, modelPeak, span,
+  aloftSentence, atWhen, clock, cloudModels, cloudOf, cloudSentence, dayRows, directionSentence, gustSentence, judgedRows, levelsSentence, modelPeak, span,
   tempSentences, windSentence, wordBands, type DayRow, type Flow,
 } from "../lib/dayview";
 import { hourOf, thisHour, TZ } from "../lib/format";
@@ -64,7 +64,9 @@ export function DayNav({ day, series, backLabel, onBack, onDay }: NavProps) {
     // ahead of the app's own handler, which would close the point view or step the map's time
     const down = (e: KeyboardEvent) => {
       const at = e.target as Element | null;
-      if (e.altKey || e.ctrlKey || e.metaKey || at?.closest?.("input, select, textarea, #map")) return;
+      // the arrows pan a focused map and move between the outlook's cells; Escape leaves the day from anywhere
+      if (e.altKey || e.ctrlKey || e.metaKey || at?.closest?.("input, select, textarea")) return;
+      if (e.key !== "Escape" && at?.closest?.("#map, #outlook")) return;
       const k = keys.current, to = e.key === "ArrowLeft" ? k.prev : e.key === "ArrowRight" ? k.next : undefined;
       if (e.key !== "Escape" && e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
       e.preventDefault();
@@ -221,9 +223,16 @@ export function AvalancheView({ forecast: f, day, now, highlights }: { forecast:
       {on.state === "expired" && <p className="dv-av-state">This avalanche forecast has expired. No current rating.</p>}
       {on.state === "ahead" && <p className="dv-av-state">No avalanche forecast this far ahead yet.</p>}
       {on.state === "unrated" && <p className="dv-av-state">No avalanche rating for this date.</p>}
-      {on.state !== "expired" && f.warnings.map((p, i) => <p key={i} className="dv-av-notice">{p}</p>)}
+      {on.state === "none-current" && <p className="dv-av-state">No current danger ratings for this region.</p>}
+      {/* a special public warning stays for as long as the source gives it */}
+      {f.warnings.map((w, i) => (
+        <p key={i} className="dv-av-notice">
+          <a href={w.url} target="_blank" rel="noopener noreferrer">{w.text}</a>{on.state === "expired" && " (this forecast has expired)"}
+        </p>
+      ))}
       {highlights && on.state !== "expired" && <Highlights text={f.message} />}
-      {highlights && on.state === "rated" && <Highlights text={f.highlights} />}
+      {/* with no ratings to show, the issuer's own words are what there is */}
+      {((highlights && on.state === "rated") || on.state === "none-current") && <Highlights text={f.highlights} />}
       <p className="hint">
         {when && `${when}. `}Avalanche forecast by {f.issuer || "the issuer named on avalanche.ca"}, via Avalanche Canada.{" "}
         <a href={f.url} target="_blank" rel="noopener noreferrer">Read the full forecast</a>
@@ -369,9 +378,13 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
   useEffect(() => { top.current?.closest("#detail")?.scrollTo?.(0, 0); }, [day]);
 
   const has = rows.some((r) => r.wind);
-  const cols = columns(rows);
+  // what is said and tabled covers the hours the verdict does; the charts show the whole day
+  const judged = useMemo(() => judgedRows(rows, hour), [rows, hour]);
+  const rest = judged.length < rows.length;
+  const cols = columns(judged);
   const res = (t: number) => rows.find((r) => r.t === t)?.res ?? 1;
-  const at = v?.at ?? rows.filter((r) => r.light)[Math.floor(rows.filter((r) => r.light).length / 2)]?.t ?? day + 12 * HOUR;
+  const lit = judged.filter((r) => r.light);
+  const at = v?.at ?? lit[Math.floor(lit.length / 2)]?.t ?? day + 12 * HOUR;
   const best: [number, number] | null = v && v.start != null && rideable(v.word) ? [v.start, v.end!] : null;
   // the mean wind's 45 is drawn only when some model gets near it: beside the gust line it would read as a gust limit
   const near = rows.some((r) => r.wind && r.wind.hi >= BLOWN_OUT_MEAN - 10);
@@ -380,7 +393,7 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
     ...(rows.some((r) => r.gust) ? [{ from: BLOWN_OUT_GUST, word: "Gust limit", cls: "dv-gustlimit" }] : []),
   ];
   const head = v && series ? { speed: speedBehind(modelValuesAt(series, v.at), v), from: v.from, at: v.at } : undefined;
-  const clouds = cloudModels(series ?? [], rows);
+  const clouds = cloudModels(series ?? [], judged);
   const name = (k: string) => short(labels[k] ?? k);
   const vals = (f: (r: DayRow) => number | null | undefined) => rows.map((r) => f(r) ?? null);
 
@@ -395,8 +408,9 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
         <>
           <section aria-label="Wind through the day">
             <h3>Wind through the day</h3>
-            <p className="dv-say">{windSentence(rows)}</p>
-            <p className="dv-say">{gustSentence(rows)}</p>
+            {rest && <p className="hint">Sentences and tables are from {clock(judged[0]!.t)} on; the charts show the whole day.</p>}
+            <p className="dv-say">{windSentence(judged)}</p>
+            <p className="dv-say">{gustSentence(judged, v)}</p>
             <DayChart rows={rows} place={spot} now={Date.now()} label="Wind and gusts through the day, range across models"
               best={best} levels={levels}
               areas={[{ cls: "dv-gustband", lo: vals((r) => r.gust?.lo), hi: vals((r) => r.gust?.hi) }, { cls: "dv-windband", lo: vals((r) => r.wind?.lo), hi: vals((r) => r.wind?.hi) }]}
@@ -407,8 +421,8 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
 
           <section aria-label="Direction">
             <h3>Direction</h3>
-            <p className="dv-say">{directionSentence(rows, head)}</p>
-            <p className="dv-say">{levelsSentence(rows)}</p>
+            <p className="dv-say">{directionSentence(judged, head)}</p>
+            <p className="dv-say">{levelsSentence(judged)}</p>
             <HourTable cols={cols} caption={`From, and ${unitLabel()}, middle of the models. 10 m: corrected, as in the verdict. 700 mb (about 3,000 m): raw.${cols.some((r) => r.res > 1) ? " Some hours here are filled in between 3 to 6 hour model steps." : ""}`}
               lines={[{ name: "10 m", cell: (r) => flowCell(r.low) }, { name: "700 mb", cell: (r) => flowCell(r.aloft) }]} />
             <Levels lat={lat} lng={lng} elev={elev} day={day} model={model} labels={labels} band={band} pinned={pinned} current={current} setTime={setTime} />
@@ -416,7 +430,7 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
 
           <section aria-label="Ground and aloft">
             <h3>Ground and aloft</h3>
-            <p className="dv-say">{aloftSentence(rows)}</p>
+            <p className="dv-say">{aloftSentence(judged)}</p>
             <DayChart rows={rows} place={spot} now={Date.now()} height={130} label="Wind speed at 10 m and 700 mb through the day"
               lines={[{ cls: "dv-aloftline", values: vals((r) => r.aloft?.speed) }, { cls: "dv-windline", values: vals((r) => r.low?.speed) }]} />
             <p className="dv-key"><span><i className="wind" />10 m, corrected</span><span><i className="aloft" />700 mb, raw</span><span>middle model, {unitLabel()}</span></p>
@@ -425,12 +439,12 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
           <section aria-label="Models">
             <h3>What the models say</h3>
             {v && <p className="dv-say">{v.confidenceText}.</p>}
-            <ModelTable series={series} rows={rows} spot={spot} at={at} labels={labels} />
+            <ModelTable series={series} rows={judged} spot={spot} at={at} labels={labels} />
           </section>
 
           <section aria-label="Cloud">
             <h3>Cloud</h3>
-            <p className="dv-say">{cloudSentence(rows, skyOf(series, spot, day, nextDay(day)), clouds, name)}</p>
+            <p className="dv-say">{cloudSentence(judged, skyOf(series, spot, rest ? hour : day, nextDay(day)), clouds, name)}</p>
             <HourTable cols={cols} caption="Total cloud, %, middle of all models"
               lines={[{ name: "All", cell: (r) => cloudCell(r.cloud.total) }]} />
             {clouds.each.filter((m) => m.layered).map((m) => {
@@ -448,7 +462,7 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
 
           <section aria-label="Temperature">
             <h3>Temperature</h3>
-            {tempSentences(rows, elev).map((s) => <p key={s} className="dv-say">{s}</p>)}
+            {tempSentences(judged, elev).map((s) => <p key={s} className="dv-say">{s}</p>)}
           </section>
         </>
       )}

@@ -296,7 +296,7 @@ function Main() {
     if (terrain) setPoint((p) => (p?.id === at.id ? { ...p, terrain } : p));
     else toast("No model forecast could be loaded at this station.");
   };
-  const closeForecast = () => { opens(); setPoint((p) => p && { ...p, terrain: null, returned: true, day: null }); };
+  const closeForecast = () => { opens(); setPoint((p) => p && { ...p, terrain: null, returned: true, day: null, fromOutlook: false }); };
 
   const addingRef = useRef(adding);
   addingRef.current = adding;
@@ -376,7 +376,7 @@ function Main() {
     const pop = () => {
       if (!pointRef.current) return;
       if (!history.state?.detail) closeDetail();
-      else if (!history.state.day && PHONE.matches) setPoint((p) => p && { ...p, day: null });
+      else if (!history.state.day && PHONE.matches) setPoint((p) => p && { ...p, day: null, fromOutlook: false });
     };
     addEventListener("popstate", pop);
     return () => removeEventListener("popstate", pop);
@@ -387,7 +387,7 @@ function Main() {
   const openDay = useCallback((day: number | null) => {
     if (day != null) pushDay();
     else if (history.state?.day) { history.back(); return; } // popstate closes it
-    setPoint((p) => p && { ...p, day });
+    setPoint((p) => p && { ...p, day, fromOutlook: day != null && p.fromOutlook });
   }, []);
   const dayBack = point?.fromOutlook
     ? { label: "Outlook", go: () => { requestClose(); setCollapsed(false); } }

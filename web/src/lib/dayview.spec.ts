@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aloftSentence, cloudModels, cloudSentence, dayRows, directionSentence, gustSentence, levelsSentence, windSentence } from "./dayview";
+import { aloftSentence, cloudModels, cloudSentence, dayRows, directionSentence, gustSentence, judgedRows, levelsSentence, windSentence } from "./dayview";
 import type { ChartSeries } from "./types";
 
 const HOUR = 3600e3;
@@ -43,7 +43,7 @@ describe("daily view sentences", () => {
     const calm = model({ wind: () => 8, gust: () => 14 });
     const wild = { ...model({ wind: () => 8, gust: (h) => (h === 15 ? 48 : 14) }), key: "ecmwf" };
     const r = dayRows([calm, { ...calm, key: "rdps" }, wild], BANFF, DAY);
-    expect(gustSentence(r)).toBe("Not especially gusty: gusts to 14 km/h in the middle model. The gustiest model reaches 48 km/h at 3 pm.");
+    expect(gustSentence(r)).toBe("Gusts to 14 km/h in the middle model. The gustiest model reaches 48 km/h at 3 pm.");
   });
 
   it("says when the direction turns and whether the levels agree", () => {
@@ -66,6 +66,37 @@ describe("daily view sentences", () => {
     const thick = { ...model({ wind: () => 20, low: () => 100 }), key: "rrfs" };
     const r = dayRows([clear, { ...clear, key: "rdps" }, thick], BANFF, DAY);
     expect(cloudSentence(r, "sunny", cloudModels([clear, clear, thick], r))).toBe("Uncertain: most models sunny, rrfs overcast. The day’s rating goes by the middle model: sunny. rrfs, the only one with layers, has mostly low cloud.");
+  });
+});
+
+describe("daily view never says more than it knows", () => {
+  const aloft = (s: ReturnType<typeof model>) => aloftSentence(rows(s));
+
+  it("reaches the ground in gusts when the gusts can be ridden", () => {
+    expect(aloft(model({ wind: () => 8, gust: () => 34 }))).toContain("reaching the ground in gusts (to 34 km/h)");
+    expect(aloft(model({ wind: () => 8, gust: () => 75 }))).toContain("reaching the ground in gusts (to 75 km/h)");
+    expect(aloft(model({ wind: () => 4, gust: () => 8 }))).toContain("not reaching the ground");
+  });
+
+  it("is never not gusty under a word the gusts set", () => {
+    const r = rows(model({ wind: () => 14, gust: () => 19 }));
+    expect(gustSentence(r)).toBe("Not especially gusty: gusts to 19 km/h.");
+    expect(gustSentence(r, { word: "Strong", hi: 14 })).toBe("Gusts to 19 km/h.");
+  });
+
+  it("says which hours have no gusts", () => {
+    const s = model({ wind: () => 10, gust: (h) => (h < 8 ? 30 : NaN) });
+    const some = { ...s, gust: s.gust!.map((g) => (Number.isNaN(g) ? null : g)) };
+    expect(gustSentence(rows(some))).toBe("Gusty most of the time: gusts to 30 km/h. No gust forecast after 7 am.");
+  });
+
+  it("does not say all day for hours that were near calm", () => {
+    expect(directionSentence(rows(model({ wind: (h) => (h < 14 ? 3 : 20), from: () => 315 })))).toBe("From the NW when there is wind.");
+  });
+
+  it("speaks on today for the hours left", () => {
+    const r = judgedRows(rows(model({ wind: (h) => (h < 12 ? 40 : 14) })), DAY + 13 * HOUR);
+    expect(windSentence(r)).toBe("Little change through the rest of the day: 14 km/h.");
   });
 });
 

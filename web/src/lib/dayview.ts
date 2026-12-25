@@ -6,13 +6,14 @@ import { beaufort } from "./beaufort";
 import { hoursOfDay } from "./chart";
 import { compass } from "./data";
 import { hourOf } from "./format";
+import { gustWords } from "./spotsummary";
 import { atTime } from "./met";
 import { uvAt } from "./point";
 import { modelValuesAt } from "./spread";
 import { nights } from "./sun";
 import type { ChartSeries } from "./types";
 import { fmtSpeed, unitLabel } from "./units";
-import { OVERCAST_FROM, SUNNY_BELOW, tooGustyForGreat, windWord, type Sky } from "./verdict";
+import { OVERCAST_FROM, rideable, SUNNY_BELOW, tooGustyForGreat, windWord, type Sky, type Verdict } from "./verdict";
 
 const HOUR = 3600e3;
 /** A model step is at most this long where we still read between its hours (as lib/spread does). */
@@ -108,6 +109,17 @@ export function dayRows(series: readonly ChartSeries[], place: { lat: number; ln
   });
 }
 
+/**
+ * The hours the sentences speak for: on today those from this hour on, as the day's verdict does; the whole day when
+ * no daylight is left to judge.
+ */
+export function judgedRows(rows: readonly DayRow[], now: number): DayRow[] {
+  const left = rows.filter((r) => r.t + HOUR > now);
+  return rows[0] && rows[0].t <= now && left.some((r) => r.light) ? left : [...rows];
+}
+/** These rows start part-way through the day, so "all day" would claim too much. */
+const fromNow = (rows: readonly DayRow[]): boolean => !!rows[0] && hourOf(rows[0].t) > 0;
+
 // ---------------------------------------------------------------- saying when
 
 /** "10 am", "noon". */
@@ -140,13 +152,13 @@ const speed = (v: number): string => `${fmtSpeed(v)} ${unitLabel()}`;
 const spread = (a: number, b: number): string => (fmtSpeed(a) === fmtSpeed(b) ? speed(b) : `${fmtSpeed(a)} to ${speed(b)}`);
 
 /** What the daylight hours don't cover, in words; "" when they are all there. */
-function gaps(light: readonly DayRow[], has: (r: DayRow) => boolean): string {
+function gaps(light: readonly DayRow[], has: (r: DayRow) => boolean, what = "forecast"): string {
   const got = light.filter(has);
   if (got.length === light.length) return "";
   const first = got[0]!, last = got[got.length - 1]!;
-  if (first !== light[0]) return ` No forecast before ${clock(first.t)}.`;
-  if (last !== light[light.length - 1]) return ` No forecast after ${clock(last.t)}.`;
-  return " Part of the day has no forecast.";
+  if (first !== light[0]) return ` No ${what} before ${clock(first.t)}.`;
+  if (last !== light[light.length - 1]) return ` No ${what} after ${clock(last.t)}.`;
+  return ` Part of the day has no ${what}.`;
 }
 
 // ---------------------------------------------------------------- wind
@@ -161,11 +173,12 @@ export function windSentence(rows: readonly DayRow[]): string {
   const gusts = got.flatMap((r) => (r.gust ? [r.gust.mid] : []));
   const top = gusts.length ? Math.max(...gusts) : null;
   const missing = gaps(light, (r) => !!r.wind);
+  const day = fromNow(rows) ? "the rest of the day" : "the day";
   if (swing < Math.max(8, 0.25 * peak)) {
     const from = windWord(low, null), to = windWord(peak, null);
-    if (from === to) return `Little change through the day: ${spread(low, peak)}.${missing}`;
+    if (from === to) return `Little change through ${day}: ${spread(low, peak)}.${missing}`;
     // a change of word is worth telling, unless the wind just sits on the line between two
-    if (swing < 4) return `${spread(low, peak)} all day, on the line between ${from} and ${to}.${missing}`;
+    if (swing < 4) return `${spread(low, peak)} ${missing ? "in the hours forecast" : fromNow(rows) ? "for the rest of the day" : "all day"}, on the line between ${from} and ${to}.${missing}`;
   }
   const n = m.length, i = m.indexOf(peak), near = peak - Math.max(4, 0.2 * swing), half = peak - 0.5 * swing;
   let a = i, b = i;
@@ -184,7 +197,7 @@ export function windSentence(rows: readonly DayRow[]): string {
     const floor = Math.min(...m.slice(0, a + 1)), leaves = floor + 0.2 * (peak - floor);
     let s = a;
     while (s > 0 && m[s - 1]! > leaves) s--;
-    clauses.push(s === 0 ? "builds through the morning" : `builds from ${when(got[s]!)}`);
+    clauses.push(s > 0 ? `builds from ${when(got[s]!)}` : hourOf(got[0]!.t) < 11 ? "builds through the morning" : "building");
   }
   clauses.push(`${strongest} ${figures}`);
   if (drops && b < n - 1 && !(again > b)) {
@@ -198,29 +211,35 @@ export function windSentence(rows: readonly DayRow[]): string {
 }
 
 /**
- * When it is gusty. A gust too big for a great day (lib/verdict) is named whatever the day's word and however few
- * models see it.
+ * When it is gusty. It follows the verdict's own reading: where the gusts set the word, or any model has a gust too
+ * big for a great day, it is never "not gusty" and that gust is named. Hours without a gust are said to be without.
  */
-export function gustSentence(rows: readonly DayRow[]): string {
-  const got = rows.filter((r) => r.light && r.gust && r.gustWind != null);
+export function gustSentence(rows: readonly DayRow[], v?: Pick<Verdict, "word" | "hi"> | null): string {
+  const light = rows.filter((r) => r.light);
+  const has = (r: DayRow) => !!r.gust && r.gustWind != null;
+  const got = light.filter(has);
   if (!got.length) return "No model gives gusts for this day.";
   const gusty = got.map((r) => r.gust!.mid >= 20 && r.gust!.mid >= 1.5 * r.gustWind!);
   const top = Math.max(...got.map((r) => r.gust!.mid)), most = Math.max(...got.map((r) => r.gust!.hi));
   const peak = got.find((r) => r.gust!.hi === most)!;
-  const big = tooGustyForGreat(most) ? fmtSpeed(most) !== fmtSpeed(top) : most >= 30 && most >= 1.3 * top;
+  const strong = tooGustyForGreat(most) || (!!v && gustWords(v).long !== v.word);
+  const big = strong ? fmtSpeed(most) !== fmtSpeed(top) : most >= 30 && most >= 1.3 * top;
   const worst = big ? ` The gustiest model reaches ${speed(most)} ${atWhen(peak)}.` : "";
   // beside another model's bigger number, say whose the first one is
   const whose = big ? " in the middle model" : "";
+  const missing = gaps(light, has, "gust forecast");
+  const tail = `${worst}${missing}`;
   const count = gusty.filter(Boolean).length;
-  if (!count) return `Not especially gusty: gusts to ${speed(top)}${whose}.${worst}`;
-  if (count >= 0.8 * got.length) return `Gusty all day: gusts to ${speed(top)}${whose}.${worst}`;
+  if (!count) return `${strong ? "Gusts" : "Not especially gusty: gusts"} to ${speed(top)}${whose}.${tail}`;
+  if (count === got.length && !missing) return `Gusty ${fromNow(rows) ? "for the rest of the day" : "all day"}: gusts to ${speed(top)}${whose}.${tail}`;
+  if (count >= 0.8 * got.length) return `Gusty most of the time: gusts to ${speed(top)}${whose}.${tail}`;
   let best = [0, -1], start = 0;
   gusty.forEach((g, i) => {
     if (!g) start = i + 1;
     else if (i - start > best[1]! - best[0]!) best = [start, i];
   });
   const [a, b] = best as [number, number];
-  return `Gusty ${span(got[a]!, got[b]!)}${count > b - a + 1 ? " and at other times" : ""}, gusts to ${speed(top)}${whose}.${worst}`;
+  return `Gusty ${span(got[a]!, got[b]!)}${count > b - a + 1 ? " and at other times" : ""}, gusts to ${speed(top)}${whose}.${tail}`;
 }
 
 // ---------------------------------------------------------------- direction and levels
@@ -246,7 +265,9 @@ function direction(rows: readonly DayRow[]): string {
   const all = rows.filter((r) => r.light && r.low);
   if (!all.length) return "No direction forecast for this day.";
   const got = all.filter((r) => r.low!.speed >= CALM);
-  if (got.length < Math.max(2, all.length / 3)) return "Mostly near calm at 10 m, so no settled direction.";
+  const light = rows.filter((r) => r.light);
+  const missing = gaps(light, (r) => !!r.low, "direction forecast");
+  if (got.length < Math.max(2, all.length / 3)) return `Light and variable at 10 m: mostly near calm.${missing}`;
   const dirs = got.map((r) => r.low!.from);
   const third = Math.max(1, Math.floor(got.length / 3));
   const from = meanDir(dirs.slice(0, third)), to = meanDir(dirs.slice(-third)), mean = meanDir(dirs);
@@ -255,12 +276,14 @@ function direction(rows: readonly DayRow[]): string {
     // the first hour from which it stays nearer the new direction
     let i = got.length - 1;
     while (i > 0 && angle(dirs[i - 1]!, to) < angle(dirs[i - 1]!, from)) i--;
-    return `Turns from ${compass(from)} to ${compass(to)} ${got[i]!.res > 1 ? inPart(got[i]!.t) : `by ${clock(got[i]!.t)}`}.${differ}`;
+    return `Turns from ${compass(from)} to ${compass(to)} ${got[i]!.res > 1 ? inPart(got[i]!.t) : `by ${clock(got[i]!.t)}`}.${differ}${missing}`;
   }
   if (mean == null || dirs.filter((d) => angle(d, mean) > 60).length > 0.3 * dirs.length) {
-    return `Direction wanders through the day${mean == null ? "" : `, mostly ${compass(mean)}`}.${differ}`;
+    return `Direction wanders${mean == null ? "" : `, mostly ${compass(mean)}`}.${differ}${missing}`;
   }
-  return `From the ${compass(mean)} all day.${differ}`;
+  // only hours that have a wind can have come from anywhere
+  const when = got.length < light.length ? "when there is wind" : fromNow(rows) ? "for the rest of the day" : "all day";
+  return `From the ${compass(mean)} ${when}.${differ}${missing}`;
 }
 
 /** Whether 700 mb blows from the same side as 10 m. */
@@ -286,14 +309,16 @@ export function aloftSentence(rows: readonly DayRow[]): string {
   const change = avg(ups.slice(-third)) - avg(ups.slice(0, third));
   const gusts = got.flatMap((r) => (r.gust ? [r.gust.hi] : []));
   const gust = gusts.length ? Math.max(...gusts) : null;
-  const gusty = gust != null && beaufort(gust) >= 6;
+  // "not reaching" only when the gusts too are well under the wind aloft and under anything that can be ridden (a gale counts: it gets there)
+  const inGusts = gust != null && (rideable(windWord(Math.min(gust, 30), null)) || gust >= 0.75 * up);
+  const unsure = gusts.length < got.length ? " (gusts not known for all of the day)" : "";
   const windy = beaufort(Math.max(...lows)) >= 4;
   const what = up >= 30 && low >= 0.5 * up ? "Strong aloft and reaching the ground"
-    : up >= 30 && gusty ? `Strong aloft, reaching the ground in gusts (to ${speed(gust)})`
+    : up >= 30 && inGusts ? `Strong aloft, reaching the ground in gusts (to ${speed(gust)})`
       : up >= 30 && windy ? "Strong aloft, only partly reaching the ground"
-        : up >= 30 ? `Strong aloft but not reaching the ground${gust == null ? " in the wind (gusts not known)" : ""}`
+        : up >= 30 ? (unsure ? `Strong aloft, light wind at the ground${unsure}` : "Strong aloft but not reaching the ground")
           : low >= 15 && low > 1.2 * up ? "Windier at the ground than aloft: a local or channelled wind"
-            : up < 20 && low < 15 ? `Light at both levels${gusty ? `, but gusts to ${speed(gust)} at the ground` : ""}`
+            : up < 20 && low < 15 ? `Light at both levels${gust != null && beaufort(gust) >= 6 ? `, but gusts to ${speed(gust)} at the ground` : ""}`
               : "Somewhat stronger aloft than at the ground";
   return `${what}${change >= 10 ? ", rising aloft" : change <= -10 ? ", easing aloft" : ""}: ${spread(Math.min(...lows), Math.max(...lows))} at 10 m, ${spread(Math.min(...ups), Math.max(...ups))} at 700 mb.`;
 }
@@ -378,7 +403,8 @@ export function tempSentences(rows: readonly DayRow[], elev: number): string[] {
   if (fz.length) {
     const m = (v: number) => (Math.round(v / 100) * 100).toLocaleString("en-CA");
     const a = Math.min(...fz), b = Math.max(...fz);
-    out.push(b <= elev ? "Freezing level below the spot all day."
+    const whole = fz.length === light.length && !fromNow(rows);
+    out.push(b <= elev ? `Freezing level below the spot${whole ? " all day" : ""}.`
       : a <= elev ? `Freezing level crosses the spot: up to ${m(b)} m.`
         : `Freezing level above the spot: ${m(a) === m(b) ? m(a) : `${m(a)} to ${m(b)}`} m.`);
   }
