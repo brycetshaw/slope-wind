@@ -13,6 +13,8 @@ export const OM_MODELS: Record<string, string> = {
   rdps: "gem_regional",
   gdps: "gem_global",
   ecmwf: "ecmwf_ifs025",
+  aifs: "ecmwf_aifs025_single",
+  gfs: "gfs_global",
 };
 /** The model a windgram shows when the map's model has no profile on Open-Meteo. */
 export const FALLBACK_MODEL = "hrdps";

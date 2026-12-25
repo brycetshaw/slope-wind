@@ -633,11 +633,12 @@ def global_selfcheck() -> list[tuple[str, bool]]:
     from dataclasses import replace
     from datetime import datetime, timezone
     from pathlib import Path
+    from unittest import mock
 
     from osgeo import gdal, osr
 
     from . import met
-    from .sources import MODELS, NotAvailable
+    from .sources import MODELS, Failed, NotAvailable
 
     res = []
     day = datetime(2026, 12, 10, tzinfo=timezone.utc)
@@ -687,6 +688,23 @@ def global_selfcheck() -> list[tuple[str, bool]]:
                      lambda i, e, off, n: f"{i + 1}:{off}:d=2026121000:APCP:surface:{e}:")
         m = replace(MODELS["gfs"], leads=(0, 3, 6, 9, 12, 18, 24, 36, 48))
         res.append(("gfs: steady rain is stored as it falls, at 3, 6 and 12 h steps", rates(m, srv) == [100] * 8))
+        # the mirror without the step (404), and the mirror in trouble: both times the origin's file is used
+        cls = type(MODELS["ecmwf"])
+        for err, again in ((NotAvailable("404"), 1), (Failed("timed out"), 0)):
+            asked = []
+
+            class Two:
+                def get(self, url, rng=None):
+                    asked.append("mirror" in url)
+                    if "mirror" in url:
+                        raise err
+                    return body(12.0) if rng else json.dumps({"param": "2t", "_offset": 0, "_length": 9}).encode()
+
+            with mock.patch.object(cls, "bases", ("https://mirror", "https://origin")), mock.patch.object(cls, "down", {}), \
+                    tempfile.TemporaryDirectory(dir=d) as tmp:
+                for lead in (3, 6):
+                    ok = MODELS["ecmwf"]._get(Two(), day, lead, Path(tmp), {"t": ("2t", None)})["t"].exists()
+            res.append((f"ecmwf: the origin stands in for the mirror ({err})", ok and sum(asked) == 1 + again))
         try:
             MODELS["aifs"].fetch_gust(None, day, 6, Path(d))
             res.append(("aifs: has no gust", False))

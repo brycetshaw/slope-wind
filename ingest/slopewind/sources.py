@@ -10,11 +10,11 @@ Paths confirmed by the spike probe on 2026-12-06:
          700 mb: rrfs.tHHz.prslev.13km.fhhh.na.grib2
          single fields fetched with .idx byte ranges
   RDPS   .../model_rdps/10km/HH/hhh/{run}_MSC_RDPS_{WindU|WindV}_{AGL-10m|IsbL-0700}_RLatLon0.09_PT{hhh}H.grib2
-  ECMWF  https://data.ecmwf.int/forecasts/YYYYMMDD/HHz/ifs/0p25/oper/YYYYMMDDHH0000-{step}h-oper-fc.grib2
-         + .index (JSON lines with byte offsets); fields fetched with byte ranges
-  AIFS   https://storage.googleapis.com/ecmwf-open-data/YYYYMMDD/HHz/aifs-single/0p25/oper/... (6-hourly, no gust)
-         ECMWF's mirror at Google: the files and .index of data.ecmwf.int, 2 h sooner, and it answers in under
-         a second where that server takes 3-25 s a field (2026-12-25; the AWS mirror answered 503 "slow down")
+  ECMWF  {base}/YYYYMMDD/HHz/ifs/0p25/oper/YYYYMMDDHH0000-{step}h-oper-fc.grib2
+         + .index (JSON lines with byte offsets); fields fetched with byte ranges. base is ECMWF's mirror at
+         Google, https://storage.googleapis.com/ecmwf-open-data, which answers in under a second where
+         https://data.ecmwf.int/forecasts (the fallback) takes 3-25 s a field (2026-12-25)
+  AIFS   the same two places, .../HHz/aifs-single/0p25/oper/ (6-hourly, no gust); at Google 2 h sooner
   GFS    https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.YYYYMMDD/HH/atmos/gfs.tHHz.pgrb2.0p25.fhhh + .idx
          (NOAA's open-data mirror on AWS: the NOMADS files without its request limit)
   HRDPS West (1 km) is not on the public Datamart, so it is not in v1.
@@ -34,6 +34,7 @@ import os
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -45,7 +46,7 @@ ECCC_HOSTS = [h for h in os.environ.get(
     "SW_ECCC_HOSTS", "https://dd.weather.gc.ca,https://hpfx.collab.science.gc.ca").split(",") if h]
 ECMWF = os.environ.get("SW_ECMWF", "https://data.ecmwf.int/forecasts")
 NOMADS = os.environ.get("SW_NOMADS", "https://nomads.ncep.noaa.gov/pub/data/nccf/com/rrfs/prod")
-AIFS = os.environ.get("SW_AIFS", "https://storage.googleapis.com/ecmwf-open-data")
+ECMWF_MIRROR = os.environ.get("SW_ECMWF_MIRROR", "https://storage.googleapis.com/ecmwf-open-data")  # "": none
 GFS = os.environ.get("SW_GFS", "https://noaa-gfs-bdp-pds.s3.amazonaws.com")
 
 LEVELS = ("10m", "700")
@@ -53,6 +54,10 @@ LEVELS = ("10m", "700")
 
 class NotAvailable(Exception):
     pass
+
+
+class Failed(NotAvailable):
+    """Http gave up after its retries: the server is in trouble, which says nothing about the file."""
 
 
 class Outage(Exception):
@@ -100,7 +105,7 @@ class Http:
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
                 err = e
             time.sleep(2 ** attempt)
-        raise NotAvailable(f"{url}: {err}")
+        raise Failed(f"{url}: {err}")
 
     def exists(self, url: str) -> bool:
         try:
@@ -568,6 +573,19 @@ class Rrfs(Model):
         return out["UGRD"], out["VGRD"]
 
 
+def _together(jobs):
+    """Run downloads side by side. A file or field that isn't there is left for whoever asks for it; the first
+    other failure is raised once all have ended."""
+    with ThreadPoolExecutor(6) as pool:
+        for f in [pool.submit(j) for j in jobs]:
+            try:
+                f.result()
+            except Failed:
+                raise
+            except NotAvailable:
+                pass
+
+
 def _hours(spec: str) -> tuple[int, ...]:
     """'0:48:1' or several ranges, '0:144:3,150:240:6'."""
     out: list[int] = []
@@ -585,54 +603,91 @@ class Ecmwf(Model):
     # Steps 93-144 name the gust 10fg3: the maximum over the 3 h before. 10fg is the maximum since the
     # previous post-processing step: 1 h up to step 90, 6 h from step 150.
     ALIASES: ClassVar[dict] = {("10fg", None): ("10fg3", None)}
-    base: ClassVar[str] = ECMWF
+    bases: ClassVar[tuple] = tuple(b for b in (ECMWF_MIRROR, ECMWF) if b)
+    # what the ingest stores of a step: fetched together when its index is first read (a repair, by QuickHttp, wants one)
+    STEP: ClassVar[tuple] = (("10u", None), ("10v", None), ("u", "700"), ("v", "700"), ("2t", None), ("t", "700"),
+                             ("gh", "700"), ("tp", None), ("tcc", None), ("msl", None), ("sp", None), ("10fg", None),
+                             ("10fg3", None))
+    down: ClassVar[dict] = {}  # base -> when to try it again (time.monotonic), after it failed
+    DOWN_S: ClassVar[float] = 1800.0
     system: ClassVar[str] = "ifs"
     tp_mm: ClassVar[float] = 1000.0  # tp is in metres of water
 
     def _stream(self, run: datetime) -> str:
         return "oper" if run.hour in (0, 12) else "scda"
 
-    def _url(self, run: datetime, lead: int) -> str:
+    def _url(self, base: str, run: datetime, lead: int) -> str:
         d, hh = run.strftime("%Y%m%d"), run.strftime("%H")
         stream = self._stream(run)
-        return f"{self.base}/{d}/{hh}z/{self.system}/0p25/{stream}/{d}{hh}0000-{lead}h-{stream}-fc.grib2"
+        return f"{base}/{d}/{hh}z/{self.system}/0p25/{stream}/{d}{hh}0000-{lead}h-{stream}-fc.grib2"
 
-    def _index(self, http, run, lead) -> dict:
-        url = self._url(run, lead).replace(".grib2", ".index")
+    def _up(self) -> list[str]:
+        """The places to ask, best first. One that failed is left out for a while, unless none is left."""
+        return [b for b in self.bases if self.down.get(b, 0) <= time.monotonic()] or list(self.bases)
+
+    def _index_file(self, base, run, lead, tmp) -> Path:
+        return tmp / f"ecmwf_{run:%Y%m%d%H}_{lead}_{self.bases.index(base)}.index"
+
+    def _index(self, http, base, run, lead, tmp) -> dict:
+        p = self._index_file(base, run, lead, tmp)
+        if not p.exists():  # read once per step, for all its fields
+            p.write_bytes(http.get(self._url(base, run, lead).replace(".grib2", ".index")))
         out = {}
-        for line in http.get(url).decode().splitlines():
+        for line in p.read_text().splitlines():
             if line.strip():
                 d = json.loads(line)
                 out.setdefault((d["param"], d.get("levelist")), (d["_offset"], d["_length"]))
         return out
 
     def _get(self, http, run, lead, tmp, fields: dict) -> dict:
-        """fields: name -> (param, levelist or None). Missing fields raise NotAvailable."""
-        idx = self._index(http, run, lead)
+        """fields: name -> (param, levelist or None). Missing fields raise NotAvailable. A step's index and bytes
+        come from one place; the next one is asked if the step isn't there or the server is in trouble."""
+        err = None
+        for base in self._up():
+            try:
+                return self._get_from(http, base, run, lead, tmp, fields)
+            except OutOfTime:
+                raise
+            except (NotAvailable, Outage) as e:
+                if not isinstance(err, Outage):  # an outage anywhere: the file may well exist
+                    err = e
+                if isinstance(e, (Failed, Outage)):
+                    self.down[base] = time.monotonic() + self.DOWN_S
+                    log.warning("%s: %s; not asked again for %.0f min", self.key, e, self.DOWN_S / 60)
+        raise err
+
+    def _get_from(self, http, base, run, lead, tmp, fields: dict) -> dict:
+        first = not self._index_file(base, run, lead, tmp).exists()
+        idx = self._index(http, base, run, lead, tmp)
+        if first and isinstance(http, Http) and "tp" not in {k[0] for k in fields.values()}:
+            _together([lambda k=k: self._field(http, base, run, lead, tmp, k, idx) for k in self.STEP if k in idx])
         out = {}
         for name, key in fields.items():
             if key not in idx:
                 key = self.ALIASES.get(key, key)
             if key not in idx:
                 raise NotAvailable(f"{self.key} {run:%Y%m%d%H} +{lead}: {key} not in index")
-            off, n = idx[key]
-            tag = f"{run:%Y%m%d%H}_{key[0]}{key[1] or ''}_{lead}"  # one file per field, run and step
-            p = tmp / f"ecmwf_{tag}.grib2"
-            if not p.exists():
-                raw = tmp / f"ecmwf_{tag}.ccsds.grib2"
-                raw.write_bytes(http.get(self._url(run, lead), rng=(off, off + n - 1)))
-                # GDAL here has no libaec: repack CCSDS (template 5.42) as simple packing
-                r = subprocess.run(["grib_set", "-r", "-s", "packingType=grid_simple", str(raw), str(p)],
-                                   capture_output=True, text=True)
-                raw.unlink(missing_ok=True)
-                if r.returncode:
-                    p.unlink(missing_ok=True)
-                    raise ValueError(f"grib_set: {r.stderr.strip()[:200]}")
-            out[name] = p
+            out[name] = self._field(http, base, run, lead, tmp, key, idx)
         return out
 
+    def _field(self, http, base, run, lead, tmp, key, idx) -> Path:
+        off, n = idx[key]
+        tag = f"{run:%Y%m%d%H}_{key[0]}{key[1] or ''}_{lead}"  # one file per field, run and step
+        p = tmp / f"ecmwf_{tag}.grib2"
+        if not p.exists():
+            raw = tmp / f"ecmwf_{tag}.ccsds.grib2"
+            raw.write_bytes(http.get(self._url(base, run, lead), rng=(off, off + n - 1)))
+            # GDAL here has no libaec: repack CCSDS (template 5.42) as simple packing
+            r = subprocess.run(["grib_set", "-r", "-s", "packingType=grid_simple", str(raw), str(p)],
+                               capture_output=True, text=True)
+            raw.unlink(missing_ok=True)
+            if r.returncode:
+                p.unlink(missing_ok=True)
+                raise ValueError(f"grib_set: {r.stderr.strip()[:200]}")
+        return p
+
     def complete(self, http, run):
-        return http.exists(self._url(run, self.leads[-1]).replace(".grib2", ".index"))
+        return any(http.exists(self._url(b, run, self.leads[-1]).replace(".grib2", ".index")) for b in self._up())
 
     def fetch(self, http, run, lead, level, tmp):
         f = {"10m": {"u": ("10u", None), "v": ("10v", None)}, "700": {"u": ("u", "700"), "v": ("v", "700")}}[level]
@@ -680,8 +735,8 @@ class Aifs(Ecmwf):
     """ECMWF AIFS Single open data: the AI model, with the grid, packing and index of the IFS (CC-BY-4.0).
     6-hourly only, and it has no gust: gusts are unknown, not calm."""
 
-    base = AIFS
     system = "aifs-single"
+    STEP = (*Ecmwf.STEP, ("lcc", None), ("mcc", None), ("hcc", None))
     tp_mm = 1.0  # unlike the IFS, its tp is in kg/m2 = mm
 
     def _stream(self, run):
@@ -710,6 +765,9 @@ class Gfs(Model):
         "td2": ("DPT", "2 m above ground"), "rh7": ("RH", "700 mb"), "t5": ("TMP", "500 mb"), "rh5": ("RH", "500 mb"),
     }
 
+    # what the ingest stores of a step: fetched together when its index is first read
+    STEP: ClassVar[tuple] = ("u10", "v10", "u700", "v700", "t2", "t700", "z700", "gust", "cloud", "mslp", "psfc")
+
     def _url(self, run: datetime, lead: int) -> str:
         d, hh = run.strftime("%Y%m%d"), run.strftime("%H")
         return f"{GFS}/gfs.{d}/{hh}/atmos/gfs.t{hh}z.pgrb2.0p25.f{lead:03d}"
@@ -723,6 +781,8 @@ class Gfs(Model):
         idx = tmp / f"{stem}.idx"
         if not idx.exists():  # read once per step, for all its fields
             idx.write_bytes(http.get(url + ".idx"))
+            if isinstance(http, Http) and name in self.STEP:
+                _together([lambda n=n: self._field(http, run, lead, tmp, n) for n in self.STEP])
         recs = [line.split(":") for line in idx.read_text().splitlines() if line.strip()]
         for i, r in enumerate(recs):
             if want(r[3], r[4], r[5]):
@@ -826,7 +886,8 @@ MODELS: dict[str, Model] = {
                _hours(os.environ.get("SW_GFS_LEADS", "0:120:3,126:384:6")), 5.0,
                "NOAA GFS, 0.25°, 3-hourly to 5 days, 6-hourly to 16"),
 }
-ENABLED = [m for m in os.environ.get("SW_MODELS", "hrdps,rrfs,rdps,gdps,ecmwf,aifs,gfs").split(",") if m in MODELS]
+# aifs and gfs only run where SW_MODELS names them
+ENABLED = [m for m in os.environ.get("SW_MODELS", "hrdps,rrfs,rdps,gdps,ecmwf").split(",") if m in MODELS]
 
 
 def utcnow() -> datetime:
