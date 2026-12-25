@@ -124,12 +124,14 @@ def publish(m: dict, pub: dict, key: str, now: datetime):
         due = _due(m, pub, key)
         if due:
             series.stage(key, {kind: sorted(mm.get(f, {})) for kind, f in SERIES.items()}, due, build / "series" / key)
-        if mm.get("hours") and (due & {"wind", "met"} or not mm.get("snow")):
+        if mm.get("hours") and (due & {"wind", "met"} or not mm.get("snow") or mm.get("snow_due")):
             try:
                 snow.build(key, mm)
                 mm["snow"] = 1
+                mm.pop("snow_due", None)
             except Exception:  # an indicator; never block the forecast
                 log.exception("%s snow transport failed", key)
+                mm["snow_due"] = 1  # try again next pass; "snow" stays, or tiles.migrate would delete the tiles
         new = {**pub, "models": {**pub["models"], key: copy.deepcopy(mm)}}
         write_manifest(new, build / "manifest.json")
         os.rename(build, build.with_name("next"))
