@@ -438,6 +438,8 @@ def selftest() -> int:
     from . import checks
     for name, passed in checks.gust_selfcheck():
         check("ecmwf: " + name, passed)
+    for name, passed in checks.global_selfcheck() + checks.archive_selfcheck():
+        check(name, passed)
     for name, passed in checks.precip_selfcheck():
         check("precip: " + name, passed)
     print(f"terrain grid {G.TERRAIN.nx}x{G.TERRAIN.ny}, wind grid {G.WIND.nx}x{G.WIND.ny}")
@@ -567,7 +569,7 @@ def main(argv=None) -> int:
         return 0
     if a.cmd == "proffill":
         from . import archive
-        print(json.dumps(archive.proffill(a.days, (a.models or ",".join(archive.OM_MODELS)).split(","), not a.force), indent=1))
+        print(json.dumps(archive.proffill(a.days, (a.models or ",".join(archive.PROF_LEVELS)).split(","), not a.force), indent=1))
         return 0
     if a.cmd == "gapfill":
         from . import gap

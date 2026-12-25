@@ -34,6 +34,8 @@ export interface DayRow {
   /** Mean wind across models, as the verdict sees it (corrections applied). */
   wind: Range | null;
   gust: Range | null;
+  /** A model has gusts this hour that don't count. */
+  gustUncounted?: boolean;
   /** Middle mean wind of the models that have gusts, to compare the gust with. */
   gustWind: number | null;
   /** 10 m: the corrected wind the verdict uses, `wind.mid` with the models' direction. 700 mb: the raw models. */
@@ -99,6 +101,7 @@ export function dayRows(series: readonly ChartSeries[], place: { lat: number; ln
       t, light: !dark.some(([a, b]) => t >= a && t < b), res: steps.length ? Math.min(...steps) : 1,
       wind: range(vals.map((v) => v.speed)),
       gust: range(gusty.map((v) => v.gust!)),
+      gustUncounted: vals.some((v) => v.uncountedGust != null),
       gustWind: middle(gusty.map((v) => v.speed)),
       low: flow(vals),
       aloft: flow(uv.map((x) => polar(x[2]!, x[3]!))),
@@ -217,7 +220,8 @@ export function gustSentence(rows: readonly DayRow[], v?: Pick<Verdict, "word" |
   const light = rows.filter((r) => r.light);
   const has = (r: DayRow) => !!r.gust && r.gustWind != null;
   const got = light.filter(has);
-  if (!got.length) return "No model gives gusts for this day.";
+  const uncounted = light.some((r) => !has(r) && r.gustUncounted);
+  if (!got.length) return uncounted ? "The only gusts for this day are from a model whose gusts aren’t counted (see the table)." : "No model gives gusts for this day.";
   const gusty = got.map((r) => r.gust!.mid >= 20 && r.gust!.mid >= 1.5 * r.gustWind!);
   const top = Math.max(...got.map((r) => r.gust!.mid)), most = Math.max(...got.map((r) => r.gust!.hi));
   const peak = got.find((r) => r.gust!.hi === most)!;
@@ -226,7 +230,7 @@ export function gustSentence(rows: readonly DayRow[], v?: Pick<Verdict, "word" |
   const worst = big ? ` The gustiest model reaches ${speed(most)} ${atWhen(peak)}.` : "";
   // beside another model's bigger number, say whose the first one is
   const whose = big ? " in the middle model" : "";
-  const missing = gaps(light, has, "gust forecast");
+  const missing = gaps(light, has, uncounted ? "counted gust forecast" : "gust forecast");
   const tail = `${worst}${missing}`;
   const count = gusty.filter(Boolean).length;
   if (!count) return `${strong ? "Gusts" : "Not especially gusty: gusts"} to ${speed(top)}${whose}.${tail}`;
@@ -308,7 +312,7 @@ export function aloftSentence(rows: readonly DayRow[]): string {
   const change = avg(ups.slice(-third)) - avg(ups.slice(0, third));
   const gusts = got.flatMap((r) => (r.gust ? [r.gust.hi] : []));
   const gust = gusts.length ? Math.max(...gusts) : null;
-  const unsure = gusts.length < got.length ? " (gusts not known for all of the day)" : "";
+  const unsure = gusts.length < got.length ? ` (gusts not ${got.some((r) => !r.gust && r.gustUncounted) ? "counted" : "known"} for all of the day)` : "";
   // at the ground: a wind the verdict would call Good or more, not merely Light
   const good = (v: number) => !["Too light", "Light"].includes(windWord(Math.min(v, 30), null));
   const what = up >= 30 && low >= 0.5 * up && good(low) ? "Strong aloft and reaching the ground"

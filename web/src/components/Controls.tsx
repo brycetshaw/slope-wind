@@ -144,8 +144,8 @@ export function Controls({ s, set, manifest, hidden, fit = null, onAddPin }: { s
 
       <p className="credits">
         Weather: <a href="https://eccc-msc.github.io/open-data/" target="_blank" rel="noopener">ECCC MSC open data</a> (HRDPS, RDPS, GDPS),{" "}
-        <a href="https://www.nco.ncep.noaa.gov/pmb/products/rrfs/" target="_blank" rel="noopener">NOAA</a> (RRFS),{" "}
-        ECMWF IFS: Copyright © ECMWF, <a href="https://www.ecmwf.int/en/forecasts/datasets/open-data" target="_blank" rel="noopener">ECMWF open data</a>,{" "}
+        <a href="https://www.nco.ncep.noaa.gov/pmb/products/rrfs/" target="_blank" rel="noopener">NOAA</a> (RRFS{manifest?.models.gfs && <>, <a href="https://registry.opendata.aws/noaa-gfs-bdp-pds/" target="_blank" rel="noopener">GFS</a></>}),{" "}
+        ECMWF IFS{manifest?.models.aifs && " and AIFS"}: Copyright © ECMWF, <a href="https://www.ecmwf.int/en/forecasts/datasets/open-data" target="_blank" rel="noopener">ECMWF open data</a>,{" "}
         <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> (regridded).
         Stations: <a href="https://avalanche.ca/weather/stations" target="_blank" rel="noopener">Avalanche Canada</a>{" "}
         (Parks Canada, BC MoTI, Kananaskis Country),{" "}

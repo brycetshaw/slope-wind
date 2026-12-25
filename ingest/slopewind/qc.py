@@ -79,11 +79,18 @@ def _end(ts: np.ndarray, j: int) -> int:
     return int(ts[j]) + (EXTEND_H * 3600 if j == len(ts) - 1 else 0)
 
 
+# Models that say nothing about a station or an hour yet: with them in the mean, other hours came out "stuck at zero".
+# decouple.py leaves them out of its vote too.
+NO_VOTE = frozenset({"aifs", "gfs"})
+
+
 def flags(rows: list[tuple]) -> dict:
     """rows: verify.hourly_pairs rows of every model (any iterable, read once). Returns {station: [[start, end, reason]]}."""
     obs, mod = {}, {}   # mod[(station, hour)] = [sum of the models' 10 m km/h, sum at 700 hPa, count]
     bad, junk = defaultdict(set), defaultdict(set)   # impossible hours; hours with any impossible value
     for r in rows:
+        if r[0] in NO_VOTE:
+            continue
         sid, t = r[1], r[2]
         spd, gust, wdir = r[9], r[10], r[11] if len(r) > 11 else None
         if impossible(spd, gust, wdir):

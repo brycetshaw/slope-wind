@@ -16,12 +16,13 @@
 // Several models are never averaged. Too light, Light and Good are the middle model's mean (the windier of the two
 // when even); Strong and Blown out come from the model with the highest mean or gust, because one that sees too much
 // wind is worth a warning. The direction is that of the model that set the word, and the full range is always
-// returned. A model with no gusts is unknown, not calm: it adds nothing to the gust figure.
+// returned. A model with no gusts is unknown, not calm: it adds nothing to the gust figure. Some models only count on
+// days that few others reach (lib/spread notCounted).
 
 import { beaufort } from "./beaufort";
 import { atTime } from "./met";
 import { matchOf, type Match, type Spot } from "./spots"; // spots imports windWord back; both only at call time
-import { agreement, agreementText, modelValuesAt, type ModelValue } from "./spread";
+import { agreement, agreementText, BLOWN_OUT_GUST, counting, modelValuesAt, notCounted, uncountedPeak, type ModelValue } from "./spread";
 import { nights } from "./sun";
 import type { ChartSeries } from "./types";
 import { fmtSpeed, unitLabel } from "./units";
@@ -30,7 +31,7 @@ const HOUR = 3600e3;
 
 /** Mean wind and gusts (km/h) from which a spot is blown out. */
 export const BLOWN_OUT_MEAN = 45;
-export const BLOWN_OUT_GUST = 55;
+export { BLOWN_OUT_GUST };
 const blownOut = (mean: number, gust: number | null | undefined): boolean =>
   Math.round(mean) >= BLOWN_OUT_MEAN || Math.round(gust ?? 0) >= BLOWN_OUT_GUST;
 /** Gusts (km/h) that rule an hour out of a great day. Lower than BLOWN_OUT_GUST: 45 to 54 is often rideable, never great. */
@@ -69,6 +70,8 @@ export interface Verdict {
   /** Highest and lowest model gust, km/h; null: no model has gusts (unknown, not calm). */
   gust: number | null;
   gustLo: number | null;
+  /** With `gust` null: the highest gust of a model whose gusts don't count (lib/spread counting). */
+  uncountedGust: number | null;
   /** Direction the wind blows from (degrees), in the model that set the word. */
   from: number;
   suits: Suits;
@@ -96,7 +99,7 @@ function suitsOf(spot: Dirs, from: number): Suits {
 const fits = (s: Suits): boolean => s === "preferred" || s === "acceptable";
 
 /** The verdict from every model's wind at one time (lib/spread modelValuesAt); null with no model. */
-export function verdict(values: readonly Pick<ModelValue, "speed" | "from" | "gust">[], spot: Dirs, sky: Sky = "unknown"): Verdict | null {
+export function verdict(values: readonly Pick<ModelValue, "speed" | "from" | "gust" | "uncountedGust">[], spot: Dirs, sky: Sky = "unknown"): Verdict | null {
   // models tied on speed, so their order can't decide: the direction that suits least stands, then the lower bearing
   const rank = (v: { from: number }) => ["not", "unknown", "acceptable", "preferred"].indexOf(suitsOf(spot, v.from));
   const vals = values.filter((v) => Number.isFinite(v.speed))
@@ -105,6 +108,7 @@ export function verdict(values: readonly Pick<ModelValue, "speed" | "from" | "gu
   const mid = vals.find((v) => v.speed === middle(vals).speed)!, lo = vals[0]!.speed, hi = vals[vals.length - 1]!.speed;
   const gusts = vals.flatMap((v) => (v.gust != null && Number.isFinite(v.gust) ? [v.gust] : []));
   const gust = gusts.length ? Math.max(...gusts) : null, gustLo = gusts.length ? Math.min(...gusts) : null;
+  const shown = gusts.length ? [] : vals.flatMap((v) => v.uncountedGust ?? []);
   const word = windWord(mid.speed, gust, hi);
   const peak = (v: (typeof vals)[number]) => Math.max(v.speed, v.gust ?? 0);
   const setter = word === "Strong" || word === "Blown out" ? vals.reduce((a, v) => (peak(v) > peak(a) ? v : a)) : mid;
@@ -120,14 +124,14 @@ export function verdict(values: readonly Pick<ModelValue, "speed" | "from" | "gu
     : wind.agree ? `Models disagree on ${gustText}` : `${agreementText(wind)}, ${gustText}`;
 
   return {
-    word, lo, hi, gust, gustLo, from: setter.from, suits, models: vals.length, gustModels: gusts.length,
+    word, lo, hi, gust, gustLo, uncountedGust: shown.length ? Math.max(...shown) : null, from: setter.from, suits, models: vals.length, gustModels: gusts.length,
     confidence, confidenceText, sky,
     great: (word === "Good" || word === "Strong") && fits(suits) && sky === "sunny" && !tooGustyForGreat(gust) && backers * 2 >= vals.length,
   };
 }
 
 /** The whole hours of [t0, t1) with the sun up, and the nights around them. */
-function daylight(t0: number, t1: number, lat: number, lng: number): { hours: number[]; dark: [number, number][] } {
+export function daylight(t0: number, t1: number, lat: number, lng: number): { hours: number[]; dark: [number, number][] } {
   const dark = nights(t0, t1, lat, lng);
   return { hours: hoursOf(t0, t1).filter((t) => !dark.some(([a, b]) => t >= a && t < b)), dark };
 }
@@ -151,9 +155,11 @@ function skyOver(series: readonly ChartSeries[], hours: readonly number[]): Sky 
   return c < SUNNY_BELOW ? "sunny" : c >= OVERCAST_FROM ? "overcast" : "mixed";
 }
 
-/** The sky over the daylight hours of [t0, t1) (a local day, ms) at a place. */
-export const skyOf = (series: readonly ChartSeries[], place: { lat: number; lng: number }, t0: number, t1: number): Sky =>
-  skyOver(series, daylight(t0, t1, place.lat, place.lng).hours);
+/** The sky over the daylight hours of [t0, t1) (a local day, ms) at a place, from the models that count then. */
+export function skyOf(series: readonly ChartSeries[], place: { lat: number; lng: number }, t0: number, t1: number, now = Date.now()): Sky {
+  const { hours } = daylight(t0, t1, place.lat, place.lng);
+  return skyOver(counting(series, notCounted(series, hours, now)), hours);
+}
 
 export interface DayVerdict extends Verdict {
   /** The hour the verdict is for (ms), inside the stretch when there is one. */
@@ -172,6 +178,9 @@ export interface DayVerdict extends Verdict {
    * gusts. Worth saying beside a verdict whose own gust is lower. */
   peakGust: number | null;
   peakGustAt: number | null;
+  /** A daylight gust that would blow the spot out, from a model whose gusts don't count: it changes nothing but
+   * `great`, and is said. `alone`: no gust that counts is that high this day. */
+  uncountedPeak: { key: string; gust: number; alone: boolean } | null;
 }
 
 /** How good an hour is: wind you can ride from a suiting direction, then an unlisted one, then a wrong one; Strong
@@ -245,10 +254,12 @@ function comparable(rows: readonly Row[], spot: Dirs): Row[] {
 /**
  * A day's verdict at a spot: its best stretch of daylight, at least MIN_HOURS long. [t0, t1) is the local day (ms),
  * or what is left of it; `gustsFrom` is then the day's start, so gusts a model had earlier are still missed.
- * Null without daylight or without a model in it.
+ * Only the models that count on the day are looked at (lib/spread notCounted). Null without daylight or without a
+ * model in it.
  */
-export function dayVerdict(series: ChartSeries[], spot: Dirs & { lat: number; lng: number }, t0: number, t1: number, gustsFrom = t0): DayVerdict | null {
+export function dayVerdict(all: ChartSeries[], spot: Dirs & { lat: number; lng: number }, t0: number, t1: number, gustsFrom = t0, now = Date.now()): DayVerdict | null {
   const { hours, dark } = daylight(t0, t1, spot.lat, spot.lng);
+  const series = counting(all, notCounted(all, hours, now));
   const sky = skyOver(series, hours);
   const rows = hours.flatMap((t): Row[] => {
     const vals = modelValuesAt(series, t), v = verdict(vals, spot, sky);
@@ -268,6 +279,7 @@ export function dayVerdict(series: ChartSeries[], spot: Dirs & { lat: number; ln
   const lost = lostGust(series, best, gustsFrom);
   const gustsKnown = best.every((r) => r.v.gust != null);
   const peak = rows.reduce<Row | null>((a, r) => (r.v.gust != null && (!a || r.v.gust > a.v.gust!) ? r : a), null);
+  const shown = uncountedPeak(all, hours);
   return {
     ...v, at, start: isStretch ? first : null, end: isStretch ? Math.min(last + HOUR, sunset, t1) : null,
     coverage, partial, gustsLost: lost != null,
@@ -275,7 +287,8 @@ export function dayVerdict(series: ChartSeries[], spot: Dirs & { lat: number; ln
       : `${v.confidenceText}. Gusts here may be missing: ${fmtSpeed(lost)} ${unitLabel()} earlier, from a model with none now`,
     peakGust: peak?.v.gust ?? null,
     peakGustAt: peak?.t ?? null,
-    great: v.great && isStretch && !partial && (lost == null || gustsKnown) && !best.some((r) => tooGustyForGreat(r.v.gust)),
+    uncountedPeak: shown && { ...shown, alone: Math.round(peak?.v.gust ?? 0) < BLOWN_OUT_GUST },
+    great: v.great && !shown && isStretch && !partial && (lost == null || gustsKnown) && !best.some((r) => tooGustyForGreat(r.v.gust)),
   };
 }
 

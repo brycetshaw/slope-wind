@@ -268,14 +268,32 @@ export async function seriesAt(manifest: Manifest, model: string, nx: number, ny
   return { times: mm.times, u10: sc(u10), v10: sc(v10), u700: sc(u700), v700: sc(v700) };
 }
 
-const hgtCache = new Map<string, Promise<Int16Array>>();
+/** A read that failed is asked for again only after this long. */
+export const RETRY_AFTER_MS = 60e3;
+/** Reads kept at once: a list of pins asks for every model at each of them, at every time step. */
+const KEEP_READS = 1000;
+export type Reads<T> = Map<string, { p: Promise<T>; failed: number | null }>;
+
+/** The read kept under k, or a new one. A failure is kept too, for RETRY_AFTER_MS, and then read once more. */
+export function kept<T>(reads: Reads<T>, k: string, load: () => Promise<T>): Promise<T> {
+  const old = reads.get(k);
+  if (old && (old.failed == null || Date.now() - old.failed < RETRY_AFTER_MS)) return old.p;
+  if (reads.size >= KEEP_READS) reads.delete(reads.keys().next().value!);
+  const read = { p: load(), failed: null as number | null };
+  read.p.catch(() => { read.failed = Date.now(); });
+  reads.set(k, read);
+  return read.p;
+}
+
+const hgtReads: Reads<Int16Array> = new Map();
 /** Model ground height (m) at a point, from met/{model}/hgt.bin. */
 export async function modelHeightAt(manifest: Manifest, model: string, nx: number, ny: number): Promise<number> {
-  if (!hgtCache.has(model)) {
-    hgtCache.set(model, bin(`met/${model}/hgt.bin`).then((b) => new Int16Array(b.buffer, b.byteOffset, b.length / 2)));
-  }
-  const a = await hgtCache.get(model)!;
   const g = manifest.grid;
+  const a = await kept(hgtReads, model, async () => {
+    const b = await bin(`met/${model}/hgt.bin`);
+    if (b.length !== g.nx * g.ny * 2) throw new Error("stale");
+    return new Int16Array(b.buffer, b.byteOffset, b.length / 2);
+  });
   const { cx, cy, wx, wy } = cellPos(g, nx, ny);
   const z = (x: number, y: number) => a[y * g.nx + x];
   return (z(cx, cy) * (1 - wx) + z(cx + 1, cy) * wx) * (1 - wy) + (z(cx, cy + 1) * (1 - wx) + z(cx + 1, cy + 1) * wx) * wy;

@@ -36,7 +36,7 @@ import numpy as np
 
 from . import archive, calib, gap, grib, met, series, snow, stability, stations, tiles, verify
 from . import grid as G
-from .sources import ENABLED, LEVELS, MODELS, Http, NotAvailable, Outage, OutOfTime, QuickHttp, utcnow
+from .sources import ENABLED, LEVELS, MODELS, Http, Later, NotAvailable, Outage, OutOfTime, QuickHttp, utcnow
 from .store import DATA, WIND_SCALE, read_json, remove, write_bin, write_json
 
 log = logging.getLogger(__name__)
@@ -476,6 +476,11 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
     samplers = [x for x in (sampler, pin_sampler) if x and x.ids]
     hgt = _read_hgt(model_key)
     tmp = Path(tempfile.mkdtemp(prefix=f"sw-{model_key}-"))
+
+    def missing(e: Exception, what: str):
+        if not isinstance(e, Later):  # that one is asked for again next pass
+            failed.add(what)
+
     try:
         for run in model.recent_runs(now, LOOKBACK_H):
             stats["runs_checked"] += 1
@@ -512,7 +517,7 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
                         stats["mslp_hours"] += 1
                     except (NotAvailable, ValueError, RuntimeError) as e:
                         log.warning("%s %s f%03d mslp: %s", model_key, rk, lead, e)
-                        failed.add(f"{rk}f{lead}p")
+                        missing(e, f"{rk}f{lead}p")
                     try:  # surface pressure goes with it (gap flow at the valley floor)
                         store_psfc(model_key, valid, grib.warp(str(model.fetch_psfc(http, run, lead, tmp)))[0])
                         psfchours[_key(valid)] = [rk, lead]
@@ -526,7 +531,7 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
                         stats["gust_hours"] += 1
                     except (NotAvailable, ValueError, RuntimeError) as e:
                         log.warning("%s %s f%03d gust: %s", model_key, rk, lead, e)
-                        failed.add(f"{rk}f{lead}g")
+                        missing(e, f"{rk}f{lead}g")
                 if need_c:
                     try:
                         met.store_cloud(model_key, _key(valid), met.load_cloud(model.fetch_cloud(http, run, lead, tmp)))
@@ -534,7 +539,7 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
                         stats["cloud_hours"] += 1
                     except (NotAvailable, ValueError) as e:
                         log.warning("%s %s f%03d cloud: %s", model_key, rk, lead, e)
-                        failed.add(f"{rk}f{lead}c")
+                        missing(e, f"{rk}f{lead}c")
                 if need_m:
                     try:
                         if not met.hgt_path(model_key).exists():
@@ -550,7 +555,7 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
                         stats["met_hours"] += 1
                     except NotAvailable as e:
                         log.warning("%s %s f%03d met: %s", model_key, rk, lead, e)
-                        failed.add(f"{rk}f{lead}m")
+                        missing(e, f"{rk}f{lead}m")
                     except ValueError as e:
                         log.warning("%s %s f%03d met: %s", model_key, rk, lead, e)
                 if not need_w:
@@ -565,7 +570,7 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
                         stats["rotation"][level] = info
                 except NotAvailable as e:
                     log.warning("%s %s f%03d: %s", model_key, rk, lead, e)
-                    failed.add(f"{rk}f{lead}")  # a complete run missing a file won't grow it later
+                    missing(e, f"{rk}f{lead}")  # a complete run missing a file won't grow it later
                     continue
                 store_hour(model_key, valid, *uv["10m"], *uv["700"])
                 hours[_key(valid)] = [rk, lead]

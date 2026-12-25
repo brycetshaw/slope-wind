@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { dayStart } from "./chart";
+import { dayStart, hoursOfDay } from "./chart";
+import { dayRows, gustSentence } from "./dayview";
 import { SITES } from "./provisional";
-import { dirsAt, gustWords, judgeDay, speedBehind } from "./spotsummary";
+import { dayCounts, dirsAt, gustsText, uncountedText, gustWords, judgeDay, speedBehind } from "./spotsummary";
+import { agreementAt, counting, modelValuesAt } from "./spread";
 import type { ChartSeries } from "./types";
 import { verdict } from "./verdict";
 
@@ -54,6 +56,68 @@ describe("judgeDay", () => {
       expect(v).toMatchObject({ word: "Good", gustsLost: true, great: false });
       expect(v.confidenceText).toContain("60 km/h earlier");
     }
+  });
+});
+
+describe("AIFS and GFS stand in only from day 4, on days few other models reach", () => {
+  const place = { lat: 51.05, lng: -115.18, acceptable: ["W" as const], preferred: [] };
+  const day = dayStart(Date.parse("2026-12-26T19:00:00Z")), two = [day, hoursOfDay(day).at(-1)! + HOUR];
+  const now = day - 72 * HOUR; // the two days are 3 and 4 from today
+  const noon = (d: number) => two[d]! + 12 * HOUR;
+  /** Hourly to `end`: wind and sky the same throughout. */
+  const model = (key: string, speed: number, cloud: number, end = noon(1) + 11 * HOUR): ChartSeries => {
+    const times = Array.from({ length: (end - day) / HOUR + 1 }, (_, i) => day + i * HOUR);
+    const all = (v: number) => times.map(() => v);
+    return { key, label: key, color: "", times, speed: all(speed), from: all(270), gust: all(speed + 5), ctimes: times, cloud: all(cloud) };
+  };
+  // three of the usual models reach the first day; RDPS ends in the second morning, with under half its daylight
+  const usual = [model("rdps", 25, 95, noon(1) - 2 * HOUR), model("gdps", 25, 5), model("ecmwf", 25, 5)];
+  const series = [...usual, model("aifs", 5, 95), model("gfs", 5, 95)];
+  const judge = (s: ChartSeries[], d: number) => judgeDay(s, place, two[d]!, two[d]! + 24 * HOUR, now);
+
+  it("changes nothing on a day three others reach: word, sky, great, agreement", () => {
+    expect(judge(series, 0)).toEqual(judge(usual, 0));
+    expect(judge(series, 0)).toMatchObject({ word: "Good", great: true, sky: "sunny", models: 3, confidence: "agree" });
+  });
+
+  it("counts them for the whole of a day fewer reach, its first hours included", () => {
+    expect(judge(series, 1)).toMatchObject({ great: false, sky: "overcast", confidence: "disagree" });
+    const skip = dayCounts(series, place, now);
+    expect([...skip(noon(0))]).toEqual(["aifs", "gfs"]);
+    // RDPS still has wind at 9 a.m., so five models then
+    expect(agreementAt(counting(series, skip(noon(1) - 3 * HOUR)), noon(1) - 3 * HOUR)!.n).toBe(5);
+  });
+
+  it("shows GFS's gusts without counting them, and does not call them missing", () => {
+    // GFS alone sees gusts of 60, on a day it counts
+    const gfs = { ...model("gfs", 25, 5), gust: model("gfs", 60, 5).speed! };
+    const v = judge([...usual.slice(1), gfs], 1)!;
+    expect(v).toMatchObject({ word: "Good", gust: 30, peakGust: 30, gustsLost: false, models: 3, gustModels: 2, confidence: "agree" });
+    // no other model has gusts: said to be there and not counted, never "none"
+    const alone = counting([{ ...usual[2]!, gust: undefined }, gfs], new Set()), at = noon(1);
+    expect(gustsText(verdict(modelValuesAt(alone, at), place)!)).toBe("gusts 60, not counted");
+    expect(gustSentence(dayRows(alone, place, two[1]!))).toMatch(/aren’t counted/);
+  });
+
+  it("leaves days 0 to 3 to the others, unless none of them has any wind", () => {
+    const only = [usual[2]!, ...series.slice(3)];
+    expect(judge(only, 0)).toEqual(judge([usual[2]!], 0));
+    expect(judge(series.slice(3), 0)!.models).toBe(2);
+  });
+
+  it("never lets a stand-in without a fit of its own decide a day", () => {
+    const raw = series.slice(3).map((s) => ({ ...s, unfitted: true, gust: model(s.key, 75, 5).speed! }));
+    const usualOnly = judge([usual[2]!], 1)!;
+    expect(judge([usual[2]!, ...raw], 1)).toEqual(usualOnly);
+    expect(judge(raw, 1)).toBeNull();
+  });
+
+  it("lets an uncounted gust over the limit stop a great day, and says it", () => {
+    const gfs = { ...model("gfs", 5, 95), gust: model("gfs", 75, 5).speed! }, calm = judge(usual, 0)!;
+    const v = judge([...usual, gfs], 0)!;
+    expect({ ...v, great: true, uncountedPeak: null }).toEqual(calm);
+    expect([calm.great, v.great, uncountedText(v)]).toEqual([true, false, "GFS alone: gusts to 75"]);
+    expect(judge([...usual, { ...gfs, gust: gfs.gust.map(() => 54) }], 0)).toEqual(calm);
   });
 });
 
