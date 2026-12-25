@@ -23,7 +23,7 @@ describe("tierOf", () => {
     expect(tierOf(spot("n", ["N"]), { from: 330, speed: FRESH })).toBe(1); // wraps round north
   });
 
-  it("needs a kiteable wind (Beaufort 3 to 8) and some wind data", () => {
+  it("needs a rideable wind (12 km/h up to blown out) and some wind data", () => {
     expect(tierOf(minnewanka, { from: 90, speed: 8 })).toBe(2); // force 2
     expect(tierOf(minnewanka, { from: 90, speed: 90 })).toBe(2); // force 10
     expect(tierOf(minnewanka, { from: 90, speed: 12 })).toBe(0); // force 3

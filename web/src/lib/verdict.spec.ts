@@ -50,6 +50,13 @@ describe("verdict", () => {
     expect(at(8, 270, "sunny")).toMatchObject({ word: "Too light", great: false });
   });
 
+  it("takes the direction from the model that set the word, and never calls one outlier great", () => {
+    const EAST = { acceptable: ["E"] as Dir[], preferred: [] as Dir[] };
+    expect(verdict([m(5, 8, 90), m(6, 9, 90), m(30, 42, 270)], EAST, "sunny")).toMatchObject({ word: "Strong", from: 270, suits: "not", great: false });
+    expect(verdict([m(5), m(5), m(5), m(5), m(39)], WEST, "sunny")).toMatchObject({ word: "Strong", suits: "acceptable", great: false });
+    expect(verdict([m(5), m(25)], WEST, "sunny")!.great).toBe(true); // half of them is enough
+  });
+
   it("agrees with the spot list for one model", () => {
     for (const w of [m(8), m(15), m(25, 30), m(25, 41), m(25, 50), m(60)]) {
       expect(tierOf(WEST, w) < 2).toBe(["Light", "Good", "Strong"].includes(verdict([w], WEST)!.word));
@@ -68,7 +75,7 @@ describe("a day", () => {
   it("takes the best daylight stretch, ignoring good wind at night", () => {
     const d = dayVerdict([series((h) => (h < 8 ? 30 : h >= 11 && h < 14 ? 25 : 5), () => 10)], spot, T0, T1)!;
     expect(d).toMatchObject({ word: "Good", great: true, blownOutHours: 0 });
-    expect([d.start, d.at, d.end].map(hour)).toEqual([11, 12, 14]);
+    expect([d.start!, d.at, d.end!].map(hour)).toEqual([11, 12, 14]);
     expect(dayVerdict([series((h) => (h < 8 ? 30 : 5))], spot, T0, T1)!.word).toBe("Too light");
   });
 
@@ -84,5 +91,44 @@ describe("a day", () => {
     expect(sky(() => 95)).toBe("overcast");
     expect(sky(() => null)).toBe("unknown");
     expect(dayVerdict([], spot, T0, T1)).toBeNull();
+  });
+
+  // a model with a value every `step` hours from midnight up to and including hour `until`
+  const model = (key: string, step: number, until: number, speed: (h: number) => number, gust: (h: number) => number | null = () => null): ChartSeries => {
+    const hs = Array.from({ length: 25 }, (_, h) => h).filter((h) => h % step === 0 && h <= until), ts = hs.map((h) => T0 + h * H);
+    return { key, label: key, color: "", times: ts, speed: hs.map(speed), from: hs.map(() => 270), gust: hs.map(gust), ctimes: times, cloud: times.map(() => 5) };
+  };
+
+  it("gives a normal verdict from 3 h and 6 h steps, ending by sunset", () => {
+    for (const s of [[model("a", 6, 24, () => 25)], [model("a", 3, 24, () => 25), model("b", 6, 24, () => 28)]]) {
+      const d = dayVerdict(s, spot, T0, T1)!;
+      expect(d).toMatchObject({ word: "Good", great: true, coverage: 1, partial: false, gustsLost: false });
+      expect(hour(d.start!)).toBe(9);
+      expect(hour(d.end!)).toBeGreaterThan(16.4);
+      expect(hour(d.end!)).toBeLessThan(16.8);
+      expect(d.at >= d.start! && d.at < d.end!).toBe(true);
+    }
+  });
+
+  it("does not improve because a windier or gustier model ran out", () => {
+    const rrfs = model("rrfs", 1, 24, () => 25);
+    expect(dayVerdict([model("hrdps", 1, 12, () => 24, () => 50), rrfs], spot, T0, T1)).toMatchObject({ word: "Blown out", gust: 50, great: false });
+    // the same calm wind, less one model: the stretch still runs on, and speaks with the gusts it had
+    const d = dayVerdict([model("hrdps", 1, 12, () => 24, () => 30), rrfs], spot, T0, T1)!;
+    expect(d).toMatchObject({ word: "Good", gust: 30, great: true });
+    expect(hour(d.end!)).toBeGreaterThan(16);
+  });
+
+  it("says when blown-out gusts earlier in the day are missing from the stretch", () => {
+    const d = dayVerdict([model("hrdps", 1, 9, () => 24, () => 50), model("rrfs", 1, 24, () => 25)], spot, T0, T1)!;
+    expect(d).toMatchObject({ word: "Good", gust: null, gustsLost: true, great: false });
+    expect(d.confidenceText).toContain("50 km/h earlier");
+  });
+
+  it("marks a day whose forecast ends early as partial, and one hour as no stretch", () => {
+    expect(dayVerdict([model("a", 1, 9, () => 25)], spot, T0, T1)).toMatchObject({ word: "Good", partial: true, coverage: 1 / 8, start: null, end: null, great: false });
+    const noon = dayVerdict([model("a", 3, 12, () => 25)], spot, T0, T1)!;
+    expect(noon).toMatchObject({ coverage: 0.5, partial: false });
+    expect(hour(noon.end!)).toBe(13);
   });
 });

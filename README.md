@@ -281,9 +281,9 @@ LAN only for now (`http://cube:8097`).
   (`web/src/lib/provisional.json`: 35 researched kite-skiing candidates, with directions, reasons, details and sources;
   "Add to pins" makes a shared pin, "Bad idea" hides it in this browser's localStorage, with undo). A site that is
   dismissed, or within 1 km or has the same name as a pin, isn't listed separately. A compass badge shows the directions
-  a spot works in (lit) and the really good ones (bright), with a needle for the wind now. Spots with kiteable wind
-  (Beaufort 3-8) from within 45 degrees of an acceptable direction sort into "Good now", preferred matches first
-  (`web/src/lib/spots.ts`). A provisional site's `winds` are its acceptable directions; a pin never given any borrows the
+  a spot works in (lit) and the really good ones (bright), with a needle for the wind now. Spots with rideable wind
+  (mean 12 km/h or more, under 45; `web/src/lib/verdict.ts`) from within 45 degrees of an acceptable direction sort into
+  "Good now", preferred matches first (`web/src/lib/spots.ts`). A provisional site's `winds` are its acceptable directions; a pin never given any borrows the
   nearest site's within 1 km. Wind and slope numbers are for the selected time and model; clicking flies there.
   Provisional sites are drawn on the map as dashed circles, thinned to one per 24 px (`prov=0` in the URL hides them).
   Not verified spots: Jasper bans land kiting, Banff/Yoho/Kootenay need a check.
