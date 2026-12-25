@@ -65,7 +65,7 @@ function describe(d: DayVerdict, day: string): string {
   const speed = fmtSpeed(d.lo) === fmtSpeed(d.hi) ? fmtSpeed(d.hi) : `${fmtSpeed(d.lo)} to ${fmtSpeed(d.hi)}`;
   return [
     `${day}: ${d.great
-      ? `Great day (${word === d.word ? `${word.toLowerCase()} wind` : word.toLowerCase()}, sunny)`
+      ? `Great day (${word === d.word ? `${word.toLowerCase()} wind` : word.toLowerCase()}, sunny)${d.gustsLost ? ", but gusts may be missing" : ""}`
       : `${word}${d.sky === "unknown" ? "" : `, ${d.sky}`}`}`,
     `${speed} ${unitLabel()} from ${compass(d.from)}${d.suits === "not" ? ", not a direction this spot works in" : ""}`,
     d.gust == null ? "gust unknown" : `gusts to ${fmtSpeed(d.gust)} ${unitLabel()}`,

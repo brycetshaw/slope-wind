@@ -125,6 +125,7 @@ export function SpotSummary({ lat, lng, pin, series, t, setTime, loading, failed
             <div className="ss-great">
               <span aria-hidden="true">☀</span> <b>Great day</b>
               {day.start != null && ` ${hourText.format(day.start)} to ${hourText.format(day.end!)}`}
+              {day.gustsLost && <span className="ss-warn"> · gusts may be missing</span>}
             </div>
           )}
           <Direction v={v} />
@@ -148,6 +149,7 @@ export function SpotSummary({ lat, lng, pin, series, t, setTime, loading, failed
               {/* from force 6, whatever the word: "Too light 6 km/h" alone would hide gusts of 50 */}
               {dv.gust != null && beaufort(dv.gust) >= 6 && <span>gusts {fmtSpeed(dv.gust)}</span>}
               {dv.great && <span className="ss-sun"><span aria-hidden="true">☀</span> Great</span>}
+              {dv.great && dv.gustsLost && <span className="ss-lost">gusts may be missing</span>}
               {dv.partial && <span className="ss-part">part of day</span>}
             </button>
           ))}

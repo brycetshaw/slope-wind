@@ -695,7 +695,7 @@ total-wind panel. The reader judges which fits the spot.
 
 The point view opens on a summary (`components/SpotSummary`): a word for the wind at the selected time
 (Too light, Light, Good, Strong, Blown out; `lib/verdict.ts`: blown out from 55 km/h in the gusts or 45 in
-the mean, Strong from 39 in either when some model has 12 of mean wind; never great with gusts of 45 or more) beside the speed and gusts, whether the
+the mean, Strong from 39 in either when some model has 12 of mean wind; a great day's hours all gust under 45) beside the speed and gusts, whether the
 direction suits the pin, whether the models agree, the weather, a pin's reference station if it names one,
 and a strip of day verdicts with the direction the wind comes from, ✕ where the spot doesn't work in it (tap one to go to that day; a sun marks a great day, and a day the forecast only
 partly covers is labelled; today is judged from the current hour on). A provisional site has its researched
