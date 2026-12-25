@@ -323,8 +323,8 @@ LAN only for now (`http://cube:8097`).
   that fails, or has another length than the manifest says, is read again after 30 s, 60 s, then every 2 min (not while
   the page is hidden), and its rows say "data missing" with a Retry until then. 26 pins on 25 blocks, 25 Dec: 350
   requests, 7 MB as sent, 15 MB unpacked.
-- Files (`lib/data.ts` `file`): every `series/` and `met/` file is read once per manifest and kept (800 files, least
-  recently asked for go first; `hgt.bin` across manifests), so the point view, its weather, the pins and the outlook
+- Files (`lib/data.ts` `file`): every `series/` and `met/` file is read once per manifest and kept (64 MB, least
+  recently asked for go first, never those of the open view; `hgt.bin` across manifests), so the point view, its weather, the pins and the outlook
   share them. A failed one waits 30 s, 60 s, then 2 min before it is asked for again, whoever asks. The open spot's
   series (`hooks/queries.ts`) are always worked out afresh from one manifest's files, never merged: a newer manifest
   takes over when all of it is there, or after one re-read if it has wind; after a minute behind, a line says so. What

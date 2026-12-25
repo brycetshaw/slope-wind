@@ -239,17 +239,59 @@ export function cellPos(g: Grid, nx: number, ny: number): { cx: number; cy: numb
 export const retryAfter = (failures: number): number => [30e3, 60e3][failures - 1] ?? 120e3;
 /** The wait after a second failure. */
 export const RETRY_AFTER_MS = retryAfter(2);
-/** Files kept: the least recently asked for go first. */
-const KEEP_FILES = 800;
-interface Kept { p: Promise<Uint8Array>; failures: number; failedAt: number | null }
+/**
+ * Bytes of files kept, the least recently asked for going first: the hard limit on what this holds. What an open view
+ * is showing (holdSpot) is never dropped, and is far smaller. Failed reads hold no bytes and don't count.
+ */
+const KEEP_BYTES = 64e6;
+/** Records kept, failed reads included, so that a long visit offline doesn't pile them up. */
+const KEEP_RECORDS = 5000;
+interface Kept { p: Promise<Uint8Array>; failures: number; failedAt: number | null; bytes: number }
 const files = new Map<string, Kept>();
+let total = 0;
+const holds = new Set<(key: string) => boolean>();
 let stale: () => void = () => {};
-/** `f` is called when a file has another length than the manifest says: the data changed under us. */
+/** The manifests and rounds of reading a new manifest has been asked for. */
+const asked = new Set<string>();
+
+/**
+ * `f` is called when a file has another length than the manifest says (the data changed under us): once per manifest
+ * and round of reading, however many files say so.
+ */
 export const onStaleFile = (f: () => void): void => { stale = f; };
+
+function drop(key: string): void {
+  total -= files.get(key)?.bytes ?? 0;
+  files.delete(key);
+}
 /** Forget every file (tests: what a file holds changes only with its manifest). */
-export const clearFiles = (): void => files.clear();
+export const clearFiles = (): void => { files.clear(); asked.clear(); total = 0; };
 /** Read this one again at the next asking, without waiting. */
-export const forgetFile = (updated: string, path: string): void => { files.delete(`${updated}|${path}`); };
+export const forgetFile = (updated: string, path: string): void => drop(`${updated}|${path}`);
+
+/**
+ * Keep the files of one spot under this manifest, and the model heights, for as long as a view shows them; call the
+ * result to let go.
+ */
+export function holdSpot(manifest: Manifest, nx: number, ny: number): () => void {
+  const B = manifest.series_block, { cx, cy } = cellPos(manifest.grid, nx, ny);
+  const blocks = new Set([cx, cx + 1].flatMap((x) => [cy, cy + 1].map((y) => `${Math.floor(x / B)}_${Math.floor(y / B)}`)));
+  const held = (key: string): boolean => {
+    const [updated, path] = key.split("|") as [string, string];
+    if (updated === "") return true; // the ground height, the same file for every manifest
+    const block = /^series\/[^/]+\/[gmc]?(\d+_\d+)\.bin$/.exec(path)?.[1];
+    return updated === manifest.updated && !!block && blocks.has(block);
+  };
+  holds.add(held);
+  return () => { holds.delete(held); };
+}
+
+function trim(): void {
+  for (const [key, kept] of files) {
+    if (total <= KEEP_BYTES) return;
+    if (kept.bytes && ![...holds].some((held) => held(key))) drop(key);
+  }
+}
 
 /**
  * A data file of `length` bytes under the manifest stamped `updated`: read once and kept. After a failure (a wrong
@@ -262,15 +304,22 @@ export function file(updated: string, path: string, length: number): Promise<Uin
     files.set(k, old);
     return old.p;
   }
-  const kept = { failures: old?.failures ?? 0, failedAt: null } as Kept;
+  const kept: Kept = { p: undefined as unknown as Promise<Uint8Array>, failures: old?.failures ?? 0, failedAt: null, bytes: 0 };
   kept.p = bin(path).then((b) => {
     if (b.length === length) return b;
-    stale();
+    const round = `${updated}|${kept.failures}`;
+    if (!asked.has(round)) { asked.add(round); stale(); }
     throw new Error("stale");
   });
-  kept.p.catch(() => { kept.failures++; kept.failedAt = Date.now(); });
-  files.delete(k);
-  if (files.size >= KEEP_FILES) files.delete(files.keys().next().value!);
+  kept.p.then((b) => {
+    if (files.get(k) !== kept) return;
+    total += (kept.bytes = b.length);
+    trim();
+  }, () => { kept.failures++; kept.failedAt = Date.now(); });
+  drop(k);
+  if (files.size >= KEEP_RECORDS) {
+    for (const [key, x] of files) if (x.failedAt != null) { drop(key); break; }
+  }
   files.set(k, kept);
   return kept.p;
 }

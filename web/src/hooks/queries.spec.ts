@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { clearFiles } from "../lib/data";
+import { clearFiles, file, holdSpot, onStaleFile } from "../lib/data";
 import { choiceOf } from "../lib/pipeline";
 import { pointSeries } from "../lib/point";
 import type { Manifest } from "../lib/types";
@@ -72,4 +72,28 @@ it("asks for a failing file at most four times in five minutes", async () => {
   let shown = await view(null, "1");
   for (let s = 1; s <= 300; s++) { after(1); shown = await view(shown, "1"); }
   expect(asked.filter((u) => u.startsWith("a/g"))).toHaveLength(4);
+});
+
+it("never drops what the open view shows, however much else is read while a new manifest fails", async () => {
+  let shown = await view(null, "1");
+  const release = holdSpot(shown.manifest, 0.1765, 0.3371);
+  // far more than the files kept: another tab's reading, then the new manifest's files failing
+  vi.stubGlobal("fetch", async (url: string) => (url.includes("other") ? new Response(new Uint8Array(1e6)) : new Response("", { status: 502 })));
+  for (let i = 0; i < 80; i++) await file("2", `series/other/${i}_0.bin`, 1e6);
+  for (const s of [0, 30, 120]) { after(s); shown = await view(shown, "2"); }
+  expect([shown.manifest.updated, shown.series.filter((s) => s.speed).length]).toEqual(["1", 2]);
+  release();
+});
+
+it("asks for the manifest once per manifest and round, however many files have the wrong length", async () => {
+  let reads = 0;
+  onStaleFile(() => reads++);
+  vi.stubGlobal("fetch", async () => new Response(new Uint8Array(2)));
+  const all = () => Promise.all(Array.from({ length: 30 }, (_, i) => file("1", `series/a/${i}_0.bin`, 4).catch(() => {})));
+  await all();
+  await all(); // within the wait: nothing is read
+  expect(reads).toBe(1);
+  after(30);
+  await all();
+  expect(reads).toBe(2);
 });

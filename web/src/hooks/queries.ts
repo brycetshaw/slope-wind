@@ -4,7 +4,7 @@
 
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { loadManifest, onStaleFile, retryAfter, toNorm } from "../lib/data";
+import { holdSpot, loadManifest, onStaleFile, retryAfter, toNorm } from "../lib/data";
 import { fromFile, loadPinFile, pinKey, pinQuery, readKept, terrainVersion, writeKept, type PinTerrain } from "../lib/pinterrain";
 import { needKey, snowAt, windAt, type Need, type SnowFrame } from "../lib/frames";
 import { choiceKey, type Choice, type Reading } from "../lib/pipeline";
@@ -168,8 +168,10 @@ export function usePointSeries(manifest: Manifest | null, spot: SpotQuery | null
     staleTime: Infinity,
     gcTime: 5 * MIN,
   });
-  // whether what is on screen has been behind a newer manifest for over a minute
   const on = q.data?.manifest ?? null;
+  // the files behind what is on screen stay, whatever else is read: a correction can be changed, and offline
+  useEffect(() => (on && spot ? holdSpot(on, spot.nx, spot.ny) : undefined), [on?.updated, spot?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // whether what is on screen has been behind a newer manifest for over a minute
   const behind = !!on && !!manifest && on.updated !== manifest.updated;
   const [late, setLate] = useState(false);
   useEffect(() => {
