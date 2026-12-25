@@ -140,6 +140,11 @@ export function SpotSummary({ lat, lng, pin, series, t, setTime, loading, failed
               <span className="ss-wd">{fmtDayTick(d)}</span>
               <b>{gustWords(dv).short}</b>
               <span>{fmtSpeed(speed)} {unitLabel()}</span>
+              {dv.hi >= 2 && (
+                <span className={dv.suits === "not" ? "ss-from not" : "ss-from"}>
+                  {dv.suits === "not" && <span role="img" aria-label="wrong direction">✕ </span>}from {compass(dv.from)}
+                </span>
+              )}
               {/* the word came from the gusts, or may have: show them, or "Blown out 8 km/h" reads as a mistake */}
               {(dv.word === "Strong" || dv.word === "Blown out") && dv.gust != null && <span>gusts {fmtSpeed(dv.gust)}</span>}
               {dv.great && <span className="ss-sun"><span aria-hidden="true">☀</span> Great</span>}

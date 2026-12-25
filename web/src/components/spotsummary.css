@@ -23,6 +23,8 @@
 .ss-days button[aria-pressed=true] { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
 .ss-days button.partial { border-style: dashed; background: none; color: var(--text-2); }
 .ss-days b { font-size: 13px; white-space: nowrap; }
+.ss-from { white-space: nowrap; }
+.ss-from.not { color: #ff9a8c; }
 .ss-wd, .ss-part { color: var(--text-2); font-size: 11.5px; }
 .ss-sun { color: #ffd35a; font-weight: 600; }
 .ss-lost { max-width: 84px; color: #f2c46b; font-size: 11px; line-height: 1.2; }

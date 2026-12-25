@@ -6,10 +6,10 @@
 //   Too light  mean wind under force 3 (under 12)
 //   Light      force 3 (12-19)
 //   Good       force 4 and 5 (20-38)
-//   Strong     force 6 (39 and up) in the mean or the gusts. Gusts alone don't make it Strong when no model has
+//   Strong     force 6 (39 and up) in the mean or the gusts, short of blown out. Gusts alone don't make it Strong when no model has
 //              12 of mean wind: gusts over a near calm are not kiteable, so the word stays and the gust figure tells.
-//   Blown out  BLOWN_OUT (45) and up in the gusts, whatever the mean. A mean of 45 gusts at least that, so it counts
-//              too: this is stricter at the top than kiteable() (force 8, 74), which only sees the mean.
+//   Blown out  BLOWN_OUT_GUST (55) and up in the gusts, whatever the mean, or BLOWN_OUT_MEAN (45) and up in the
+//              mean: this is stricter at the top than kiteable() (force 8, 74), which only sees the mean.
 //
 // Several models are never averaged. Too light, Light and Good are the middle model's mean (the windier of the two
 // when even); Strong and Blown out come from the model with the highest mean or gust, because one that sees too much
@@ -26,8 +26,11 @@ import { fmtSpeed, unitLabel } from "./units";
 
 const HOUR = 3600e3;
 
-/** Gusts (km/h) from which a spot is blown out. */
-export const BLOWN_OUT = 45;
+/** Mean wind and gusts (km/h) from which a spot is blown out. */
+export const BLOWN_OUT_MEAN = 45;
+export const BLOWN_OUT_GUST = 55;
+const blownOut = (mean: number, gust: number | null | undefined): boolean =>
+  Math.round(mean) >= BLOWN_OUT_MEAN || Math.round(gust ?? 0) >= BLOWN_OUT_GUST;
 /** Mean total cloud (%) over the daylight hours: sunny below the first, overcast from the second. */
 export const SUNNY_BELOW = 30;
 export const OVERCAST_FROM = 85;
@@ -43,8 +46,8 @@ type Dirs = Pick<Spot, "acceptable" | "preferred">;
 /** The word for a mean wind and gust (null: unknown). With several models: the middle mean, the highest gust, and
  * the highest mean as `hi`. */
 export function windWord(speed: number, gust: number | null | undefined, hi = speed): Word {
+  if (blownOut(hi, gust)) return "Blown out";
   const peak = Math.max(hi, gust ?? 0);
-  if (Math.round(peak) >= BLOWN_OUT) return "Blown out";
   if (beaufort(peak) >= 6 && beaufort(hi) >= 3) return "Strong";
   const n = beaufort(speed);
   return n >= 4 ? "Good" : n === 3 ? "Light" : "Too light";
@@ -271,7 +274,7 @@ function lostGust(series: ChartSeries[], stretch: readonly Row[], t0: number): n
   for (const t of hoursOf(t0, stretch[stretch.length - 1]!.t + 1)) {
     const gusts = new Map(modelValuesAt(series, t).map((m) => [m.key, m.gust]));
     if (inStretch.has(t)) for (const [k, g] of seen) if (gusts.get(k) == null) lost = Math.max(lost ?? 0, g);
-    for (const [k, g] of gusts) if (g != null && Math.round(g) >= BLOWN_OUT) seen.set(k, Math.max(seen.get(k) ?? 0, g));
+    for (const [k, g] of gusts) if (g != null && blownOut(0, g)) seen.set(k, Math.max(seen.get(k) ?? 0, g));
   }
   return lost;
 }
