@@ -29,6 +29,12 @@ describe("tierOf", () => {
     expect(tierOf(minnewanka, { from: 90, speed: 12 })).toBe(0); // force 3
     expect(tierOf(minnewanka, null)).toBe(2);
   });
+
+  it("does not call a blown-out spot good, and treats missing gusts as unknown", () => {
+    expect(tierOf(minnewanka, { from: 90, speed: 22, gust: 47 })).toBe(2);
+    expect(tierOf(minnewanka, { from: 90, speed: 22, gust: 41 })).toBe(0); // strong, still kiteable
+    expect(tierOf(minnewanka, { from: 90, speed: 22, gust: null })).toBe(0);
+  });
 });
 
 describe("rankSpots", () => {
