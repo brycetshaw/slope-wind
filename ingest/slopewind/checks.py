@@ -495,12 +495,20 @@ class _Upstream:
         return r
 
 
+class _Killed(BaseException):
+    """Stands in for a SIGKILL: no `except Exception` sees it."""
+
+
 def precip_selfcheck() -> list[tuple[str, bool]]:
     """Offline: whole ingest passes over steady rain, for hourly and 3-hourly models, summed as
-    web/src/lib/met.ts does (each rate covers the time since the frame before)."""
+    web/src/lib/met.ts does (each rate covers the time since the frame before). Then what a browser
+    sees while passes run, fail and are killed."""
     import contextlib
     import json
+    import errno
     import logging
+    import os
+    import shutil
     import tempfile
     import urllib.request
     from dataclasses import replace
@@ -711,4 +719,267 @@ def precip_selfcheck() -> list[tuple[str, bool]]:
             mm["met"][k(12)] = [k(12), 0, k(0)]
             res.append(("a stored rate that no longer matches the gap is taken back",
                         ingest.apply_precip(key, mm) == 1 and mm["met"][k(12)] == [k(12), 0]))
+        MODELS[key] = models[key]
+
+        # The manifest and the files it stands for (F1), as a browser would load them.
+        def wrong():
+            """What the manifest on disk promises and the files don't hold: series of another length, hours gone."""
+            out = []
+            root = ingest.DATA
+            for x, mm in json.loads((root / "manifest.json").read_text())["models"].items():
+                for kind, (field, pre, planes) in {"wind": ("hours", "", 4), "met": ("met", "m", 4),
+                                                   "cloud": ("cloud", "c", 4), "gust": ("gust", "g", 1)}.items():
+                    n = len(mm[field])
+                    for b in ("0_0", "1_1") if n else ():
+                        p = root / "series" / x / f"{pre}{b}.bin"
+                        if not p.exists() or p.stat().st_size != n * 64 * planes * 2:
+                            out.append(f"{x} {kind} series")
+                    out += [f"{x} {kind} {h}" for h in mm[field] if not (root / kind / x / f"{h}.bin").exists()]
+                out += [f"{x} tiles {h}" for h in mm["hours"] if not (root / "wind" / x / h / "o.bin").exists()]
+            return out
+
+        @contextlib.contextmanager
+        def steps(before):
+            """Call before(name) ahead of every slow or visible step of a pass. "swap" is a rename that puts
+            something live: a series directory, the manifest or its .gz."""
+            def hook(name, f):
+                def g_(*a, **kw):
+                    if name not in ("rename", "replace"):
+                        before(name)
+                    elif name == "rename" or Path(a[1]).name.startswith("manifest.json") and Path(a[1]).parent == ingest.DATA:
+                        before("swap")
+                    return f(*a, **kw)
+                return g_
+            with contextlib.ExitStack() as hooks:
+                for obj, name in ((series, "rebuild"), (snow, "build"), (ingest, "ingest_model"), (tiles, "migrate"),
+                                  (stations, "update"), (ingest, "repair_pass"), (gap, "build"),
+                                  (os, "rename"), (os, "replace")):
+                    hooks.enter_context(mock.patch.object(obj, name, hook(name, getattr(obj, name))))
+                yield
+
+        keys, week = list(models), 7 * 24
+        first, later = [k(0), k(6), k(12)], [k(week), k(week + 6), k(week + 12)]
+        with data("in-step", first) as up:
+            one_pass(keys, 16)
+            seen = []
+
+            def look(name):
+                if name != "swap":  # between two swaps is the moment that is left
+                    seen.extend(wrong())
+            with steps(look):
+                one_pass(keys, week + 5)   # only old hours to drop
+                up.runs |= set(later)
+                _, m, _ = one_pass(keys, week + 16)
+            left = {p.stem for x in keys for p in (ingest.DATA / "wind" / x).glob("*.bin")}
+            res.append((f"series files, hourly files and manifest agree at every step of a pass {sorted(set(seen), key=lambda x: ('series' not in x, x))[:2]}",
+                        not seen and not wrong() and left == {h for x in keys for h in m["models"][x]["hours"]}))
+
+        # A build that fails, or a model that fails halfway through its downloads, leaves that model as it was
+        # (or shows what it got) and the next pass puts it right.
+        # (The download fails on a pass that drops no old hour: that would hide hours stored but not built.)
+        for what, new, h in (("series", later, week + 16), ("download", [k(24)], 28)):
+            with data(f"fail-{what}", first) as up:
+                _, m0, _ = one_pass(keys, 16)
+                up.runs |= set(new)
+                bad = mock.Mock(side_effect=OSError("disk full"))
+                n = iter(range(10 ** 6))
+                real_store, real_rebuild = ingest.store_hour, series.rebuild
+                fail = (mock.patch.object(series, "rebuild",
+                                          lambda x, *a, **kw: (bad if x == "rdps" else real_rebuild)(x, *a, **kw))
+                        if what == "series" else
+                        mock.patch.object(ingest, "store_hour",
+                                          lambda x, *a: (bad if x == "rdps" and next(n) > 10 else real_store)(x, *a)))
+                try:
+                    with fail:
+                        _, m1, _ = one_pass(keys, h)
+                    ok = not wrong() and all(m1["models"][x]["hours"][new[-1]] == [new[-1], 0] for x in ("hrdps", "gdps"))
+                    if what == "series":
+                        ok = ok and m1["models"]["rdps"] == m0["models"]["rdps"]
+                except OSError:
+                    ok = False
+                _, m2, _ = one_pass(keys, h + 0.25)
+                res.append((f"a failed {what} leaves files and manifest in step, and the next pass completes it",
+                            bad.called and ok and not wrong()
+                            and len(m2["models"]["rdps"]["hours"]) == len(m2["models"]["gdps"]["hours"])))
+
+        # Killed ahead of each step in turn, on the pass that drops old hours and gets new runs. Only a kill
+        # between the swaps may leave them out of step, and only until the next start.
+        # Two models: the second one's manifest has the same time as the first one's.
+        two, at, ok, torn, done = ["hrdps", "rdps"], 0, True, 0, False
+        while not done:
+            with data(f"killed-{at}", first) as up:
+                one_pass(two, 16)
+                up.runs |= set(later)
+                count = iter(range(10 ** 6))
+
+                def kill(name):
+                    if next(count) == at:
+                        raise _Killed(name)
+                try:
+                    with steps(kill):
+                        one_pass(two, week + 16)
+                    done = True
+                except _Killed as e:
+                    off = bool(wrong())
+                    torn += off
+                    ok &= not off or str(e) == "swap"
+                    ingest.finish_publish()  # the first thing a new process does
+                    ok &= not wrong()
+                _, m, _ = one_pass(two, week + 16.25)
+                ok &= not wrong() and all(k(week + 12) in m["models"][x]["hours"] for x in two)
+                ok &= not list((ingest.DATA / "state" / "publish").glob("*"))
+            at += 1
+        res.append((f"a pass killed at any of {at - 1} steps ({torn} between the swaps) is in step after a restart",
+                    ok and at > 20 and torn >= 4))
+
+        def killed_after_commit(keys, h):
+            """A pass that dies between its first commit and the swap."""
+            def kill(name):
+                if name == "swap" and (ingest.DATA / "state" / "publish" / "next").exists():
+                    raise _Killed(name)
+            try:
+                with steps(kill):
+                    one_pass(keys, h)
+            except _Killed:
+                return True
+            return False
+
+        # A commit left behind by a killed pass, found again after another image has published for days.
+        key = "hrdps"
+        with data("rollback", first) as up:
+            one_pass([key], 16)
+            up.runs.add(k(24))
+            ok = killed_after_commit([key], 28)
+            nxt, away = ingest.DATA / "state" / "publish" / "next", ingest.DATA / "away"
+            os.rename(nxt, away)  # the other image knows nothing of it
+            up.runs |= {k(h) for h in range(30, 121, 6)}
+            _, m0, _ = one_pass([key], 124)
+            shutil.rmtree(nxt, ignore_errors=True)
+            nxt.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(away, nxt)
+            live = (ingest.DATA / "manifest.json").read_bytes()
+
+            def killed_rmtree(p, *a, **kw):
+                next(Path(p).rglob("*.bin")).unlink()
+                raise _Killed("rmtree")
+            try:  # killed again while it is being deleted: what is left of it must not pass for a commit
+                with mock.patch.object(shutil, "rmtree", killed_rmtree):
+                    ingest.finish_publish()
+                ok = False
+            except _Killed:
+                ok &= not list(nxt.glob("manifest.json*")) and not wrong()
+            ingest.finish_publish()
+            ok &= (ingest.DATA / "manifest.json").read_bytes() == live and not wrong() and not nxt.exists()
+            _, m1, _ = one_pass([key], 124.25)
+            res.append(("a commit older than the live manifest is dropped, and no hour is lost",
+                        ok and not wrong() and m1["models"][key]["hours"] == m0["models"][key]["hours"]))
+
+        # shfs with a file of every replaced directory held open: it can be emptied but not deleted.
+        real_rmtree = shutil.rmtree
+
+        def held_rmtree(p, ignore_errors=False, *a, **kw):
+            p = Path(p)
+            if "publish" not in p.parts or not p.exists():
+                return real_rmtree(p, ignore_errors, *a, **kw)
+            for d, _, files in os.walk(p):
+                for x in files:
+                    os.unlink(Path(d) / x)
+                if files:
+                    (Path(d) / ".fuse_hidden0001").touch()
+            if not ignore_errors:
+                raise OSError(errno.ENOTEMPTY, "Directory not empty", str(p))
+
+        with data("held", first) as up:
+            one_pass(keys, 16)
+            ok = []
+            with mock.patch.object(shutil, "rmtree", held_rmtree):
+                for h in (24, 30, 36):  # the swap itself, then passes that find the directories of the last one
+                    up.runs.add(k(h))
+                    try:
+                        _, m, _ = one_pass(keys, h + 4)
+                        ok.append(not wrong() and all(m["models"][x]["hours"][k(h)] == [k(h), 0] for x in keys
+                                                      if (day + timedelta(hours=h)).hour in models[x].cycles))
+                    except OSError:
+                        ok.append(False)
+                up.runs.add(k(48))
+                try:  # a kill, start-up recovery, then the rest of the pass
+                    ok.append(killed_after_commit(keys, 52))
+                    ingest.finish_publish()
+                    ok.append(not wrong())
+                    _, m, _ = one_pass(keys, 52.25)
+                    ok.append(not wrong() and all(m["models"][x]["hours"][k(48)] == [k(48), 0] for x in keys))
+                except OSError:
+                    ok.append(False)
+            for p in list((ingest.DATA / "state" / "publish").rglob(".fuse_hidden*")):
+                p.unlink()  # closed again
+            one_pass(keys, 52.5)
+            ok.append(not list((ingest.DATA / "state" / "publish").glob("*")))
+            res.append((f"directories that can't be deleted hold up no model, pass or restart, and go later {ok}",
+                        len(ok) == 7 and all(ok)))
+
+        # A build killed halfway, then a disk too full for a new directory (and with files held open, for a
+        # rename): the build's space is freed, and passes still get to the end.
+        real_mkdir, real_rename = os.mkdir, os.rename
+
+        def full_mkdir(p, *a, **kw):
+            if "publish" in Path(p).parts and not Path(p).exists():
+                raise OSError(errno.ENOSPC, "No space left on device", str(p))
+            return real_mkdir(p, *a, **kw)
+
+        def full_rename(a, b, **kw):
+            if "publish" in Path(b).parts:
+                raise OSError(errno.ENOSPC, "No space left on device", str(b))
+            return real_rename(a, b, **kw)
+
+        with data("full", first) as up:
+            one_pass(keys, 16)
+            up.runs.add(k(24))
+            try:
+                with mock.patch.object(snow, "build", mock.Mock(side_effect=_Killed("snow"))):
+                    one_pass(keys, 28)
+            except _Killed:
+                pass
+            build, ok = ingest.DATA / "state" / "publish" / "build", []
+            ok.append(any(build.rglob("*.bin")))
+            try:
+                with mock.patch.object(os, "mkdir", full_mkdir), mock.patch.object(os, "rename", full_rename):
+                    with mock.patch.object(shutil, "rmtree", held_rmtree):
+                        one_pass(keys, 28.25)
+                    ok.append(not wrong())
+                    for p in build.rglob(".fuse_hidden*"):
+                        p.unlink()  # closed again
+                    one_pass(keys, 28.5)
+                    ok.append(not wrong() and not build.exists())
+            except OSError:
+                ok.append(False)
+            try:
+                _, m, _ = one_pass(keys, 28.75)  # there is space again
+                ok.append(not wrong() and all(m["models"][x]["hours"][k(24)] == [k(24), 0] for x in keys))
+            except OSError:
+                ok.append(False)
+            res.append((f"on a full disk a dead build is cleared and no pass is stopped {ok}", len(ok) == 4 and all(ok)))
+
+        # A damaged manifest.json, then no manifest at all: hours upstream no longer has must not go.
+        def files(kind="wind"):
+            return {p.stem for p in (ingest.DATA / kind / key).glob("[0-9]*.bin")}
+
+        with data("lost", first) as up:
+            _, m0, _ = one_pass([key], 16)
+            up.runs.clear()
+            (ingest.DATA / "manifest.json").write_bytes(b'{"models": {"hr')
+            _, m1, _ = one_pass([key], 16.25)
+            res.append(("a damaged manifest.json is replaced from its .gz",
+                        m1["models"].get(key, {}).get("hours") == m0["models"][key]["hours"] and not wrong()))
+            before = files()
+            for name in ("manifest.json", "manifest.json.gz"):
+                (ingest.DATA / name).unlink()
+            up.runs.add(k(24))
+            one_pass([key], 28)
+            kept = before <= files() and len(before) > 24
+            one_pass([key], week + 10)
+            res.append(("without a manifest the stored hours stay until they are too old",
+                        kept and files() and min(files()) == k(10)))
+            with mock.patch.object(ingest, "NO_GUST", {key}):
+                one_pass([key], week + 10.25)
+            res.append(("gusts that are switched off are deleted", not files("gust") and bool(files()) and not wrong()))
     return res

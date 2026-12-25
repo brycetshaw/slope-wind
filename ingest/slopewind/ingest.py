@@ -8,16 +8,26 @@ the archive: every downloaded hour is kept until it is older than HISTORY_DAYS.
 
 Precipitation is the exception: a run's lead 0 has none, so that hour keeps the older run's rate
 (carry_precip), or has it fetched from an older run once all forecasts are out (repair_pass).
+
+The browser needs a model's series files and the manifest to hold the same hours. Two copies of the manifest
+keep it so during a pass: m, what is stored by now, and pub, what the browser is told. publish() alone moves
+a model from m to pub, together with its series files.
 """
 
 from __future__ import annotations
 
+import copy
+import fcntl
+import gzip
+import json
 import logging
 import os
 import resource
 import shutil
 import tempfile
 import time
+import uuid
+import zlib
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -43,6 +53,8 @@ REPAIR_TRIES = 3        # per frame that upstream no longer has, at least REPAIR
 REPAIR_RETRY_H = 6
 REPAIR_PAUSE_S = 1800   # for the frame that met an outage
 REPAIR_BUDGET_S = 120   # all downloads of a pass, over all models
+# series kinds and the manifest's map of their hours
+SERIES = {"wind": "hours", "met": "met", "cloud": "cloud", "gust": "gust"}
 REPAIR_FIRST = ("rrfs", "ecmwf")  # upstream keeps these ~1.5 and ~3.5 days, ECCC's over a week
 
 
@@ -54,8 +66,20 @@ def _parse(k: str) -> datetime:
     return datetime.strptime(k, FMT).replace(tzinfo=timezone.utc)
 
 
+def _read_manifest(path: Path) -> dict:
+    """The manifest at path, or its .gz copy if it is missing or damaged; {} without either."""
+    for p, unpack in ((path, bytes), (path.with_name(path.name + ".gz"), gzip.decompress)):
+        try:
+            m = json.loads(unpack(p.read_bytes()))
+        except (FileNotFoundError, gzip.BadGzipFile, EOFError, zlib.error, ValueError):
+            continue
+        if isinstance(m, dict) and m:
+            return m
+    return {}
+
+
 def load_manifest() -> dict:
-    m = read_json(DATA / "manifest.json", {})
+    m = _read_manifest(DATA / "manifest.json")
     if m.get("grid") and m["grid"] != G.WIND.as_dict():
         log.warning("wind grid changed: starting the archive over")
         m = {}
@@ -63,14 +87,129 @@ def load_manifest() -> dict:
     return m
 
 
-def save_manifest(m: dict):
+def write_manifest(m: dict, path: Path):
     m["grid"] = G.WIND.as_dict()
     m["series_block"] = series.BLOCK
     m["wind_scale"] = WIND_SCALE
     m["snow_scale"] = snow.SCALE
     m["updated"] = utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
     m["terrain"] = read_json(DATA / "terrain" / "meta.json", None)
-    write_json(DATA / "manifest.json", m)
+    write_json(path, m)
+
+
+def _due(m: dict, pub: dict, key: str) -> set[str]:
+    """The series kinds of a model whose live files don't hold what m has. Compared with what was published
+    rather than with what this pass fetched, so hours stored by a pass that failed count too."""
+    mm, was = m["models"].get(key, {}), pub["models"].get(key, {})
+    return {kind for kind, f in SERIES.items()
+            if mm.get(f, {}) != was.get(f, {}) or not series.matches(key, kind, len(mm.get(f, {})))}
+
+
+def publish(m: dict, pub: dict, key: str, now: datetime):
+    """Show the browser what m has for a model: its series files and the manifest change together.
+
+    Everything slow (series, snow transport) happens first, in state/publish/build. Renaming that to
+    state/publish/next is the commit: before it nothing the browser sees has changed, after it
+    finish_publish can always complete the change, also in the next process. If the building fails, m goes
+    back to what is published, so the next pass fetches those hours again."""
+    finish_publish()
+    mm, was = m["models"][key], pub["models"].get(key)
+    build = DATA / "state" / "publish" / "build"
+    try:
+        build.mkdir(parents=True)  # fails if an old build couldn't be cleared: never commit its files
+        due = _due(m, pub, key)
+        if due:
+            series.stage(key, {kind: sorted(mm.get(f, {})) for kind, f in SERIES.items()}, due, build / "series" / key)
+        if mm.get("hours") and (due & {"wind", "met"} or not mm.get("snow")):
+            try:
+                snow.build(key, mm)
+                mm["snow"] = 1
+            except Exception:  # an indicator; never block the forecast
+                log.exception("%s snow transport failed", key)
+        new = {**pub, "models": {**pub["models"], key: copy.deepcopy(mm)}}
+        write_manifest(new, build / "manifest.json")
+        os.rename(build, build.with_name("next"))
+    except Exception:
+        _discard(build)
+        if was is None:
+            del m["models"][key]
+        else:
+            m["models"][key] = copy.deepcopy(was)
+        raise
+    pub.update(new)
+    finish_publish(own=True)
+    try:
+        sweep(key, mm, now)
+    except Exception:  # the model is out; tried again next pass
+        log.exception("%s: deleting old hours failed", key)
+
+
+def _aside(name: str) -> Path:
+    """A new name to move a directory to; _clean deletes it. No directory is made for it: the disk may be full."""
+    return DATA / "state" / "publish" / f"old-{name}-{uuid.uuid4().hex}"
+
+
+def _discard(path: Path):
+    """Delete a build or a next, or at least get it out of the way: on cube's shfs a directory can't be deleted
+    while some process has a file in it open, but it can be renamed. Never raises: clean-up must not stop a pass."""
+    if not path.exists():
+        return
+    try:
+        remove(path / "manifest.json")  # first, so that a half-deleted next is no commit
+        shutil.rmtree(path, ignore_errors=True)
+        if path.exists():
+            os.rename(path, _aside(path.name))
+    except OSError:
+        log.exception("could not clear %s", path)
+
+
+def _clean():
+    """Best effort: what can't be deleted yet goes on a later pass."""
+    for p in (DATA / "state" / "publish").glob("old*"):
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def finish_publish(own: bool = False):
+    """Put a committed state/publish/next in place: a few renames. Every step can be repeated, so a pass
+    killed in here is completed by the next one; a build that never got as far as next is dropped.
+
+    So is a next older than the live manifest: another ingest (an older image after a rollback) has
+    published since. manifest.json moves last, so a half-installed next still has it and is no older than
+    the live one. own: this process has just committed it, whatever the clock says."""
+    d = DATA / "state" / "publish"
+    nxt = d / "next"
+    updated = _read_manifest(nxt / "manifest.json").get("updated", "")
+    if updated and (own or updated >= _read_manifest(DATA / "manifest.json").get("updated", "")):
+        for src in (nxt / "series").glob("*"):
+            live = DATA / "series" / src.name
+            live.parent.mkdir(exist_ok=True)
+            if live.exists():
+                os.rename(live, _aside(src.name))
+            os.rename(src, live)
+        for name in ("manifest.json.gz", "manifest.json"):  # browsers get the .gz
+            if (nxt / name).exists():
+                os.replace(nxt / name, DATA / name)
+    elif updated:
+        log.warning("dropping an unfinished publish of %s: the live manifest is newer", updated)
+    _discard(nxt)
+    _discard(d / "build")
+    _clean()
+
+
+def _cutoff(now: datetime) -> datetime:
+    return now - timedelta(days=HISTORY_DAYS)
+
+
+def sweep(key: str, mm: dict, now: datetime):
+    """Delete a model's hourly files that its published manifest entry no longer lists because they are too
+    old or switched off. Others stay: a lost manifest must not cost hours that can't be fetched again."""
+    for kind, f in {**SERIES, "mslp": "mslp", "psfc": "psfc"}.items():
+        off = kind == "gust" and key in NO_GUST
+        for p in (DATA / kind / key).glob("[0-9]*.bin"):
+            if p.stem not in mm.get(f, {}) and (off or _parse(p.stem) < _cutoff(now)):
+                remove(p)
+                if kind == "wind":
+                    tiles.drop("wind", key, p.stem)
 
 
 def store_hour(model: str, valid: datetime, u10, v10, u7, v7):
@@ -140,21 +279,13 @@ def _stab_met(model, key: str, http: Http, run: datetime, lead: int, tmp: Path, 
         log.exception("%s stability record failed", key)
 
 
-def prune(m: dict, now: datetime) -> set[str]:
-    cutoff = now - timedelta(days=HISTORY_DAYS)
-    changed = set()
-    for key, mm in m["models"].items():
-        for k in [k for k in mm["hours"] if _parse(k) < cutoff]:
-            del mm["hours"][k]
-            remove(DATA / "wind" / key / f"{k}.bin")
-            tiles.drop("wind", key, k)
-            changed.add(key)
-        for kind in ("met", "cloud", "gust", "mslp", "psfc"):
-            for k in [k for k in mm.get(kind, {}) if _parse(k) < cutoff]:
-                del mm[kind][k]
-                remove(DATA / kind / key / f"{k}.bin")
-                changed.add(key)
-    return changed
+def prune(m: dict, now: datetime):
+    """Take hours older than HISTORY_DAYS out of m. Their files go once the browser has been told (sweep)."""
+    cutoff = _cutoff(now)
+    for mm in m["models"].values():
+        for f in ("hours", "met", "cloud", "gust", "mslp", "psfc"):
+            for k in [k for k in mm.get(f, {}) if _parse(k) < cutoff]:
+                del mm[f][k]
 
 
 def _before(keys, key: str) -> str | None:
@@ -258,8 +389,8 @@ def fetch_precip(model_key: str, mm: dict, http: QuickHttp, now: datetime) -> di
 
 def apply_precip(model_key: str, mm: dict) -> int:
     """Put fetched precipitation into its lead-0 frames, and take back rates that no longer match the gap
-    before their frame. Returns the frames changed; the caller rebuilds what is made from them, then saves
-    the manifest. The fetched files stay until it is saved, so a pass that stops halfway is redone."""
+    before their frame. Returns the frames changed; the caller publishes the model.
+    The fetched files stay until then, so a pass that stops halfway is redone."""
     model, methours = MODELS[model_key], mm.get("met", {})
     waiting, changed = _fetched_precip(model_key), 0
     keys = sorted(methours)
@@ -283,7 +414,7 @@ def apply_precip(model_key: str, mm: dict) -> int:
     return changed
 
 
-def repair_pass(keys, m: dict, http: Http, now: datetime, rebuilt=()) -> dict:
+def repair_pass(keys, m: dict, pub: dict, http: Http, now: datetime, rebuilt=()) -> dict:
     """After the forecasts are published: fetch missing lead-0 precipitation for at most REPAIR_BUDGET_S
     over all models, those whose runs leave upstream soonest first. Then put it in, with one rebuild per
     model; a model already rebuilt this pass (rebuilt) gets it at its next one."""
@@ -299,16 +430,12 @@ def repair_pass(keys, m: dict, http: Http, now: datetime, rebuilt=()) -> dict:
         if any(st.values()):
             out[key] = {**st, "requests": http.requests - r0}
     for key in keys:
-        mm = m["models"][key]
-        if key in rebuilt or not apply_precip(key, mm):
+        if key in rebuilt or not apply_precip(key, m["models"][key]):
             continue
-        series.rebuild(key, sorted(mm["met"]), kind="met")
-        if mm.get("hours"):
-            try:
-                snow.build(key, mm)
-            except Exception:  # an indicator; the repaired totals still count
-                log.exception("%s snow transport failed", key)
-        save_manifest(m)
+        try:
+            publish(m, pub, key, now)
+        except Exception:  # noqa: BLE001 - redone next pass
+            log.exception("%s not published", key)
     return out
 
 
@@ -322,12 +449,8 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
     gusthours = mm.setdefault("gust", {})
     mslphours = mm.setdefault("mslp", {})
     psfchours = mm.setdefault("psfc", {})
-    if model_key in NO_GUST and gusthours:  # switched off: drop what we have, so no half-filled lines
-        for k in list(gusthours):
-            remove(DATA / "gust" / model_key / f"{k}.bin")
+    if model_key in NO_GUST:  # switched off: drop what we have, so no half-filled lines
         gusthours.clear()
-        for p in (DATA / "series" / model_key).glob("g*.bin"):
-            remove(p)
     failed = set(read_json(DATA / "state" / f"failed-{model_key}.json", []))
     stats = {"hours": 0, "met_hours": 0, "cloud_hours": 0, "gust_hours": 0, "mslp_hours": 0, "runs_checked": 0, "skipped_incomplete": [], "rotation": None}
     if not met.hgt_path(model_key).exists() and not model.has_hgt:
@@ -335,7 +458,7 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
             met.store_hgt(model_key, met.dem_height(model.met_res_km), "DEM")
         except Exception:
             log.exception("%s: DEM ground height failed", model_key)
-    cutoff = now - timedelta(days=HISTORY_DAYS)
+    cutoff = _cutoff(now)
     sampler = verify.Sampler.from_disk()
     vconn = verify.connect() if sampler else None
     pin_sampler = verify.Sampler(stability.pins()) if vconn and stability.ON else None
@@ -466,12 +589,26 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
 
 
 def run_once(models=None, max_hours: int | None = None) -> dict:
+    """One pass. Only one at a time: a second one (a manual `once`) would clear away the first one's build."""
+    lock = DATA / "state" / "ingest.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock, "w") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("another ingest pass is running") from None
+        except OSError:
+            log.warning("no file locks here: make sure only one ingest runs")
+        return _run_once(models, max_hours)
+
+
+def _run_once(models, max_hours: int | None) -> dict:
     t0 = time.time()
     now = utcnow()
+    finish_publish()  # what a killed pass left
     m = load_manifest()
     http = Http()
     report = {"started": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "models": {}}
-    pruned = prune(m, now)
     try:  # tiles for hours stored before 0.28 (once), and the layout for the browser
         done = tiles.migrate(m)
         if any(done.values()):
@@ -480,6 +617,8 @@ def run_once(models=None, max_hours: int | None = None) -> dict:
     except Exception:  # the browser falls back to the full-grid files without "tiles"
         log.exception("tile migration failed")
         m.pop("tiles", None)
+    pub = copy.deepcopy(m)
+    prune(m, now)
     try:
         st = stations.update(http)
         if st:
@@ -503,31 +642,26 @@ def run_once(models=None, max_hours: int | None = None) -> dict:
         st["seconds"] = round(time.time() - t1, 1)
         st["download_mb"] = round((http.bytes - b1) / 1e6, 1)
         report["models"][key] = st
-        mm = m["models"].get(key, {})
-        if st.get("hours") or st.get("met_hours") or key in pruned:  # a rebuild is due: put repairs in first
+        if key not in m["models"]:
+            continue
+        if _due(m, pub, key):  # a rebuild: put repairs in first
             rebuilt.add(key)
             try:
-                st["precip"] = apply_precip(key, mm)
-            except Exception:  # rebuild anyway: some frames may have changed
+                st["precip"] = apply_precip(key, m["models"][key])
+            except Exception:  # what it changed so far still counts
                 log.exception("%s precipitation repair failed", key)
-                st["precip"] = 1
-        if st.get("hours") or key in pruned or not (DATA / "series" / key).exists():
-            series.rebuild(key, sorted(mm.get("hours", {})))
-        if st.get("met_hours") or st.get("precip") or key in pruned or not (DATA / "series" / key / "m0_0.bin").exists():
-            series.rebuild(key, sorted(mm.get("met", {})), kind="met")
-        if st.get("cloud_hours") or key in pruned or not (DATA / "series" / key / "c0_0.bin").exists():
-            series.rebuild(key, sorted(mm.get("cloud", {})), kind="cloud")
-        if mm.get("gust") and (st.get("gust_hours") or key in pruned or not (DATA / "series" / key / "g0_0.bin").exists()):
-            series.rebuild(key, sorted(mm.get("gust", {})), kind="gust")
-        if mm.get("hours") and (st.get("hours") or st.get("met_hours") or key in pruned or not mm.get("snow")):
-            try:
-                snow.build(key, mm)
-                mm["snow"] = 1
-            except Exception:  # an indicator; never block the forecast
-                log.exception("%s snow transport failed", key)
-        save_manifest(m)  # after each model, so the site updates early
+        try:
+            publish(m, pub, key, now)  # after each model, so the site updates early
+        except Exception:  # the site keeps what it had of this model
+            log.exception("%s not published", key)
+            st["error"] = "not published"
+    for key in [k for k in m["models"] if k not in report["models"] and m["models"][k] != pub["models"][k]]:
+        try:  # a model not fetched this pass that lost old hours
+            publish(m, pub, key, now)
+        except Exception:
+            log.exception("%s not published", key)
     try:
-        fixed = repair_pass(models or ENABLED, m, http, now, rebuilt)
+        fixed = repair_pass(models or ENABLED, m, pub, http, now, rebuilt)
         if fixed:
             report["precip"] = fixed
     except Exception:  # the forecast is already out; unsaved repairs are redone next pass

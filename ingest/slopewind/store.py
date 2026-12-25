@@ -8,6 +8,7 @@ DATA/
   series/{model}/{bx}_{by}.bin            point time series blocks, see series.py
   manifest.json               what exists, which run each hour came from
   state/                      ingest bookkeeping (not needed by the browser)
+  state/publish/              the next series directory and manifest being made, see ingest.publish
 """
 
 from __future__ import annotations

@@ -39,6 +39,21 @@ The server only stores small grids; the browser combines them:
 | `series/{model}/{bx}_{by}.bin` | the same for 8×8-cell blocks, every hour: one fetch per model for a point chart |
 | `manifest.json` | grid, terrain meta, tile layout (`tiles`: size, cols, rows, ov, ovnx, ovny), and for every model/hour the run + lead it came from |
 
+### Series files and manifest change together
+
+The browser drops a model whose series files hold another number of hours than the manifest says. So the
+ingest never rewrites them in place. `ingest.publish` builds a model's whole new series directory and the
+manifest in `state/publish/build` (after minutes of series and snow work), renames that to `next`, which is
+the commit, and then puts it live: two directory renames and two file renames (`finish_publish`). A pass
+killed before the commit has changed nothing; one killed after it is completed at the next start, unless
+the live manifest is newer by then (an older image ran in between): then it is dropped. Replaced
+directories move to `state/publish/old-*`; what can't be deleted at once (on shfs, while a file in it is
+open) goes on a later pass. A model whose build fails stays as it was, and its hours are fetched again next
+pass. Hourly files are deleted only when older than `SW_HISTORY_DAYS` (or switched off), after the manifest
+that drops them is out. A missing or damaged `manifest.json` is read from `manifest.json.gz`. While it builds, a model's
+series take their space twice (HRDPS at BC + Alberta: about 4.5 GB), one model at a time. Only one pass
+runs at a time (`state/ingest.lock`): a manual `once` during the loop's pass stops with an error.
+
 ### Tiled hourly grids (0.28)
 
 So the area can grow (~30× for BC + Alberta) without every phone downloading all of it every hour,
