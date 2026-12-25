@@ -18,12 +18,15 @@ from __future__ import annotations
 
 import copy
 import fcntl
+import gzip
+import json
 import logging
 import os
 import resource
 import shutil
 import tempfile
 import time
+import zlib
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -62,8 +65,20 @@ def _parse(k: str) -> datetime:
     return datetime.strptime(k, FMT).replace(tzinfo=timezone.utc)
 
 
+def _read_manifest(path: Path) -> dict:
+    """The manifest at path, or its .gz copy if it is missing or damaged; {} without either."""
+    for p, unpack in ((path, bytes), (path.with_name(path.name + ".gz"), gzip.decompress)):
+        try:
+            m = json.loads(unpack(p.read_bytes()))
+        except (FileNotFoundError, gzip.BadGzipFile, EOFError, zlib.error, ValueError):
+            continue
+        if isinstance(m, dict) and m:
+            return m
+    return {}
+
+
 def load_manifest() -> dict:
-    m = read_json(DATA / "manifest.json", {})
+    m = _read_manifest(DATA / "manifest.json")
     if m.get("grid") and m["grid"] != G.WIND.as_dict():
         log.warning("wind grid changed: starting the archive over")
         m = {}
@@ -89,7 +104,7 @@ def _due(m: dict, pub: dict, key: str) -> set[str]:
             if mm.get(f, {}) != was.get(f, {}) or not series.matches(key, kind, len(mm.get(f, {})))}
 
 
-def publish(m: dict, pub: dict, key: str):
+def publish(m: dict, pub: dict, key: str, now: datetime):
     """Show the browser what m has for a model: its series files and the manifest change together.
 
     Everything slow (series, snow transport) happens first, in state/publish/build. Renaming that to
@@ -113,45 +128,74 @@ def publish(m: dict, pub: dict, key: str):
         write_manifest(new, build / "manifest.json")
         os.rename(build, build.with_name("next"))
     except Exception:
-        shutil.rmtree(build, ignore_errors=True)
+        _discard(build)
         if was is None:
             del m["models"][key]
         else:
             m["models"][key] = copy.deepcopy(was)
         raise
     pub.update(new)
-    finish_publish()
-    sweep(key, mm)
+    finish_publish(own=True)
+    try:
+        sweep(key, mm, now)
+    except Exception:  # the model is out; tried again next pass
+        log.exception("%s: deleting old hours failed", key)
 
 
-def finish_publish():
+def _discard(path: Path):
+    """Move a directory out of the way under a name of its own, and delete it if that works now. On cube's
+    shfs a directory can't be deleted while some process has a file in it open, but it can be renamed."""
+    if path.exists():
+        old = DATA / "state" / "publish" / "old"
+        old.mkdir(parents=True, exist_ok=True)
+        os.rename(path, Path(tempfile.mkdtemp(dir=old)) / path.name)
+        _clean()
+
+
+def _clean():
+    """Best effort: what can't be deleted yet goes on a later pass."""
+    shutil.rmtree(DATA / "state" / "publish" / "old", ignore_errors=True)
+
+
+def finish_publish(own: bool = False):
     """Put a committed state/publish/next in place: a few renames. Every step can be repeated, so a pass
-    killed in here is completed by the next one; a build that never got as far as next is dropped."""
+    killed in here is completed by the next one; a build that never got as far as next is dropped.
+
+    So is a next older than the live manifest: another ingest (an older image after a rollback) has
+    published since. manifest.json moves last, so a half-installed next still has it and is no older than
+    the live one. own: this process has just committed it, whatever the clock says."""
     d = DATA / "state" / "publish"
     nxt, old = d / "next", d / "old"
-    if nxt.exists():
+    updated = _read_manifest(nxt / "manifest.json").get("updated", "")
+    if updated and (own or updated >= _read_manifest(DATA / "manifest.json").get("updated", "")):
         for src in (nxt / "series").glob("*"):
-            live, aside = DATA / "series" / src.name, old / src.name
-            old.mkdir(exist_ok=True)
+            live = DATA / "series" / src.name
             live.parent.mkdir(exist_ok=True)
             if live.exists():
-                if aside.exists():  # left by a failed clean-up
-                    shutil.rmtree(aside)
-                os.rename(live, aside)
+                old.mkdir(exist_ok=True)
+                os.rename(live, Path(tempfile.mkdtemp(dir=old)) / src.name)
             os.rename(src, live)
         for name in ("manifest.json.gz", "manifest.json"):  # browsers get the .gz
             if (nxt / name).exists():
                 os.replace(nxt / name, DATA / name)
-        shutil.rmtree(nxt)
-    for p in (old, d / "build"):
-        shutil.rmtree(p, ignore_errors=True)
+    elif updated:
+        log.warning("dropping an unfinished publish of %s: the live manifest is newer", updated)
+    _discard(nxt)
+    _discard(d / "build")
+    _clean()
 
 
-def sweep(key: str, mm: dict):
-    """Delete a model's hourly files that its published manifest entry no longer lists."""
+def _cutoff(now: datetime) -> datetime:
+    return now - timedelta(days=HISTORY_DAYS)
+
+
+def sweep(key: str, mm: dict, now: datetime):
+    """Delete a model's hourly files that its published manifest entry no longer lists because they are too
+    old or switched off. Others stay: a lost manifest must not cost hours that can't be fetched again."""
     for kind, f in {**SERIES, "mslp": "mslp", "psfc": "psfc"}.items():
+        off = kind == "gust" and key in NO_GUST
         for p in (DATA / kind / key).glob("[0-9]*.bin"):
-            if p.stem not in mm.get(f, {}):
+            if p.stem not in mm.get(f, {}) and (off or _parse(p.stem) < _cutoff(now)):
                 remove(p)
                 if kind == "wind":
                     tiles.drop("wind", key, p.stem)
@@ -226,7 +270,7 @@ def _stab_met(model, key: str, http: Http, run: datetime, lead: int, tmp: Path, 
 
 def prune(m: dict, now: datetime):
     """Take hours older than HISTORY_DAYS out of m. Their files go once the browser has been told (sweep)."""
-    cutoff = now - timedelta(days=HISTORY_DAYS)
+    cutoff = _cutoff(now)
     for mm in m["models"].values():
         for f in ("hours", "met", "cloud", "gust", "mslp", "psfc"):
             for k in [k for k in mm.get(f, {}) if _parse(k) < cutoff]:
@@ -378,7 +422,7 @@ def repair_pass(keys, m: dict, pub: dict, http: Http, now: datetime, rebuilt=())
         if key in rebuilt or not apply_precip(key, m["models"][key]):
             continue
         try:
-            publish(m, pub, key)
+            publish(m, pub, key, now)
         except Exception:  # noqa: BLE001 - redone next pass
             log.exception("%s not published", key)
     return out
@@ -403,7 +447,7 @@ def ingest_model(model_key: str, m: dict, http: Http, now: datetime, max_hours: 
             met.store_hgt(model_key, met.dem_height(model.met_res_km), "DEM")
         except Exception:
             log.exception("%s: DEM ground height failed", model_key)
-    cutoff = now - timedelta(days=HISTORY_DAYS)
+    cutoff = _cutoff(now)
     sampler = verify.Sampler.from_disk()
     vconn = verify.connect() if sampler else None
     pin_sampler = verify.Sampler(stability.pins()) if vconn and stability.ON else None
@@ -596,13 +640,13 @@ def _run_once(models, max_hours: int | None) -> dict:
             except Exception:  # what it changed so far still counts
                 log.exception("%s precipitation repair failed", key)
         try:
-            publish(m, pub, key)  # after each model, so the site updates early
+            publish(m, pub, key, now)  # after each model, so the site updates early
         except Exception:  # the site keeps what it had of this model
             log.exception("%s not published", key)
             st["error"] = "not published"
     for key in [k for k in m["models"] if k not in report["models"] and m["models"][k] != pub["models"][k]]:
         try:  # a model not fetched this pass that lost old hours
-            publish(m, pub, key)
+            publish(m, pub, key, now)
         except Exception:
             log.exception("%s not published", key)
     try:
