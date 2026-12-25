@@ -320,7 +320,8 @@ LAN only for now (`http://cube:8097`).
   that fails, or has another length than the manifest says, is read again after 30 s, 60 s, then every 2 min (not while
   the page is hidden), and its rows say "data missing" with a Retry until then. 26 pins on 25 blocks, 25 Dec: 350
   requests, 7 MB as sent, 15 MB unpacked. An open spot or daily view that is missing wind or gusts asks again for just
-  those files on the same timing, and never drops what it has already read.
+  those files on the same timing, and never drops what it has already read. It shows one manifest at a time: a newer one
+  takes over when all its files are in (or after one re-read, with what there is), and after a minute behind it says so.
 - Daily view (`components/DayView`, `lib/dayview.ts`): tapping a day chip in the spot view, or an Outlook cell, opens
   one spot's day: the verdict (the same `judgeDay` and `gustWords`), wind and gusts hour by hour across models with a
   sentence on when it builds, peaks, gusts and drops, direction at 10 m and 700 mb, each model, cloud, temperature and
