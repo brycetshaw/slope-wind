@@ -270,6 +270,8 @@ export interface ChartSeries {
   from?: number[];
   /** Gusts at `times`, km/h (models: their 10 m gust diagnostic; stations: measured). */
   gust?: (number | null)[];
+  /** Set by lib/spread counting in place of `gust`: gusts this model has that don't count. */
+  uncountedGust?: (number | null)[];
   /** Models only: gust ÷ 10 m mean wind at `times`. */
   gf?: (number | null)[];
   // weather

@@ -9,7 +9,7 @@ import { blockQuery, limiter, reader, spotFiles, spotSeries, type Block, type Ra
 import type { Choice } from "../lib/pipeline";
 import { fromFile, loadPinFile, pinQuery, terrainVersion } from "../lib/pinterrain";
 import { spotFits } from "../lib/point";
-import { modelValuesAt, without } from "../lib/spread";
+import { modelValuesAt, counting } from "../lib/spread";
 import { dayCounts } from "../lib/spotsummary";
 import type { Spot } from "../lib/spots";
 import type { ChartSeries, Manifest, Terrain } from "../lib/types";
@@ -161,7 +161,7 @@ export function useListGusts(manifest: Manifest | null, choice: Choice | undefin
       const s = states.get(id);
       if (!ids.has(id) || !s || s === "error" || !Number.isFinite(t)) return null;
       const place = spots.find((p) => p.id === id);
-      const series = place ? without(s.series, dayCounts(s.series, place)(t)) : s.series;
+      const series = place ? counting(s.series, dayCounts(s.series, place)(t)) : s.series;
       const gusts = modelValuesAt(series, t).flatMap((v) => v.gust ?? []);
       return gusts.length ? Math.max(...gusts) : null;
     },

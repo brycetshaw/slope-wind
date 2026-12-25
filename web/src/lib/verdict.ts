@@ -22,7 +22,7 @@
 import { beaufort } from "./beaufort";
 import { atTime } from "./met";
 import { matchOf, type Match, type Spot } from "./spots"; // spots imports windWord back; both only at call time
-import { agreement, agreementText, modelValuesAt, notCounted, without, type ModelValue } from "./spread";
+import { agreement, agreementText, modelValuesAt, notCounted, counting, type ModelValue } from "./spread";
 import { nights } from "./sun";
 import type { ChartSeries } from "./types";
 import { fmtSpeed, unitLabel } from "./units";
@@ -155,7 +155,7 @@ function skyOver(series: readonly ChartSeries[], hours: readonly number[]): Sky 
 /** The sky over the daylight hours of [t0, t1) (a local day, ms) at a place, from the models that count then. */
 export function skyOf(series: readonly ChartSeries[], place: { lat: number; lng: number }, t0: number, t1: number): Sky {
   const { hours } = daylight(t0, t1, place.lat, place.lng);
-  return skyOver(without(series, notCounted(series, hours)), hours);
+  return skyOver(counting(series, notCounted(series, hours)), hours);
 }
 
 export interface DayVerdict extends Verdict {
@@ -253,7 +253,7 @@ function comparable(rows: readonly Row[], spot: Dirs): Row[] {
  */
 export function dayVerdict(all: ChartSeries[], spot: Dirs & { lat: number; lng: number }, t0: number, t1: number, gustsFrom = t0): DayVerdict | null {
   const { hours, dark } = daylight(t0, t1, spot.lat, spot.lng);
-  const series = without(all, notCounted(all, hours));
+  const series = counting(all, notCounted(all, hours));
   const sky = skyOver(series, hours);
   const rows = hours.flatMap((t): Row[] => {
     const vals = modelValuesAt(series, t), v = verdict(vals, spot, sky);

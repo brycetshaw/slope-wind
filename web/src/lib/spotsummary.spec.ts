@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { dayStart, hoursOfDay } from "./chart";
+import { dayRows, gustSentence } from "./dayview";
 import { SITES } from "./provisional";
 import { dayCounts, dirsAt, gustWords, judgeDay, speedBehind } from "./spotsummary";
-import { agreementAt, without } from "./spread";
+import { agreementAt, counting, gustsText, modelValuesAt } from "./spread";
 import type { ChartSeries } from "./types";
 import { verdict } from "./verdict";
 
@@ -83,7 +84,18 @@ describe("AIFS and GFS stand in only on days few other models reach", () => {
     const skip = dayCounts(series, place, day);
     expect([...skip(noon(0))]).toEqual(["aifs", "gfs"]);
     // RDPS still has wind at 9 a.m., so five models then
-    expect(agreementAt(without(series, skip(noon(1) - 3 * HOUR)), noon(1) - 3 * HOUR)!.n).toBe(5);
+    expect(agreementAt(counting(series, skip(noon(1) - 3 * HOUR)), noon(1) - 3 * HOUR)!.n).toBe(5);
+  });
+
+  it("shows GFS's gusts without counting them, and does not call them missing", () => {
+    // GFS alone sees gusts of 60, on a day it counts
+    const gfs = { ...model("gfs", 25, 5), gust: model("gfs", 60, 5).speed! };
+    const v = judge([...usual.slice(1), gfs], 1)!;
+    expect(v).toMatchObject({ word: "Good", gust: 30, peakGust: 30, gustsLost: false, models: 3, gustModels: 2, confidence: "agree" });
+    // no other model has gusts: said to be there and not counted, never "none"
+    const alone = counting([{ ...usual[2]!, gust: undefined }, gfs], new Set()), at = noon(1);
+    expect(gustsText(verdict(modelValuesAt(alone, at), place)!.gust, modelValuesAt(alone, at))).toBe("gusts 60, not counted");
+    expect(gustSentence(dayRows(alone, place, two[1]!))).toMatch(/aren’t counted/);
   });
 
   it("decides today from the hours left, as today's verdict does", () => {

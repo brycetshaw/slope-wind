@@ -11,7 +11,8 @@ import { compass } from "../lib/data";
 import { thisHour, TZ } from "../lib/format";
 import { weatherRange, weatherText } from "../lib/met";
 import { pinReference } from "../lib/pins";
-import { modelValuesAt, without } from "../lib/spread";
+import { counting, gustsText, modelValuesAt } from "../lib/spread";
+import { MODELS } from "../lib/models";
 import { dayCounts, dirsAt, gustWords, judgeDay, peakBeyond, speedBehind } from "../lib/spotsummary";
 import { agoLabel, fmtObsWind } from "../lib/stations";
 import type { ChartSeries, Pin, PointWx } from "../lib/types";
@@ -90,9 +91,11 @@ interface Props {
   failed: boolean;
   wx: Record<string, PointWx | null> | null;
   labels: Record<string, string>;
+  /** Models without a fit, and what is shown instead. */
+  unfitted?: Record<string, string>;
 }
 
-export function SpotSummary({ lat, lng, pin, series, t, setTime, onDay, loading, failed, wx, labels }: Props) {
+export function SpotSummary({ lat, lng, pin, series, t, setTime, onDay, loading, failed, wx, labels, unfitted = {} }: Props) {
   const spot = useMemo(() => ({ lat, lng, ...dirsAt(pin, lat, lng) }), [lat, lng, pin]);
   // today's verdicts are from this hour on, so they are looked at again as it passes
   const hour = thisHour(), today = dayStart(hour), selected = dayStart(t);
@@ -103,7 +106,7 @@ export function SpotSummary({ lat, lng, pin, series, t, setTime, onDay, loading,
     for (const s of series) if (s.key !== "obs" && !s.extra) end = Math.max(end, s.times.at(-1) ?? 0);
     return daysIn(today, end).flatMap((d) => {
       const v = judgeDay(series, spot, d, nextDay(d), hour);
-      return v ? [{ d, v, speed: speedBehind(modelValuesAt(without(series, skip(d)), v.at), v) }] : [];
+      return v ? [{ d, v, speed: speedBehind(modelValuesAt(counting(series, skip(d)), v.at), v) }] : [];
     });
   }, [series, spot, today, hour, skip]);
   // the selected day, which may be one before the strip starts
@@ -117,9 +120,12 @@ export function SpotSummary({ lat, lng, pin, series, t, setTime, onDay, loading,
     strip.scrollLeft += c.left < s.left ? c.left - s.left : Math.max(0, c.right - s.right);
   }, [selected, days.length > 0]);
 
-  const values = series ? modelValuesAt(without(series, skip(t)), t) : [];
+  const values = series ? modelValuesAt(counting(series, skip(t)), t) : [];
   const v = verdict(values, spot);
+  // the stand-ins' first day: raw wind beside corrected wind
+  const raw = values.filter((m) => MODELS[m.key]?.standIn && unfitted[m.key]);
   const notes = v ? [v.confidenceText,
+    ...raw.map((m) => `${short(labels[m.key] ?? m.label)}: ${unfitted[m.key]}`),
     day?.gustsLost && "Gusts may be missing for part of this day",
     day?.partial && "The forecast covers only part of this day"].filter(Boolean) : [];
 
@@ -130,7 +136,7 @@ export function SpotSummary({ lat, lng, pin, series, t, setTime, onDay, loading,
         <>
           <div className="ss-main">
             <span className="ss-word">{gustWords(v).long}</span>
-            <span className="ss-wind">{fmtSpeed(speedBehind(values, v))} {unitLabel()}, {v.gust == null ? "gusts not known" : `gusts ${fmtSpeed(v.gust)}`}</span>
+            <span className="ss-wind">{fmtSpeed(speedBehind(values, v))} {unitLabel()}, {gustsText(v.gust, values)}</span>
           </div>
           {day?.great && (
             <div className="ss-great">

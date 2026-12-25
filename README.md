@@ -145,8 +145,8 @@ four models 61 min (2.9 GB, peak RSS 664 MB); terrain build 16 min
 | GDPS | ECCC Datamart `model_gdps/15km/`, `WindU`/`WindV` | lat-lon, earth-relative | 3-hourly to 7 days | ~5.6 MB/step |
 | RDPS (v2) | ECCC Datamart `model_rdps/10km/`, `WindU`/`WindV` (`AGL-10m`, `IsbL-0700`) | rotated lat-lon, grid-relative | 3-hourly to 84 h (00/12Z) | ~6 MB/step; ground height from lead 0 |
 | ECMWF IFS (v2) | `storage.googleapis.com/ecmwf-open-data/{date}/{HH}z/ifs/0p25/oper/`, ECMWF's mirror at Google (`SW_ECMWF_MIRROR`), else the same path at `data.ecmwf.int/forecasts` (`SW_ECMWF`), JSON-lines `.index` byte ranges | 0.25° lat-lon, earth-relative | 3-hourly to 144 h, then 6-hourly to 360 h (15 days; 00/12Z) | ~6.6 MB/step, ~560 MB a run (85 steps); CCSDS-packed, repacked with ecCodes `grib_set` (this GDAL has no libaec); CC BY 4.0, credited in the panel |
-| ECMWF AIFS (AI model; off unless `SW_MODELS` names `aifs`) | as the IFS, under `aifs-single/0p25/oper/` | 0.25° lat-lon, earth-relative | 6-hourly to 360 h (15 days; 00/12Z) | ~6.1 MB/step, ~370 MB a run (61 steps; from 21 measured); **no gust** (unknown, not calm); precipitation in mm where the IFS has metres; CCSDS as the IFS; low/mid/high cloud too; CC BY 4.0 |
-| NOAA GFS (off unless `SW_MODELS` names `gfs`) | `noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{date}/{HH}/atmos/gfs.t{HH}z.pgrb2.0p25.f{hhh}`, the AWS mirror (`SW_GFS`), `.idx` byte ranges | 0.25° lat-lon, earth-relative | 3-hourly to 120 h, then 6-hourly to 384 h (16 days; 00/12Z) | ~9.7 MB/step, ~830 MB a run (85 steps; from single steps); instantaneous surface gust; precipitation since the last multiple of 6 h; total cloud only (its layers would add ~2.3 MB/step); public domain |
+| ECMWF AIFS (AI model; off unless `SW_MODELS` names `aifs`) | as the IFS, under `aifs-single/0p25/oper/` | 0.25° lat-lon, earth-relative | 6-hourly to 264 h (11 days; 00/12Z; published to 360 h) | ~6.1 MB/step, ~275 MB a run (45 steps; from 21 measured); **no gust** (unknown, not calm); precipitation in mm where the IFS has metres; CCSDS as the IFS; low/mid/high cloud too; CC BY 4.0 |
+| NOAA GFS (off unless `SW_MODELS` names `gfs`) | `noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{date}/{HH}/atmos/gfs.t{HH}z.pgrb2.0p25.f{hhh}`, the AWS mirror (`SW_GFS`), `.idx` byte ranges | 0.25° lat-lon, earth-relative | 3-hourly to 120 h, then 6-hourly to 264 h (11 days; 00/12Z; published to 384 h) | ~9.8 MB/step, ~635 MB a run (65 steps; from a full run of 85, 830 MB, measured); instantaneous surface gust; precipitation since the last multiple of 6 h; total cloud only (its layers would add ~2.3 MB/step); public domain |
 | HRDPS West 1 km | not on the public Datamart | | | not in v1 |
 
 The wind-direction trap: the ingest reads the GRIB2 section 3 component flag and, if
@@ -611,10 +611,12 @@ the summary at a selected time, the day chips, the daily view and the outlook co
 `web/src/lib/spotsummary.ts`). The tables always show both, marked "not counted this day" where they aren't. Added to
 a day that five models already cover they turned sunny days into mixed ones and moved words both ways, and against
 849 measured station-days they made the day's word right slightly less often (58.0 % to 56.7 %).
-Checked at the long leads too (8 runs from 25 November to 16 December 2026, about 3,400 station-days each for days 4 to 6
-and 7 to 9, wind only): with their own fits the word's mean miss, in steps, goes from 0.88 to 0.96 on days 4 to 6 (against
-GDPS and ECMWF) and from 1.11 to 1.16 on days 7 to 9 (against ECMWF alone). The loss comes from GFS's gusts, as the highest
-gust sets Strong and Blown out: without them it is 0.87 and 1.09.
+**GFS's gusts are shown, not counted** (`gustsShownOnly`, `counting` in `spread.ts`): in no verdict, gust range, peak
+gust or agreement; the tables mark them. Checked against stations at the long leads (8 runs from 25 November to
+16 December 2026, about 3,400 station-days each for days 4 to 6 and 7 to 9, wind only, own fits): the word's mean miss, in
+steps, is 0.88 without the two models and 0.87 with them on days 4 to 6, and 1.11 and 1.09 on days 7 to 9. With GFS's
+gusts counted it was 0.96 and 1.16, as the highest gust sets Strong and Blown out. Until a model has its own fit, the
+tables say "no fit yet, raw wind" beside it, and so does the summary when one of the two counts.
 
 ## Snow transport (v2, an indicator, not an avalanche forecast)
 

@@ -37,7 +37,7 @@ export function agreement(vals: { speed: number; from: number }[]): Agreement | 
 
 const models = (series: readonly ChartSeries[]) => series.filter((s) => s.key !== "obs" && !s.extra && s.speed?.length);
 
-export interface ModelValue { key: string; label: string; color: string; speed: number; from: number; gust: number | null; up: number | null; cross: number | null }
+export interface ModelValue { key: string; label: string; color: string; speed: number; from: number; gust: number | null; /** A gust it has that doesn't count (then `gust` is null). */ uncountedGust?: number | null; up: number | null; cross: number | null }
 
 /**
  * Each model's wind at t (as drawn on the chart, so with the same corrections): speed linear between
@@ -49,12 +49,12 @@ export function modelValuesAt(series: ChartSeries[], t: number, gapH = 6): Model
     const j = s.times.findIndex((tt) => tt >= t);
     if (j < 0) continue;
     const base = { key: s.key, label: s.label, color: s.color };
-    if (s.times[j] === t) { out.push({ ...base, speed: s.speed![j], from: s.from![j], gust: s.gust?.[j] ?? null, up: s.up?.[j] ?? null, cross: s.cross?.[j] ?? null }); continue; }
+    if (s.times[j] === t) { out.push({ ...base, speed: s.speed![j], from: s.from![j], gust: s.gust?.[j] ?? null, uncountedGust: s.uncountedGust?.[j] ?? null, up: s.up?.[j] ?? null, cross: s.cross?.[j] ?? null }); continue; }
     if (j === 0 || s.times[j] - s.times[j - 1] > gapH * HOUR) continue;
     const f = (t - s.times[j - 1]) / (s.times[j] - s.times[j - 1]);
     const k = f < 0.5 ? j - 1 : j;
     const lerp = (a: readonly number[] | undefined) => (a ? a[j - 1] * (1 - f) + a[j] * f : null);
-    out.push({ ...base, speed: lerp(s.speed)!, from: s.from![k], gust: s.gust?.[k] ?? null, up: lerp(s.up), cross: lerp(s.cross) });
+    out.push({ ...base, speed: lerp(s.speed)!, from: s.from![k], gust: s.gust?.[k] ?? null, uncountedGust: s.uncountedGust?.[k] ?? null, up: lerp(s.up), cross: lerp(s.cross) });
   }
   return out.filter((v) => Number.isFinite(v.speed));
 }
@@ -76,8 +76,17 @@ export function notCounted(series: readonly ChartSeries[], hours: readonly numbe
   return others.length >= ENOUGH ? new Set(standIns.map((s) => s.key)) : NONE;
 }
 
-/** The series without these models. */
-export const without = (series: readonly ChartSeries[], out: ReadonlySet<string>): ChartSeries[] => series.filter((s) => !out.has(s.key));
+/** What counts of the series: these models left out, and gusts that are only shown (lib/models) moved aside, not lost. */
+export const counting = (series: readonly ChartSeries[], out: ReadonlySet<string>): ChartSeries[] =>
+  series.filter((s) => !out.has(s.key))
+    .map((s) => (s.gust && MODELS[s.key]?.gustsShownOnly ? { ...s, gust: undefined, uncountedGust: s.gust } : s));
+
+/** A verdict's gusts in words, from the values it was made of; a gust that isn't counted is named as that. */
+export function gustsText(gust: number | null, values: readonly Pick<ModelValue, "uncountedGust">[]): string {
+  if (gust != null) return `gusts ${fmtSpeed(gust)}`;
+  const shown = values.flatMap((v) => v.uncountedGust ?? []);
+  return shown.length ? `gusts ${fmtSpeed(Math.max(...shown))}, not counted` : "gusts not known";
+}
 
 /** Agreement between the models at time t. */
 export const agreementAt = (series: ChartSeries[], t: number) => agreement(modelValuesAt(series, t));

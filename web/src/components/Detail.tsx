@@ -15,7 +15,7 @@ import { wrap360 } from "../lib/heading";
 import { PRECIP_WINDOWS, windowText } from "../lib/met";
 import { choiceOf, shownStep, trace, type Spot, type Step } from "../lib/pipeline";
 import { uvAt } from "../lib/point";
-import { agreementAt, agreementText, modelValuesAt, without, gustiness, type ModelValue } from "../lib/spread";
+import { agreementAt, agreementText, modelValuesAt, counting, gustiness, type ModelValue } from "../lib/spread";
 import { snowText, type SnowHere } from "../lib/snow";
 import { gapAt, gapSeries, gapText, type GapFile } from "../lib/gap";
 import type { WnTable } from "../lib/windninja";
@@ -155,7 +155,7 @@ function Steps({ steps }: { steps: Step[] }) {
 
 /** The models' agreement at time t and the slope figure. The numbers are in the chart's table. */
 function Models({ series, out, t, s, terrain, flat }: { series: ChartSeries[]; out: ReadonlySet<string>; t: number; s: Settings; terrain: Terrain; flat: boolean }) {
-  const counted = without(series, out), vals = modelValuesAt(counted, t);
+  const counted = counting(series, out), vals = modelValuesAt(counted, t);
   const a = agreementAt(counted, t);
   if (!vals.length) return <div id="ptModels" className="empty">No model has data at this time.</div>;
   const ups = vals.map((v) => v.up ?? 0);
@@ -250,6 +250,8 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
   const focus = open && models.includes(open) ? open : models.includes(s.a) ? s.a : models[0];
   const sun = useMemo(() => ({ lat: point.lat, lng: point.lng }), [point.lat, point.lng]);
   const hour = thisHour();
+  const unfitted = useMemo(() => Object.fromEntries(Object.entries(s.level === 3 ? fits ?? {} : {})
+    .flatMap(([k, f]) => (f.source === "default" ? [[k, f.blend[2] > 0 ? "no fit yet, fixed blend" : "no fit yet, raw wind"]] : []))), [fits, s.level]);
   const skip = useMemo(() => dayCounts(series ?? [], sun, hour), [series, sun, hour]);
   const [gramTimes, setGramTimes] = useState<number[]>([]);
   const lines = useMemo(() => {
@@ -298,11 +300,11 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
       </header>
       {day != null ? (
         <DayView lat={point.lat} lng={point.lng} elev={t.elev} pin={pin} series={series} loading={loading} failed={failed} day={day}
-          setTime={setTime} model={s.a} labels={labels} band={[s.smin, s.smax]} pinned={s.pt} current={now} />
+          setTime={setTime} model={s.a} labels={labels} band={[s.smin, s.smax]} pinned={s.pt} current={now} unfitted={unfitted} />
       ) : (
       <>
       {station && <Observed st={station} t={now} suspect={suspect} decoupled={decoupled} />}
-      <SpotSummary lat={point.lat} lng={point.lng} pin={pin} series={series} t={now} setTime={setTime} onDay={onDay} loading={loading} failed={failed} wx={wx} labels={labels} />
+      <SpotSummary lat={point.lat} lng={point.lng} pin={pin} series={series} t={now} setTime={setTime} onDay={onDay} loading={loading} failed={failed} wx={wx} labels={labels} unfitted={unfitted} />
       <button id="ptMore" type="button" className="text" aria-expanded={more} onClick={toggleMore}>{more ? "Less detail ▾" : "More detail ▸"}</button>
       {more && (
         <>
@@ -335,7 +337,7 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
         <div id="chart" style={{ opacity: loading ? 0.5 : 1 }}>
           {lines && s.chartView !== "gram" && (
             <Chart series={lines} panels={SPOT_PANELS} now={Date.now()} current={now} onPick={setTime}
-              band={s.filter ? [s.smin, s.smax] : null} sun={sun} pinned={s.pt} skip={skip}
+              band={s.filter ? [s.smin, s.smax] : null} sun={sun} pinned={s.pt} skip={skip} unfitted={unfitted}
               pickable={models} openKey={open} onRowPick={(k) => { setOpen(open === k ? null : k); }}
               belowTable={series && open && models.includes(open) && (
                 <Trace series={series} t={now} s={s} set={set} spot={spot} wnTables={wnTables} fits={fits} gap={gap} runOf={runOf} open={open} onClose={() => setOpen(null)} />

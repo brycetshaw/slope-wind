@@ -879,14 +879,14 @@ MODELS: dict[str, Model] = {
                    "ECMWF IFS open data (CC-BY-4.0), 0.25°, 3-hourly to 6 days, 6-hourly to 15"),
     "aifs": Aifs("aifs", "AIFS 25 km",
                  _cycles(os.environ.get("SW_AIFS_CYCLES", "0,12")),
-                 _hours(os.environ.get("SW_AIFS_LEADS", "0:360:6")), 5.0,
-                 "ECMWF AIFS Single open data (CC-BY-4.0), AI model, 0.25°, 6-hourly to 15 days, no gusts"),
+                 _hours(os.environ.get("SW_AIFS_LEADS", "0:264:6")), 5.0,
+                 "ECMWF AIFS Single open data (CC-BY-4.0), AI model, 0.25°, 6-hourly to 11 days, no gusts"),
     "gfs": Gfs("gfs", "GFS 25 km",
                _cycles(os.environ.get("SW_GFS_CYCLES", "0,12")),
-               _hours(os.environ.get("SW_GFS_LEADS", "0:120:3,126:384:6")), 5.0,
-               "NOAA GFS, 0.25°, 3-hourly to 5 days, 6-hourly to 16"),
+               _hours(os.environ.get("SW_GFS_LEADS", "0:120:3,126:264:6")), 5.0,
+               "NOAA GFS, 0.25°, 3-hourly to 5 days, 6-hourly to 11"),
 }
-# aifs and gfs only run where SW_MODELS names them
+# aifs and gfs only run where SW_MODELS names them; to 264 h, so that the outlook's 10 days stay covered by a run a day old
 ENABLED = [m for m in os.environ.get("SW_MODELS", "hrdps,rrfs,rdps,gdps,ecmwf").split(",") if m in MODELS]
 
 

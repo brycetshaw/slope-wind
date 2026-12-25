@@ -7,12 +7,14 @@ interface ModelInfo {
   label: string;
   /** Counts towards a day's verdict only when too few of the others reach that day (lib/spread notCounted). */
   standIn?: boolean;
+  /** Its gusts are shown but never counted (lib/spread counting): they made the day's word worse against stations. */
+  gustsShownOnly?: boolean;
 }
 
 export const MODELS: Record<string, ModelInfo> = {
   hrdps: { label: "HRDPS (2.5km)" }, rrfs: { label: "RRFS (3km)" }, rdps: { label: "RDPS (10km)" },
   gdps: { label: "GDPS (15km)" }, ecmwf: { label: "ECMWF (25km)" },
-  aifs: { label: "AIFS (25km)", standIn: true }, gfs: { label: "GFS (25km)", standIn: true },
+  aifs: { label: "AIFS (25km)", standIn: true }, gfs: { label: "GFS (25km)", standIn: true, gustsShownOnly: true },
 };
 
 /** Model key to the name shown to users, grid size included. */

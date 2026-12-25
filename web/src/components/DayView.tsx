@@ -14,7 +14,8 @@ import {
   tempSentences, windSentence, wordBands, type DayRow, type Flow,
 } from "../lib/dayview";
 import { hourOf, thisHour, TZ } from "../lib/format";
-import { modelValuesAt, without } from "../lib/spread";
+import { counting, gustsText, modelValuesAt } from "../lib/spread";
+import { MODELS } from "../lib/models";
 import { dayCounts, dirsAt, gustWords, judgeDay, peakBeyond, speedBehind } from "../lib/spotsummary";
 import { nights } from "../lib/sun";
 import type { ChartSeries, Pin } from "../lib/types";
@@ -299,16 +300,18 @@ interface Props {
   band: [number, number];
   pinned: number[];
   current: number;
+  /** Models without a fit, and what is shown instead. */
+  unfitted: Record<string, string>;
 }
 
 function Heading({ v, series, day, res }: { v: DayVerdict; series: ChartSeries[]; day: number; res: (t: number) => number }) {
   const [mark, text] = SUITS[v.suits];
-  const speed = speedBehind(modelValuesAt(series, v.at), v), peak = peakBeyond(v);
+  const values = modelValuesAt(series, v.at), speed = speedBehind(values, v), peak = peakBeyond(v);
   return (
     <>
       <div className="ss-main">
         <span className="ss-word">{gustWords(v).long}</span>
-        <span className="ss-wind">{fmtSpeed(speed)} {unitLabel()}, {v.gust == null ? "gusts not known" : `gusts ${fmtSpeed(v.gust)}`}</span>
+        <span className="ss-wind">{fmtSpeed(speed)} {unitLabel()}, {gustsText(v.gust, values)}</span>
       </div>
       {peak && <div className="ss-warn">Peak gust {fmtSpeed(peak.gust)} {unitLabel()} {atWhen({ t: peak.at, res: res(peak.at) })}</div>}
       {v.great && <div className="ss-great"><span aria-hidden="true">☀</span> <b>Great day</b>{v.gustsLost && <span className="ss-warn"> · gusts may be missing</span>}</div>}
@@ -329,10 +332,10 @@ function Heading({ v, series, day, res }: { v: DayVerdict; series: ChartSeries[]
   );
 }
 
-function ModelTable({ series, out, rows, spot, at, labels }: {
-  series: ChartSeries[]; out: ReadonlySet<string>; rows: DayRow[]; spot: ReturnType<typeof dirsAt>; at: number; labels: Record<string, string>;
+function ModelTable({ series, out, unfitted, rows, spot, at, labels }: {
+  series: ChartSeries[]; out: ReadonlySet<string>; unfitted: Record<string, string>; rows: DayRow[]; spot: ReturnType<typeof dirsAt>; at: number; labels: Record<string, string>;
 }) {
-  const now = modelValuesAt(series, at);
+  const now = modelValuesAt(series, at), counted = modelValuesAt(counting(series, new Set()), at);
   const list = series.filter((s) => s.key !== "obs" && !s.extra && s.speed?.length);
   return (
     <table className="dv-models">
@@ -340,19 +343,20 @@ function ModelTable({ series, out, rows, spot, at, labels }: {
       <tbody>
         {list.map((s) => {
           const x = now.find((m) => m.key === s.key);
-          const v = x ? verdict([x], spot) : null;
+          const v = x ? verdict(counted.filter((m) => m.key === s.key), spot) : null; // its word, from what of it counts
+          const only = !out.has(s.key) && MODELS[s.key]?.gustsShownOnly ? ", not counted" : "";
           const peak = modelPeak(s, rows);
           return (
             <tr key={s.key}>
-              <th scope="row">{short(labels[s.key] ?? s.label)}{out.has(s.key) && <small>not counted this day</small>}</th>
+              <th scope="row">{short(labels[s.key] ?? s.label)}{out.has(s.key) && <small>not counted this day</small>}{unfitted[s.key] && <small>{unfitted[s.key]}</small>}</th>
               <td>{v ? gustWords(v).short : "no data"}</td>
               <td>
                 {x ? <>{fmtSpeed(x.speed)} {x.speed >= 2 ? compass(x.from) : ""}{v?.suits === "not" && <span className="dv-no" title="wrong direction"> ✕</span>}
-                  <small>{x.gust == null ? "no gusts" : `gust ${fmtSpeed(x.gust)}`}</small></> : "–"}
+                  <small>{x.gust == null ? "no gusts" : `gust ${fmtSpeed(x.gust)}${only}`}</small></> : "–"}
               </td>
               <td>
                 {peak ? <>{fmtSpeed(peak.speed)}{peak.at.res > 1 ? "" : ` at ${clock(peak.at.t)}`}
-                  <small>{peak.gust == null ? "no gusts" : `gust ${fmtSpeed(peak.gust)}`}</small></> : "not reached"}
+                  <small>{peak.gust == null ? "no gusts" : `gust ${fmtSpeed(peak.gust)}${only}`}</small></> : "not reached"}
               </td>
             </tr>
           );
@@ -382,12 +386,12 @@ function Levels({ lat, lng, elev, day, model, labels, band, pinned, current, set
   );
 }
 
-export function DayView({ lat, lng, elev, pin, series, loading, failed, day, setTime, model, labels, band, pinned, current }: Props) {
+export function DayView({ lat, lng, elev, pin, series, loading, failed, day, setTime, model, labels, band, pinned, current, unfitted }: Props) {
   const spot = useMemo(() => ({ lat, lng, ...dirsAt(pin, lat, lng) }), [lat, lng, pin]);
   const hour = thisHour();
   const out = useMemo(() => dayCounts(series ?? [], spot, hour)(day), [series, spot, day, hour]);
   // the models that count today; the table shows the others too
-  const counted = useMemo(() => series && without(series, out), [series, out]);
+  const counted = useMemo(() => series && counting(series, out), [series, out]);
   const rows = useMemo(() => (counted ? dayRows(counted, spot, day) : []), [counted, spot, day]);
   const v = useMemo(() => (series ? judgeDay(series, spot, day, nextDay(day), hour) : null), [series, spot, day, hour]);
   // a new day starts at the top
@@ -456,7 +460,7 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
           <section aria-label="Models">
             <h3>What the models say</h3>
             {v && <p className="dv-say">{v.confidenceText}.</p>}
-            <ModelTable series={series} out={out} rows={judged} spot={spot} at={at} labels={labels} />
+            <ModelTable series={series} out={out} unfitted={unfitted} rows={judged} spot={spot} at={at} labels={labels} />
           </section>
 
           <section aria-label="Cloud">
