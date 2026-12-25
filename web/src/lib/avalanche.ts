@@ -1,0 +1,127 @@
+// The avalanche forecast for a place, from Avalanche Canada's public API, read for showing and nothing else. It is
+// safety information: ratings, highlights and times are passed through as published. Nothing here rates, summarises
+// or softens them, and none of it reaches the kiting verdict.
+
+import { TZ } from "./format";
+
+/**
+ * What the daily view shows of it, until Avalanche Canada's terms (no reproduction without written consent) are
+ * settled: "link" a link to their map and no request at all; "ratings" their ratings, dates, issuer and any special
+ * public warning; "full" those and their message and highlights.
+ */
+export type AvalancheShow = "link" | "ratings" | "full";
+export const AVALANCHE_SHOW = "link" as AvalancheShow;
+
+export const avalancheUrl = (lat: number, lng: number): string =>
+  `https://api.avalanche.ca/forecasts/en/products/point?lat=${lat.toFixed(4)}&long=${lng.toFixed(4)}`;
+/** Their forecast map. A forecast's own page has a new address with each issue, so without asking only this one holds. */
+export const AVALANCHE_SITE = "https://avalanche.ca/map";
+
+/** Alpine first, as avalanche.ca lists them. */
+export const BANDS = [["alp", "Alpine"], ["tln", "Treeline"], ["btl", "Below treeline"]] as const;
+
+export interface Rating {
+  band: string;
+  /** Their machine value ("considerable"), for the colour only. */
+  value: string;
+  /** Their words ("3 - Considerable"). */
+  text: string;
+}
+
+export interface Forecast {
+  region: string;
+  issuer: string;
+  url: string;
+  /** ms; null when not given. */
+  issued: number | null;
+  validUntil: number | null;
+  timezone: string;
+  /** Plain-text paragraphs. */
+  highlights: string[];
+  /** Any special public avalanche warning, plain text. */
+  warnings: string[];
+  /** Their own message, plain text. */
+  message: string[];
+  /** One per calendar date of the forecast's own time zone (YYYY-MM-DD). */
+  days: { date: string; ratings: Rating[] }[];
+}
+
+const ENTITIES: Record<string, string> = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", deg: "°", ndash: "–", mdash: "—", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", hellip: "…" };
+
+/** HTML to plain-text paragraphs: no tag, attribute or script survives. The result is only ever rendered as text. */
+export function plainText(html: unknown): string[] {
+  if (typeof html !== "string") return [];
+  return html
+    .replace(/<!--[\s\S]*?(-->|$)/g, "")
+    .replace(/<(script|style)\b[\s\S]*?(<\/\1\s*>|$)/gi, "")
+    .replace(/<li\b[^>]*>/gi, "\n• ")
+    .replace(/<\/(p|li|ul|ol|div|h\d)\s*>|<br\s*\/?>/gi, "\n")
+    .replace(/<[a-z/!?][^>]*>?/gi, "")
+    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
+      if (e[0] !== "#") return ENTITIES[e.toLowerCase()] ?? m;
+      const n = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : +e.slice(1);
+      return n <= 0x10ffff ? String.fromCodePoint(n) : m;
+    })
+    .split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
+}
+
+const dateIn = (t: number, tz: string): string => {
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(t);
+  } catch {
+    return dateIn(t, TZ); // a zone name we don't know
+  }
+};
+const time = (s: unknown): number | null => {
+  const t = typeof s === "string" ? Date.parse(s) : NaN;
+  return Number.isFinite(t) ? t : null;
+};
+const str = (s: unknown): string => (typeof s === "string" ? s : "");
+
+/** The API's answer; null when there is no forecast for the place. Throws on an answer we can't read. */
+export function parseAvalanche(json: unknown): Forecast | null {
+  const d = json as any;
+  const r = d?.report;
+  if (!r || typeof r !== "object") throw new Error("unreadable avalanche forecast");
+  const timezone = str(r.timezone) || TZ;
+  const days = (Array.isArray(r.dangerRatings) ? r.dangerRatings : []).flatMap((x: any) => {
+    const t = time(x?.date?.value);
+    if (t == null) return [];
+    const ratings = BANDS.flatMap(([k, band]) => {
+      const v = x.ratings?.[k]?.rating;
+      return v && str(v.display) ? [{ band, value: str(v.value), text: str(v.display) }] : [];
+    });
+    return ratings.length ? [{ date: dateIn(t, timezone), ratings }] : [];
+  });
+  const highlights = plainText(r.highlights);
+  const message = plainText(r.message);
+  const warnings: string[] = (Array.isArray(d.notifications) ? d.notifications : []).filter((n: any) => n?.type === "spaw").flatMap((n: any) => plainText(n.content));
+  if (!days.length && !highlights.length && !message.length && !warnings.length) return null;
+  const url = str(d.url);
+  return {
+    region: str(r.title), issuer: str(r.forecaster) || str(d.owner?.display),
+    url: url.startsWith("https://avalanche.ca/") ? url : AVALANCHE_SITE,
+    issued: time(r.dateIssued), validUntil: time(r.validUntil), timezone, highlights, message, warnings, days,
+  };
+}
+
+export async function fetchAvalanche(lat: number, lng: number): Promise<Forecast | null> {
+  const r = await fetch(avalancheUrl(lat, lng), { signal: AbortSignal.timeout(15_000) });
+  if (!r.ok) throw new Error(`avalanche.ca ${r.status}`);
+  return parseAvalanche(await r.json());
+}
+
+export type ForDay =
+  | { state: "expired" }
+  | { state: "rated"; ratings: Rating[] }
+  | { state: "ahead" } // later than the forecast reaches
+  | { state: "unrated" }; // nothing for this date
+
+/** What the forecast says for the local day starting at `day` (ms). An expired one says nothing about any day. */
+export function forDay(f: Forecast, day: number, now: number): ForDay {
+  if (f.validUntil != null && now > f.validUntil) return { state: "expired" };
+  const date = dateIn(day + 12 * 3600e3, TZ);
+  const hit = f.days.find((d) => d.date === date);
+  if (hit) return { state: "rated", ratings: hit.ratings };
+  return f.days.length && date > f.days[f.days.length - 1]!.date ? { state: "ahead" } : { state: "unrated" };
+}

@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ErrRange, FitUse } from "../lib/calib";
 import type { SetSettings } from "../hooks/useSettings";
-import { SPOT_PANELS, allTimes, visiblePanels } from "../lib/chart";
+import { SPOT_PANELS, allTimes, hoursOfDay, visiblePanels } from "../lib/chart";
 import { correctionSeries, notBest, short } from "../lib/corrections";
 import { beaufortName } from "../lib/beaufort";
 import { compass, facing } from "../lib/data";
@@ -32,6 +32,9 @@ import { Info } from "./Info";
 import { useHeightVar } from "./TimeBar";
 import { Windgram } from "./Windgram";
 import { SpotSummary } from "./SpotSummary";
+import { DayNav, DayView } from "./DayView";
+import { SITES, pinName } from "../lib/provisional";
+import { dirsAt, judgeDay } from "../lib/spotsummary";
 import { DayChips } from "./DayChips";
 import { renderUnits, fmtSpeed, unitLabel } from "../lib/units";
 
@@ -74,6 +77,11 @@ interface Props {
   /** The series request failed. */
   failed: boolean;
   setTime: (t: number) => void;
+  /** The day whose daily view is open (its local start, ms). */
+  day: number | null;
+  onDay: (day: number | null) => void;
+  /** Where the daily view's back button leads. */
+  dayBack: { label: string; go: () => void };
   onClose: () => void;
   /** At a station: back to its own readings. */
   onBack?: (() => void) | null;
@@ -218,7 +226,7 @@ function PastPrecip({ series, labels }: { series: ChartSeries[] | null | undefin
   );
 }
 
-export function Detail({ point, pin, station, suspect = null, decoupled = false, nowWhy = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, labels, s, set, series, loading, failed, setTime, onClose, onBack = null }: Props) {
+export function Detail({ point, pin, station, suspect = null, decoupled = false, nowWhy = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, labels, s, set, series, loading, failed, setTime, day, onDay, dayBack, onClose, onBack = null }: Props) {
   const header = useHeightVar("--hd-h", 6);
   // opened from the station view's button, which is gone now: the keyboard goes on from the way back
   const back = useRef<HTMLButtonElement>(null);
@@ -230,7 +238,9 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
     try { localStorage.setItem(MORE_KEY, more ? "0" : "1"); } catch { /* storage blocked: not remembered */ }
   };
   const t = point.terrain;
-  const title = pin ? pin.name : station ? `${station.name} station` : `${point.lat.toFixed(4)}, ${point.lng.toFixed(4)}`;
+  // a provisional site is opened at its own position
+  const site = SITES.find((x) => x.lat === point.lat && x.lng === point.lng);
+  const title = pin ? pin.name : station ? `${station.name} station` : site ? pinName(site) : `${point.lat.toFixed(4)}, ${point.lng.toFixed(4)}`;
   const flat = t.slope < s.flatDeg;
   const now = Number.isFinite(s.t) ? s.t : Date.now();
   const spot: Spot = { elev: t.elev, wn: wnTables?.[s.a] ?? null, fit: null };
@@ -255,6 +265,20 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
   const calib = useCalib();
   const [corr, setCorr] = useState(false);
 
+  /** Another day in the daily view: the map goes to that day's best hour, as tapping it does elsewhere. */
+  const goDay = (d: number) => {
+    onDay(d);
+    if (!series) return;
+    const v = judgeDay(series, { lat: point.lat, lng: point.lng, ...dirsAt(pin, point.lat, point.lng) }, d, hoursOfDay(d).at(-1)! + 3600e3);
+    if (v) setTime(v.at);
+  };
+  // back from a day: the keyboard returns to that day's chip
+  const wasDay = useRef(day);
+  useEffect(() => {
+    if (wasDay.current != null && day == null) document.querySelector<HTMLElement>(".ss-days button[aria-pressed=true]")?.focus();
+    wasDay.current = day;
+  }, [day]);
+
   return (
     <section id="detail" aria-label="Point forecast">
       <header ref={header as React.RefObject<HTMLElement>}>
@@ -267,9 +291,15 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
           <div id="ptLook">Map: looking {compass(bearing)} ({compass(wrap360(bearing + 180))}-wind view)</div>
         )}
         <button id="ptClose" className="icon" title="Close" onClick={onClose}>✕</button>
+        {day != null && <DayNav day={day} series={series} backLabel={dayBack.label} onBack={dayBack.go} onDay={goDay} />}
       </header>
+      {day != null ? (
+        <DayView lat={point.lat} lng={point.lng} elev={t.elev} pin={pin} series={series} loading={loading} failed={failed} day={day}
+          setTime={setTime} model={s.a} labels={labels} band={[s.smin, s.smax]} pinned={s.pt} current={now} />
+      ) : (
+      <>
       {station && <Observed st={station} t={now} suspect={suspect} decoupled={decoupled} />}
-      <SpotSummary lat={point.lat} lng={point.lng} pin={pin} series={series} t={now} setTime={setTime} loading={loading} failed={failed} wx={wx} labels={labels} />
+      <SpotSummary lat={point.lat} lng={point.lng} pin={pin} series={series} t={now} setTime={setTime} onDay={onDay} loading={loading} failed={failed} wx={wx} labels={labels} />
       <button id="ptMore" type="button" className="text" aria-expanded={more} onClick={toggleMore}>{more ? "Less detail ▾" : "More detail ▸"}</button>
       {more && (
         <>
@@ -310,6 +340,8 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
           )}
         </div>
         </>
+      )}
+      </>
       )}
     </section>
   );

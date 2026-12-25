@@ -23,6 +23,7 @@ import { sampleField } from "../lib/tiles";
 import { latestOnly } from "../hooks/latestOnly";
 import { useNeed } from "../hooks/useNeed";
 import { atLevel, classify } from "../lib/snow";
+import { dayStart } from "../lib/chart";
 import { thisHour } from "../lib/format";
 import { applyBase, arrowFeatures, nearbyName, setArrows, setDataBounds, syncRelief } from "../lib/map";
 import { describeRun, glyphInfo, spotFits, type WindCtx } from "../lib/point";
@@ -69,12 +70,22 @@ interface PointState {
   /** Back from this station's model view. */
   returned?: boolean;
   placeholder: string;
+  /** The open daily view's local day (ms start), and whether it was opened from the outlook. */
+  day: number | null;
+  fromOutlook?: boolean;
 }
 
 /** A point whose model view is open. */
 type ModelPoint = PointState & { terrain: Terrain };
 
 let pointIds = 0;
+
+/** On a phone the daily view has its own history entry, so the back gesture leaves it before the point view. */
+function pushDay(): void {
+  if (!PHONE.matches || !history.state?.detail || history.state.day) return;
+  flushSettingsUrl();
+  history.pushState({ detail: 1, day: 1 }, "", location.href);
+}
 
 /** How often the map, the URL and the network follow a dragged time at most (the cursor and chart readouts follow every step). */
 const MAP_TIME_MS = 200;
@@ -254,7 +265,7 @@ function Main() {
   }, [spots, pinData, windCtx, wnFile, s.a, stationData, calib, tune]);
 
   /** Open the point view; name (a provisional site's) is offered as the pin name. */
-  const showPoint = useCallback(async (lng: number, lat: number, pin: Pin | null = null, station: Station | null = null, name: string | null = null) => {
+  const showPoint = useCallback(async (lng: number, lat: number, pin: Pin | null = null, station: Station | null = null, name: string | null = null, day: number | null = null) => {
     const current = opens();
     const [nx, ny] = toNorm(lng, lat);
     let terrain: Terrain | null = null;
@@ -268,7 +279,8 @@ function Main() {
       flushSettingsUrl(); // the new entry copies the URL: not a stale one
       history.pushState({ detail: 1 }, "", location.href);
     }
-    setPoint({ id: ++pointIds, lng, lat, nx, ny, terrain, pinId: pin?.id ?? null, stationId: station?.id ?? null, station, placeholder });
+    if (day != null) pushDay();
+    setPoint({ id: ++pointIds, lng, lat, nx, ny, terrain, pinId: pin?.id ?? null, stationId: station?.id ?? null, station, placeholder, day, fromOutlook: day != null });
   }, [manifest, map, opens]);
 
   /** The station view's "Model forecast here", and the way back. */
@@ -354,18 +366,32 @@ function Main() {
 
   const closeDetail = useCallback(() => { opens(); setPoint(null); }, [opens]);
   const requestClose = useCallback(() => {
-    if (history.state?.detail) history.back(); // popstate closes it
+    if (history.state?.day) history.go(-2); // past the daily view and the point view
+    else if (history.state?.detail) history.back(); // popstate closes it
     else closeDetail();
   }, [closeDetail]);
 
   useEffect(() => {
     if (history.state?.detail) history.replaceState(null, "", location.href); // reloaded with the view open
-    const pop = () => { if (pointRef.current && !history.state?.detail) closeDetail(); };
+    const pop = () => {
+      if (!pointRef.current) return;
+      if (!history.state?.detail) closeDetail();
+      else if (!history.state.day && PHONE.matches) setPoint((p) => p && { ...p, day: null });
+    };
     addEventListener("popstate", pop);
     return () => removeEventListener("popstate", pop);
   }, [closeDetail]);
 
   useEffect(() => { document.body.classList.toggle("detail-open", !!point); }, [point]);
+
+  const openDay = useCallback((day: number | null) => {
+    if (day != null) pushDay();
+    else if (history.state?.day) { history.back(); return; } // popstate closes it
+    setPoint((p) => p && { ...p, day });
+  }, []);
+  const dayBack = point?.fromOutlook
+    ? { label: "Outlook", go: () => { requestClose(); setCollapsed(false); } }
+    : { label: "Spot view", go: () => openDay(null) };
 
   // keyboard: ← → step to the previous / next key time, Esc closes the point view
   const keys = useRef({ t: s.t, keyed, setTime, requestClose });
@@ -386,13 +412,13 @@ function Main() {
     map?.flyTo({ center: [lng, lat], zoom: Math.max(map.getZoom(), zoom) });
     if (!wide) setCollapsed(true);
   };
-  const openPin = (p: Pin) => { flyTo(p.lng, p.lat, 13); showPoint(p.lng, p.lat, p); };
+  const openPin = (p: Pin, day: number | null = null) => { flyTo(p.lng, p.lat, 13); showPoint(p.lng, p.lat, p, null, null, day); };
   const openStation = (st: Station, fly: boolean) => { if (fly) flyTo(st.lng, st.lat, 12); showPoint(st.lng, st.lat, null, st); };
-  const openSpot = (sp: Spot) => (sp.pin ? openPin(sp.pin) : openProv(sp.site!, null));
-  const openProv = (site: ProvSite, added: Pin | null) => {
-    if (added) { openPin(added); return; }
+  const openSpot = (sp: Spot, day: number | null = null) => (sp.pin ? openPin(sp.pin, day) : openProv(sp.site!, null, day));
+  const openProv = (site: ProvSite, added: Pin | null, day: number | null = null) => {
+    if (added) { openPin(added, day); return; }
     flyTo(site.lng, site.lat, 12);
-    showPoint(site.lng, site.lat, null, null, pinName(site));
+    showPoint(site.lng, site.lat, null, null, pinName(site), day);
   };
 
   /** A provisional site becomes a shared pin (the same call as the point view's Pin button). */
@@ -468,7 +494,7 @@ function Main() {
         <PinsTab hidden={tab !== "pins"} api={pinsApi} spots={spots} views={pinViews} bearing={bearing} range={[s.smin, s.scale]} s={s} set={set}
           dismissed={dismissed} setDismissed={setDismissed} onOpen={openSpot} onAdd={addProv} toast={toast} ctx={windCtx} shown={pinsShown} />
         <Outlook hidden={tab !== "outlook"} on={tab === "outlook" && !collapsed} manifest={manifest} choice={choice} spots={spots} views={pinViews}
-          onOpen={(spot, at) => { openSpot(spot); setTime(at); }} />
+          onOpen={(spot, at) => { openSpot(spot, dayStart(at)); setTime(at); }} />
         <StationsTab hidden={tab !== "stations"} data={stationData} t={now} center={center} onOpen={(st) => openStation(st, true)} />
       </aside>
 
@@ -483,6 +509,7 @@ function Main() {
       )}
       {modelPoint && pointInfo && (
         <Detail key={modelPoint.id} point={modelPoint} onBack={station ? closeForecast : null} pin={pin} station={station} nowWhy={readingSt.why} suspect={suspect} decoupled={decoupled} snow={pointSnow} wnTables={wnAvail} fits={pointFits} wx={pointWxAll} runOf={runOf}
+          day={point!.day} onDay={openDay} dayBack={dayBack}
           gap={gapFile} bearing={bearing} labels={labels} s={s} set={set} series={baseSeries} loading={loading} failed={seriesQ.isError} setTime={setTime}
           onClose={requestClose} />
       )}
