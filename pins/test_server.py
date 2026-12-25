@@ -77,6 +77,21 @@ s, n = call("PATCH", f"/api/pins/{n['id']}", {"acceptable": ["W"], "preferred": 
 s, n = call("PATCH", f"/api/pins/{n['id']}", {"acceptable": None, "preferred": None}, ip="3.3.3.3")
 assert s == 200 and n["acceptable"] is None and n["preferred"] is None, (s, n)
 
+# reference station: null until named, kept by other edits, cleared with null, in the audit log
+assert n["station"] is None, n
+s, w = call("POST", "/api/pins", {"name": "Ref", "lat": 51.4, "lng": -115.7, "station": "eccc-WXA"}, ip="4.4.4.4")
+assert s == 201 and w["station"] == "eccc-WXA", (s, w)
+s, w = call("PATCH", f"/api/pins/{w['id']}", {"station": "eccc-WZG"}, ip="4.4.4.4")
+assert s == 200 and w["station"] == "eccc-WZG", (s, w)
+before, after = db.execute("SELECT before, after FROM log WHERE pin_id = ? ORDER BY rowid DESC", (w["id"],)).fetchone()
+assert (json.loads(before)["station"], json.loads(after)["station"]) == ("eccc-WXA", "eccc-WZG")
+assert call("PATCH", f"/api/pins/{w['id']}", {"name": "Ref 2"}, ip="4.4.4.4")[1]["station"] == "eccc-WZG"
+for bad in ("", "a b", "eccc-WZG\n", "../x", "x" * 41, 7, ["eccc-WZG"]):
+    assert call("PATCH", f"/api/pins/{w['id']}", {"station": bad}, ip="5.5.5.5")[0] == 400, bad
+assert call("POST", "/api/pins", {"name": "C", "lat": 51, "lng": -115, "station": "a b"}, ip="5.5.5.5")[0] == 400
+assert call("PATCH", f"/api/pins/{w['id']}", {"station": None}, ip="4.4.4.4")[1]["station"] is None
+assert {x["id"]: x["station"] for x in call("GET", "/api/pins")[1]}[w["id"]] is None
+
 # migration: an old-schema WAL database gets backed up (including rows only in the -wal), the new columns,
 # existing pins approved; running again changes nothing
 import sqlite3  # noqa: E402
@@ -96,8 +111,8 @@ bak = sqlite3.connect(old + ".pre-spots.bak")
 assert bak.execute("SELECT name FROM pins").fetchall() == [("Old pin",)]
 assert "approved" not in {r[1] for r in bak.execute("PRAGMA table_info(pins)")}
 bak.close()
-r = m.execute("SELECT approved, acceptable, preferred, description FROM pins").fetchone()
-assert tuple(r) == (1, None, None, ""), tuple(r)
+r = m.execute("SELECT approved, acceptable, preferred, description, station FROM pins").fetchone()
+assert tuple(r) == (1, None, None, "", None), tuple(r)
 m.execute("INSERT INTO pins (id, name, lat, lng, created, updated) VALUES ('def456', 'New', 51, -115, 2, 2)")
 m.close()
 m = server.connect()  # idempotent: the new pin stays unapproved
