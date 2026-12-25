@@ -163,7 +163,7 @@ function SpotRow({ spot, view, tier, gust, bearing, range, busy, pinned, onOpen,
       <span className="pin-wind">
         {tier < 2 && <span className="chip on">{best ? "Great" : "Good"}</span>}
         {!view ? "–" : !w ? (t ? "no data" : "outside area") : (
-          <><Glyph info={info!} bearing={bearing} range={range} size={34} /><b>{fmtSpeed(w.speed)}</b> {unitLabel()} {compass(w.from)} {gust !== undefined && <span className="pin-wx">{gust === "wait" ? "gust …" : gust === null ? "gusts unknown" : `gust ${fmtSpeed(gust)}`}</span>} <span className="bft">· {bftLabel(w.speed)}</span></>
+          <><Glyph info={info!} bearing={bearing} range={range} size={34} /><b>{fmtSpeed(w.speed)}</b> {unitLabel()} {compass(w.from)} <span className="bft">· {bftLabel(w.speed)}</span> {gust !== undefined && <span className="pin-wx">{gust === "wait" ? "gust …" : gust === null ? "gusts unknown" : `gust ${fmtSpeed(gust)}`}</span>}</>
         )}
       </span>
       <div className="pin-sub">

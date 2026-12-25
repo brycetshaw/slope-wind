@@ -302,7 +302,7 @@ LAN only for now (`http://cube:8097`).
   the soonest. Tapping a cell opens the spot at that time; the grid is one tab stop, with arrow keys between cells. It
   reads the `series/` files of every model once per 8×8-cell block, six at a time and only while the tab is open. A file
   that fails, or has another length than the manifest says, is read again after 30 s, 60 s, then every 2 min (not while
-  the page is hidden), and its rows say "data missing" with a Retry until then. 26 pins on 25 blocks, 25 Dec: about 360
+  the page is hidden), and its rows say "data missing" with a Retry until then. 26 pins on 25 blocks, 25 Dec: 350
   requests, 7 MB as sent, 15 MB unpacked.
 
 ## Verification (v2)
