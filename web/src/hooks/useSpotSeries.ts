@@ -4,7 +4,7 @@
 
 import { useQueries, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { bin, toNorm } from "../lib/data";
+import { file, forgetFile, toNorm } from "../lib/data";
 import { blockQuery, limiter, reader, spotFiles, spotSeries, type Block, type RawSpot } from "../lib/outlook";
 import type { Choice } from "../lib/pipeline";
 import { fromFile, loadPinFile, pinQuery, terrainVersion } from "../lib/pinterrain";
@@ -19,15 +19,6 @@ import { keys, useAxis, useCalib, useStations, useTune, useWindNinja } from "./q
 const limit = limiter(6);
 /** How long the spot list waits for gusts before it goes on without them. */
 const GUST_WAIT_MS = 8000;
-
-// files that don't match the manifest mean the data changed: ask for a new one once per manifest and round of reading,
-// however many files say so
-const asked = new Set<string>();
-function askManifest(client: QueryClient, round: string): void {
-  if (asked.has(round)) return;
-  asked.add(round);
-  void client.invalidateQueries({ queryKey: keys.manifest }, { cancelRefetch: false });
-}
 
 export interface SpotLoad {
   /** Null: no terrain there (outside the area), so no series. */
@@ -93,7 +84,8 @@ export function useSpotSeries(manifest: Manifest | null, spots: readonly Spot[],
   }
   // leaving a file out of this list, or the whole list when not `on`, drops it from the queue
   useQueries({
-    queries: [...want.values()].map((b) => blockQuery(manifest!.updated, b, bin, limit, (n) => askManifest(client, `${manifest!.updated}|${n}`))),
+    // the files the point view reads, and shares (lib/data), which also sees to a new manifest when a length is wrong
+    queries: [...want.values()].map((b) => blockQuery(manifest!.updated, b, () => file(manifest!.updated, b.path, b.length), limit, () => {})),
   });
 
   const calib = useCalib(), tune = useTune(), axes = useAxis(), stations = useStations(), wnFile = useWindNinja();
@@ -123,7 +115,9 @@ export function useSpotSeries(manifest: Manifest | null, spots: readonly Spot[],
   const retry = useCallback((id: string) => {
     for (const b of wanted.current.get(id) ?? []) {
       const queryKey = ["block", updated, b.path];
-      if (client.getQueryState(queryKey)?.data === undefined) void client.refetchQueries({ queryKey, exact: true });
+      if (client.getQueryState(queryKey)?.data !== undefined) continue;
+      forgetFile(updated!, b.path);
+      void client.refetchQueries({ queryKey, exact: true });
     }
     void client.refetchQueries({ queryKey: ["spotTerrain"], predicate: (q) => q.queryKey[2] === id && q.state.status === "error" });
     void client.invalidateQueries({ queryKey: keys.manifest }, { cancelRefetch: false });

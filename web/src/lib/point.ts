@@ -2,7 +2,7 @@
 // series for the point chart.
 
 import {
-  HOUR, aspectOf, cloudSeriesAt, gustSeriesAt, kept, keyToMs, loadManifest, metSeriesAt, seriesAt, slopeWind, type Reads,
+  HOUR, aspectOf, cloudSeriesAt, gustSeriesAt, keyToMs, metSeriesAt, seriesAt, slopeWind,
 } from "./data";
 import { fmtRun, thisHour } from "./format";
 import { accumulate, atTime, pointWeather, precipSummary, snowFraction, totals } from "./met";
@@ -72,17 +72,11 @@ export function describeRun(manifest: Manifest, model: string, br: Bracket | nul
 
 // ---------------------------------------------------------------- weather at a point
 
-/** A point's read, null when it failed (lib/data kept: not asked for again at once). */
-const cached = <T>(reads: Reads<T | null>, k: string, load: () => Promise<T | null>): Promise<T | null> => kept(reads, k, load).catch(() => null);
-
-const metCache: Reads<MetSeries | null> = new Map();
-const cloudCache: Reads<CloudSeries | null> = new Map();
-const pointKey = (m: Manifest, model: string, nx: number, ny: number) => `${m.updated}|${model}|${nx.toFixed(7)},${ny.toFixed(7)}`;
-
-export const metFor = (m: Manifest, model: string, nx: number, ny: number) =>
-  cached(metCache, pointKey(m, model, nx, ny), () => metSeriesAt(m, model, nx, ny));
-export const cloudFor = (m: Manifest, model: string, nx: number, ny: number) =>
-  cached(cloudCache, pointKey(m, model, nx, ny), () => cloudSeriesAt(m, model, nx, ny));
+// null when it failed; lib/data keeps the files, so asking again costs a request only when a failed one is due
+export const metFor = (m: Manifest, model: string, nx: number, ny: number): Promise<MetSeries | null> =>
+  metSeriesAt(m, model, nx, ny).catch(() => null);
+export const cloudFor = (m: Manifest, model: string, nx: number, ny: number): Promise<CloudSeries | null> =>
+  cloudSeriesAt(m, model, nx, ny).catch(() => null);
 
 /** Weather from a model's series at a spot of elevation elev, at time t; null without data. */
 export function weatherFrom(met: MetSeries, cl: CloudSeries | null, elev: number, t: number): PointWx | null {
@@ -157,8 +151,6 @@ export const modelColor = (k: string): string => MODEL_COLORS[k] || OTHER_COLOR;
 
 export interface PointSeriesResult {
   series: ChartSeries[];
-  /** Set if the data changed under us and the manifest was reloaded. */
-  manifest?: Manifest;
 }
 
 /**
@@ -169,17 +161,12 @@ export interface PointSeriesResult {
 export async function pointSeries(manifest: Manifest, nx: number, ny: number, t: Terrain, choice: Choice,
   station: Station | null, wnTables: Record<string, WnTable> | null = null, fits: Record<string, FitUse> | null = null,
   reading: Reading | null = null): Promise<PointSeriesResult> {
-  let m = manifest;
-  let reloaded: Manifest | undefined;
+  const m = manifest; // one manifest throughout: what can't be read is left out, never taken from another
   const models = Object.keys(m.models).filter((k) => m.models[k].keys.length);
   const metsP = Promise.all(models.map((k) => metFor(m, k, nx, ny)));
   const cloudsP = Promise.all(models.map((k) => cloudFor(m, k, nx, ny)));
   const gustsP = Promise.all(models.map((k) => gustSeriesAt(m, k, nx, ny).catch(() => null)));
-  let results = await Promise.all(models.map((k) => seriesAt(m, k, nx, ny).catch((e: Error) => e)));
-  if (results.some((r) => r instanceof Error && r.message === "stale")) {
-    m = reloaded = await loadManifest();
-    results = await Promise.all(models.map((k) => (m.models[k] ? seriesAt(m, k, nx, ny).catch((e: Error) => e) : new Error("gone"))));
-  }
+  const results = await Promise.all(models.map((k) => seriesAt(m, k, nx, ny).catch((e: Error) => e)));
   const gusts = await gustsP;
   const base = (k: string): ChartSeries => ({ key: k, label: m.models[k]?.label ?? k, color: modelColor(k), times: [] });
   const series: ChartSeries[] = [];
@@ -236,7 +223,7 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
     const obs = stationSeries(station, t, Number.isFinite(start) ? start : -Infinity);
     if (obs.times.length) series.unshift(obs);
   }
-  return { series, manifest: reloaded };
+  return { series };
 }
 
 /** A model's plain fitted speed (km/h) at the reading's time and the two hours before it (NaN where it has no data), or null. */

@@ -4,6 +4,7 @@
 // has an "i" with what it does, its source and limits; each model's row opens to show, step by
 // step, how its number was made. The map's model is only highlighted here, never the only answer.
 
+import type { Missing } from "../hooks/queries";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ErrRange, FitUse } from "../lib/calib";
 import type { SetSettings } from "../hooks/useSettings";
@@ -36,7 +37,7 @@ import { DayNav, DayView } from "./DayView";
 import { SITES, pinName } from "../lib/provisional";
 import { dayCounts, dirsAt, judgeDay } from "../lib/spotsummary";
 import { MODELS } from "../lib/models";
-import { thisHour } from "../lib/format";
+import { thisHour, TZ } from "../lib/format";
 import { DayChips } from "./DayChips";
 import { renderUnits, fmtSpeed, unitLabel } from "../lib/units";
 
@@ -76,6 +77,10 @@ interface Props {
   set: SetSettings;
   series: ChartSeries[] | null;
   loading: boolean;
+  /** What of the forecast didn't load. */
+  missing?: Missing | null;
+  /** The data shown is from this time and a newer forecast hasn't loaded; null otherwise. */
+  oldSince?: number | null;
   /** The series request failed. */
   failed: boolean;
   setTime: (t: number) => void;
@@ -228,7 +233,9 @@ function PastPrecip({ series, labels }: { series: ChartSeries[] | null | undefin
   );
 }
 
-export function Detail({ point, pin, station, suspect = null, decoupled = false, nowWhy = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, labels, s, set, series, loading, failed, setTime, day, onDay, dayBack, onClose, onBack = null }: Props) {
+const clockTime = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
+
+export function Detail({ point, pin, station, suspect = null, decoupled = false, nowWhy = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, labels, s, set, series, loading, failed, missing = null, oldSince = null, setTime, day, onDay, dayBack, onClose, onBack = null }: Props) {
   const header = useHeightVar("--hd-h", 6);
   // opened from the station view's button, which is gone now: the keyboard goes on from the way back
   const back = useRef<HTMLButtonElement>(null);
@@ -239,6 +246,12 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
     setMore(!more);
     try { localStorage.setItem(MORE_KEY, more ? "0" : "1"); } catch { /* storage blocked: not remembered */ }
   };
+  const named = (keys: readonly string[]) => keys.map((k) => short(labels[k] ?? k)).join(", ");
+  const lost = missing ? [
+    missing.wind.length && `Data missing: ${named(missing.wind)}.`,
+    missing.gust.length && `Gusts didn’t load: ${named(missing.gust)}.`,
+    missing.other.length && `Weather or cloud didn’t load: ${named(missing.other)}.`,
+  ].filter((x): x is string => !!x) : [];
   const t = point.terrain;
   // a provisional site is opened at its own position
   const site = SITES.find((x) => x.lat === point.lat && x.lng === point.lng);
@@ -299,9 +312,11 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
         <button id="ptClose" className="icon" title="Close" onClick={onClose}>✕</button>
         {day != null && <DayNav day={day} series={series} backLabel={dayBack.label} onBack={dayBack.go} onDay={goDay} />}
       </header>
+      {oldSince != null && <p className="hint">Showing the forecast from {clockTime.format(oldSince).replace(/\./g, "").toLowerCase()}; the newer one hasn’t loaded.</p>}
+      {lost.length > 0 && <p className="hint warn">{lost.join(" ")}</p>}
       {day != null ? (
         <DayView lat={point.lat} lng={point.lng} elev={t.elev} pin={pin} series={series} loading={loading} failed={failed} day={day}
-          setTime={setTime} model={s.a} labels={labels} band={[s.smin, s.smax]} pinned={s.pt} current={now} unfitted={unfitted} />
+          setTime={setTime} model={s.a} labels={labels} band={[s.smin, s.smax]} pinned={s.pt} current={now} missing={missing} unfitted={unfitted} />
       ) : (
       <>
       {station && <Observed st={station} t={now} suspect={suspect} decoupled={decoupled} />}
