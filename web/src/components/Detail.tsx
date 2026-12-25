@@ -1,4 +1,5 @@
-// The point view: every model side by side at the selected time, with the same corrections applied
+// The point view. It opens on a plain summary (SpotSummary); "More detail" shows every model side by side at
+// the selected time, with the same corrections applied
 // to all of them (switched on here or in the map panel; they share the settings). Each correction
 // has an "i" with what it does, its source and limits; each model's row opens to show, step by
 // step, how its number was made. The map's model is only highlighted here, never the only answer.
@@ -11,7 +12,7 @@ import { correctionSeries, notBest, short } from "../lib/corrections";
 import { beaufortName } from "../lib/beaufort";
 import { compass, facing } from "../lib/data";
 import { wrap360 } from "../lib/heading";
-import { PRECIP_WINDOWS, weatherRange, weatherText, windowText } from "../lib/met";
+import { PRECIP_WINDOWS, windowText } from "../lib/met";
 import { choiceOf, shownStep, trace, type Spot, type Step } from "../lib/pipeline";
 import { uvAt } from "../lib/point";
 import { agreementAt, agreementText, modelValuesAt, gustiness, type ModelValue } from "../lib/spread";
@@ -30,6 +31,7 @@ import { Seg } from "./Controls";
 import { Info } from "./Info";
 import { useHeightVar } from "./TimeBar";
 import { Windgram } from "./Windgram";
+import { SpotSummary } from "./SpotSummary";
 import { DayChips } from "./DayChips";
 import { renderUnits, fmtSpeed, unitLabel } from "../lib/units";
 
@@ -69,6 +71,8 @@ interface Props {
   set: SetSettings;
   series: ChartSeries[] | null;
   loading: boolean;
+  /** The series request failed. */
+  failed: boolean;
   setTime: (t: number) => void;
   onClose: () => void;
   /** At a station: back to its own readings. */
@@ -76,6 +80,8 @@ interface Props {
 }
 
 const kmh = (x: number) => fmtSpeed(x);
+/** Whether "More detail" is open: remembered in this browser, not part of a shared link. */
+const MORE_KEY = "slopewind.moreDetail";
 /** One Beaufort name when the models agree on it, "Gentle–Strong breeze" when they do not. */
 function bftRange(speeds: number[]) {
   const lo = beaufortName(Math.min(...speeds)), hi = beaufortName(Math.max(...speeds));
@@ -212,24 +218,17 @@ function PastPrecip({ series, labels }: { series: ChartSeries[] | null | undefin
   );
 }
 
-function WxLine({ wx, labels }: { wx: Record<string, PointWx | null> | null; labels: Record<string, string> }) {
-  const list = wx ? Object.entries(wx).filter((e): e is [string, PointWx] => !!e[1]) : [];
-  const txt = weatherRange(list.map(([, w]) => w));
-  if (!txt) return <div id="ptWx">No weather data at this time.</div>;
-  return (
-    <details id="ptWx">
-      <summary><b>{txt[0]}</b><span> · {txt.slice(1).join(" · ")}</span> <span className="st-src">({list.length} models)</span></summary>
-      <ul>{list.map(([m, w]) => <li key={m}><b>{short(labels[m] ?? m)}</b> {weatherText(w)?.join(" · ")}</li>)}</ul>
-    </details>
-  );
-}
-
-export function Detail({ point, pin, station, suspect = null, decoupled = false, nowWhy = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, labels, s, set, series, loading, setTime, onClose, onBack = null }: Props) {
+export function Detail({ point, pin, station, suspect = null, decoupled = false, nowWhy = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, labels, s, set, series, loading, failed, setTime, onClose, onBack = null }: Props) {
   const header = useHeightVar("--hd-h", 6);
   // opened from the station view's button, which is gone now: the keyboard goes on from the way back
   const back = useRef<HTMLButtonElement>(null);
   useEffect(() => back.current?.focus({ preventScroll: true }), []);
   const [open, setOpen] = useState<string | null>(null);
+  const [more, setMore] = useState(() => { try { return localStorage.getItem(MORE_KEY) === "1"; } catch { return false; } });
+  const toggleMore = () => {
+    setMore(!more);
+    try { localStorage.setItem(MORE_KEY, more ? "0" : "1"); } catch { /* storage blocked: not remembered */ }
+  };
   const t = point.terrain;
   const title = pin ? pin.name : station ? `${station.name} station` : `${point.lat.toFixed(4)}, ${point.lng.toFixed(4)}`;
   const flat = t.slope < s.flatDeg;
@@ -241,7 +240,7 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
   const sun = useMemo(() => ({ lat: point.lat, lng: point.lng }), [point.lat, point.lng]);
   const [gramTimes, setGramTimes] = useState<number[]>([]);
   const lines = useMemo(() => {
-    if (!series) return null;
+    if (!series || !more) return null;
     const g = (key: string) => (gap && s.gap ? gapSeries(gap, key, short(labels[key] ?? key), "var(--gap-line)") : null);
     if (s.chartView === "charts" && s.lines === "corr" && focus) {
       const corr = correctionSeries(series, focus, t.elev, g(focus));
@@ -250,7 +249,7 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
     }
     const gl = focus ? g(focus) : null;
     return gl ? [...series, gl] : series;
-  }, [series, s.chartView, s.lines, focus, gap, s.gap, labels, t.elev]);
+  }, [series, more, s.chartView, s.lines, focus, gap, s.gap, labels, t.elev]);
 
   const refused = renderUnits(nowWhy ?? (series ?? []).find((x) => x.nowWhy)?.nowWhy ?? "") || null;
   const calib = useCalib();
@@ -270,43 +269,48 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
         <button id="ptClose" className="icon" title="Close" onClick={onClose}>✕</button>
       </header>
       {station && <Observed st={station} t={now} suspect={suspect} decoupled={decoupled} />}
-      {station && s.level === 3 && refused && <div id="ptNowWhy" className="st-src">Latest reading not used: {refused}.</div>}
-      {series && <Models series={series} t={now} s={s} terrain={t} flat={flat} />}
-      {s.level === 3 && fits?.[s.a]?.err && <ErrLine err={fits[s.a].err!} label={short(labels[s.a] ?? s.a)} />}
-      <WxLine wx={wx} labels={labels} />
-      <PastPrecip series={series} labels={labels} />
-      {snow && <div id="ptSnow" className={snow.reverse ? "reverse" : snow.kind}>{short(labels[s.a] ?? s.a)}: {snowText(snow)}</div>}
-      <div className="chart-switch">
-        <Seg name="chartView" className="seg small" value={s.chartView} onChange={(chartView) => set({ chartView })}
-          options={[["charts", "Charts"], ["gram", "Windgram"]]} />
-        <CorrectionsButton changed={notBest(s)} onClick={() => setCorr(true)} />
-      </div>
-      {corr && <CorrectionsModal s={s} set={set} calib={calib} fit={fits?.[s.a] ?? null} modelLabel={short(labels[s.a] ?? s.a)} onClose={() => setCorr(false)} />}
-      {s.chartView === "charts" && focus && (
-        <div className="chart-lines">
-          <Seg name="lines" className="seg small" value={s.lines} onChange={(lines) => set({ lines })}
-            options={[["models", "All models"], ["corr", `${short(labels[focus] ?? focus)}: every correction`]]} />
-          {s.lines === "corr" && (
-            <p className="hint">One model (open another model's row to switch), every way of reading it{station ? ", against what the station measured" : ""}. At the stations 10 m was closest in sheltered spots; on exposed ridgetops the truth fell between 10 m × WindNinja and the blend.</p>
+      <SpotSummary lat={point.lat} lng={point.lng} pin={pin} series={series} t={now} setTime={setTime} loading={loading} failed={failed} wx={wx} labels={labels} />
+      <button id="ptMore" type="button" className="text" aria-expanded={more} onClick={toggleMore}>{more ? "Less detail ▾" : "More detail ▸"}</button>
+      {more && (
+        <>
+        {station && s.level === 3 && refused && <div id="ptNowWhy" className="st-src">Latest reading not used: {refused}.</div>}
+        {series && <Models series={series} t={now} s={s} terrain={t} flat={flat} />}
+        {s.level === 3 && fits?.[s.a]?.err && <ErrLine err={fits[s.a].err!} label={short(labels[s.a] ?? s.a)} />}
+        <PastPrecip series={series} labels={labels} />
+        {snow && <div id="ptSnow" className={snow.reverse ? "reverse" : snow.kind}>{short(labels[s.a] ?? s.a)}: {snowText(snow)}</div>}
+        <div className="chart-switch">
+          <Seg name="chartView" className="seg small" value={s.chartView} onChange={(chartView) => set({ chartView })}
+            options={[["charts", "Charts"], ["gram", "Windgram"]]} />
+          <CorrectionsButton changed={notBest(s)} onClick={() => setCorr(true)} />
+        </div>
+        {corr && <CorrectionsModal s={s} set={set} calib={calib} fit={fits?.[s.a] ?? null} modelLabel={short(labels[s.a] ?? s.a)} onClose={() => setCorr(false)} />}
+        {s.chartView === "charts" && focus && (
+          <div className="chart-lines">
+            <Seg name="lines" className="seg small" value={s.lines} onChange={(lines) => set({ lines })}
+              options={[["models", "All models"], ["corr", `${short(labels[focus] ?? focus)}: every correction`]]} />
+            {s.lines === "corr" && (
+              <p className="hint">One model (open another model's row to switch), every way of reading it{station ? ", against what the station measured" : ""}. At the stations 10 m was closest in sheltered spots; on exposed ridgetops the truth fell between 10 m × WindNinja and the blend.</p>
+            )}
+          </div>
+        )}
+        <DayChips current={now} onPick={setTime}
+          times={s.chartView === "gram" ? gramTimes : lines ? allTimes(visiblePanels(SPOT_PANELS, lines), lines) : []} />
+        {s.chartView === "gram" && (
+          <Windgram lat={point.lat} lng={point.lng} elev={t.elev} model={s.a} labels={labels} band={[s.smin, s.smax]}
+            now={Date.now()} current={now} onPick={setTime} onTimes={setGramTimes} pinned={s.pt} />
+        )}
+        <div id="chart" style={{ opacity: loading ? 0.5 : 1 }}>
+          {lines && s.chartView !== "gram" && (
+            <Chart series={lines} panels={SPOT_PANELS} now={Date.now()} current={now} onPick={setTime}
+              band={s.filter ? [s.smin, s.smax] : null} sun={sun} pinned={s.pt}
+              pickable={models} openKey={open} onRowPick={(k) => { setOpen(open === k ? null : k); }}
+              belowTable={series && open && models.includes(open) && (
+                <Trace series={series} t={now} s={s} set={set} spot={spot} wnTables={wnTables} fits={fits} gap={gap} runOf={runOf} open={open} onClose={() => setOpen(null)} />
+              )} />
           )}
         </div>
+        </>
       )}
-      <DayChips current={now} onPick={setTime}
-        times={s.chartView === "gram" ? gramTimes : lines ? allTimes(visiblePanels(SPOT_PANELS, lines), lines) : []} />
-      {s.chartView === "gram" && (
-        <Windgram lat={point.lat} lng={point.lng} elev={t.elev} model={s.a} labels={labels} band={[s.smin, s.smax]}
-          now={Date.now()} current={now} onPick={setTime} onTimes={setGramTimes} pinned={s.pt} />
-      )}
-      <div id="chart" style={{ opacity: loading ? 0.5 : 1 }}>
-        {lines && s.chartView !== "gram" && (
-          <Chart series={lines} panels={SPOT_PANELS} now={Date.now()} current={now} onPick={setTime}
-            band={s.filter ? [s.smin, s.smax] : null} sun={sun} pinned={s.pt}
-            pickable={models} openKey={open} onRowPick={(k) => { setOpen(open === k ? null : k); }}
-            belowTable={series && open && models.includes(open) && (
-              <Trace series={series} t={now} s={s} set={set} spot={spot} wnTables={wnTables} fits={fits} gap={gap} runOf={runOf} open={open} onClose={() => setOpen(null)} />
-            )} />
-        )}
-      </div>
     </section>
   );
 }

@@ -497,7 +497,7 @@ function Main() {
       )}
       {modelPoint && pointInfo && (
         <Detail key={modelPoint.id} point={modelPoint} onBack={station ? closeForecast : null} pin={pin} station={station} nowWhy={readingSt.why} suspect={suspect} decoupled={decoupled} snow={pointSnow} wnTables={wnAvail} fits={pointFits} wx={pointWxAll} runOf={runOf}
-          gap={gapFile} bearing={bearing} labels={labels} s={s} set={set} series={baseSeries} loading={loading} setTime={setTime}
+          gap={gapFile} bearing={bearing} labels={labels} s={s} set={set} series={baseSeries} loading={loading} failed={seriesQ.isError} setTime={setTime}
           onClose={requestClose} />
       )}
 
