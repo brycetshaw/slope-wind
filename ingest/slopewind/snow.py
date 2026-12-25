@@ -44,6 +44,7 @@ NEW_SNOW_FULL_CM = 15.0
 DECAY_H = 48.0
 WINDOW_H, PRIOR_H = 24, 168
 MAX_STEP_H = 6.0
+TILES_LATE_S = 300          # tiles this much older than their hour's full file are not made from it
 FMT = "%Y%m%d%H"
 
 
@@ -160,7 +161,9 @@ def build(model: str, mm: dict, g: G.Grid | None = None, data: Path | None = Non
                 st.seek(i * size)
                 buf = st.read(size)
                 try:  # most hours come out the same each pass: leave those files (and their ETags) alone
-                    same = (out / f"{k}.bin").read_bytes() == buf and (out / k / "o.bin").exists()
+                    full, last = out / f"{k}.bin", out / k / "o.bin"
+                    # until 0.60 the full file came first, and a pass killed there left the old tiles beside it
+                    same = full.stat().st_mtime - last.stat().st_mtime < TILES_LATE_S and full.read_bytes() == buf
                 except FileNotFoundError:
                     same = False
                 if same:

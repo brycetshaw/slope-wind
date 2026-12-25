@@ -558,6 +558,7 @@ def gust_selfcheck() -> list[tuple[str, bool]]:
 def snow_rewrite_selfcheck() -> list[tuple[str, bool]]:
     """Offline: snow.build on top of stored files gives what a build from nothing gives, and writes only the
     hours whose content changed: with hours added, with the oldest dropped, and after a kill halfway."""
+    import os
     import tempfile
     from pathlib import Path
     from unittest import mock
@@ -615,6 +616,12 @@ def snow_rewrite_selfcheck() -> list[tuple[str, bool]]:
                 pass
         build(keys[1:])
         res.append(("snow transport: killed before an hour's tiles, the next build writes them", as_new(keys[1:])))
+        d = root / "snow" / "m" / keys[50]  # as such a kill left it before 0.60: old tiles, new full file
+        write_bin(d / "0_0.bin", bytes(len((d / "0_0.bin").read_bytes())))
+        t = (d / "o.bin").stat().st_mtime - 3600
+        os.utime(d / "o.bin", (t, t))
+        n = build(keys[1:])
+        res.append(("snow transport: tiles much older than their full file are written again", n == 1 and as_new(keys[1:])))
     return res
 
 
@@ -1114,6 +1121,24 @@ def precip_selfcheck() -> list[tuple[str, bool]]:
             _, m, _ = one_pass(keys, 28.25)
             res.append(("a next that can't be cleared stops the building, not the pass",
                         ok and not wrong() and all(m["models"][x]["hours"][k(24)] == [k(24), 0] for x in keys)))
+        # F3: a failed snow build is tried again next pass, though nothing else is due.
+        with data("snow-retry", first) as up:
+            one_pass(keys, 16)
+            up.runs.add(k(24))
+
+            def snow_gaps(m):
+                return {x for x in keys for h in m["models"][x]["hours"]
+                        if not (ingest.DATA / "snow" / x / h / "o.bin").exists()}
+            fail = mock.Mock(side_effect=OSError("disk full"))
+            with mock.patch.object(snow, "build", fail):
+                _, m1, _ = one_pass(keys, 28)
+            ok = fail.called and bool(snow_gaps(m1)) and all((ingest.DATA / "snow" / x / k(12) / "o.bin").exists() for x in keys)
+            _, m2, b = one_pass(keys, 28.25)
+            ok &= not snow_gaps(m2) and not any(b.values())
+            with mock.patch.object(snow, "build", wraps=snow.build) as again:
+                one_pass(keys, 28.5)
+            res.append(("a failed snow build is made up for on the next pass, once, and keeps its old tiles",
+                        ok and not again.called and not wrong()))
         res += snow_rewrite_selfcheck()
 
         # A damaged manifest.json, then no manifest at all: hours upstream no longer has must not go.
