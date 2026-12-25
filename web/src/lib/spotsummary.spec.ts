@@ -45,6 +45,16 @@ describe("judgeDay", () => {
   it("judges today from now on and leaves a past day whole", () => {
     expect([at(8), at(14), at(20), at(30)]).toEqual(["Good", "Too light", null, "Good"]);
   });
+
+  it("still warns of blown-out gusts a model had earlier today and no longer has", () => {
+    // sunny and 26 km/h from the west all day; gusts of 60 until 10:00, then none
+    const lost = [{ ...series[0]!, speed: times.map(() => 26), gust: times.map((_, i) => (i < 10 ? 60 : null)), ctimes: times, cloud: times.map(() => 5) }];
+    for (const hour of [8, 11, 14]) {
+      const v = judgeDay(lost, { lat: 51.05, lng: -115.18, acceptable: ["W"], preferred: [] }, day, next, day + hour * HOUR)!;
+      expect(v).toMatchObject({ word: "Good", gustsLost: true, great: false });
+      expect(v.confidenceText).toContain("60 km/h earlier");
+    }
+  });
 });
 
 describe("gustWords", () => {

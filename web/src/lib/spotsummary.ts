@@ -27,7 +27,7 @@ export function dirsAt(pin: Pin | null, lat: number, lng: number): Pick<Spot, "a
 
 /** A day's verdict (lib/verdict dayVerdict), today's from this hour on: null once today's daylight is over. */
 export function judgeDay(series: ChartSeries[], spot: Parameters<typeof dayVerdict>[1], day: number, nextDay: number, now = Date.now()): DayVerdict | null {
-  return dayVerdict(series, spot, day === dayStart(now) ? thisHour(now) : day, nextDay);
+  return dayVerdict(series, spot, day === dayStart(now) ? thisHour(now) : day, nextDay, day);
 }
 
 /** The word as shown, saying so when the gusts and not the wind set it: in full, and short enough for a day's chip. */

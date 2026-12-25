@@ -10,7 +10,12 @@ import { TZ } from "./format";
 
 export type ChartView = "charts" | "gram";
 
+export const TABS = ["map", "pins", "outlook", "stations"] as const;
+export type Tab = (typeof TABS)[number];
+
 export interface Settings {
+  /** The side panel's open tab. */
+  tab: Tab;
   /** Model shown (A) and compared with (B). */
   a: string;
   b: string;
@@ -88,6 +93,7 @@ export function parseSettings(search: string): Settings {
   // "wmax" (was "smax") so old links, which always carry smax=35, get the 15–70 default; same trick as "lev" for "lv".
   const lv = num("lev", BEST.level);
   return {
+    tab: oneOf("tab", TABS, "map"),
     a: q.get("m") || "rrfs",
     b: q.get("b") || "hrdps",
     compare: oneOf("cmp", ["off", "swipe", "diff"], "off"),
@@ -129,6 +135,7 @@ export function settingsQuery(s: Settings): string {
     updeg: String(s.upDeg), upkmh: String(s.upKmh),
     flat: String(s.flatDeg), op: String(s.opacity), sc: String(s.scale),
   });
+  if (s.tab !== "map") p.set("tab", s.tab);
   if (s.relief !== "auto") p.set("3d", s.relief);
   if (!s.wn) p.set("wn", "0");
   if (!s.gap) p.set("gap", "0");
