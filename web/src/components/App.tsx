@@ -296,7 +296,7 @@ function Main() {
     if (terrain) setPoint((p) => (p?.id === at.id ? { ...p, terrain } : p));
     else toast("No model forecast could be loaded at this station.");
   };
-  const closeForecast = () => { opens(); setPoint((p) => p && { ...p, terrain: null, returned: true }); };
+  const closeForecast = () => { opens(); setPoint((p) => p && { ...p, terrain: null, returned: true, day: null }); };
 
   const addingRef = useRef(adding);
   addingRef.current = adding;

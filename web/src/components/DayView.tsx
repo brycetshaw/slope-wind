@@ -10,16 +10,16 @@ import { areaPath, axisTicks, daysIn, dayStart, fmtDayTick, hoursOfDay, linePath
 import { short } from "../lib/corrections";
 import { compass } from "../lib/data";
 import {
-  aloftSentence, clock, cloudModels, cloudSentence, dayRows, directionSentence, gustSentence, levelsSentence, modelPeak, span,
+  aloftSentence, atWhen, clock, cloudModels, cloudSentence, dayRows, directionSentence, gustSentence, levelsSentence, modelPeak, span,
   tempSentences, windSentence, wordBands, type DayRow, type Flow,
 } from "../lib/dayview";
 import { hourOf, thisHour, TZ } from "../lib/format";
 import { modelValuesAt } from "../lib/spread";
-import { dirsAt, gustWords, judgeDay, speedBehind } from "../lib/spotsummary";
+import { dirsAt, gustWords, judgeDay, peakBeyond, speedBehind } from "../lib/spotsummary";
 import { nights } from "../lib/sun";
 import type { ChartSeries, Pin } from "../lib/types";
 import { convert, fmtSpeed, unitLabel } from "../lib/units";
-import { BLOWN_OUT, rideable, skyOf, verdict, type DayVerdict, type Suits } from "../lib/verdict";
+import { BLOWN_OUT_GUST, rideable, skyOf, verdict, type DayVerdict, type Suits } from "../lib/verdict";
 import { Windgram } from "./Windgram";
 import "./dayview.css";
 
@@ -275,13 +275,14 @@ interface Props {
 
 function Heading({ v, series, day, res }: { v: DayVerdict; series: ChartSeries[]; day: number; res: (t: number) => number }) {
   const [mark, text] = SUITS[v.suits];
-  const speed = speedBehind(modelValuesAt(series, v.at), v);
+  const speed = speedBehind(modelValuesAt(series, v.at), v), peak = peakBeyond(v);
   return (
     <>
       <div className="ss-main">
         <span className="ss-word">{gustWords(v).long}</span>
         <span className="ss-wind">{fmtSpeed(speed)} {unitLabel()}, {v.gust == null ? "gusts not known" : `gusts ${fmtSpeed(v.gust)}`}</span>
       </div>
+      {peak && <div className="ss-warn">Peak gust {fmtSpeed(peak.gust)} {unitLabel()} {atWhen({ t: peak.at, res: res(peak.at) })}</div>}
       {v.great && <div className="ss-great"><span aria-hidden="true">☀</span> <b>Great day</b>{v.gustsLost && <span className="ss-warn"> · gusts may be missing</span>}</div>}
       <div className={`ss-dir ${v.suits}`}>
         {v.hi < 2 ? "Calm" : <>From <b>{compass(v.from)}</b></>} <span><span aria-hidden="true">{mark}</span> {text}</span>
@@ -388,7 +389,7 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
               areas={[{ cls: "dv-gustband", lo: vals((r) => r.gust?.lo), hi: vals((r) => r.gust?.hi) }, { cls: "dv-windband", lo: vals((r) => r.wind?.lo), hi: vals((r) => r.wind?.hi) }]}
               lines={[{ cls: "dv-gustline", values: vals((r) => r.gust?.mid) }, { cls: "dv-windline", values: vals((r) => r.wind?.mid) }]} />
             <p className="dv-key"><span><i className="wind" />wind</span><span><i className="gust" />gusts</span><span>shade: all models, line: middle one</span><span>{unitLabel()}</span>
-              {best && <span><i className="best" />best stretch</span>}<span>gusts from {fmtSpeed(BLOWN_OUT)}: blown out</span></p>
+              {best && <span><i className="best" />best stretch</span>}<span>word levels are for the wind; gusts from {fmtSpeed(BLOWN_OUT_GUST)} are blown out too</span></p>
           </section>
 
           <section aria-label="Direction">

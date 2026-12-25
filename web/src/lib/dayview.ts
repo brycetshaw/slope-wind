@@ -11,7 +11,7 @@ import { modelValuesAt } from "./spread";
 import { nights } from "./sun";
 import type { ChartSeries } from "./types";
 import { fmtSpeed, unitLabel } from "./units";
-import { windWord, type Sky } from "./verdict";
+import { tooGustyForGreat, windWord, type Sky } from "./verdict";
 
 const HOUR = 3600e3;
 /** A model step is at most this long where we still read between its hours (as lib/spread does). */
@@ -118,6 +118,9 @@ const part = (t: number): string => {
   return h < 11 ? "the morning" : h < 14 ? "midday" : h < 17 ? "the afternoon" : "the evening";
 };
 type When = Pick<DayRow, "t" | "res">;
+const inPart = (t: number): string => (part(t) === "midday" ? "around midday" : `in ${part(t)}`);
+/** "at 3 pm", or "in the afternoon" where the models can't name an hour. */
+export const atWhen = (r: When): string => (r.res > 1 ? inPart(r.t) : `at ${clock(r.t)}`);
 const when = (r: When): string => (r.res > 1 ? part(r.t) : clock(r.t));
 /** "1 to 4 pm", "11 am to 2 pm", "around midday", "from midday to the afternoon". */
 export function span(a: When, b: When): string {
@@ -179,25 +182,25 @@ export function windSentence(rows: readonly DayRow[]): string {
   if (drops && b < n - 1 && !(again > b)) {
     let e = b + 1;
     while (e < n - 1 && m[e]! >= peak - 0.4 * swing) e++;
-    clauses.push(got[e]!.res > 1 ? `dropping off in ${part(got[e]!.t)}` : `dropping after ${clock(got[e]!.t)}`);
+    clauses.push(got[e]!.res > 1 ? `dropping off ${inPart(got[e]!.t)}` : `dropping after ${clock(got[e]!.t)}`);
   }
   const text = clauses.join(", ");
   const other = again < 0 ? "" : ` Another strong spell around ${when(got[again]!)}, with a lull between.`;
   return `${text[0]!.toUpperCase()}${text.slice(1)}.${other}${missing}`;
 }
 
-/** Gusts (km/h) that are named whatever the day's word and however few models see them. */
-const NAMED_GUST = 45;
-
-/** When it is gusty, and always the strongest gust of any model when it reaches NAMED_GUST in daylight. */
+/**
+ * When it is gusty. A gust too big for a great day (lib/verdict) is named whatever the day's word and however few
+ * models see it.
+ */
 export function gustSentence(rows: readonly DayRow[]): string {
   const got = rows.filter((r) => r.light && r.gust && r.gustWind != null);
   if (!got.length) return "No model gives gusts for this day.";
   const gusty = got.map((r) => r.gust!.mid >= 20 && r.gust!.mid >= 1.5 * r.gustWind!);
   const top = Math.max(...got.map((r) => r.gust!.mid)), most = Math.max(...got.map((r) => r.gust!.hi));
   const peak = got.find((r) => r.gust!.hi === most)!;
-  const big = Math.round(most) >= NAMED_GUST ? fmtSpeed(most) !== fmtSpeed(top) : most >= 30 && most >= 1.3 * top;
-  const worst = big ? ` The gustiest model reaches ${speed(most)} ${peak.res > 1 ? `in ${part(peak.t)}` : `at ${clock(peak.t)}`}.` : "";
+  const big = tooGustyForGreat(most) ? fmtSpeed(most) !== fmtSpeed(top) : most >= 30 && most >= 1.3 * top;
+  const worst = big ? ` The gustiest model reaches ${speed(most)} ${atWhen(peak)}.` : "";
   const count = gusty.filter(Boolean).length;
   if (!count) return `Not especially gusty: gusts to ${speed(top)}.${worst}`;
   if (count >= 0.8 * got.length) return `Gusty all day: gusts to ${speed(top)}.${worst}`;
@@ -226,7 +229,7 @@ export function directionSentence(rows: readonly DayRow[]): string {
     // the first hour from which it stays nearer the new direction
     let i = got.length - 1;
     while (i > 0 && angle(dirs[i - 1]!, to) < angle(dirs[i - 1]!, from)) i--;
-    return `Turns from ${compass(from)} to ${compass(to)} ${got[i]!.res > 1 ? `around ${part(got[i]!.t)}` : `by ${clock(got[i]!.t)}`}.${differ}`;
+    return `Turns from ${compass(from)} to ${compass(to)} ${got[i]!.res > 1 ? inPart(got[i]!.t) : `by ${clock(got[i]!.t)}`}.${differ}`;
   }
   if (mean == null || dirs.filter((d) => angle(d, mean) > 60).length > 0.3 * dirs.length) {
     return `Direction wanders through the day${mean == null ? "" : `, mostly ${compass(mean)}`}.${differ}`;
