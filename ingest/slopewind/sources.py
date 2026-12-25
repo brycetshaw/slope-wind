@@ -12,6 +12,11 @@ Paths confirmed by the spike probe on 2026-12-06:
   RDPS   .../model_rdps/10km/HH/hhh/{run}_MSC_RDPS_{WindU|WindV}_{AGL-10m|IsbL-0700}_RLatLon0.09_PT{hhh}H.grib2
   ECMWF  https://data.ecmwf.int/forecasts/YYYYMMDD/HHz/ifs/0p25/oper/YYYYMMDDHH0000-{step}h-oper-fc.grib2
          + .index (JSON lines with byte offsets); fields fetched with byte ranges
+  AIFS   https://storage.googleapis.com/ecmwf-open-data/YYYYMMDD/HHz/aifs-single/0p25/oper/... (6-hourly, no gust)
+         ECMWF's mirror at Google: the files and .index of data.ecmwf.int, 2 h sooner, and it answers in under
+         a second where that server takes 3-25 s a field (2026-12-25; the AWS mirror answered 503 "slow down")
+  GFS    https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.YYYYMMDD/HH/atmos/gfs.tHHz.pgrb2.0p25.fhhh + .idx
+         (NOAA's open-data mirror on AWS: the NOMADS files without its request limit)
   HRDPS West (1 km) is not on the public Datamart, so it is not in v1.
 NOMADS sends a malformed HTTP/2 content-length; urllib speaks HTTP/1.1, which is fine.
 """
@@ -40,6 +45,8 @@ ECCC_HOSTS = [h for h in os.environ.get(
     "SW_ECCC_HOSTS", "https://dd.weather.gc.ca,https://hpfx.collab.science.gc.ca").split(",") if h]
 ECMWF = os.environ.get("SW_ECMWF", "https://data.ecmwf.int/forecasts")
 NOMADS = os.environ.get("SW_NOMADS", "https://nomads.ncep.noaa.gov/pub/data/nccf/com/rrfs/prod")
+AIFS = os.environ.get("SW_AIFS", "https://storage.googleapis.com/ecmwf-open-data")
+GFS = os.environ.get("SW_GFS", "https://noaa-gfs-bdp-pds.s3.amazonaws.com")
 
 LEVELS = ("10m", "700")
 
@@ -578,11 +585,17 @@ class Ecmwf(Model):
     # Steps 93-144 name the gust 10fg3: the maximum over the 3 h before. 10fg is the maximum since the
     # previous post-processing step: 1 h up to step 90, 6 h from step 150.
     ALIASES: ClassVar[dict] = {("10fg", None): ("10fg3", None)}
+    base: ClassVar[str] = ECMWF
+    system: ClassVar[str] = "ifs"
+    tp_mm: ClassVar[float] = 1000.0  # tp is in metres of water
+
+    def _stream(self, run: datetime) -> str:
+        return "oper" if run.hour in (0, 12) else "scda"
 
     def _url(self, run: datetime, lead: int) -> str:
         d, hh = run.strftime("%Y%m%d"), run.strftime("%H")
-        stream = "oper" if run.hour in (0, 12) else "scda"
-        return f"{ECMWF}/{d}/{hh}z/ifs/0p25/{stream}/{d}{hh}0000-{lead}h-{stream}-fc.grib2"
+        stream = self._stream(run)
+        return f"{self.base}/{d}/{hh}z/{self.system}/0p25/{stream}/{d}{hh}0000-{lead}h-{stream}-fc.grib2"
 
     def _index(self, http, run, lead) -> dict:
         url = self._url(run, lead).replace(".grib2", ".index")
@@ -601,7 +614,7 @@ class Ecmwf(Model):
             if key not in idx:
                 key = self.ALIASES.get(key, key)
             if key not in idx:
-                raise NotAvailable(f"ecmwf {run:%Y%m%d%H} +{lead}: {key} not in index")
+                raise NotAvailable(f"{self.key} {run:%Y%m%d%H} +{lead}: {key} not in index")
             off, n = idx[key]
             tag = f"{run:%Y%m%d%H}_{key[0]}{key[1] or ''}_{lead}"  # one file per field, run and step
             p = tmp / f"ecmwf_{tag}.grib2"
@@ -642,7 +655,7 @@ class Ecmwf(Model):
         prev = lead - step
         now = self._get(http, run, lead, tmp, {"tp": ("tp", None)})["tp"]
         before = self._get(http, run, prev, tmp, {"tp": ("tp", None)})["tp"] if prev > 0 else None
-        return now, step, before, 1000.0  # total since start, metres of water
+        return now, step, before, self.tp_mm  # total since start
 
     def fetch_cloud(self, http, run, lead, tmp):
         return self._get(http, run, lead, tmp, {"total": ("tcc", None)})
@@ -661,6 +674,122 @@ class Ecmwf(Model):
         if lead == 0:
             raise NotAvailable("ecmwf: no gust at step 0")
         return self._get(http, run, lead, tmp, {"gust": ("10fg", None)})["gust"]
+
+
+class Aifs(Ecmwf):
+    """ECMWF AIFS Single open data: the AI model, with the grid, packing and index of the IFS (CC-BY-4.0).
+    6-hourly only, and it has no gust: gusts are unknown, not calm."""
+
+    base = AIFS
+    system = "aifs-single"
+    tp_mm = 1.0  # unlike the IFS, its tp is in kg/m2 = mm
+
+    def _stream(self, run):
+        return "oper"  # all four runs
+
+    def fetch_cloud(self, http, run, lead, tmp):
+        return self._get(http, run, lead, tmp, {"total": ("tcc", None), "low": ("lcc", None),
+                                                "mid": ("mcc", None), "high": ("hcc", None)})
+
+    def fetch_gust(self, http, run, lead, tmp):
+        raise NotAvailable("aifs: no gust")
+
+
+class Gfs(Model):
+    """NOAA GFS, 0.25° lat-lon, earth-relative winds (public domain). One GRIB2 file per step with a wgrib2 .idx;
+    we byte-range single fields. The names are the same at every lead (checked f000-f384, 2026-12-25)."""
+
+    met_res_km = 25.0
+    has_hgt = True
+    VARS: ClassVar[dict] = {
+        "u10": ("UGRD", "10 m above ground"), "v10": ("VGRD", "10 m above ground"),
+        "u700": ("UGRD", "700 mb"), "v700": ("VGRD", "700 mb"),
+        "t2": ("TMP", "2 m above ground"), "t700": ("TMP", "700 mb"), "z700": ("HGT", "700 mb"),
+        "hgt": ("HGT", "surface"), "gust": ("GUST", "surface"), "cloud": ("TCDC", "entire atmosphere"),
+        "mslp": ("PRMSL", "mean sea level"), "psfc": ("PRES", "surface"),
+        "td2": ("DPT", "2 m above ground"), "rh7": ("RH", "700 mb"), "t5": ("TMP", "500 mb"), "rh5": ("RH", "500 mb"),
+    }
+
+    def _url(self, run: datetime, lead: int) -> str:
+        d, hh = run.strftime("%Y%m%d"), run.strftime("%H")
+        return f"{GFS}/gfs.{d}/{hh}/atmos/gfs.t{hh}z.pgrb2.0p25.f{lead:03d}"
+
+    def complete(self, http, run):
+        return http.exists(self._url(run, self.leads[-1]) + ".idx")
+
+    def _record(self, http, run, lead, tmp, name: str, want) -> Path:
+        """The first record for which want(variable, level, kind) is true, as a file."""
+        url, stem = self._url(run, lead), f"gfs_{run:%Y%m%d%H}_{lead}"
+        idx = tmp / f"{stem}.idx"
+        if not idx.exists():  # read once per step, for all its fields
+            idx.write_bytes(http.get(url + ".idx"))
+        recs = [line.split(":") for line in idx.read_text().splitlines() if line.strip()]
+        for i, r in enumerate(recs):
+            if want(r[3], r[4], r[5]):
+                p = tmp / f"{stem}_{name}.grib2"
+                if not p.exists():
+                    end = int(recs[i + 1][1]) - 1 if i + 1 < len(recs) else None
+                    p.write_bytes(http.get(url, rng=(int(r[1]), end)))
+                return p
+        raise NotAvailable(f"gfs {run:%Y%m%d%H} f{lead:03d}: {name} not in idx")
+
+    def _field(self, http, run, lead, tmp, name: str) -> Path:
+        # the value at the lead ("120 hour fcst", "anl"), not the averages beside it
+        return self._record(http, run, lead, tmp, name,
+                            lambda v, l, k: (v, l) == self.VARS[name] and (k.endswith("hour fcst") or k == "anl"))
+
+    def fetch(self, http, run, lead, level, tmp):
+        return self._field(http, run, lead, tmp, f"u{level.removesuffix('m')}"), \
+            self._field(http, run, lead, tmp, f"v{level.removesuffix('m')}")
+
+    def fetch_met(self, http, run, lead, tmp):
+        out = {k: self._field(http, run, lead, tmp, k) for k in ("t2", "t700", "z700")}
+        out["apcp"] = self.fetch_apcp(http, run, lead, tmp)
+        return out
+
+    def precip_step(self, lead):
+        i = self.leads.index(lead) if lead in self.leads else -1
+        return lead - self.leads[i - 1] if i > 0 else None
+
+    @staticmethod
+    def _acc(kind: str) -> tuple[int, int] | None:
+        """The hours an accumulation covers: '114-120 hour acc fcst' -> (114, 120), '0-5 day acc fcst' -> (0, 120)."""
+        m = re.match(r"^(\d+)-(\d+) (hour|day) acc", kind)
+        n = 24 if m and m.group(3) == "day" else 1
+        return (int(m.group(1)) * n, int(m.group(2)) * n) if m else None
+
+    def fetch_apcp(self, http, run, lead, tmp):
+        """Precipitation comes since the last multiple of 6 h, and since the start. The first if it reaches back
+        far enough, less the same total one step earlier where it starts before the step."""
+        step = self.precip_step(lead)
+        if not step:
+            return None
+        prev, start = lead - step, (lead - 1) // 6 * 6
+        if prev < start:
+            start = 0
+
+        def total(end: int) -> Path:
+            return self._record(http, run, end, tmp, f"apcp{start}",
+                                lambda v, l, k: v == "APCP" and l == "surface" and self._acc(k) == (start, end))
+        return (total(lead), step) if prev == start else (total(lead), step, total(prev))
+
+    def fetch_cloud(self, http, run, lead, tmp):
+        return {"total": self._field(http, run, lead, tmp, "cloud")}  # its layers would add ~2.3 MB a step
+
+    def fetch_gust(self, http, run, lead, tmp):
+        return self._field(http, run, lead, tmp, "gust")
+
+    def fetch_mslp(self, http, run, lead, tmp):
+        return self._field(http, run, lead, tmp, "mslp")
+
+    def fetch_psfc(self, http, run, lead, tmp):
+        return self._field(http, run, lead, tmp, "psfc")
+
+    def fetch_hgt(self, http, run, lead, tmp):
+        return self._field(http, run, lead, tmp, "hgt")
+
+    def fetch_humid(self, http, run, lead, tmp):
+        return {k: self._field(http, run, lead, tmp, k) for k in ("td2", "rh7", "t5", "rh5")}
 
 
 def _cycles(spec: str) -> tuple[int, ...]:
@@ -688,8 +817,16 @@ MODELS: dict[str, Model] = {
                    _cycles(os.environ.get("SW_ECMWF_CYCLES", "0,12")),
                    _hours(os.environ.get("SW_ECMWF_LEADS", "0:144:3,150:360:6")), 7.0,
                    "ECMWF IFS open data (CC-BY-4.0), 0.25°, 3-hourly to 6 days, 6-hourly to 15"),
+    "aifs": Aifs("aifs", "AIFS 25 km",
+                 _cycles(os.environ.get("SW_AIFS_CYCLES", "0,12")),
+                 _hours(os.environ.get("SW_AIFS_LEADS", "0:360:6")), 5.0,
+                 "ECMWF AIFS Single open data (CC-BY-4.0), AI model, 0.25°, 6-hourly to 15 days, no gusts"),
+    "gfs": Gfs("gfs", "GFS 25 km",
+               _cycles(os.environ.get("SW_GFS_CYCLES", "0,12")),
+               _hours(os.environ.get("SW_GFS_LEADS", "0:120:3,126:384:6")), 5.0,
+               "NOAA GFS, 0.25°, 3-hourly to 5 days, 6-hourly to 16"),
 }
-ENABLED = [m for m in os.environ.get("SW_MODELS", "hrdps,rrfs,rdps,gdps,ecmwf").split(",") if m in MODELS]
+ENABLED = [m for m in os.environ.get("SW_MODELS", "hrdps,rrfs,rdps,gdps,ecmwf,aifs,gfs").split(",") if m in MODELS]
 
 
 def utcnow() -> datetime:

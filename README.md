@@ -144,7 +144,9 @@ four models 61 min (2.9 GB, peak RSS 664 MB); terrain build 16 min
 | RRFS | NOMADS `rrfs.{date}/{HH}/`: `2dfld_awipsubset.3km` (10 m), `prslev.13km` (700 mb), `.idx` byte ranges | rotated lat-lon, **grid-relative** (up to 3.9° here) | 3-hourly to 72 h | ~26 MB/hour; NOMADS needs HTTP/1.1 |
 | GDPS | ECCC Datamart `model_gdps/15km/`, `WindU`/`WindV` | lat-lon, earth-relative | 3-hourly to 7 days | ~5.6 MB/step |
 | RDPS (v2) | ECCC Datamart `model_rdps/10km/`, `WindU`/`WindV` (`AGL-10m`, `IsbL-0700`) | rotated lat-lon, grid-relative | 3-hourly to 84 h (00/12Z) | ~6 MB/step; ground height from lead 0 |
-| ECMWF IFS (v2) | `data.ecmwf.int/forecasts/{date}/{HH}z/ifs/0p25/oper/`, JSON-lines `.index` byte ranges | 0.25° lat-lon, earth-relative | 3-hourly to 144 h, then 6-hourly to 360 h (15 days; 00/12Z) | ~4 MB/step; CCSDS-packed, repacked with ecCodes `grib_set` (this GDAL has no libaec); CC BY 4.0, credited in the panel |
+| ECMWF IFS (v2) | `data.ecmwf.int/forecasts/{date}/{HH}z/ifs/0p25/oper/`, JSON-lines `.index` byte ranges | 0.25° lat-lon, earth-relative | 3-hourly to 144 h, then 6-hourly to 360 h (15 days; 00/12Z) | ~6.6 MB/step, ~560 MB a run (85 steps); CCSDS-packed, repacked with ecCodes `grib_set` (this GDAL has no libaec); CC BY 4.0, credited in the panel |
+| ECMWF AIFS (AI model) | `storage.googleapis.com/ecmwf-open-data/{date}/{HH}z/aifs-single/0p25/oper/`, ECMWF's mirror at Google (`SW_AIFS`), same index | 0.25° lat-lon, earth-relative | 6-hourly to 360 h (15 days; 00/12Z) | @AIFSMB@; **no gust** (unknown, not calm); precipitation in mm where the IFS has metres; CCSDS as the IFS; low/mid/high cloud too; CC BY 4.0 |
+| NOAA GFS | `noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{date}/{HH}/atmos/gfs.t{HH}z.pgrb2.0p25.f{hhh}`, the AWS mirror (`SW_GFS`), `.idx` byte ranges | 0.25° lat-lon, earth-relative | 3-hourly to 120 h, then 6-hourly to 384 h (16 days; 00/12Z) | @GFSMB@; instantaneous surface gust; precipitation since the last multiple of 6 h; total cloud only (its layers would add ~2.3 MB/step); public domain |
 | HRDPS West 1 km | not on the public Datamart | | | not in v1 |
 
 The wind-direction trap: the ingest reads the GRIB2 section 3 component flag and, if
@@ -457,9 +459,9 @@ First pass at ground-truth corrections, built to improve by itself as data accum
 (`ingest/slopewind/calib.py`, docstring has the details):
 
 - **Model history from day one**: `archive.py` pulls Open-Meteo's historical-forecast archive
-  (first hours of every HRDPS, RDPS, GDPS and ECMWF IFS run, 10 m and 700 hPa wind, gust) at every
-  station into table `fc_arch`; a daily top-up keeps it going (~4 requests/day). RRFS isn't in the
-  archive. Our own 0–24 h forecasts replace archive hours wherever we have them.
+  (first hours of every HRDPS, RDPS, GDPS, ECMWF IFS and AIFS run, 10 m and 700 hPa wind, gust) at every
+  station into table `fc_arch`; a daily top-up keeps it going (~4 requests/day). RRFS and GFS aren't: Open-Meteo's
+  GFS 10 m wind is from the 13 km grid, not the 0.25° files we read, so the GFS fit learns from our own runs only. Our own 0–24 h forecasts replace archive hours wherever we have them.
 - **Observation history**: `python -m slopewind backfill --days 35` also stores past observations
   (avcan: months, in 30-day requests; GeoMet: 30 days; winds.mobi: 7 days). Run it after adding stations.
 - **Fit**: wind = scale · |V10 + w (V700 − V10)|. Globally per model, w = wmax · smoothstep from

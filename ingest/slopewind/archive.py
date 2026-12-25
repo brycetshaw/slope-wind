@@ -33,7 +33,8 @@ from .store import DATA, read_json
 log = logging.getLogger(__name__)
 
 URL = os.environ.get("SW_ARCHIVE_URL", "https://historical-forecast-api.open-meteo.com/v1/forecast")
-OM_MODELS = {"hrdps": "gem_hrdps_continental", "rdps": "gem_regional", "gdps": "gem_global", "ecmwf": "ecmwf_ifs025"}
+OM_MODELS = {"hrdps": "gem_hrdps_continental", "rdps": "gem_regional", "gdps": "gem_global", "ecmwf": "ecmwf_ifs025",
+             "aifs": "ecmwf_aifs025_single"}
 EVERY_H = float(os.environ.get("SW_ARCHIVE_EVERY_H", "24"))
 TOPUP_DAYS = 4
 STATE = DATA / "state" / "archive.json"
@@ -42,13 +43,13 @@ VARS = ("wind_speed_10m,wind_direction_10m,wind_speed_700hPa,wind_direction_700h
         "temperature_2m,temperature_700hPa,geopotential_height_700hPa,cape")
 # 0.35: temperature at the pressure levels between the ground and 700 hPa, for decouple.py (is there an
 # isothermal or inverted layer?). A request of its own so each stays at <= 10 variables (Open-Meteo counts
-# a call with more as several). ECMWF IFS 0.25 has no 950, 900, 800 or 750 hPa on Open-Meteo. Levels below the
+# a call with more as several). ECMWF's models have no 950, 900, 800 or 750 hPa on Open-Meteo. Levels below the
 # model's ground come back extrapolated; decouple.py drops them by height.
 # Fetched from the forecast API's past days (up to 92), the same stitched runs as the archive: it answered
 # while the archive host hung on 11 Dec 2026, and a top-up there is one request per batch either way.
 PROF = os.environ.get("SW_ARCHIVE_PROF", "1") != "0"
 PROF_URL = os.environ.get("SW_PROF_URL", "https://api.open-meteo.com/v1/forecast")
-PROF_LEVELS = {m: verify.PROF_LEVELS for m in OM_MODELS} | {"ecmwf": (1000, 925, 850)}
+PROF_LEVELS = {m: verify.PROF_LEVELS for m in OM_MODELS} | {m: (1000, 925, 850) for m in ("ecmwf", "aifs")}
 
 
 def _uv(spd, frm):

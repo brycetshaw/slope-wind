@@ -438,6 +438,8 @@ def selftest() -> int:
     from . import checks
     for name, passed in checks.gust_selfcheck():
         check("ecmwf: " + name, passed)
+    for name, passed in checks.global_selfcheck():
+        check(name, passed)
     for name, passed in checks.precip_selfcheck():
         check("precip: " + name, passed)
     print(f"terrain grid {G.TERRAIN.nx}x{G.TERRAIN.ny}, wind grid {G.WIND.nx}x{G.WIND.ny}")

@@ -625,6 +625,76 @@ def snow_rewrite_selfcheck() -> list[tuple[str, bool]]:
     return res
 
 
+def global_selfcheck() -> list[tuple[str, bool]]:
+    """Offline: 1 mm/h of steady rain as the IFS, AIFS and GFS publish it (metres since the start, mm since the
+    start, mm since the last multiple of 6 h) is stored as 1 mm/h at every step; no gust is not a calm one."""
+    import json
+    import tempfile
+    from dataclasses import replace
+    from datetime import datetime, timezone
+    from pathlib import Path
+
+    from osgeo import gdal, osr
+
+    from . import met
+    from .sources import MODELS, NotAvailable
+
+    res = []
+    day = datetime(2026, 12, 10, tzinfo=timezone.utc)
+    with tempfile.TemporaryDirectory() as d:
+        srs = osr.SpatialReference()
+        srs.ImportFromEPSG(4326)
+
+        def body(value: float) -> bytes:
+            mem = gdal.GetDriverByName("MEM").Create("", 140, 70, 1, gdal.GDT_Float64)
+            mem.SetProjection(srs.ExportToWkt())
+            mem.SetGeoTransform((-160, 0.5, 0, 75, 0, -0.5))
+            mem.GetRasterBand(1).Fill(value)
+            out = Path(d) / "one.grib2"
+            gdal.GetDriverByName("GRIB").CreateCopy(str(out), mem)
+            return out.read_bytes()
+
+        class Server:
+            """Files of (index entry, value) records, as `records` gives them for a lead."""
+
+            def __init__(self, lead_of, records, index):
+                self.lead_of, self.records, self.index = lead_of, records, index
+
+            def get(self, url, rng=None):
+                recs, pos = [], 0
+                for entry, value in self.records(self.lead_of(url)):
+                    b = body(value)
+                    recs.append((entry, pos, b))
+                    pos += len(b)
+                if rng:
+                    return next(b for _, off, b in recs if off == rng[0])
+                return "\n".join(self.index(i, e, off, len(b)) for i, (e, off, b) in enumerate(recs)).encode()
+
+        def rates(model, server) -> list[int]:
+            with tempfile.TemporaryDirectory(dir=d) as tmp:
+                return [int(np.median(met.rate(model.fetch_apcp(server, day, lead, Path(tmp))))) for lead in model.leads[1:]]
+
+        for key, per_h in (("ecmwf", 0.001), ("aifs", 1.0)):
+            m = replace(MODELS[key], leads=(0, 6, 12))
+            srv = Server(lambda u: int(u.split("-")[-3].rstrip("h")), lambda lead, k=per_h: [("tp", lead * k)],
+                         lambda i, e, off, n: json.dumps({"param": e, "_offset": off, "_length": n}))
+            res.append((f"{key}: steady rain is stored as it falls", rates(m, srv) == [100, 100]))
+
+        def gfs(lead):
+            b = (lead - 1) // 6 * 6
+            return [(f"{b}-{lead} hour acc fcst", lead - b), (f"0-{lead} hour acc fcst" if lead % 24 else f"0-{lead // 24} day acc fcst", lead)]
+        srv = Server(lambda u: int(u.removesuffix(".idx")[-3:]), gfs,
+                     lambda i, e, off, n: f"{i + 1}:{off}:d=2026121000:APCP:surface:{e}:")
+        m = replace(MODELS["gfs"], leads=(0, 3, 6, 9, 12, 18, 24, 36, 48))
+        res.append(("gfs: steady rain is stored as it falls, at 3, 6 and 12 h steps", rates(m, srv) == [100] * 8))
+        try:
+            MODELS["aifs"].fetch_gust(None, day, 6, Path(d))
+            res.append(("aifs: has no gust", False))
+        except NotAvailable:
+            res.append(("aifs: has no gust", True))
+    return res
+
+
 def precip_selfcheck() -> list[tuple[str, bool]]:
     """Offline: whole ingest passes over steady rain, for hourly and 3-hourly models, summed as
     web/src/lib/met.ts does (each rate covers the time since the frame before). Then what a browser

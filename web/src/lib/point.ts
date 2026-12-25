@@ -18,9 +18,11 @@ import type {
 } from "./types";
 
 export { BLEND } from "./pipeline";
-/** Chart series colours: validated categorical slots 1-5 (dark mode), fixed per model; stations use slot 7. */
+/** Chart series colours on the dark surface, fixed per model. The last two were searched for: each is at least 17 (OKLab
+ * ΔE) from every other model and the station line in normal vision, and 10 for red- and green-blind eyes. */
 export const MODEL_COLORS: Record<string, string> = {
   hrdps: "#338ced", rrfs: "#e76624", gdps: "#00a888", rdps: "#d28e05", ecmwf: "#e24d8b",
+  aifs: "#8848b0", gfs: "#905820",
 };
 const OTHER_COLOR = "#9887ef";
 
