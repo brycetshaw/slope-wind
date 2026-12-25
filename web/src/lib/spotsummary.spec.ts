@@ -63,8 +63,8 @@ describe("gustWords", () => {
   it("says so when the gusts set the word, not the wind", () => {
     expect(words(10, 42)).toEqual({ long: "Too light", short: "Too light" }); // gusts over a near calm
     expect(words(14, 42)).toEqual({ long: "Strong gusts", short: "Strong gusts" });
-    expect(words(8, 49)).toEqual({ long: "Blown out by gusts", short: "Gusted out" });
-    expect(words(40, 49).long).toBe("Blown out by gusts");
+    expect(words(8, 55)).toEqual({ long: "Blown out by gusts", short: "Gusted out" });
+    expect(words(40, 56).long).toBe("Blown out by gusts");
     expect(words(40, 42).long).toBe("Strong");
     expect(words(46, 60).long).toBe("Blown out");
     expect(words(25, 30).long).toBe("Good");

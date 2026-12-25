@@ -222,6 +222,30 @@ it("gives each day the word, time and great mark of the spot view's day strip, t
   ]);
 });
 
+it("says big gusts on the chip and in the cell, whether or not the verdict's own hour has them", () => {
+  const today = dayStart(Date.parse("2026-12-26T19:00:00Z")), now = today + 7 * H;
+  const spot = mergeSpots([{ id: "p", name: "Test pin", lat: 51.05, lng: -115.18 }])[0]!;
+  const times = Array.from({ length: 24 }, (_, h) => today + h * H);
+  // mean 9 all day, gusts of 52 from `from` o'clock: the verdict speaks for 14:00
+  const drawn = (from: number) => {
+    const series: ChartSeries[] = [{ key: "a", label: "A", color: "", times, speed: times.map(() => 9), from: times.map(() => 270),
+      gust: times.map((_, h) => (h >= from ? 52 : 30)) }];
+    const d = outlookCells(series, spot, outlookDays(now, 1), now)[0]!;
+    vi.useFakeTimers({ now });
+    const chip = renderToStaticMarkup(createElement(SpotSummary, { lat: spot.lat, lng: spot.lng, pin: spot.pin, series, t: now, setTime: () => {}, loading: false, failed: false, wx: null, labels: {} }));
+    vi.useRealTimers();
+    return { d, chip: chip.slice(chip.indexOf('class="ss-days"')), cell: renderToStaticMarkup(createElement(Cell, { d, day: "Today", oneModel: false, over: false, onOpen: () => {} })) };
+  };
+  const own = drawn(14);
+  expect(own.chip).toContain("<span>gusts 52</span>");
+  expect(own.cell).toContain("<span>g52</span>");
+  const later = drawn(15);
+  expect(later.d).toMatchObject({ word: "Too light", gust: 30, peakGust: 52, peakGustAt: today + 15 * H });
+  expect(later.chip).toContain("<span>peak gust 52</span>");
+  expect(later.cell).toContain(">peak 52</span>");
+  expect(later.cell).toContain("Gusts to 52 km/h around 3");
+});
+
 it("knows when today has no daylight left", () => {
   const day = outlookDays(Date.parse("2026-12-26T19:00:00Z"), 1)[0]!;
   expect([10, 16, 20].map((h) => daylightLeft(day.t0 + h * H, day.t1, 51.05, -115.18))).toEqual([true, true, false]);

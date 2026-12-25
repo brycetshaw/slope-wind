@@ -6,7 +6,7 @@ import { SITES } from "./provisional";
 import type { ModelValue } from "./spread";
 import { mergeSpots, type Spot } from "./spots";
 import type { ChartSeries, Pin } from "./types";
-import { dayVerdict, windWord, type DayVerdict, type Verdict, type Word } from "./verdict";
+import { dayVerdict, tooGustyForGreat, windWord, type DayVerdict, type Verdict, type Word } from "./verdict";
 
 /**
  * The wind speed to put beside a verdict's word: that of the model that set the word, which is the one whose
@@ -37,4 +37,10 @@ export function gustWords({ word, hi }: Pick<Verdict, "word" | "hi">): { long: W
     return word === "Strong" ? { long: "Strong gusts", short: "Strong gusts" } : { long: "Blown out by gusts", short: "Gusted out" };
   }
   return { long: word, short: word };
+}
+
+/** A day's highest gust when it has to be said beside the verdict's own: too big for a great day, and higher. */
+export function peakBeyond({ gust, peakGust, peakGustAt }: Pick<DayVerdict, "gust" | "peakGust" | "peakGustAt">): { gust: number; at: number } | null {
+  if (peakGust == null || !tooGustyForGreat(peakGust) || Math.round(peakGust) <= Math.round(gust ?? 0)) return null;
+  return { gust: peakGust, at: peakGustAt! };
 }

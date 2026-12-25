@@ -299,7 +299,7 @@ LAN only for now (`http://cube:8097`).
   "Add to pins" makes a shared pin, "Bad idea" hides it in this browser's localStorage, with undo). A site that is
   dismissed, or within 1 km or has the same name as a pin, isn't listed separately. A compass badge shows the directions
   a spot works in (lit) and the really good ones (bright), with a needle for the wind now. Spots with rideable wind
-  (mean 12 km/h or more, under 45; `web/src/lib/verdict.ts`) from within 45 degrees of an acceptable direction sort into
+  (mean 12 km/h or more and under 45, gusts under 55; `web/src/lib/verdict.ts`) from within 45 degrees of an acceptable direction sort into
   "Good now", preferred matches first (`web/src/lib/spots.ts`). A provisional site's `winds` are its acceptable directions; a pin never given any borrows the
   nearest site's within 1 km. Wind and slope numbers are for the selected time and model; clicking flies there.
   Provisional sites are drawn on the map as dashed circles, thinned to one per 24 px (`prov=0` in the URL hides them).
@@ -694,9 +694,11 @@ total-wind panel. The reader judges which fits the spot.
 ## Point view and the correction pipeline (0.18)
 
 The point view opens on a summary (`components/SpotSummary`): a word for the wind at the selected time
-(Too light, Light, Good, Strong, Blown out; `lib/verdict.ts`) beside the speed and gusts, whether the
+(Too light, Light, Good, Strong, Blown out; `lib/verdict.ts`: blown out from 55 km/h in the gusts or 45 in
+the mean, Strong from 39 in either when some model has 12 of mean wind; a great day's hours all gust under 45; a day whose gusts reach 45 at
+an hour other than the verdict's says the peak on its chip and Outlook cell) beside the speed and gusts, whether the
 direction suits the pin, whether the models agree, the weather, a pin's reference station if it names one,
-and a strip of day verdicts (tap one to go to that day; a sun marks a great day, and a day the forecast only
+and a strip of day verdicts with the direction the wind comes from, ✕ where the spot doesn't work in it (tap one to go to that day; a sun marks a great day, and a day the forecast only
 partly covers is labelled; today is judged from the current hour on). A provisional site has its researched
 winds as directions, and a word set by the gusts rather than the wind says so. Everything below is behind **More detail**, closed until opened and remembered
 in this browser.
