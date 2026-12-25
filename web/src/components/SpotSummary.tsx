@@ -2,21 +2,20 @@
 // direction suits the spot, how far the models can be trusted, the weather, and the coming days. The rules are
 // lib/verdict's; everything behind the numbers is under "More detail" (Detail).
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useQc, useStations } from "../hooks/queries";
 import { daysIn, dayStart, fmtDayTick, fmtReadoutTime, hoursOfDay } from "../lib/chart";
 import { short } from "../lib/corrections";
 import { compass } from "../lib/data";
-import { TZ } from "../lib/format";
+import { thisHour, TZ } from "../lib/format";
 import { weatherRange, weatherText } from "../lib/met";
 import { pinReference } from "../lib/pins";
 import { modelValuesAt } from "../lib/spread";
-import { mergeSpots } from "../lib/spots";
-import { speedBehind } from "../lib/spotsummary";
+import { dirsAt, gustWords, judgeDay, speedBehind } from "../lib/spotsummary";
 import { agoLabel, fmtObsWind } from "../lib/stations";
 import type { ChartSeries, Pin, PointWx } from "../lib/types";
 import { fmtSpeed, unitLabel } from "../lib/units";
-import { dayVerdict, verdict, type Suits, type Verdict } from "../lib/verdict";
+import { verdict, type Suits, type Verdict } from "../lib/verdict";
 import "./spotsummary.css";
 
 const HOUR = 3600e3;
@@ -69,35 +68,42 @@ function WxLine({ wx, labels }: { wx: Record<string, PointWx | null> | null; lab
 interface Props {
   lat: number;
   lng: number;
-  /** Null at a point that isn't a pin: no wind directions are known for it. */
+  /** Null at a point that isn't a pin: a provisional site there still has its winds, anywhere else none. */
   pin: Pin | null;
   series: ChartSeries[] | null;
   /** The selected time. */
   t: number;
   setTime: (t: number) => void;
   loading: boolean;
+  /** The forecast request failed. */
+  failed: boolean;
   wx: Record<string, PointWx | null> | null;
   labels: Record<string, string>;
 }
 
-export function SpotSummary({ lat, lng, pin, series, t, setTime, loading, wx, labels }: Props) {
-  // a pin's directions as the spot list has them
-  const spot = useMemo(() => {
-    const dirs = pin ? mergeSpots([pin])[0]! : { acceptable: [], preferred: [] };
-    return { lat, lng, acceptable: dirs.acceptable, preferred: dirs.preferred };
-  }, [lat, lng, pin]);
-  const today = dayStart(Date.now()), selected = dayStart(t);
+export function SpotSummary({ lat, lng, pin, series, t, setTime, loading, failed, wx, labels }: Props) {
+  const spot = useMemo(() => ({ lat, lng, ...dirsAt(pin, lat, lng) }), [lat, lng, pin]);
+  // today's verdicts are from this hour on, so they are looked at again as it passes
+  const hour = thisHour(), today = dayStart(hour), selected = dayStart(t);
   const days = useMemo(() => {
     if (!series) return [];
     let end = 0;
     for (const s of series) if (s.key !== "obs" && !s.extra) end = Math.max(end, s.times.at(-1) ?? 0);
     return daysIn(today, end).flatMap((d) => {
-      const v = dayVerdict(series, spot, d, nextDay(d));
+      const v = judgeDay(series, spot, d, nextDay(d), hour);
       return v ? [{ d, v, speed: speedBehind(modelValuesAt(series, v.at), v) }] : [];
     });
-  }, [series, spot, today]);
+  }, [series, spot, today, hour]);
   // the selected day, which may be one before the strip starts
-  const day = useMemo(() => (series ? dayVerdict(series, spot, selected, nextDay(selected)) : null), [series, spot, selected]);
+  const day = useMemo(() => (series ? judgeDay(series, spot, selected, nextDay(selected), hour) : null), [series, spot, selected, hour]);
+  // keep the selected day's chip in sight; only the strip scrolls, not the view someone may be reading further down
+  const on = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const chip = on.current, strip = chip?.parentElement;
+    if (!chip || !strip) return;
+    const c = chip.getBoundingClientRect(), s = strip.getBoundingClientRect();
+    strip.scrollLeft += c.left < s.left ? c.left - s.left : Math.max(0, c.right - s.right);
+  }, [selected, days.length > 0]);
 
   const values = series ? modelValuesAt(series, t) : [];
   const v = verdict(values, spot);
@@ -111,7 +117,7 @@ export function SpotSummary({ lat, lng, pin, series, t, setTime, loading, wx, la
       {v ? (
         <>
           <div className="ss-main">
-            <span className="ss-word">{v.word}</span>
+            <span className="ss-word">{gustWords(v).long}</span>
             <span className="ss-wind">{fmtSpeed(speedBehind(values, v))} {unitLabel()}, {v.gust == null ? "gusts not known" : `gusts ${fmtSpeed(v.gust)}`}</span>
           </div>
           {day?.great && (
@@ -124,19 +130,20 @@ export function SpotSummary({ lat, lng, pin, series, t, setTime, loading, wx, la
           <Direction v={v} />
           <div className={`ss-conf ${v.confidence}`}>{notes.join(". ")}</div>
         </>
-      ) : <div className="ss-none">{series ? "No model has data at this time." : "Loading…"}</div>}
+      ) : <div className="ss-none">{series ? "No model has data at this time." : failed ? "The forecast couldn’t be loaded." : "Loading…"}</div>}
       {pin?.station && <Reference pin={pin} />}
       <WxLine wx={wx} labels={labels} />
       {days.length > 0 && (
         <div className="ss-days" role="group" aria-label="Coming days">
           {days.map(({ d, v: dv, speed }) => (
-            <button key={d} type="button" className={dv.partial ? "partial" : undefined} aria-pressed={d === selected} onClick={() => setTime(dv.at)}>
+            <button key={d} ref={d === selected ? on : undefined} type="button" className={dv.partial ? "partial" : undefined} aria-pressed={d === selected} onClick={() => setTime(dv.at)}>
               <span className="ss-wd">{fmtDayTick(d)}</span>
-              <b>{dv.word}</b>
+              <b>{gustWords(dv).short}</b>
               <span>{fmtSpeed(speed)} {unitLabel()}</span>
               {/* the word came from the gusts, or may have: show them, or "Blown out 8 km/h" reads as a mistake */}
               {(dv.word === "Strong" || dv.word === "Blown out") && dv.gust != null && <span>gusts {fmtSpeed(dv.gust)}</span>}
               {dv.great && <span className="ss-sun"><span aria-hidden="true">☀</span> Great</span>}
+              {dv.great && dv.gustsLost && <span className="ss-lost">gusts may be missing</span>}
               {dv.partial && <span className="ss-part">part of day</span>}
             </button>
           ))}

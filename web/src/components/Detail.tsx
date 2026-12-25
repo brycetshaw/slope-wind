@@ -71,6 +71,8 @@ interface Props {
   set: SetSettings;
   series: ChartSeries[] | null;
   loading: boolean;
+  /** The series request failed. */
+  failed: boolean;
   setTime: (t: number) => void;
   onClose: () => void;
   /** At a station: back to its own readings. */
@@ -216,7 +218,7 @@ function PastPrecip({ series, labels }: { series: ChartSeries[] | null | undefin
   );
 }
 
-export function Detail({ point, pin, station, suspect = null, decoupled = false, nowWhy = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, labels, s, set, series, loading, setTime, onClose, onBack = null }: Props) {
+export function Detail({ point, pin, station, suspect = null, decoupled = false, nowWhy = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, labels, s, set, series, loading, failed, setTime, onClose, onBack = null }: Props) {
   const header = useHeightVar("--hd-h", 6);
   // opened from the station view's button, which is gone now: the keyboard goes on from the way back
   const back = useRef<HTMLButtonElement>(null);
@@ -267,7 +269,7 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
         <button id="ptClose" className="icon" title="Close" onClick={onClose}>✕</button>
       </header>
       {station && <Observed st={station} t={now} suspect={suspect} decoupled={decoupled} />}
-      <SpotSummary lat={point.lat} lng={point.lng} pin={pin} series={series} t={now} setTime={setTime} loading={loading} wx={wx} labels={labels} />
+      <SpotSummary lat={point.lat} lng={point.lng} pin={pin} series={series} t={now} setTime={setTime} loading={loading} failed={failed} wx={wx} labels={labels} />
       <button id="ptMore" type="button" className="text" aria-expanded={more} onClick={toggleMore}>{more ? "Less detail ▾" : "More detail ▸"}</button>
       {more && (
         <>

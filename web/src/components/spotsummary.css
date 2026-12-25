@@ -25,5 +25,6 @@
 .ss-days b { font-size: 13px; white-space: nowrap; }
 .ss-wd, .ss-part { color: var(--text-2); font-size: 11.5px; }
 .ss-sun { color: #ffd35a; font-weight: 600; }
+.ss-lost { max-width: 84px; color: #f2c46b; font-size: 11px; line-height: 1.2; }
 #ptMore { width: 100%; margin: 0 0 4px; }
 @media (max-width: 700px) { #ptMore { height: 40px; } }

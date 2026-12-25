@@ -667,7 +667,8 @@ The point view opens on a summary (`components/SpotSummary`): a word for the win
 (Too light, Light, Good, Strong, Blown out; `lib/verdict.ts`) beside the speed and gusts, whether the
 direction suits the pin, whether the models agree, the weather, a pin's reference station if it names one,
 and a strip of day verdicts (tap one to go to that day; a sun marks a great day, and a day the forecast only
-partly covers is labelled). Everything below is behind **More detail**, closed until opened and remembered
+partly covers is labelled; today is judged from the current hour on). A provisional site has its researched
+winds as directions, and a word set by the gusts rather than the wind says so. Everything below is behind **More detail**, closed until opened and remembered
 in this browser.
 
 The detail no longer follows the map's model. It shows **every model** at the selected time, one
