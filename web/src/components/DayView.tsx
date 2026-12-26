@@ -6,7 +6,7 @@
 import type { Missing } from "../hooks/queries";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AVALANCHE_SHOW, AVALANCHE_SITE, fetchAvalanche, forDay, type Forecast, freshFor, issuerTime, laterThanWritten, nextRead, watchExpiry, type Para } from "../lib/avalanche";
+import { AVALANCHE_SHOW, AVALANCHE_SITE, fetchAvalanche, forDay, type Forecast, freshFor, issuerTime, nextRead, pastValidDate, watchExpiry, type Para } from "../lib/avalanche";
 import { areaPath, axisTicks, daysIn, dayStart, fmtDayTick, hoursOfDay, linePath, niceStep } from "../lib/chart";
 import { short } from "../lib/corrections";
 import { compass } from "../lib/data";
@@ -254,7 +254,7 @@ export function AvalancheView({ forecast: f, day, now, highlights }: { forecast:
       {text.length > 0 && (
         <>
           <p className="hint">
-            From the bulletin{f.issued != null && ` issued ${at(f.issued)}`}{laterThanWritten(f, day) && ". It wasn’t written for this day"}:
+            From the bulletin{f.issued != null && ` issued ${at(f.issued)}`}{pastValidDate(f, day) && `, valid until ${at(f.validUntil!)}`}:
           </p>
           <Highlights text={text} />
         </>

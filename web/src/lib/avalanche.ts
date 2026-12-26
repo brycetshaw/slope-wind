@@ -191,10 +191,9 @@ export function forDay(f: Forecast, day: number, now: number): ForDay {
   return date > last ? { state: "ahead" } : { state: "unrated" };
 }
 
-/** Whether the local day starting at `day` is after the first the bulletin was written for. */
-export function laterThanWritten(f: Forecast, day: number): boolean {
-  const first = f.days[0]?.date ?? (f.issued == null ? undefined : dateIn(f.issued, f.timezone));
-  return first == null || dateIn(day + 12 * 3600e3, TZ) > first;
+/** Whether the local day starting at `day` is after the date, in the bulletin's zone, that it is valid until. */
+export function pastValidDate(f: Forecast, day: number): boolean {
+  return f.validUntil != null && dateIn(day + 12 * 3600e3, TZ) > dateIn(f.validUntil, f.timezone);
 }
 
 /** A time as the bulletin's own zone has it, with the zone named: "Thu, Dec 24 at 4:00 p.m. MST". */

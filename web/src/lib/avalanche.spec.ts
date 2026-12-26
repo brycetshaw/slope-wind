@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { forDay, freshFor, issuerTime, laterThanWritten, watchExpiry, nextRead, parseAvalanche, plainText, richText } from "./avalanche";
+import { forDay, freshFor, issuerTime, pastValidDate, watchExpiry, nextRead, parseAvalanche, plainText, richText } from "./avalanche";
 
 const band = (value: string, display: string) => ({ rating: { value, display } });
 const day = (date: string, alp: string) => ({ date: { value: date }, ratings: { alp: band("x", alp), tln: band("moderate", "2 - Moderate"), btl: band("low", "1 - Low") } });
@@ -92,10 +92,15 @@ describe("avalanche forecast", () => {
     }
   });
 
-  it("keeps the other notices, marks later days, and names the bulletin's time zone", () => {
+  it("keeps the other notices, and names the bulletin's time zone", () => {
     expect(f.notices).toEqual([[["closures"]]]);
-    expect([25, 26].map((d) => laterThanWritten(f, at(`2026-12-${d}T00:00:00-07:00`)))).toEqual([false, true]);
     expect(issuerTime(at("2026-06-25T23:00:00Z"), "America/Vancouver")).toMatch(/4:00.*PDT/);
+  });
+
+  it("dates the text only on days after the date it is valid until, in its own zone", () => {
+    // 23:30 on the 27th where the bulletin is from; already the 28th in Alberta
+    const coast = parseAvalanche({ ...answer, report: { ...answer.report, timezone: "America/Vancouver", dateIssued: "2026-06-24T23:00:00Z", validUntil: "2026-06-28T06:30:00Z" } })!;
+    expect([26, 27, 28].map((d) => pastValidDate(coast, at(`2026-06-${d}T00:00:00-06:00`)))).toEqual([false, false, true]);
   });
 
   it("is none where the API has no forecast, and an error on an unreadable answer", () => {
