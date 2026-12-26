@@ -15,10 +15,10 @@ export const AUTO = "auto";
 const ORDER = ["hrdps", "aifs", "gdps", "rdps", "ecmwf", "gfs", "rrfs"];
 const rank = (k: string): number => { const i = ORDER.indexOf(k); return i < 0 ? ORDER.length : i; };
 
-/** Whether a model can be drawn at t: its wind, or in the snow view its snow transport. */
+/** Whether a model can be drawn at t: its wind, and in the snow view its snow transport too. */
 function hasData(manifest: Manifest, model: string, t: number, snow: boolean): boolean {
   const mm = manifest.models[model];
-  return !!mm && (snow ? !!mm.snow && bracketNearestBefore(mm, t) != null : bracket(mm, t) != null);
+  return !!mm && bracket(mm, t) != null && (!snow || (!!mm.snow && bracketNearestBefore(mm, t) != null));
 }
 
 /**

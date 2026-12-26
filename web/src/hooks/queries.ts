@@ -53,6 +53,9 @@ export function useStations() {
 export interface Wind {
   A: Awaited<ReturnType<typeof windAt>>;
   B: Awaited<ReturnType<typeof windAt>>;
+  /** The models A and B are of: while another loads, the ones still on screen, not the ones asked for. */
+  a: string;
+  b: string;
   needB: boolean;
 }
 
@@ -69,7 +72,7 @@ export function useWind(manifest: Manifest | null, a: string, b: string, compare
         windAt(manifest!, a, t, need!).catch(() => null),
         needB ? windAt(manifest!, b, t, need!).catch(() => null) : null,
       ]);
-      return { A, B, needB };
+      return { a, b, A, B, needB };
     },
     enabled: !!manifest && !!need && Number.isFinite(t),
     placeholderData: keepPreviousData,

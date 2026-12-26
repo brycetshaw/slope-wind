@@ -173,6 +173,8 @@ function Main() {
   ], [modelPoint, pinsShown, spots]);
   const need = useNeed(map, ready, view, manifest, points);
   const wind = useWind(manifest, s.a, s.b, s.compare !== "off" && !snowView, tMap, need);
+  // the model of the wind on screen: its fit and label go with it until the next model's frame is in
+  const drawn = wind?.a ?? s.a;
   const snow = useSnow(manifest, s.a, tMap, snowView, need);
   useEffect(() => {
     if (!manifest || !layer?.gl || !ready) return;
@@ -181,7 +183,7 @@ function Main() {
   }, [manifest, layer, ready, wind, snow, snowView]);
 
   const status = manifest && wind
-    ? describeRun(manifest, s.a, wind.A) + (wind.needB ? `  vs  ${describeRun(manifest, s.b, wind.B)}` : "")
+    ? describeRun(manifest, drawn, wind.A) + (wind.needB ? `  vs  ${describeRun(manifest, wind.b, wind.B)}` : "")
     : "";
   const statusWarn = !!wind && (!wind.A || (wind.needB && !wind.B));
 
@@ -204,7 +206,7 @@ function Main() {
   const dcpl = useDecouple();
   const axes = useAxis();
   const tune = useTune();
-  const globalFit = useMemo(() => fitUse(calib, tune, s.a, null, null), [calib, tune, s.a]);
+  const globalFit = useMemo(() => fitUse(calib, tune, drawn, null, null), [calib, tune, drawn]);
   const choice = useMemo(() => choiceOf(s.level, s.wn), [s.level, s.wn]);
   const chain = useMemo(() => mapUniforms(choice, globalFit), [choice, globalFit]);
 
@@ -263,12 +265,12 @@ function Main() {
       const d = pinData.get(p.id);
       if (!d) continue;
       const [nx, ny] = toNorm(p.lng, p.lat);
-      const wn = wnTableFor(wnFile, p.id, null, s.a);
+      const wn = wnTableFor(wnFile, p.id, null, drawn);
       const ref = pinReference(p.pin, stationData?.stations ?? []);
-      out.set(p.id, { terrain: d.terrain, info: { ...glyphInfo(windCtx, d.terrain, nx, ny, wn, ref && pinFitUse(calib, tune, s.a, ref, wn)), wx: d.wx } });
+      out.set(p.id, { terrain: d.terrain, info: { ...glyphInfo(windCtx, d.terrain, nx, ny, wn, ref && pinFitUse(calib, tune, drawn, ref, wn)), wx: d.wx } });
     }
     return out;
-  }, [spots, pinData, windCtx, wnFile, s.a, stationData, calib, tune]);
+  }, [spots, pinData, windCtx, wnFile, drawn, stationData, calib, tune]);
 
   /** Open the point view; name (a provisional site's) is offered as the pin name. */
   const showPoint = useCallback(async (lng: number, lat: number, pin: Pin | null = null, station: Station | null = null, name: string | null = null, day: number | null = null) => {
@@ -335,7 +337,7 @@ function Main() {
   const suspect = station ? suspectAt(qc, String(station.id), Number.isFinite(s.t) ? s.t : Date.now()) : null;
   const decoupled = station ? decoupledAt(dcpl, String(station.id), Number.isFinite(s.t) ? s.t : Date.now()) : false;
   const stationSuspect = useCallback((t: number) => suspectAt(qc, String(point?.stationId), t), [qc, point?.stationId]);
-  const pointFit = pointFits?.[s.a] ?? null;
+  const pointFit = pointFits?.[drawn] ?? null;
   // 0.38: the station's newest reading, for the latest-reading correction (none when stale or flagged by QC)
   const [minute, setMinute] = useState(0);  // a reading ages while the tab stays open: look again every minute
   useEffect(() => { const id = setInterval(() => setMinute((m) => m + 1), 60_000); return () => clearInterval(id); }, []);
@@ -351,7 +353,7 @@ function Main() {
   const gapKey = modelPoint ? (modelPoint.pinId ? `pin:${modelPoint.pinId}` : modelPoint.stationId != null ? `st:${modelPoint.stationId}` : null) : null;
   const gapFileAll = useGap(gapKey);
   const gapFile = gapFileAll && gapRelevant(gapFileAll.site) ? gapFileAll : null;
-  const pointInfo = useMemo(() => (modelPoint ? glyphInfo(windCtx, modelPoint.terrain, modelPoint.nx, modelPoint.ny, wnAvail?.[s.a] ?? null, pointFit) : null), [modelPoint, windCtx, wnAvail, pointFit, s.a]);
+  const pointInfo = useMemo(() => (modelPoint ? glyphInfo(windCtx, modelPoint.terrain, modelPoint.nx, modelPoint.ny, wnAvail?.[drawn] ?? null, pointFit) : null), [modelPoint, windCtx, wnAvail, pointFit, drawn]);
   const pointSnow = useMemo(() => {
     const point = modelPoint;
     if (!snowView || !snow || !point) return null;

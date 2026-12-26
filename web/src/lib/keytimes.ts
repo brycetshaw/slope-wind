@@ -84,7 +84,7 @@ export function dayJumps(times: readonly number[], t: number, now: number, count
     const noon = Date.UTC(y, m - 1, d + i + 1, 12);
     const iso = new Date(noon).toISOString().slice(0, 10);
     const same = h == null ? [] : times.filter((x) => day.format(x) === iso);
-    const hit = same.find((x) => hourOf(x) === h) ?? same.find((x) => hourOf(x) > h!);
+    const hit = same.find((x) => hourOf(x) === h) ?? same.find((x) => hourOf(x) > h! && hourOf(x - HOUR) < h!);
     return { label: dayName.format(noon), full: dayFull.format(noon), t: hit ?? null, pressed: iso === selected };
   });
 }

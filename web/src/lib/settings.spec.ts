@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { BEST } from "./corrections";
 import { parseSettings, settingsQuery } from "./settings";
 
@@ -84,4 +84,11 @@ it("keeps up to three pinned times through the URL, none by default", () => {
   expect(parseSettings(`?${settingsQuery(s)}`).pt).toEqual([h(26), h(27)]);
   // a fourth replaces the oldest
   expect(parseSettings(`?pt=${[25, 26, 27, 28].map((d) => new Date(h(d)).toISOString()).join(",")}`).pt).toEqual([h(26), h(27), h(28)]);
+});
+
+describe("the model in a link", () => {
+  const a = (q: string) => parseSettings(q).a;
+  it("opens old links' default, m=rrfs, as Best available and keeps any other pick", () => {
+    expect([a(""), a("?m=rrfs"), a("?m=gdps"), a("?model=rrfs"), a("?model=hrdps&m=gdps")]).toEqual(["auto", "auto", "gdps", "rrfs", "hrdps"]);
+  });
 });

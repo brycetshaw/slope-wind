@@ -106,5 +106,6 @@ describe("dayStep", () => {
     expect(dayStep(spring, at(0, 13), -1)).toBeNull();
     expect(dayStep(spring, at(4, 13), 1)).toBeNull();
     expect(dayStep(spring, NaN, 1)).toBeNull();
+    expect(dayStep(spring.slice(5), at(1, 2), -1)).toBeNull(); // the first day starts at 05:00: no other hour stands in
   });
 });

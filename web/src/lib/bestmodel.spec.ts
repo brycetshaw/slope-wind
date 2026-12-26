@@ -21,6 +21,7 @@ describe("modelAt", () => {
   });
   it("in the snow view takes only a model with snow transport", () => {
     expect(at(AUTO, 100, { snow: true })).toBe("ecmwf");
+    expect(at(AUTO, 50, { snow: true })).toBe("ecmwf"); // just past HRDPS's end, though its last snow hour is near
   });
   it("never resolves to the model it is compared with", () => {
     expect(at(AUTO, 10, { except: "hrdps" })).toBe("aifs");
