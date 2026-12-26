@@ -274,7 +274,7 @@ export function PinsTab({ hidden, api, spots, views, bearing, range, s, set, dis
       {across && (
         <p className="pt-head">
           <span>{pt.map((t, i) => <span key={t}>{i > 0 && " · "}<b className="pt-l">{pinLetter(i)}</b> {pinLabel(t)}</span>)}</span>
-          <span>★ great · ✓ good</span>
+          <span>★ great · ✓ good · ! gusty</span>
         </p>
       )}
       {good.length > 0 && <><h3 className="grp g">{across ? "Good at a pinned time" : "Good now"} · {good.length}</h3>{list(good)}</>}

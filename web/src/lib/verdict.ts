@@ -192,7 +192,7 @@ export interface DayVerdict extends Verdict {
   peakGust: number | null;
   peakGustAt: number | null;
   /** The middle model's strongest daylight wind and its first hour (ms), when that is Strong or more and a word above
-   * the verdict's: the day has far more wind than its best stretch. `outlier`, too, is over all the daylight. */
+   * the verdict's: the day has far more wind than its best stretch. `outlier`, too, is over all the daylight (left out when `windier` already says that word). */
   windier: { speed: number; at: number } | null;
   /** A daylight gust of VERY_GUSTY_FROM or more, from a model whose gusts don't count: it changes nothing but
    * `great`, and is said. `alone`: no gust that counts is that high this day. */
@@ -201,12 +201,13 @@ export interface DayVerdict extends Verdict {
 
 /** How good an hour is: wind you can ride from a suiting direction, then an unlisted one, then a wrong one; within
  * those the good winds, Strong, Light, then what only experts ride. Gusty hours come under calmer ones of the same
- * word, so the stretch prefers those, and very gusty Strong under Light. No two kinds of hour score the same, or a
- * stretch would run through both and speak for only one. Blown out comes above too light, so a day that is one or the other says there
+ * word, so the stretch prefers those, and very gusty Strong under Light. Good light and Good strong
+ * are one kind, so a stretch may run through both. Hours with blown-out gusts come under everything rideable. Blown out comes above too light, so a day that is one or the other says there
  * was wind. */
 function score(v: Verdict): number {
   if (v.word === "Too light") return 0;
   if (v.word === "Blown out") return 1;
+  if (gustsBlownOut(v.gust)) return 2;
   const dir = v.suits === "not" ? 0 : v.suits === "unknown" ? 1 : 2, pref = v.suits === "preferred" ? 1 : 0;
   const gusts = Math.round(v.gust ?? 0) >= VERY_GUSTY_FROM ? 3 : tooGustyForGreat(v.gust) ? 2 : 0;
   const wind = expertOnly(v.word) ? (v.word === "Extreme" ? 0 : 1)
@@ -302,9 +303,10 @@ export function dayVerdict(all: ChartSeries[], spot: Dirs & { lat: number; lng: 
   const peak = rows.reduce<Row | null>((a, r) => (r.v.gust != null && (!a || r.v.gust > a.v.gust!) ? r : a), null);
   const shown = uncountedPeak(all, hours);
   const windiest = rows.reduce((a, r) => (r.v.speed > a.v.speed ? r : a));
+  const top = Math.max(...rows.map((r) => r.v.hi)), outlier = outlierOf(v.speed, top);
   const windier = step(windiest.v.word) >= step("Strong") && step(windiest.v.word) > step(v.word) ? { speed: windiest.v.speed, at: windiest.t } : null;
   return {
-    ...v, windier, outlier: outlierOf(windier?.speed ?? v.speed, Math.max(...rows.map((r) => r.v.hi))), at, start: isStretch ? first : null, end: isStretch ? Math.min(last + HOUR, sunset, t1) : null,
+    ...v, windier, outlier: windier && step(windWord(top)) <= step(windWord(windier.speed)) ? null : outlier, at, start: isStretch ? first : null, end: isStretch ? Math.min(last + HOUR, sunset, t1) : null,
     coverage, partial, gustsLost: lost != null,
     confidenceText: lost == null ? v.confidenceText
       : `${v.confidenceText}. Gusts here may be missing: ${fmtSpeed(lost)} ${unitLabel()} earlier, from a model with none now`,

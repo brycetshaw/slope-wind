@@ -219,6 +219,20 @@ describe("a day", () => {
     expect(dayVerdict([model("a", 1, 24, (h) => (h < 12 ? 25 : 35))], spot, T0, T1)!.windier).toBeNull();
   });
 
+  it("prefers any rideable hours to ones with blown-out gusts, and never runs through both", () => {
+    const day = (speed: (h: number) => number, gust: (h: number) => number) => dayVerdict([model("a", 1, 24, speed, gust)], spot, T0, T1)!;
+    const calmer = day((h) => (h < 13 ? 25 : 15), (h) => (h < 13 ? 90 : 20));
+    expect([calmer.word, hour(calmer.start!), calmer.peakGust]).toEqual(["Light", 13, 90]);
+    const worse = day(() => 25, (h) => (h < 14 ? 56 : 90));
+    expect([worse.gust, hour(worse.end!), worse.peakGust]).toEqual([56, 14, 90]);
+  });
+
+  it("names a model above even the windiest hour, and not one that adds nothing to it", () => {
+    const two = ["a", "b"].map((k) => model(k, 1, 24, (h) => (h < 13 ? 25 : 62)));
+    expect(dayVerdict([...two, model("c", 1, 24, () => 80)], spot, T0, T1)).toMatchObject({ windier: { speed: 62 }, outlier: 80 });
+    expect(dayVerdict([...two, model("c", 1, 24, (h) => (h < 13 ? 25 : 64))], spot, T0, T1)).toMatchObject({ windier: { speed: 62 }, outlier: null });
+  });
+
   it("does not run a light stretch on through strong and very gusty hours", () => {
     const d = dayVerdict([model("a", 1, 24, (h) => (h < 14 ? 15 : 45), (h) => (h < 14 ? 20 : 64))], spot, T0, T1)!;
     expect(d).toMatchObject({ word: "Light", peakGust: 64, windier: { speed: 45 } });

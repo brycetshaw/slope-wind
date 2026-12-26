@@ -267,6 +267,6 @@ it("shows a far windier model or hour in the cell and on the chip, not only in t
     const cell = renderToStaticMarkup(createElement(Cell, { d: outlookCells(series, spot, outlookDays(now, 1), now)[0]!, day: "Today", oneModel: false, over: false, onOpen: () => {} }));
     return [view.slice(view.indexOf('class="ss-days"')), cell.replace(/(title|aria-label)="[^"]*"/g, "")];
   };
-  for (const html of shown([one("a", () => 25), one("b", () => 25), one("c", () => 80)])) expect(html).toContain(">1 model 80<");
+  for (const html of shown([one("a", () => 25), one("b", () => 25), one("c", () => 80)])) expect(html).toContain(">up to 80<");
   for (const html of shown([one("a", (h) => (h < 12 ? 25 : 80))])) expect(html).toContain(">wind to 80<");
 });

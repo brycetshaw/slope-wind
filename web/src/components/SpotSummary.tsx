@@ -34,11 +34,11 @@ const SUITS: Record<Suits, [mark: string, text: string]> = {
 export const GustBadge = ({ v }: { v: Pick<Verdict, "gusty"> }) =>
   (v.gusty ? <span className={`gust-badge${v.gusty === "Very gusty" ? " very" : ""}`}>{v.gusty}</span> : null);
 
-/** A day's wind beyond its word, short: at another hour, or in one model. */
+/** A day's wind beyond its word, short: at another hour, or in the windiest model. */
 export const WindBadges = ({ v }: { v: DayVerdict }) => (
   <>
     {v.windier && <span className="gust-badge very">wind to {fmtSpeed(v.windier.speed)}</span>}
-    {v.outlier != null && <span className="gust-badge">1 model {fmtSpeed(v.outlier)}</span>}
+    {v.outlier != null && <span className="gust-badge">up to {fmtSpeed(v.outlier)}</span>}
   </>
 );
 

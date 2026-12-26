@@ -20,7 +20,7 @@ import { dayCounts, dirsAt, gustsText, outlierText, uncountedText, windierText, 
 import { nights } from "../lib/sun";
 import type { ChartSeries, Pin } from "../lib/types";
 import { convert, fmtSpeed, unitLabel } from "../lib/units";
-import { expertOnly, GREAT_GUST_UNDER, rideable, skyOf, verdict, VERY_GUSTY_FROM, type DayVerdict, type Suits } from "../lib/verdict";
+import { expertOnly, GREAT_GUST_UNDER, gustsBlownOut, rideable, skyOf, verdict, VERY_GUSTY_FROM, type DayVerdict, type Suits } from "../lib/verdict";
 import { GustBadge } from "./SpotSummary";
 import { Windgram } from "./Windgram";
 import "./dayview.css";
@@ -327,7 +327,7 @@ interface Props {
 }
 
 /** Whether the day has wind someone can ride, so that its best stretch is worth naming. */
-const usable = (v: DayVerdict): boolean => rideable(v.word) || expertOnly(v.word);
+const usable = (v: DayVerdict): boolean => (rideable(v.word) || expertOnly(v.word)) && !gustsBlownOut(v.gust);
 
 function Heading({ v, day, res }: { v: DayVerdict; day: number; res: (t: number) => number }) {
   const [mark, text] = SUITS[v.suits];
