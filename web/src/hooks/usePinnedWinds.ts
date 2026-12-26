@@ -4,7 +4,7 @@
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { pinFitUse } from "../lib/calib";
+import { fitUse, pinFitUse } from "../lib/calib";
 import { toNorm } from "../lib/data";
 import { windAt, type Need } from "../lib/frames";
 import { pinReference } from "../lib/pins";
@@ -25,9 +25,10 @@ export interface PinnedWinds {
 }
 
 /** Wind at each spot at the pinned times; while new times load, the previous result stays. */
-export function usePinnedWinds(ctx: WindCtx | null, model: string, times: readonly number[], spots: readonly SpotAt[],
+export function usePinnedWinds(ctx: WindCtx | null, modelOf: (t: number) => string, times: readonly number[], spots: readonly SpotAt[],
   terrainOf: (id: string) => Terrain | null | undefined, on: boolean): PinnedWinds {
   const manifest = ctx?.manifest ?? null;
+  const model = times.map(modelOf).join(","); // one per time
   const g = manifest?.grid, spec = manifest?.tiles;
   const tileKey = useMemo(() => (g ? pointTiles(g, spec, spots.map((p) => toNorm(p.lng, p.lat))).join(",") : ""), [g, spec, spots]);
   const need = useMemo<Need | null>(() => (!g ? null : spec
@@ -35,7 +36,7 @@ export function usePinnedWinds(ctx: WindCtx | null, model: string, times: readon
     : { view: { overview: false, ids: ["full"] }, points: [] }), [g, spec, tileKey]);
   const got = useQuery({
     queryKey: ["pinnedWind", manifest?.updated, model, times.join(","), tileKey],
-    queryFn: async () => ({ model, times: [...times], frames: await Promise.all(times.map((t) => windAt(manifest!, model, t, need!).catch(() => null))) }),
+    queryFn: async () => ({ model, times: [...times], models: times.map(modelOf), frames: await Promise.all(times.map((t) => windAt(manifest!, modelOf(t), t, need!).catch(() => null))) }),
     enabled: on && !!manifest && !!need && times.length > 0 && (need.points.length > 0 || need.view.ids.length > 0),
     placeholderData: keepPreviousData,
     staleTime: Infinity,
@@ -45,23 +46,25 @@ export function usePinnedWinds(ctx: WindCtx | null, model: string, times: readon
   const wnFile = useWindNinja(), stations = useStations(), calib = useCalib(), tune = useTune();
   const winds = useMemo(() => {
     const out = new Map<string, Map<number, WindNow | null>>();
-    if (!ctx || !got || got.model !== model) return out; // another model's winds would mislead
+    if (!ctx || !got) return out;
     for (const p of spots) {
       const terrain = terrainOf(p.id);
       if (terrain === undefined) continue; // terrain not known yet
       const [nx, ny] = toNorm(p.lng, p.lat);
-      const wn = wnTableFor(wnFile, p.id, null, model);
       const ref = pinReference(p.pin, stations?.stations ?? []); // the reference station's fit, as the list's wind now
       const row = new Map<number, WindNow | null>();
       got.times.forEach((t, i) => {
         if (!times.includes(t)) return; // unpinned since
-        const f = got.frames[i];
-        const w = f ? windHere({ ...ctx, frame: f }, nx, ny, terrain, wn, ref && pinFitUse(calib, tune, model, ref, wn)) : null;
+        const f = got.frames[i], m = got.models[i]!;
+        if (m !== modelOf(t)) return; // another model's winds would mislead
+        const wn = wnTableFor(wnFile, p.id, null, m);
+        const fit = fitUse(calib, tune, m, null, null);
+        const w = f ? windHere({ ...ctx, frame: f, fit }, nx, ny, terrain, wn, ref && pinFitUse(calib, tune, m, ref, wn)) : null;
         row.set(t, w && { from: w.from, speed: w.speed });
       });
       out.set(p.id, row);
     }
     return out;
-  }, [on, ctx, got, times, spots, terrainOf, wnFile, model, stations, calib, tune]);
+  }, [on, ctx, got, times, spots, terrainOf, wnFile, modelOf, stations, calib, tune]);
   return { winds, loading };
 }

@@ -1,4 +1,5 @@
 import type { FitUse } from "../lib/calib";
+import { AUTO } from "../lib/bestmodel";
 import { useState } from "react";
 import type { SetSettings } from "../hooks/useSettings";
 import { fmtTime } from "../lib/format";
@@ -42,11 +43,14 @@ function NumField({ id, value, onChange, speed, ...rest }: {
   );
 }
 
-function ModelSelect({ id, label, value, manifest, disabled, onChange }: {
+function ModelSelect({ id, label, value, manifest, auto, disabled, onChange }: {
+  /** The model AUTO gives now: offers "Best available". */
+  auto?: string;
   id: string; label: string; value: string; manifest: Manifest | null; disabled?: boolean; onChange: (v: string) => void;
 }) {
   return (
     <select id={id} aria-label={label} value={manifest ? value : ""} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+      {manifest && auto != null && <option value={AUTO}>Best available{auto && ` (now ${auto})`}</option>}
       {manifest && Object.entries(manifest.models).map(([k, m]) => (
         <option key={k} value={k}>{m.keys.length ? m.label : `${m.label} (no data yet)`}</option>
       ))}
@@ -54,7 +58,9 @@ function ModelSelect({ id, label, value, manifest, disabled, onChange }: {
   );
 }
 
-export function Controls({ s, set, manifest, hidden, fit = null, onAddPin }: { s: Settings; set: SetSettings; manifest: Manifest | null; hidden: boolean; fit?: FitUse | null; onAddPin: () => void }) {
+export function Controls({ s, picked, set, manifest, hidden, fit = null, onAddPin }: {
+  /** s.a is the model shown now; `picked` the one asked for, or AUTO. */
+  s: Settings; picked: string; set: SetSettings; manifest: Manifest | null; hidden: boolean; fit?: FitUse | null; onAddPin: () => void }) {
   const [corr, setCorr] = useState(false);
   const calib = useCalib();
   const modelLabel = manifest?.models[s.a]?.label ?? s.a;
@@ -65,9 +71,10 @@ export function Controls({ s, set, manifest, hidden, fit = null, onAddPin }: { s
       <fieldset>
         <legend>Model</legend>
         <div className="row" style={{ display: "flex", gap: 6, alignItems: "center" }}>
-          <ModelSelect id="modelA" label="Model" value={s.a} manifest={manifest} onChange={(a) => set({ a })} />
+          <ModelSelect id="modelA" label="Model" value={picked} manifest={manifest} auto={picked === AUTO ? modelLabel : ""} onChange={(a) => set({ a })} />
           <CorrectionsButton changed={notBest(s)} onClick={() => setCorr(true)} />
         </div>
+        {picked !== AUTO && picked !== s.a && <p className="hint" id="standIn">{manifest?.models[picked]?.label ?? picked} has no data at this time, so this shows {modelLabel}, the best one that does.</p>}
         {corr && <CorrectionsModal s={s} set={set} calib={calib} fit={fit} modelLabel={modelLabel} onClose={() => setCorr(false)} />}
       </fieldset>
 

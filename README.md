@@ -223,7 +223,9 @@ LAN only for now (`http://cube:8097`).
   end (all within an hour on faster feeds; up to 9 h away where hours are missing), as depth sensors throw single wild values; the table shows them as sent. **Model forecast
   here** opens the model view for that station (its fits, latest-reading correction and an "Observed"
   line beside the models); it starts closed for every station opened.
-- Default model: RRFS 3 km.
+- Model shown: "Best available" by default, the most accurate model with data at the selected time (`web/src/lib/bestmodel.ts`
+  has the order and the measurements: HRDPS, then AIFS, then GDPS, RDPS, ECMWF, GFS, RRFS). A model you pick yourself is
+  kept while it has data; past its end the best one stands in, and the Map tab says so.
 - Weather: temperature, precipitation (rain vs snow) and freezing level per model.
   The ingest stores 2 m temperature, 700 hPa temperature and height, and the precipitation
   rate per step (`met/{model}/*.bin`, plus `hgt.bin`, the model's ground height; GDPS has

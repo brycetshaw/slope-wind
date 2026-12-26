@@ -8,6 +8,7 @@ import { useMap } from "../hooks/useMap";
 import { usePins } from "../hooks/usePins";
 import { useAxis, useCalib, useDecouple, useGap, useQc, useManifest, usePinData, usePointSeries, useSnow, useStations, useTune, useWeather, useWeatherAll, useWind, useWindNinja } from "../hooks/queries";
 import { fitUse, pinFitUse, decoupledAt, suspectAt } from "../lib/calib";
+import { AUTO, modelAt } from "../lib/bestmodel";
 import { gapRelevant } from "../lib/gap";
 import { choiceOf, mapUniforms, mapWind, readingStatus } from "../lib/pipeline";
 import { wnTableFor, wnTablesFor } from "../lib/windninja";
@@ -115,9 +116,17 @@ function Main() {
   const toastStay = useCallback((msg: string) => toast(msg, 0), [toast]);
   const mapEl = useRef<HTMLDivElement>(null);
   const { map, layer, ready, bearing, view, lost, remount } = useMap(mapEl, wide);
-  const [s, set] = useSettings();
-  setUnit(s.units);  // before anything below formats a speed: lib/units.ts holds the unit for the display text
+  const [asked, set] = useSettings();
+  setUnit(asked.units);  // before anything below formats a speed: lib/units.ts holds the unit for the display text
   const manifest = useManifest(toastStay);
+  // the time the map and the loads follow: a drag steps s.t many times a second; each step meant new
+  // frames, a texture upload and a burst of requests (rate-limited here, the last step always applied)
+  const tMap = useThrottled(asked.t, MAP_TIME_MS);
+  // everything below reads s, whose model is the one shown: the one asked for, or the best where it has no data
+  const except = asked.compare !== "off" && asked.comp !== 2 ? asked.b : null;
+  const modelOf = useCallback((t: number) => modelAt(manifest, asked.a, t, { except }), [manifest, asked.a, except]);
+  const shownModel = modelAt(manifest, asked.a, tMap, { except, snow: asked.comp === 2 });
+  const s = useMemo(() => ({ ...asked, a: shownModel }), [asked, shownModel]);
   const stationData = useStations();
   const pinsApi = usePins(toast);
   const { pins } = pinsApi;
@@ -138,17 +147,14 @@ function Main() {
   const times = useMemo(() => hourlyTimes(manifest), [manifest]);
   const keyed = useMemo(() => keyTimes(times), [times]);
   const setTime = useCallback((t: number) => { if (times.length) set({ t: clampTime(times, t) }); }, [times, set]);
-  // the time the map and the loads follow: a drag steps s.t many times a second; each step meant new
-  // frames, a texture upload and a burst of requests (rate-limited here, the last step always applied)
-  const tMap = useThrottled(s.t, MAP_TIME_MS);
 
   // when the data changes: keep the models and the time valid
   useEffect(() => {
     if (!manifest) return;
     set((old) => {
       const keys = Object.keys(manifest.models);
-      const a = manifest.models[old.a] ? old.a : keys[0];
-      const b = manifest.models[old.b] ? old.b : keys.find((k) => k !== a) || a;
+      const a = manifest.models[old.a] ? old.a : AUTO;
+      const b = manifest.models[old.b] ? old.b : keys.find((k) => k !== a) || keys[0];
       const t = times.length && (!Number.isFinite(old.t) || old.t < times[0] || old.t > times[times.length - 1])
         ? clampTime(times, thisHour()) : old.t;
       return { a, b, t };
@@ -492,9 +498,9 @@ function Main() {
           <button id="collapse" className="icon" aria-expanded={!collapsed} title={collapsed ? "Show panel" : "Hide panel"}
             onClick={() => setCollapsed((c) => !c)}>{collapsed ? "▸" : "▾"}</button>
         </header>
-        <Controls s={s} set={set} manifest={manifest} hidden={tab !== "map"} fit={globalFit} onAddPin={startAdd} />
+        <Controls s={s} picked={asked.a} set={set} manifest={manifest} hidden={tab !== "map"} fit={globalFit} onAddPin={startAdd} />
         <PinsTab hidden={tab !== "pins"} api={pinsApi} spots={spots} views={pinViews} bearing={bearing} range={[s.smin, s.scale]} s={s} set={set}
-          dismissed={dismissed} setDismissed={setDismissed} onOpen={openSpot} onAdd={addProv} toast={toast} ctx={windCtx} shown={pinsShown} />
+          dismissed={dismissed} setDismissed={setDismissed} onOpen={openSpot} onAdd={addProv} toast={toast} ctx={windCtx} modelOf={modelOf} shown={pinsShown} />
         <Outlook hidden={tab !== "outlook"} on={tab === "outlook" && !collapsed} manifest={manifest} choice={choice} spots={spots} views={pinViews}
           onOpen={(spot, at) => { openSpot(spot, dayStart(at)); setTime(at); }} />
         <StationsTab hidden={tab !== "stations"} data={stationData} t={now} center={center} onOpen={(st) => openStation(st, true)} />

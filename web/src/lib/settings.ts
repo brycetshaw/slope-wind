@@ -3,6 +3,7 @@
 import type { Level } from "./data";
 import type { Compare } from "./layer";
 import { RELIEFS, type Relief } from "./relief";
+import { AUTO } from "./bestmodel";
 import { BEST } from "./corrections";
 import { UPWIND_DEG, UPWIND_KMH } from "./upwind";
 import { UNITS, type Unit } from "./units";
@@ -16,7 +17,7 @@ export type Tab = (typeof TABS)[number];
 export interface Settings {
   /** The side panel's open tab. */
   tab: Tab;
-  /** Model shown (A) and compared with (B). */
+  /** Model asked for (A; AUTO: the most accurate at each time, see lib/bestmodel) and compared with (B). */
   a: string;
   b: string;
   compare: Compare;
@@ -94,7 +95,9 @@ export function parseSettings(search: string): Settings {
   const lv = num("lev", BEST.level);
   return {
     tab: oneOf("tab", TABS, "map"),
-    a: q.get("m") || "rrfs",
+    // "model" (was "m") so old links, which always carry m=rrfs, the old default, get the best one; same trick as "lev".
+    // Another model in an old link was picked by someone, so it stays.
+    a: q.get("model") || (q.get("m") !== "rrfs" && q.get("m")) || AUTO,
     b: q.get("b") || "hrdps",
     compare: oneOf("cmp", ["off", "swipe", "diff"], "off"),
     level: lv === 0 || lv === 1 || lv === 2 || lv === 3 ? lv : BEST.level,
@@ -129,7 +132,7 @@ export function parseSettings(search: string): Settings {
 /** The query string for a set of settings (without "?"). */
 export function settingsQuery(s: Settings): string {
   const p = new URLSearchParams({
-    m: s.a, cmp: s.compare, lev: String(s.level), comp: String(s.comp), arr: s.arrows ? "1" : "0",
+    model: s.a, cmp: s.compare, lev: String(s.level), comp: String(s.comp), arr: s.arrows ? "1" : "0",
     st: s.stations ? "1" : "0", cv: s.chartView, base: s.base, lbl: s.labels ? "1" : "0", f: s.filter ? "1" : "0",
     smin: String(s.smin), wmax: String(s.smax), slmin: String(s.slmin), slmax: String(s.slmax), off: String(s.maxOff),
     updeg: String(s.upDeg), upkmh: String(s.upKmh),

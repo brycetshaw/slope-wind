@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { hourOf } from "./format";
-import { dayJumps, dayStops, keyTimes, nearestKey, stepKey } from "./keytimes";
+import { dayJumps, dayStep, dayStops, keyTimes, nearestKey, stepKey } from "./keytimes";
 
 const HOUR = 3600e3;
 const hours = (from: string, days: number) => {
@@ -88,5 +88,23 @@ describe("dayJumps", () => {
   it("is null where the data has no such hour or day", () => {
     expect(dayJumps(times, now, at(4, 13)).map((x) => x.t)).toEqual([at(5, 13), null, null]);
     expect(dayJumps(times, now, at(5, 13)).map((x) => x.t)).toEqual([null, null, null]);
+  });
+});
+
+describe("dayStep", () => {
+  const spring = hours("2025-03-07T07:00:00Z", 5); // 2025-03-09 is spring-forward
+  const at = (day: number, h: number) => spring.filter((x) => hourOf(x) === h)[day]!;
+  it("keeps the clock hour either way, clock change or not, early or late in the day", () => {
+    for (const h of [0, 1, 13, 23]) {
+      for (let d = 0; d < 4; d++) {
+        expect(dayStep(spring, at(d, h), 1)).toBe(at(d + 1, h));
+        expect(dayStep(spring, at(d + 1, h), -1)).toBe(at(d, h));
+      }
+    }
+  });
+  it("is null past either end of the data, and with no time", () => {
+    expect(dayStep(spring, at(0, 13), -1)).toBeNull();
+    expect(dayStep(spring, at(4, 13), 1)).toBeNull();
+    expect(dayStep(spring, NaN, 1)).toBeNull();
   });
 });
