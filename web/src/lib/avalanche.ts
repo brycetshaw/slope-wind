@@ -1,5 +1,5 @@
 // The avalanche forecast for a place, from Avalanche Canada's public API, read for showing and nothing else. It is
-// safety information: ratings, highlights and times are passed through as published. Nothing here rates, summarises
+// safety information: ratings, highlights and times are passed through as published (one standing notice is left out: STANDING). Nothing here rates, summarises
 // or softens them, and none of it reaches the kiting verdict.
 
 import { TZ } from "./format";
@@ -42,7 +42,7 @@ export interface Forecast {
   highlights: Para[];
   /** Any special public avalanche warning: its words and where it leads. */
   warnings: { text: string; url: string }[];
-  /** Their other notices (closures and the like), their words and links. */
+  /** Their other notices (closures and the like), their words and links, but for STANDING ones. */
   notices: Para[][];
   /** Their own message, the same way. */
   message: Para[];
@@ -119,6 +119,10 @@ const time = (s: unknown): number | null => {
 };
 const str = (s: unknown): string => (typeof s === "string" ? s : "");
 
+/** Standing notices left out: sent with every Banff, Yoho and Kootenay forecast all winter, whatever is closed. Matched
+ * whole, so the same notice with anything added or changed is shown. */
+const STANDING = ["Area closures for avalanche control are in effect periodically from November to May. Click here for more information and maps."];
+
 /** The API's answer; null when there is no forecast for the place. Throws on an answer we can't read. */
 export function parseAvalanche(json: unknown): Forecast | null {
   const d = json as any;
@@ -140,7 +144,7 @@ export function parseAvalanche(json: unknown): Forecast | null {
   const url = str(d.url).startsWith("https://avalanche.ca/") ? str(d.url) : AVALANCHE_SITE;
   const warnings = (Array.isArray(d.notifications) ? d.notifications : []).filter((n: any) => n?.type === "spaw")
     .map((n: any) => ({ text: plainText(n.content).join(" ") || "Special public avalanche warning", url: issuerLink(n.content) ?? url }));
-  const notices = (Array.isArray(d.notifications) ? d.notifications : []).filter((n: any) => n?.type === "info")
+  const notices = (Array.isArray(d.notifications) ? d.notifications : []).filter((n: any) => n?.type === "info" && !STANDING.includes(plainText(n.content).join(" ")))
     .map((n: any) => richText(n.content)).filter((n: Para[]) => n.length);
   if (!days.length && !highlights.length && !message.length && !warnings.length && !notices.length) return null;
   return {
