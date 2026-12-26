@@ -304,7 +304,7 @@ LAN only for now (`http://cube:8097`).
   "Add to pins" makes a shared pin, "Bad idea" hides it in this browser's localStorage, with undo). A site that is
   dismissed, or within 1 km or has the same name as a pin, isn't listed separately. A compass badge shows the directions
   a spot works in (lit) and the really good ones (bright), with a needle for the wind now. Spots with rideable wind
-  (mean 12 to 50 km/h, gusts under 75; `web/src/lib/verdict.ts`) from within 45 degrees of an acceptable direction sort into
+  (mean 12 to 61 km/h, gusts under 75; `web/src/lib/verdict.ts`) from within 45 degrees of an acceptable direction sort into
   "Good now", preferred matches first (a preferred direction gusting 45 or more sorts with the acceptable ones;
   `web/src/lib/spots.ts`). A provisional site's `winds` are its acceptable directions; a pin never given any borrows the
   nearest site's within 1 km. Wind and slope numbers are for the selected time and model; clicking flies there.
@@ -745,7 +745,7 @@ The point view opens on a summary (`components/SpotSummary`): a word for the win
 Strong 39, Very strong 51, Extreme 62, Blown out 75). Gusts are a warning beside the word: Gusty from 45 and Very gusty from
 55 when at least 1.4 times that wind, and always Very gusty from 75. One model far above the word, and far more
 wind at another hour of the day, are said beside it, not followed.
-A great day is Good light to Strong with every hour's gusts under 45; a day whose gusts reach 45 at
+A good day is Good light to Very strong; Extreme is for experts only. A great day is Good light to Strong with every hour's gusts under 45; a day whose gusts reach 45 at
 an hour other than the verdict's says the peak on its chip and Outlook cell) beside the speed and gusts, whether the
 direction suits the pin, whether the models agree, the weather, a pin's reference station if it names one,
 and a strip of day verdicts with the direction the wind comes from, ✕ where the spot doesn't work in it (tap one to go to that day; a sun marks a great day, and a day the forecast only

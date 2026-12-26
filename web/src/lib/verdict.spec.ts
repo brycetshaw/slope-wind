@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Dir } from "./provisional";
 import { tierOf } from "./spots";
 import type { ChartSeries } from "./types";
-import { dayVerdict, gustyOf, rideable, skyOf, verdict, windWord } from "./verdict";
+import { isGoodWind, SCALE, dayVerdict, gustyOf, rideable, skyOf, verdict, windWord } from "./verdict";
 
 const m = (speed: number, gust: number | null = null, from = 250) => ({ speed, gust, from });
 const WEST = { acceptable: ["W"] as Dir[], preferred: [] as Dir[] };
@@ -231,6 +231,13 @@ describe("a day", () => {
     const two = ["a", "b"].map((k) => model(k, 1, 24, (h) => (h < 13 ? 25 : 62)));
     expect(dayVerdict([...two, model("c", 1, 24, () => 80)], spot, T0, T1)).toMatchObject({ windier: { speed: 62 }, outlier: 80 });
     expect(dayVerdict([...two, model("c", 1, 24, (h) => (h < 13 ? 25 : 64))], spot, T0, T1)).toMatchObject({ windier: { speed: 62 }, outlier: null });
+  });
+
+  it("counts Very strong as good wind but never great, and Extreme as neither", () => {
+    const d = dayVerdict([model("a", 1, 24, () => 55)], spot, T0, T1)!;
+    expect(d).toMatchObject({ word: "Very strong", sky: "sunny", great: false });
+    expect(SCALE.map(([, w]) => w).filter(isGoodWind)).toEqual(["Good light", "Good strong", "Strong", "Very strong"]);
+    expect(dayVerdict([...["a", "b"].map((k) => model(k, 1, 24, () => 45)), model("c", 1, 24, () => 55)], spot, T0, T1)!.great).toBe(false);
   });
 
   it("does not run a light stretch on through strong and very gusty hours", () => {

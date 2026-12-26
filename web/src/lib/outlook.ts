@@ -198,7 +198,7 @@ export function daylightLeft(from: number, to: number, lat: number, lng: number)
   return false;
 }
 
-/** A day that stands out: Good light to Strong wind, without gusts of 75, not from a direction the spot doesn't work in. */
+/** A day that stands out: Good light to Very strong wind, without gusts of 75, not from a direction the spot doesn't work in. */
 export const isGood = (d: DayVerdict): boolean => isGoodWind(d.word) && !gustsBlownOut(d.gust) && d.suits !== "not";
 
 /** The rule, as the outlook states it. */
