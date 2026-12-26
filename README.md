@@ -305,7 +305,7 @@ LAN only for now (`http://cube:8097`).
   dismissed, or within 1 km or has the same name as a pin, isn't listed separately. A compass badge shows the directions
   a spot works in (lit) and the really good ones (bright), with a needle for the wind now. Spots with rideable wind
   (mean 12 to 61 km/h, gusts under 75; `web/src/lib/verdict.ts`) from within 45 degrees of an acceptable direction sort into
-  "Good now", preferred matches first (a preferred direction gusting 45 or more sorts with the acceptable ones;
+  "Good now", preferred matches first (a preferred direction gusting 45 or more, or with Very strong wind, sorts with the acceptable ones;
   `web/src/lib/spots.ts`). A provisional site's `winds` are its acceptable directions; a pin never given any borrows the
   nearest site's within 1 km. Wind and slope numbers are for the selected time and model; clicking flies there.
   Provisional sites are drawn on the map as dashed circles, thinned to one per 24 px (`prov=0` in the URL hides them).
@@ -317,7 +317,7 @@ LAN only for now (`http://cube:8097`).
   columns. A cell is the verdict of that day's best daylight stretch, judged and worded as the spot view's day strip
   (`web/src/lib/spotsummary.ts` `judgeDay`; today from this hour on, "over" once no daylight is left) on
   the series the point view builds: the word, the range of the models' wind, the highest gust and the direction. Great
-  day (good wind from a direction that works, sunny) is yellow with a sun; other good days are green, or only outlined
+  day (Good light to Strong from a direction that works, sunny) is yellow with a sun; other good days are green, or only outlined
   where the pin has no directions saved; dashed cells are less certain (models split, one model, part of the day, gusts
   missing). Rows: most great days first, then most good days, then most good-wind days with no directions saved, then
   the soonest. Tapping a cell opens the spot at that time; the grid is one tab stop, with arrow keys between cells. It

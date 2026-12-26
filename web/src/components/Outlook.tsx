@@ -188,7 +188,7 @@ export function Outlook({ hidden, on, manifest, choice, spots, views, onOpen }: 
     <div id="outlook" role="tabpanel" aria-labelledby="tabOutlook" hidden={hidden}>
       <div className="ol-head">
         <p className="ol-legend">
-          <span><i className="ol-key great"><Sun /></i>Great day: good wind, sunny</span>
+          <span><i className="ol-key great"><Sun /></i>Great day: Good light to Strong, sunny</span>
           <span><i className="ol-key good" />Good light to Very strong</span>
           <span><i className="ol-key expert" />Extreme: experts only</span>
           <span><i className="ol-key nodir" />good wind, no directions saved</span>

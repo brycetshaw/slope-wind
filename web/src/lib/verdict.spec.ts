@@ -238,6 +238,12 @@ describe("a day", () => {
     expect(d).toMatchObject({ word: "Very strong", sky: "sunny", great: false });
     expect(SCALE.map(([, w]) => w).filter(isGoodWind)).toEqual(["Good light", "Good strong", "Strong", "Very strong"]);
     expect(dayVerdict([...["a", "b"].map((k) => model(k, 1, 24, () => 45)), model("c", 1, 24, () => 55)], spot, T0, T1)!.great).toBe(false);
+    // nor with one model there in only some hours of the stretch
+    const calm = ["a", "b"].map((k) => model(k, 1, 24, () => 25));
+    expect(dayVerdict([...calm, model("c", 1, 24, () => 25)], spot, T0, T1)!.great).toBe(true);
+    expect(dayVerdict([...calm, model("c", 1, 24, (h) => (h < 14 ? 25 : 55))], spot, T0, T1)!.great).toBe(false);
+    // and a day with both is named for its Light hours, with the wind to come said
+    expect(dayVerdict([model("a", 1, 24, (h) => (h < 13 ? 15 : 55))], spot, T0, T1)).toMatchObject({ word: "Light", windier: { speed: 55 } });
   });
 
   it("does not run a light stretch on through strong and very gusty hours", () => {

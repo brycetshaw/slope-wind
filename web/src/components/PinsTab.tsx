@@ -156,7 +156,7 @@ function SpotRow({ spot, view, tier, gust, bearing, range, busy, pinned, onOpen,
   const info = view?.info;
   const w = info?.wind;
   const wxt = weatherText(info?.wx);
-  const best = tier === 0; // preferred direction, without gusts too big for great (lib/spots tierOf)
+  const best = tier === 0; // preferred direction, without gusts or wind too big for great (lib/spots tierOf)
   return (
     <li tabIndex={0} data-id={spot.id} className={spot.pin ? undefined : "prov"} onClick={onOpen} onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) onOpen(); }}>
       <span className="pin-name"><Rosette spot={spot} from={w ? w.from : null} good={tier < 2} />
