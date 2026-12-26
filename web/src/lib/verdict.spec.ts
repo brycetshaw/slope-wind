@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Dir } from "./provisional";
 import { tierOf } from "./spots";
 import type { ChartSeries } from "./types";
+import { isGood } from "./outlook";
 import { isGoodWind, SCALE, dayVerdict, gustyOf, rideable, skyOf, verdict, windWord } from "./verdict";
 
 const m = (speed: number, gust: number | null = null, from = 250) => ({ speed, gust, from });
@@ -231,6 +232,17 @@ describe("a day", () => {
     const two = ["a", "b"].map((k) => model(k, 1, 24, (h) => (h < 13 ? 25 : 62)));
     expect(dayVerdict([...two, model("c", 1, 24, () => 80)], spot, T0, T1)).toMatchObject({ windier: { speed: 62 }, outlier: 80 });
     expect(dayVerdict([...two, model("c", 1, 24, (h) => (h < 13 ? 25 : 64))], spot, T0, T1)).toMatchObject({ windier: { speed: 62 }, outlier: null });
+  });
+
+  it("allows Very strong wind gusts under 90, still warning from 75", () => {
+    const day = (gust: number) => dayVerdict([model("a", 1, 24, () => 55, () => gust)], spot, T0, T1)!;
+    expect([75, 89, 90].map((g) => [day(g).gusty, isGood(day(g))])).toEqual([["Very gusty", true], ["Very gusty", true], ["Very gusty", false]]);
+    // and the calmer hours don't speak for those
+    const d = dayVerdict([model("a", 1, 24, () => 55, (h) => (h < 14 ? 60 : 88))], spot, T0, T1)!;
+    expect([d.gust, hour(d.end!), d.peakGust]).toEqual([60, 14, 88]);
+    // an hour of 75 or more in the stretch is badged even when a windier, less gusty one speaks for it
+    const mixed = dayVerdict([model("a", 1, 24, (h) => (h === 10 ? 65 : h === 9 || h === 11 ? 55 : 5), (h) => (h === 10 ? 70 : h === 9 || h === 11 ? 85 : 8))], spot, T0, T1)!;
+    expect(mixed).toMatchObject({ word: "Extreme", gust: 70, gusty: "Very gusty" });
   });
 
   it("counts Very strong as good wind but never great, and Extreme as neither", () => {

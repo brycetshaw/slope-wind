@@ -33,12 +33,16 @@ export const SCALE: readonly (readonly [from: number, word: Word])[] = [
 /** The word for a mean wind. */
 export const windWord = (speed: number): Word => SCALE.findLast(([from]) => Math.round(speed) >= from)?.[1] ?? "Too light";
 const step = (w: Word): number => SCALE.findIndex(([, x]) => x === w);
-const BLOWN_OUT_FROM = SCALE.at(-1)![0];
+export const BLOWN_OUT_FROM = SCALE.at(-1)![0];
 /** The highest model's mean `hi` when that is Strong or more and at least two words above this wind, else null. */
 const outlierOf = (speed: number, hi: number): number | null =>
   (step(windWord(hi)) >= step("Strong") && step(windWord(hi)) - step(windWord(speed)) >= 2 ? hi : null);
-/** Gusts in the blown-out part of the scale: whatever the wind, not a good hour or day. */
-export const gustsBlownOut = (gust: number | null | undefined): boolean => Math.round(gust ?? 0) >= BLOWN_OUT_FROM;
+/** Gusts that rule out Very strong wind. */
+export const VERY_STRONG_GUST_UNDER = 90;
+/** Gusts too big for a good hour or day: from the blown-out part of the scale, or from 90 in Very strong wind, which
+ * usually gusts past 75. */
+export const gustsBlownOut = (gust: number | null | undefined, word: Word): boolean =>
+  Math.round(gust ?? 0) >= (word === "Very strong" ? VERY_STRONG_GUST_UNDER : BLOWN_OUT_FROM);
 
 /** Gusts (km/h) that rule an hour out of a great day, and from which it can be called gusty. */
 export const GREAT_GUST_UNDER = 45;
@@ -50,7 +54,7 @@ export type Gusty = "Gusty" | "Very gusty";
 /** The gust warning beside the word, or null. */
 export function gustyOf(speed: number, gust: number | null | undefined): Gusty | null {
   if (gust == null || !tooGustyForGreat(gust)) return null;
-  if (gustsBlownOut(gust)) return "Very gusty";
+  if (Math.round(gust) >= BLOWN_OUT_FROM) return "Very gusty";
   if (gust < GUSTY_RATIO * speed) return null;
   return Math.round(gust) >= VERY_GUSTY_FROM ? "Very gusty" : "Gusty";
 }
@@ -203,16 +207,16 @@ export interface DayVerdict extends Verdict {
 
 /** How good an hour is: wind you can ride from a suiting direction, then an unlisted one, then a wrong one; within
  * those the good winds, Strong, Light, Very strong, then Extreme. Gusty hours come under calmer ones of the same
- * word, so the stretch prefers those, and very gusty Strong under Light. Good light and Good strong
+ * word, so the stretch prefers those, and very gusty Strong under Light (Very strong always gusts, so only from 75 there). Good light and Good strong
  * are one kind, so a stretch may run through both. Hours with blown-out gusts come under everything rideable. Blown out comes above too light, so a day that is one or the other says there
  * was wind. */
 function score(v: Verdict): number {
   if (v.word === "Too light") return 0;
   if (v.word === "Blown out") return 1;
-  if (gustsBlownOut(v.gust)) return 2;
+  if (gustsBlownOut(v.gust, v.word)) return 2;
   const dir = v.suits === "not" ? 0 : v.suits === "unknown" ? 1 : 2, pref = v.suits === "preferred" ? 1 : 0;
   const gusts = Math.round(v.gust ?? 0) >= VERY_GUSTY_FROM ? 3 : tooGustyForGreat(v.gust) ? 2 : 0;
-  const wind = v.word === "Extreme" ? 0 : v.word === "Very strong" ? 1
+  const wind = v.word === "Extreme" ? 0 : v.word === "Very strong" ? (Math.round(v.gust ?? 0) >= BLOWN_OUT_FROM ? 0.5 : 1)
     : v.word === "Light" ? 4 - gusts / 2 : v.word === "Strong" ? (gusts === 3 ? 1.5 : 7 - gusts) : 8.5 - gusts;
   return 10 + dir * 10 + wind + pref / 4;
 }
@@ -308,7 +312,8 @@ export function dayVerdict(all: ChartSeries[], spot: Dirs & { lat: number; lng: 
   const top = Math.max(...rows.map((r) => r.v.hi)), outlier = outlierOf(v.speed, top);
   const windier = step(windiest.v.word) >= step("Strong") && step(windiest.v.word) > step(v.word) ? { speed: windiest.v.speed, at: windiest.t } : null;
   return {
-    ...v, windier, outlier: windier && step(windWord(top)) <= step(windWord(windier.speed)) ? null : outlier, at, start: isStretch ? first : null, end: isStretch ? Math.min(last + HOUR, sunset, t1) : null,
+    // a gust that always gets the badge gets it from any hour of the stretch
+    ...v, gusty: best.some((r) => Math.round(r.v.gust ?? 0) >= BLOWN_OUT_FROM) ? "Very gusty" : v.gusty, windier, outlier: windier && step(windWord(top)) <= step(windWord(windier.speed)) ? null : outlier, at, start: isStretch ? first : null, end: isStretch ? Math.min(last + HOUR, sunset, t1) : null,
     coverage, partial, gustsLost: lost != null,
     confidenceText: lost == null ? v.confidenceText
       : `${v.confidenceText}. Gusts here may be missing: ${fmtSpeed(lost)} ${unitLabel()} earlier, from a model with none now`,
