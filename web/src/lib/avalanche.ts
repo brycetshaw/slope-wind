@@ -5,12 +5,12 @@
 import { TZ } from "./format";
 
 /**
- * What the daily view shows of it, until Avalanche Canada's terms (no reproduction without written consent) are
- * settled: "link" a link to their map and no request at all; "ratings" their ratings, dates, issuer and any special
- * public warning; "full" those and their message and highlights.
+ * What the daily view shows of it: "full" (what is on) their ratings, dates, issuer, any special public warning, and
+ * their message and highlights; "ratings" all but the last two; "link" a link to their map and no request at all.
+ * Their terms allow no reproduction without written consent: turning this back to "link" is the way out.
  */
 export type AvalancheShow = "link" | "ratings" | "full";
-export const AVALANCHE_SHOW = "link" as AvalancheShow;
+export const AVALANCHE_SHOW = "full" as AvalancheShow;
 
 export const avalancheUrl = (lat: number, lng: number): string =>
   `https://api.avalanche.ca/forecasts/en/products/point?lat=${lat.toFixed(4)}&long=${lng.toFixed(4)}`;

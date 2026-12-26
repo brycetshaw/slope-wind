@@ -258,6 +258,7 @@ function AvalancheFetched({ lat, lng, day, highlights }: { lat: number; lng: num
     queryKey: ["avalanche", lat.toFixed(3), lng.toFixed(3)],
     queryFn: () => fetchAvalanche(lat, lng),
     gcTime: HOUR, retry: 1, refetchOnWindowFocus: false,
+    networkMode: "always", // offline is a failure to show, with the link, not a wait
     // never kept past the time it is valid until: read again then, if the view is still open
     staleTime: (x) => freshFor(x.state.data, x.state.dataUpdatedAt),
     refetchInterval: (x) => (x.state.data?.validUntil != null
@@ -267,7 +268,7 @@ function AvalancheFetched({ lat, lng, day, highlights }: { lat: number; lng: num
   return q.data ? <AvalancheView forecast={q.data} day={day} now={Date.now()} highlights={highlights} />
     : q.data === null ? <p className="dv-av-state">No avalanche forecast for this place. {link}</p>
       : q.isError ? <p className="dv-av-state">Couldn’t load the avalanche forecast. {link}</p>
-        : <p className="hint">Loading from Avalanche Canada…</p>;
+        : <p className="hint">Loading from Avalanche Canada… {link}</p>;
 }
 
 function AvalancheSection({ lat, lng, day }: { lat: number; lng: number; day: number }) {
