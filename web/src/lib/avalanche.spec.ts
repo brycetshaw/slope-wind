@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { forDay, freshFor, nextRead, parseAvalanche, plainText, richText } from "./avalanche";
+import { describe, expect, it, vi } from "vitest";
+import { forDay, freshFor, issuerTime, pastValidDate, watchExpiry, nextRead, parseAvalanche, plainText, richText } from "./avalanche";
 
 const band = (value: string, display: string) => ({ rating: { value, display } });
 const day = (date: string, alp: string) => ({ date: { value: date }, ratings: { alp: band("x", alp), tln: band("moderate", "2 - Moderate"), btl: band("low", "1 - Low") } });
@@ -57,6 +57,50 @@ describe("avalanche forecast", () => {
     expect(nextRead(f, read, 0, 0, read + 20e3)).toBe(40e3);
     const failed = read + 60e3;
     expect([1, 2, 9].map((n) => nextRead(f, read, failed, n, failed))).toEqual([3 * 60e3, 6 * 60e3, 3600e3]);
+  });
+
+  it("redraws at valid-until and when the page comes back, until stopped", () => {
+    vi.useFakeTimers({ now: at("2026-12-25T15:59:00-07:00") });
+    const doc = new EventTarget(), win = new EventTarget(), again = vi.fn();
+    const stop = watchExpiry(f.validUntil, again, doc, win);
+    vi.advanceTimersByTime(60e3);
+    expect(again).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(again).toHaveBeenCalledTimes(1);
+    // a phone that slept: no timer ran, the page is shown again
+    doc.dispatchEvent(new Event("visibilitychange"));
+    win.dispatchEvent(new Event("pageshow"));
+    expect(again).toHaveBeenCalledTimes(3);
+    stop();
+    win.dispatchEvent(new Event("pageshow"));
+    expect(again).toHaveBeenCalledTimes(3);
+    vi.useRealTimers();
+  });
+
+  it("gives all three bands, saying which have no rating", () => {
+    const gaps = { date: { value: "2026-12-25T23:00:00Z" }, ratings: { alp: band("high", "4 - High"), tln: band("x", "") } };
+    const got = forDay(parseAvalanche({ ...answer, report: { ...answer.report, dangerRatings: [gaps] } })!, at("2026-12-25T00:00:00-07:00"), at("2026-12-25T09:00:00-07:00"));
+    expect(got).toMatchObject({ ratings: [{ text: "4 - High" }, { band: "Treeline", text: "not given" }, { band: "Below treeline", text: "not given" }] });
+  });
+
+  it("takes nothing as current from a bulletin without a readable expiry, and reads it again", () => {
+    for (const validUntil of [undefined, "soon"]) {
+      const open = parseAvalanche({ ...answer, report: { ...answer.report, validUntil } })!;
+      const now = at("2026-12-25T09:00:00-07:00");
+      expect(forDay(open, at("2026-12-25T00:00:00-07:00"), now)).toEqual({ state: "unknown" });
+      expect(nextRead(open, now, 0, 0, now)).toBe(3600e3);
+    }
+  });
+
+  it("keeps the other notices, and names the bulletin's time zone", () => {
+    expect(f.notices).toEqual([[["closures"]]]);
+    expect(issuerTime(at("2026-06-25T23:00:00Z"), "America/Vancouver")).toMatch(/4:00.*PDT/);
+  });
+
+  it("dates the text only on days after the date it is valid until, in its own zone", () => {
+    // 23:30 on the 27th where the bulletin is from; already the 28th in Alberta
+    const coast = parseAvalanche({ ...answer, report: { ...answer.report, timezone: "America/Vancouver", dateIssued: "2026-06-24T23:00:00Z", validUntil: "2026-06-28T06:30:00Z" } })!;
+    expect([26, 27, 28].map((d) => pastValidDate(coast, at(`2026-06-${d}T00:00:00-06:00`)))).toEqual([false, false, true]);
   });
 
   it("is none where the API has no forecast, and an error on an unreadable answer", () => {

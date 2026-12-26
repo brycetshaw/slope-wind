@@ -6,7 +6,7 @@
 import type { Missing } from "../hooks/queries";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AVALANCHE_SHOW, AVALANCHE_SITE, fetchAvalanche, forDay, type Forecast, freshFor, nextRead, type Para } from "../lib/avalanche";
+import { AVALANCHE_SHOW, AVALANCHE_SITE, fetchAvalanche, forDay, type Forecast, freshFor, issuerTime, nextRead, pastValidDate, watchExpiry, type Para } from "../lib/avalanche";
 import { areaPath, axisTicks, daysIn, dayStart, fmtDayTick, hoursOfDay, linePath, niceStep } from "../lib/chart";
 import { short } from "../lib/corrections";
 import { compass } from "../lib/data";
@@ -29,7 +29,6 @@ const HOUR = 3600e3;
 /** How far ahead the windgram's Open-Meteo request reaches (lib/windgram). */
 const GRAM_HOURS = 72;
 const nextDay = (d: number) => hoursOfDay(d).at(-1)! + HOUR;
-const issuedFmt = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const titleFmt = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, weekday: "long", month: "short", day: "numeric" });
 
 const SUITS: Record<Suits, [mark: string, text: string]> = {
@@ -219,18 +218,27 @@ const Highlights = ({ text }: { text: Para[] }) => (
   </>
 );
 
+const QUIET = { color: "var(--text-2)", fontWeight: 400 };
+
 export function AvalancheView({ forecast: f, day, now, highlights }: { forecast: Forecast; day: number; now: number; highlights: boolean }) {
   const on = forDay(f, day, now);
-  const when = [f.issued != null && `Issued ${issuedFmt.format(f.issued)}`, f.validUntil != null && `valid until ${issuedFmt.format(f.validUntil)}`].filter(Boolean).join(", ");
+  const at = (t: number) => issuerTime(t, f.timezone);
+  const when = [f.issued != null && `Issued ${at(f.issued)}`, f.validUntil != null ? `valid until ${at(f.validUntil)}` : "expiry unknown"].filter(Boolean).join(", ");
+  const current = on.state !== "expired" && on.state !== "unknown";
+  // their words, under whose they are: a bulletin's text is not advice for every day it is shown on
+  const text = highlights && current ? [...f.message, ...f.highlights] : [];
   return (
     <>
       {f.region && <p className="dv-av-region">{f.region}</p>}
       {on.state === "rated" && (
         <dl className="dv-ratings">
-          {on.ratings.map((r) => <div key={r.band} className={`dv-rating ${r.value}`}><dt>{r.band}</dt><dd>{r.text}</dd></div>)}
+          {on.ratings.map((r) => (
+            <div key={r.band} className={`dv-rating ${r.value}`}><dt>{r.band}</dt><dd style={r.value === "none" ? QUIET : undefined}>{r.text}</dd></div>
+          ))}
         </dl>
       )}
       {on.state === "expired" && <p className="dv-av-state">This avalanche forecast has expired. No current rating.</p>}
+      {on.state === "unknown" && <p className="dv-av-state">This bulletin doesn’t say when it expires, so no rating is shown as current.</p>}
       {on.state === "ahead" && <p className="dv-av-state">No avalanche forecast this far ahead yet.</p>}
       {on.state === "unrated" && <p className="dv-av-state">No avalanche rating for this date.</p>}
       {on.state === "none-current" && (
@@ -242,9 +250,15 @@ export function AvalancheView({ forecast: f, day, now, highlights }: { forecast:
           <a href={w.url} target="_blank" rel="noopener noreferrer">{w.text}</a>{on.state === "expired" && " (this forecast has expired)"}
         </p>
       ))}
-      {highlights && on.state !== "expired" && <Highlights text={f.message} />}
-      {/* with no ratings to show, the issuer's own words are what there is */}
-      {highlights && (on.state === "rated" || on.state === "none-current") && <Highlights text={f.highlights} />}
+      {f.notices.map((n, i) => <Highlights key={i} text={n} />)}
+      {text.length > 0 && (
+        <>
+          <p className="hint">
+            From the bulletin{f.issued != null && ` issued ${at(f.issued)}`}{pastValidDate(f, day) && `, valid until ${at(f.validUntil!)}`}:
+          </p>
+          <Highlights text={text} />
+        </>
+      )}
       <p className="hint">
         {when && `${when}. `}Avalanche forecast by {f.issuer || "the issuer named on avalanche.ca"}, via Avalanche Canada.{" "}
         <a href={f.url} target="_blank" rel="noopener noreferrer">Read the full forecast</a>
@@ -258,16 +272,21 @@ function AvalancheFetched({ lat, lng, day, highlights }: { lat: number; lng: num
     queryKey: ["avalanche", lat.toFixed(3), lng.toFixed(3)],
     queryFn: () => fetchAvalanche(lat, lng),
     gcTime: HOUR, retry: 1, refetchOnWindowFocus: false,
+    networkMode: "always", // offline is a failure to show, with the link, not a wait
     // never kept past the time it is valid until: read again then, if the view is still open
     staleTime: (x) => freshFor(x.state.data, x.state.dataUpdatedAt),
-    refetchInterval: (x) => (x.state.data?.validUntil != null
+    refetchInterval: (x) => (x.state.data
       ? nextRead(x.state.data, x.state.dataUpdatedAt, x.state.errorUpdatedAt, x.state.errorUpdateCount, Date.now()) : false),
   });
+  // expiry is read against the clock at each drawing: draw again when it may have passed
+  const [, redraw] = useState(0);
+  const until = q.data?.validUntil ?? null;
+  useEffect(() => watchExpiry(until, () => redraw((n) => n + 1), document, window), [until]);
   const link = <a href={AVALANCHE_SITE} target="_blank" rel="noopener noreferrer">Check avalanche.ca</a>;
   return q.data ? <AvalancheView forecast={q.data} day={day} now={Date.now()} highlights={highlights} />
     : q.data === null ? <p className="dv-av-state">No avalanche forecast for this place. {link}</p>
       : q.isError ? <p className="dv-av-state">Couldn’t load the avalanche forecast. {link}</p>
-        : <p className="hint">Loading from Avalanche Canada…</p>;
+        : <p className="hint">Loading from Avalanche Canada… {link}</p>;
 }
 
 function AvalancheSection({ lat, lng, day }: { lat: number; lng: number; day: number }) {

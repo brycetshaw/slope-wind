@@ -5,12 +5,12 @@
 import { TZ } from "./format";
 
 /**
- * What the daily view shows of it, until Avalanche Canada's terms (no reproduction without written consent) are
- * settled: "link" a link to their map and no request at all; "ratings" their ratings, dates, issuer and any special
- * public warning; "full" those and their message and highlights.
+ * What the daily view shows of it: "full" (what is on) their ratings, dates, issuer, any special public warning, and
+ * their message and highlights; "ratings" all but the last two; "link" a link to their map and no request at all.
+ * Their terms allow no reproduction without written consent: turning this back to "link" is the way out.
  */
 export type AvalancheShow = "link" | "ratings" | "full";
-export const AVALANCHE_SHOW = "link" as AvalancheShow;
+export const AVALANCHE_SHOW = "full" as AvalancheShow;
 
 export const avalancheUrl = (lat: number, lng: number): string =>
   `https://api.avalanche.ca/forecasts/en/products/point?lat=${lat.toFixed(4)}&long=${lng.toFixed(4)}`;
@@ -22,9 +22,9 @@ export const BANDS = [["alp", "Alpine"], ["tln", "Treeline"], ["btl", "Below tre
 
 export interface Rating {
   band: string;
-  /** Their machine value ("considerable"), for the colour only. */
+  /** Their machine value ("considerable"), for the colour only; "none" when they give no rating. */
   value: string;
-  /** Their words ("3 - Considerable"). */
+  /** Their words ("3 - Considerable"), or "not given". */
   text: string;
 }
 
@@ -42,6 +42,8 @@ export interface Forecast {
   highlights: Para[];
   /** Any special public avalanche warning: its words and where it leads. */
   warnings: { text: string; url: string }[];
+  /** Their other notices (closures and the like), their words and links. */
+  notices: Para[][];
   /** Their own message, the same way. */
   message: Para[];
   /** One per calendar date of the forecast's own time zone (YYYY-MM-DD). */
@@ -126,22 +128,25 @@ export function parseAvalanche(json: unknown): Forecast | null {
   const days = (Array.isArray(r.dangerRatings) ? r.dangerRatings : []).flatMap((x: any) => {
     const t = time(x?.date?.value);
     if (t == null) return [];
-    const ratings = BANDS.flatMap(([k, band]) => {
+    // all three bands, always: one left out would read as nothing to say about it
+    const ratings = BANDS.map(([k, band]) => {
       const v = x.ratings?.[k]?.rating;
-      return v && str(v.display) ? [{ band, value: str(v.value), text: str(v.display) }] : [];
+      return v && str(v.display) ? { band, value: str(v.value), text: str(v.display) } : { band, value: "none", text: "not given" };
     });
-    return ratings.length ? [{ date: dateIn(t, timezone), ratings }] : [];
+    return [{ date: dateIn(t, timezone), ratings }];
   });
   const highlights = richText(r.highlights);
   const message = richText(r.message);
   const url = str(d.url).startsWith("https://avalanche.ca/") ? str(d.url) : AVALANCHE_SITE;
   const warnings = (Array.isArray(d.notifications) ? d.notifications : []).filter((n: any) => n?.type === "spaw")
     .map((n: any) => ({ text: plainText(n.content).join(" ") || "Special public avalanche warning", url: issuerLink(n.content) ?? url }));
-  if (!days.length && !highlights.length && !message.length && !warnings.length) return null;
+  const notices = (Array.isArray(d.notifications) ? d.notifications : []).filter((n: any) => n?.type === "info")
+    .map((n: any) => richText(n.content)).filter((n: Para[]) => n.length);
+  if (!days.length && !highlights.length && !message.length && !warnings.length && !notices.length) return null;
   return {
     region: str(r.title), issuer: str(r.forecaster) || str(d.owner?.display),
     url,
-    issued: time(r.dateIssued), validUntil: time(r.validUntil), timezone, highlights, message, warnings, days,
+    issued: time(r.dateIssued), validUntil: time(r.validUntil), timezone, highlights, message, warnings, notices, days,
   };
 }
 
@@ -168,6 +173,7 @@ export async function fetchAvalanche(lat: number, lng: number): Promise<Forecast
 
 export type ForDay =
   | { state: "expired" }
+  | { state: "unknown" } // no time it is valid until: nothing in it can be taken as current
   | { state: "rated"; ratings: Rating[] }
   | { state: "ahead" } // later than the forecast reaches
   | { state: "unrated" } // nothing for this date
@@ -175,11 +181,44 @@ export type ForDay =
 
 /** What the forecast says for the local day starting at `day` (ms). An expired one says nothing about any day. */
 export function forDay(f: Forecast, day: number, now: number): ForDay {
-  if (f.validUntil != null && now > f.validUntil) return { state: "expired" };
+  if (f.validUntil == null) return { state: "unknown" };
+  if (now > f.validUntil) return { state: "expired" };
   const date = dateIn(day + 12 * 3600e3, TZ);
   const hit = f.days.find((d) => d.date === date);
   if (hit) return { state: "rated", ratings: hit.ratings };
   const last = f.days[f.days.length - 1]?.date;
   if (!last || last < dateIn(now, TZ)) return { state: "none-current" };
   return date > last ? { state: "ahead" } : { state: "unrated" };
+}
+
+/** Whether the local day starting at `day` is after the date, in the bulletin's zone, that it is valid until. */
+export function pastValidDate(f: Forecast, day: number): boolean {
+  return f.validUntil != null && dateIn(day + 12 * 3600e3, TZ) > dateIn(f.validUntil, f.timezone);
+}
+
+/** A time as the bulletin's own zone has it, with the zone named: "Thu, Dec 24 at 4:00 p.m. MST". */
+export function issuerTime(t: number, tz: string): string {
+  const opts: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" };
+  try {
+    return new Intl.DateTimeFormat("en-CA", { ...opts, timeZone: tz }).format(t);
+  } catch {
+    return new Intl.DateTimeFormat("en-CA", { ...opts, timeZone: TZ }).format(t); // a zone name we don't know
+  }
+}
+
+/**
+ * Call `again` whenever what was shown may have gone out of date without anything else redrawing it: at validUntil,
+ * and when the page comes back (a waking phone runs no timers while it slept). Returns what stops it.
+ */
+export function watchExpiry(validUntil: number | null, again: () => void, doc: EventTarget, win: EventTarget): () => void {
+  const timer = validUntil != null && validUntil >= Date.now() ? setTimeout(again, Math.min(validUntil + 1 - Date.now(), 2 ** 31 - 1)) : undefined;
+  doc.addEventListener("visibilitychange", again);
+  win.addEventListener("pageshow", again);
+  win.addEventListener("focus", again);
+  return () => {
+    clearTimeout(timer);
+    doc.removeEventListener("visibilitychange", again);
+    win.removeEventListener("pageshow", again);
+    win.removeEventListener("focus", again);
+  };
 }
