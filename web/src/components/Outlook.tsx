@@ -44,7 +44,7 @@ const Sun = () => (
  * out and Extreme wind are a warning from any direction. */
 function kindOf(d: DayVerdict): string {
   if (d.great) return "great";
-  if (d.word === "Blown out" || gustsBlownOut(d.gust)) return "blown";
+  if (d.word === "Blown out" || gustsBlownOut(d.gust, d.word)) return "blown";
   if (d.word === "Too light") return "calm";
   if (expertOnly(d.word)) return "expert";
   if (d.suits === "not") return "wrong";

@@ -327,7 +327,7 @@ interface Props {
 }
 
 /** Whether the day has wind someone can ride, so that its best stretch is worth naming. */
-const usable = (v: DayVerdict): boolean => (rideable(v.word) || expertOnly(v.word)) && !gustsBlownOut(v.gust);
+const usable = (v: DayVerdict): boolean => (rideable(v.word) || expertOnly(v.word)) && !gustsBlownOut(v.gust, v.word);
 
 function Heading({ v, day, res }: { v: DayVerdict; day: number; res: (t: number) => number }) {
   const [mark, text] = SUITS[v.suits];

@@ -34,6 +34,7 @@ describe("tierOf", () => {
     expect(tierOf(minnewanka, { from: 90, speed: 65 })).toBe(2);
     expect(tierOf(minnewanka, { from: 90, speed: 22, gust: 55 })).toBe(1); // gusts warn, the wind decides
     expect([55, 65].map((speed) => tierOf(minnewanka, { from: 90, speed, gust: null }))).toEqual([1, 2]); // Very strong is good, not great
+    expect([[55, 89], [55, 90], [50, 75], [62, 70]].map(([speed, gust]) => tierOf(minnewanka, { from: 90, speed: speed!, gust }))).toEqual([1, 2, 2, 2]);
     expect(tierOf(minnewanka, { from: 90, speed: 22, gust: 75 })).toBe(2); // until they are blown out themselves
     expect(tierOf(minnewanka, { from: 90, speed: 22, gust: 41 })).toBe(0); // strong, still kiteable
     expect(tierOf(minnewanka, { from: 90, speed: 22, gust: null })).toBe(0);
