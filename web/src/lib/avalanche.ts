@@ -1,5 +1,5 @@
 // The avalanche forecast for a place, from Avalanche Canada's public API, read for showing and nothing else. It is
-// safety information: ratings, highlights and times are passed through as published. Nothing here rates, summarises
+// safety information: ratings, highlights and times are passed through as published (one standing notice is left out: STANDING). Nothing here rates, summarises
 // or softens them, and none of it reaches the kiting verdict.
 
 import { TZ } from "./format";
@@ -42,7 +42,7 @@ export interface Forecast {
   highlights: Para[];
   /** Any special public avalanche warning: its words and where it leads. */
   warnings: { text: string; url: string }[];
-  /** Their other notices (closures and the like), their words and links. */
+  /** Their other notices (closures and the like), their words and links, but for STANDING ones. */
   notices: Para[][];
   /** Their own message, the same way. */
   message: Para[];
@@ -119,6 +119,10 @@ const time = (s: unknown): number | null => {
 };
 const str = (s: unknown): string => (typeof s === "string" ? s : "");
 
+/** Standing notices left out: sent with every Banff, Yoho and Kootenay forecast all winter, whatever is closed. Its
+ * words are matched whole, so the notice with any word added or changed is shown. */
+const STANDING = ["Area closures for avalanche control are in effect periodically from November to May. Click here for more information and maps."];
+
 /** The API's answer; null when there is no forecast for the place. Throws on an answer we can't read. */
 export function parseAvalanche(json: unknown): Forecast | null {
   const d = json as any;
@@ -146,7 +150,9 @@ export function parseAvalanche(json: unknown): Forecast | null {
   return {
     region: str(r.title), issuer: str(r.forecaster) || str(d.owner?.display),
     url,
-    issued: time(r.dateIssued), validUntil: time(r.validUntil), timezone, highlights, message, warnings, notices, days,
+    issued: time(r.dateIssued), validUntil: time(r.validUntil), timezone, highlights, message, warnings, days,
+    // left out only here: a bulletin with nothing else is still a bulletin
+    notices: notices.filter((n: Para[]) => !STANDING.includes(n.flat().map((x) => (typeof x === "string" ? x : x.text)).join(""))),
   };
 }
 

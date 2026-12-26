@@ -94,6 +94,12 @@ describe("avalanche forecast", () => {
 
   it("keeps the other notices, and names the bulletin's time zone", () => {
     expect(f.notices).toEqual([[["closures"]]]);
+    // but for the one that never changes; with a word more it is news
+    const standing = '<p>Area closures for avalanche control are in effect periodically from November to May. Click <a href="https://www.pc.gc.ca/x">here</a> for more information and maps.';
+    const notices = (content: string) => parseAvalanche({ ...answer, notifications: [{ type: "info", content }] })!.notices;
+    expect(notices(standing)).toEqual([]);
+    expect(parseAvalanche({ report: { title: "Banff" }, notifications: [{ type: "info", content: standing }] })).toMatchObject({ region: "Banff", notices: [] });
+    expect(notices(standing + " Mt Bourgeau is closed today.</p>")).toHaveLength(1);
     expect(issuerTime(at("2026-06-25T23:00:00Z"), "America/Vancouver")).toMatch(/4:00.*PDT/);
   });
 
