@@ -240,6 +240,9 @@ describe("a day", () => {
     // and the calmer hours don't speak for those
     const d = dayVerdict([model("a", 1, 24, () => 55, (h) => (h < 14 ? 60 : 88))], spot, T0, T1)!;
     expect([d.gust, hour(d.end!), d.peakGust]).toEqual([60, 14, 88]);
+    // an hour of 75 or more in the stretch is badged even when a windier, less gusty one speaks for it
+    const mixed = dayVerdict([model("a", 1, 24, (h) => (h === 10 ? 65 : h === 9 || h === 11 ? 55 : 5), (h) => (h === 10 ? 70 : h === 9 || h === 11 ? 85 : 8))], spot, T0, T1)!;
+    expect(mixed).toMatchObject({ word: "Extreme", gust: 70, gusty: "Very gusty" });
   });
 
   it("counts Very strong as good wind but never great, and Extreme as neither", () => {

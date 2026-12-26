@@ -33,15 +33,16 @@ export const SCALE: readonly (readonly [from: number, word: Word])[] = [
 /** The word for a mean wind. */
 export const windWord = (speed: number): Word => SCALE.findLast(([from]) => Math.round(speed) >= from)?.[1] ?? "Too light";
 const step = (w: Word): number => SCALE.findIndex(([, x]) => x === w);
-const BLOWN_OUT_FROM = SCALE.at(-1)![0];
+export const BLOWN_OUT_FROM = SCALE.at(-1)![0];
 /** The highest model's mean `hi` when that is Strong or more and at least two words above this wind, else null. */
 const outlierOf = (speed: number, hi: number): number | null =>
   (step(windWord(hi)) >= step("Strong") && step(windWord(hi)) - step(windWord(speed)) >= 2 ? hi : null);
+/** Gusts that rule out Very strong wind. */
+export const VERY_STRONG_GUST_UNDER = 90;
 /** Gusts too big for a good hour or day: from the blown-out part of the scale, or from 90 in Very strong wind, which
  * usually gusts past 75. */
 export const gustsBlownOut = (gust: number | null | undefined, word: Word): boolean =>
   Math.round(gust ?? 0) >= (word === "Very strong" ? VERY_STRONG_GUST_UNDER : BLOWN_OUT_FROM);
-const VERY_STRONG_GUST_UNDER = 90;
 
 /** Gusts (km/h) that rule an hour out of a great day, and from which it can be called gusty. */
 export const GREAT_GUST_UNDER = 45;
@@ -311,7 +312,8 @@ export function dayVerdict(all: ChartSeries[], spot: Dirs & { lat: number; lng: 
   const top = Math.max(...rows.map((r) => r.v.hi)), outlier = outlierOf(v.speed, top);
   const windier = step(windiest.v.word) >= step("Strong") && step(windiest.v.word) > step(v.word) ? { speed: windiest.v.speed, at: windiest.t } : null;
   return {
-    ...v, windier, outlier: windier && step(windWord(top)) <= step(windWord(windier.speed)) ? null : outlier, at, start: isStretch ? first : null, end: isStretch ? Math.min(last + HOUR, sunset, t1) : null,
+    // a gust that always gets the badge gets it from any hour of the stretch
+    ...v, gusty: best.some((r) => Math.round(r.v.gust ?? 0) >= BLOWN_OUT_FROM) ? "Very gusty" : v.gusty, windier, outlier: windier && step(windWord(top)) <= step(windWord(windier.speed)) ? null : outlier, at, start: isStretch ? first : null, end: isStretch ? Math.min(last + HOUR, sunset, t1) : null,
     coverage, partial, gustsLost: lost != null,
     confidenceText: lost == null ? v.confidenceText
       : `${v.confidenceText}. Gusts here may be missing: ${fmtSpeed(lost)} ${unitLabel()} earlier, from a model with none now`,

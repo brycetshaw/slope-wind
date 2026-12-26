@@ -13,7 +13,7 @@ import type { Spot } from "../lib/spots";
 import { gustsText, outlierText, uncountedText, windierText, peakBeyond } from "../lib/spotsummary";
 import type { Manifest } from "../lib/types";
 import { fmtSpeed, getUnit, unitLabel } from "../lib/units";
-import { expertOnly, GREAT_GUST_UNDER, gustsBlownOut, SCALE, VERY_GUSTY_FROM, type DayVerdict } from "../lib/verdict";
+import { BLOWN_OUT_FROM, expertOnly, GREAT_GUST_UNDER, gustsBlownOut, SCALE, VERY_GUSTY_FROM, VERY_STRONG_GUST_UNDER, type DayVerdict } from "../lib/verdict";
 import type { PinView } from "./PinsTab";
 import { GustBadge, WindBadges } from "./SpotSummary";
 import "./outlook.css";
@@ -197,7 +197,7 @@ export function Outlook({ hidden, on, manifest, choice, spots, views, onOpen }: 
           <span>g = gust, {unitLabel()}</span>
           <span>peak: gusts of {fmtSpeed(GREAT_GUST_UNDER)} or more at another hour; wind to: the same for the wind; up to: the windiest model</span>
         </p>
-        <p className="hint">By wind, {unitLabel()}: {SCALE.slice(1).map(([from, w]) => `${w} ${fmtSpeed(from)}`).join(", ")}. Gusty: gusts from {fmtSpeed(GREAT_GUST_UNDER)}, very gusty from {fmtSpeed(VERY_GUSTY_FROM)}, well above the wind, or any from {fmtSpeed(75)}. Red: blown out, or gusts from {fmtSpeed(75)} ({fmtSpeed(90)} when Very strong).</p>
+        <p className="hint">By wind, {unitLabel()}: {SCALE.slice(1).map(([from, w]) => `${w} ${fmtSpeed(from)}`).join(", ")}. Gusty: gusts from {fmtSpeed(GREAT_GUST_UNDER)}, very gusty from {fmtSpeed(VERY_GUSTY_FROM)}, well above the wind, or any from {fmtSpeed(BLOWN_OUT_FROM)}. Red: blown out, or gusts from {fmtSpeed(BLOWN_OUT_FROM)} ({fmtSpeed(VERY_STRONG_GUST_UNDER)} when Very strong).</p>
         <p className="hint">Each day's best daylight stretch. {RANK_RULE} Tap a day to open it.</p>
         {provisional > 0 && <label className="row check"><input type="checkbox" checked={prov} onChange={(e) => setProv(e.target.checked)} /> Include {provisional} provisional sites</label>}
         <p className="hint" role="status">{!manifest ? "Waiting for the forecast…" : waiting > 0 ? `Loading ${waiting} of ${rows.length} spots…` : rows.length === 0 ? "No pinned spots yet." : ""}</p>
