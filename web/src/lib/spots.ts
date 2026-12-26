@@ -48,9 +48,9 @@ export function matchOf(spot: Pick<Spot, "acceptable" | "preferred">, from: numb
   return near(from, spot.acceptable) ? "acceptable" : null;
 }
 
-/** 0: kiteable wind (lib/verdict: Light, Good or Strong) from a preferred direction, gusts not too big for a great day; 1: from an acceptable one, or a preferred one with such gusts; 2: the rest, blown out included. */
+/** 0: kiteable wind (lib/verdict rideable: Light to Strong) from a preferred direction, gusts not too big for a great day; 1: from an acceptable one, or a preferred one with such gusts; 2: the rest, wind only experts ride included. */
 export function tierOf(spot: Pick<Spot, "acceptable" | "preferred">, wind: WindNow | null | undefined): 0 | 1 | 2 {
-  if (!wind || !rideable(windWord(wind.speed, wind.gust))) return 2;
+  if (!wind || !rideable(windWord(wind.speed))) return 2;
   const m = matchOf(spot, wind.from);
   return m === "preferred" && !tooGustyForGreat(wind.gust) ? 0 : m ? 1 : 2;
 }

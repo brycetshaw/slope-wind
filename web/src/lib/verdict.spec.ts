@@ -1,19 +1,23 @@
 import { describe, expect, it } from "vitest";
 import type { Dir } from "./provisional";
 import { tierOf } from "./spots";
-import { gustWords } from "./spotsummary";
 import type { ChartSeries } from "./types";
-import { dayVerdict, skyOf, verdict, windWord } from "./verdict";
+import { dayVerdict, gustyOf, rideable, skyOf, verdict, windWord } from "./verdict";
 
 const m = (speed: number, gust: number | null = null, from = 250) => ({ speed, gust, from });
 const WEST = { acceptable: ["W"] as Dir[], preferred: [] as Dir[] };
 
-describe("windWord", () => {
-  it("follows the Beaufort forces, and gusts only ever raise it", () => {
-    expect([11, 12, 20, 38, 39, 45].map((s) => windWord(s, null))).toEqual(["Too light", "Light", "Good", "Good", "Strong", "Blown out"]);
-    expect([null, 20, 37, 39, 54, 55].map((g) => windWord(20, g))).toEqual(["Good", "Good", "Good", "Strong", "Strong", "Blown out"]);
-    expect(windWord(5, 40)).toBe("Too light"); // gusts over a near calm
-    expect(windWord(5, 55)).toBe("Blown out");
+describe("the word and the gust warning", () => {
+  it("changes word at 12, 20, 30, 39, 51, 62 and 75 km/h, as displayed", () => {
+    const edges = [[11, "Too light"], [12, "Light"], [19, "Light"], [20, "Good light"], [29, "Good light"], [30, "Good strong"], [38.4, "Good strong"], [38.5, "Strong"],
+      [50, "Strong"], [51, "Very strong"], [61, "Very strong"], [62, "Extreme"], [74, "Extreme"], [75, "Blown out"], [140, "Blown out"]] as const;
+    for (const [v, w] of edges) expect(windWord(v), String(v)).toBe(w);
+    expect([windWord(0), windWord(-0.4)]).toEqual(["Too light", "Too light"]);
+  });
+  it("warns of gusts from 45 and 55, but not of those any strong wind brings", () => {
+    expect([null, 44, 45, 54, 55, 80].map((g) => gustyOf(25, g))).toEqual([null, null, "Gusty", "Gusty", "Very gusty", "Very gusty"]);
+    expect([gustyOf(38, 55), gustyOf(45, 60), gustyOf(45, 64)]).toEqual(["Very gusty", null, "Very gusty"]);
+    expect([gustyOf(5, 60), gustyOf(60, 75)]).toEqual(["Very gusty", "Very gusty"]); // over a calm, and into blown out
   });
 });
 
@@ -21,16 +25,15 @@ describe("verdict, 23 December 2026", () => {
   // HRDPS, RRFS (no gust), ECMWF, RDPS, GDPS
   const lac = [m(22, 41), m(27), m(14, 47), m(8, 29), m(8, 20)];
 
-  it("reads Lac des Arcs at its worst hours as strong gusts, not light and not blown out", () => {
+  it("reads Lac des Arcs at its worst hours as light and gusty, not blown out", () => {
     // HRDPS, RRFS (no gust), RDPS, GDPS, ECMWF
     const v = verdict([m(24, 47), m(27), m(12, 23), m(10, 21), m(13, 45)], WEST, "sunny")!;
-    expect(v).toMatchObject({ word: "Strong", gust: 47, suits: "acceptable", great: false });
-    expect(gustWords(v).long).toBe("Strong gusts");
+    expect(v).toMatchObject({ word: "Light", speed: 13, gusty: "Gusty", gust: 47, suits: "acceptable", great: false });
   });
 
-  it("reads Lac des Arcs as strong, with the range and the disagreement", () => {
+  it("reads Lac des Arcs with the range and the disagreement", () => {
     const v = verdict(lac, WEST, "sunny")!;
-    expect(v).toMatchObject({ word: "Strong", lo: 8, hi: 27, gust: 47, gustLo: 20, suits: "acceptable", models: 5, gustModels: 4, confidence: "disagree", great: false });
+    expect(v).toMatchObject({ word: "Light", speed: 14, gusty: "Gusty", outlier: null, lo: 8, hi: 27, gust: 47, gustLo: 20, suits: "acceptable", models: 5, gustModels: 4, confidence: "disagree", great: false });
     expect(v.confidenceText).toBe("5 models disagree: 8–27 km/h, gusts 20–47 km/h");
   });
 
@@ -38,20 +41,20 @@ describe("verdict, 23 December 2026", () => {
     const v = verdict([m(8, 25), m(5), m(6, 26), m(3, 8), m(2, 4)], WEST)!;
     expect(v).toMatchObject({ word: "Too light", confidence: "disagree", confidenceText: "Models disagree on gusts 4–26 km/h" });
     // what was measured there, which Bryce called excellent
-    expect(windWord(20, 37)).toBe("Good");
+    expect(verdict([m(20, 37)], WEST)).toMatchObject({ word: "Good light", gusty: null });
   });
 });
 
 describe("verdict", () => {
   it("keeps missing gusts, directions and a second opinion unknown", () => {
-    expect(verdict([m(25)], { acceptable: [], preferred: [] })).toMatchObject({ word: "Good", gust: null, gustModels: 0, suits: "unknown", confidence: "unknown", sky: "unknown", great: false });
+    expect(verdict([m(25)], { acceptable: [], preferred: [] })).toMatchObject({ word: "Good light", gust: null, gustModels: 0, suits: "unknown", confidence: "unknown", sky: "unknown", great: false });
     expect(verdict([], WEST)).toBeNull();
   });
 
   it("is great only with good wind, a suiting direction and sun; cloud never lowers the word", () => {
     const at = (speed: number, from: number, sky: "sunny" | "overcast") => verdict([m(speed, null, from)], WEST, sky)!;
     expect(at(25, 270, "sunny").great).toBe(true);
-    expect(at(25, 270, "overcast")).toMatchObject({ word: "Good", great: false });
+    expect(at(25, 270, "overcast")).toMatchObject({ word: "Good light", great: false });
     expect(at(25, 90, "sunny")).toMatchObject({ suits: "not", great: false });
     expect(at(8, 270, "sunny")).toMatchObject({ word: "Too light", great: false });
   });
@@ -60,10 +63,10 @@ describe("verdict", () => {
     expect([44, 45].map((g) => verdict([m(25, g)], WEST, "sunny")!.great)).toEqual([true, false]);
   });
 
-  it("takes the direction from the model that set the word, and never calls one outlier great", () => {
-    const EAST = { acceptable: ["E"] as Dir[], preferred: [] as Dir[] };
-    expect(verdict([m(5, 8, 90), m(6, 9, 90), m(30, 42, 270)], EAST, "sunny")).toMatchObject({ word: "Strong", from: 270, suits: "not", great: false });
-    expect(verdict([m(5), m(5), m(5), m(5), m(39)], WEST, "sunny")).toMatchObject({ word: "Strong", suits: "acceptable", great: false });
+  it("goes by the middle model, says when one sees far more, and never calls that day great", () => {
+    expect(verdict([m(7), m(59, null, 90), m(29)], WEST, "sunny")).toMatchObject({ word: "Good light", speed: 29, outlier: 59, from: 250, suits: "acceptable", great: false });
+    expect(verdict([m(25), m(26), m(38)], WEST, "sunny")).toMatchObject({ outlier: null, great: true });
+    expect(verdict([m(40), m(41), m(55)], WEST, "sunny")).toMatchObject({ word: "Strong", outlier: null, great: false }); // one word above
     expect(verdict([m(5), m(25)], WEST, "sunny")!.great).toBe(true); // half of them is enough
   });
 
@@ -76,8 +79,8 @@ describe("verdict", () => {
   });
 
   it("agrees with the spot list for one model", () => {
-    for (const w of [m(8), m(15), m(25, 30), m(25, 41), m(25, 55), m(60)]) {
-      expect(tierOf(WEST, w) < 2).toBe(["Light", "Good", "Strong"].includes(verdict([w], WEST)!.word));
+    for (const w of [m(8), m(15), m(25, 30), m(25, 55), m(45), m(60), m(80)]) {
+      expect(tierOf(WEST, w) < 2).toBe(rideable(verdict([w], WEST)!.word));
     }
   });
 });
@@ -92,14 +95,14 @@ describe("a day", () => {
 
   it("takes the best daylight stretch, ignoring good wind at night", () => {
     const d = dayVerdict([series((h) => (h < 8 ? 30 : h >= 11 && h < 14 ? 25 : 5), () => 10)], spot, T0, T1)!;
-    expect(d).toMatchObject({ word: "Good", great: true, peakGust: null });
+    expect(d).toMatchObject({ word: "Good light", great: true, peakGust: null });
     expect([d.start!, d.at, d.end!].map(hour)).toEqual([11, 12, 14]);
     expect(dayVerdict([series((h) => (h < 8 ? 30 : 5))], spot, T0, T1)!.word).toBe("Too light");
   });
 
   it("does not let one good hour stand for a blown-out day", () => {
-    expect(dayVerdict([series((h) => (h === 12 ? 25 : 50))], spot, T0, T1)!.word).toBe("Blown out");
-    expect(dayVerdict([series((h) => (h < 12 ? 25 : 50))], spot, T0, T1)).toMatchObject({ word: "Good" });
+    expect(dayVerdict([series((h) => (h === 12 ? 25 : 80))], spot, T0, T1)!.word).toBe("Blown out");
+    expect(dayVerdict([series((h) => (h < 12 ? 25 : 80))], spot, T0, T1)).toMatchObject({ word: "Good light" });
   });
 
   it("reads the sky from daylight cloud only, unknown when missing", () => {
@@ -120,7 +123,7 @@ describe("a day", () => {
   it("gives a normal verdict from 3 h and 6 h steps, ending by sunset", () => {
     for (const s of [[model("a", 6, 24, () => 25)], [model("a", 3, 24, () => 25), model("b", 6, 24, () => 28)]]) {
       const d = dayVerdict(s, spot, T0, T1)!;
-      expect(d).toMatchObject({ word: "Good", great: true, coverage: 1, partial: false, gustsLost: false });
+      expect(d).toMatchObject({ word: "Good light", great: true, coverage: 1, partial: false, gustsLost: false });
       expect(hour(d.start!)).toBe(9);
       expect(hour(d.end!)).toBeGreaterThan(16.4);
       expect(hour(d.end!)).toBeLessThan(16.8);
@@ -130,10 +133,10 @@ describe("a day", () => {
 
   it("does not improve because a windier or gustier model ran out", () => {
     const rrfs = model("rrfs", 1, 24, () => 25);
-    expect(dayVerdict([model("hrdps", 1, 12, () => 24, () => 60), rrfs], spot, T0, T1)).toMatchObject({ word: "Blown out", gust: 60, great: false });
+    expect(dayVerdict([model("hrdps", 1, 12, () => 24, () => 60), rrfs], spot, T0, T1)).toMatchObject({ word: "Good light", gusty: "Very gusty", gust: 60, great: false });
     // the same calm wind, less one model: the stretch still runs on, and speaks with the gusts it had
     const d = dayVerdict([model("hrdps", 1, 12, () => 24, () => 30), rrfs], spot, T0, T1)!;
-    expect(d).toMatchObject({ word: "Good", gust: 30, great: true });
+    expect(d).toMatchObject({ word: "Good light", gust: 30, great: true });
     expect(hour(d.end!)).toBeGreaterThan(16);
   });
 
@@ -141,7 +144,7 @@ describe("a day", () => {
     const rises = (key: string, until: number) => model(key, 1, until, (h) => (h < 12 ? 5 : 25), () => 28);
     for (const until of [11, 24]) {
       const d = dayVerdict([rises("a", until), rises("b", 24), rises("c", 24), rises("d", 24)], spot, T0, T1)!;
-      expect(d).toMatchObject({ word: "Good", great: true });
+      expect(d).toMatchObject({ word: "Good light", great: true });
       expect(hour(d.start!)).toBe(12);
     }
   });
@@ -150,16 +153,16 @@ describe("a day", () => {
     const day = (speed: (h: number) => number) =>
       dayVerdict([model("a", 1, 24, speed, (h) => (h === 12 ? 46 : 30))], spot, T0, T1)!;
     const beside = day(() => 25);
-    expect(beside).toMatchObject({ word: "Good", great: true });
+    expect(beside).toMatchObject({ word: "Good light", great: true });
     expect(hour(beside.start!)).toBe(13);
-    expect(day((h) => (h >= 11 && h <= 13 ? 25 : 5))).toMatchObject({ word: "Strong", gust: 46, great: false });
+    expect(day((h) => (h >= 11 && h <= 13 ? 25 : 5))).toMatchObject({ word: "Good light", gusty: "Gusty", gust: 46, great: false });
   });
 
-  it("after a blown-out model ends, is great only if another model has gusts for the stretch", () => {
+  it("after a very gusty model ends, is great only if another model has gusts for the stretch", () => {
     const day = (gust: number | null) => dayVerdict([model("hrdps", 1, 12, () => 24, () => 50),
       model("other", 1, 24, (h) => (h < 13 ? 15 : 25), () => gust)], spot, T0, T1)!;
-    expect(day(null)).toMatchObject({ word: "Good", gust: null, gustsLost: true, great: false });
-    expect(day(30)).toMatchObject({ word: "Good", gust: 30, gustsLost: true, great: true });
+    expect(day(null)).toMatchObject({ word: "Good light", gust: null, gustsLost: true, great: false });
+    expect(day(30)).toMatchObject({ word: "Good light", gust: 30, gustsLost: true, great: true });
     expect(hour(day(null).start!)).toBe(13);
   });
 
@@ -168,9 +171,9 @@ describe("a day", () => {
     ({ ...s, times: s.times.slice(from), speed: s.speed!.slice(from), from: s.from!.slice(from), gust: s.gust!.slice(from) });
 
   it("treats a model joining mid-day the same way", () => {
-    // it brings blown-out gusts: the morning was no better, only less well known
+    // it brings very high gusts: the morning was no better, only less well known
     const d = dayVerdict([model("rrfs", 1, 24, () => 25), joins(model("hrdps", 1, 24, () => 24, () => 60), 13)], spot, T0, T1)!;
-    expect(d).toMatchObject({ word: "Blown out", great: false });
+    expect(d).toMatchObject({ word: "Good light", gusty: "Very gusty", great: false });
     expect(hour(d.start!)).toBe(13);
     // it brings wind, but the model there all day was windier in the morning
     const e = dayVerdict([model("rrfs", 1, 24, (h) => (h < 13 ? 15 : 5)), joins(model("hrdps", 1, 24, () => 25), 13)], spot, T0, T1)!;
@@ -196,14 +199,14 @@ describe("a day", () => {
     for (const order of [[b, c, a], [c, b, a], [a, c, b]]) expect(dayVerdict(order, spot, T0, T1)).toEqual(want);
   });
 
-  it("says when blown-out gusts earlier in the day are missing from the stretch", () => {
+  it("says when very high gusts earlier in the day are missing from the stretch", () => {
     const d = dayVerdict([model("hrdps", 1, 9, () => 24, () => 60), model("rrfs", 1, 24, () => 25)], spot, T0, T1)!;
-    expect(d).toMatchObject({ word: "Good", gust: null, gustsLost: true, great: false });
+    expect(d).toMatchObject({ word: "Good light", gust: null, gustsLost: true, great: false });
     expect(d.confidenceText).toContain("60 km/h earlier");
   });
 
   it("marks a day whose forecast ends early as partial, and one hour as no stretch", () => {
-    expect(dayVerdict([model("a", 1, 9, () => 25)], spot, T0, T1)).toMatchObject({ word: "Good", partial: true, coverage: 1 / 8, start: null, end: null, great: false });
+    expect(dayVerdict([model("a", 1, 9, () => 25)], spot, T0, T1)).toMatchObject({ word: "Good light", partial: true, coverage: 1 / 8, start: null, end: null, great: false });
     const noon = dayVerdict([model("a", 3, 12, () => 25)], spot, T0, T1)!;
     expect(noon).toMatchObject({ coverage: 0.5, partial: false });
     expect(hour(noon.end!)).toBe(13);

@@ -5,18 +5,11 @@ import { thisHour } from "./format";
 import { short } from "./corrections";
 import { modelLabel } from "./models";
 import { SITES } from "./provisional";
-import { notCounted, type ModelValue } from "./spread";
+import { notCounted } from "./spread";
 import { mergeSpots, type Spot } from "./spots";
 import type { ChartSeries, Pin } from "./types";
-import { fmtSpeed } from "./units";
-import { daylight, dayVerdict, tooGustyForGreat, windWord, type DayVerdict, type Verdict, type Word } from "./verdict";
-
-/**
- * The wind speed to put beside a verdict's word: that of the model that set the word, which is the one whose
- * direction the verdict carries (lib/verdict), so the number, the direction and the word are one model's.
- */
-export const speedBehind = (values: readonly Pick<ModelValue, "speed" | "from">[], v: { from: number; hi: number }): number =>
-  values.find((m) => m.from === v.from)?.speed ?? v.hi;
+import { fmtSpeed, unitLabel } from "./units";
+import { daylight, dayVerdict, tooGustyForGreat, type DayVerdict, type Verdict } from "./verdict";
 
 /**
  * The directions that work at the point being looked at, as the spot list has them: the pin's, else those of the
@@ -52,21 +45,16 @@ export function dayCounts(series: readonly ChartSeries[], place: { lat: number; 
   };
 }
 
-/** The word as shown, saying so when the gusts and not the wind set it: in full, and short enough for a day's chip. */
-export function gustWords({ word, hi }: Pick<Verdict, "word" | "hi">): { long: Word | "Strong gusts" | "Blown out by gusts"; short: Word | "Strong gusts" | "Gusted out" } {
-  // gusts only ever raise a word to these two; without them it would have been something else
-  if ((word === "Strong" || word === "Blown out") && windWord(hi, null) !== word) {
-    return word === "Strong" ? { long: "Strong gusts", short: "Strong gusts" } : { long: "Blown out by gusts", short: "Gusted out" };
-  }
-  return { long: word, short: word };
-}
+/** What to say when one model sees much more wind than the word does, or null. */
+export const outlierText = ({ outlier }: Pick<Verdict, "outlier">): string | null =>
+  (outlier == null ? null : `The windiest model says ${fmtSpeed(outlier)} ${unitLabel()}`);
 
 /** A verdict's gusts in words; a gust that doesn't count is named as that. */
 export function gustsText({ gust, uncountedGust }: Pick<Verdict, "gust" | "uncountedGust">): string | null {
   return gust != null ? `gusts ${fmtSpeed(gust)}` : uncountedGust != null ? `gusts ${fmtSpeed(uncountedGust)}, not counted` : null;
 }
 
-/** "GFS alone: gusts to 75": a day's gust that is over the limit but doesn't count, or null. */
+/** "GFS alone: gusts to 75": a day's very high gust that doesn't count, or null. */
 export function uncountedText({ uncountedPeak: p }: Pick<DayVerdict, "uncountedPeak">): string | null {
   return p && `${short(modelLabel(p.key))}${p.alone ? " alone" : ""}: gusts to ${fmtSpeed(p.gust)}`;
 }

@@ -10,7 +10,7 @@ import { modelColor, unfitted, windLine } from "./point";
 import type { Choice } from "./pipeline";
 import type { FitUse } from "./calib";
 import type { ChartSeries, Manifest, Terrain, WindSeries } from "./types";
-import type { DayVerdict } from "./verdict";
+import { isGoodWind, type DayVerdict } from "./verdict";
 import type { WnTable } from "./windninja";
 
 const HOUR = 3600e3;
@@ -198,8 +198,8 @@ export function daylightLeft(from: number, to: number, lat: number, lng: number)
   return false;
 }
 
-/** A day that stands out: Good or Strong wind, not from a direction the spot doesn't work in. */
-export const isGood = (d: DayVerdict): boolean => (d.word === "Good" || d.word === "Strong") && d.suits !== "not";
+/** A day that stands out: Good light to Strong wind, not from a direction the spot doesn't work in. */
+export const isGood = (d: DayVerdict): boolean => isGoodWind(d.word) && d.suits !== "not";
 
 /** The rule, as the outlook states it. */
 export const RANK_RULE = "Most great days first, then most good days, then most good-wind days with no directions saved, then the soonest.";

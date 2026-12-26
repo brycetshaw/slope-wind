@@ -176,7 +176,7 @@ it("counts local days across a clock change", () => {
 
 it("puts the most great days first, then good ones, then good wind with no directions saved, then the soonest", () => {
   const day = (kind: "great" | "good" | "open" | "none" | "wrong"): DayVerdict =>
-    ({ word: kind === "none" ? "Too light" : "Good", suits: kind === "wrong" ? "not" : kind === "open" ? "unknown" : "acceptable", great: kind === "great" }) as DayVerdict;
+    ({ word: kind === "none" ? "Too light" : "Good light", suits: kind === "wrong" ? "not" : kind === "open" ? "unknown" : "acceptable", great: kind === "great" }) as DayVerdict;
   const rows = {
     wrong: [day("wrong"), day("wrong")], open: [day("open"), day("open")], late: [day("none"), day("good")],
     soon: [day("good"), day("none")], two: [day("good"), day("good")], great: [day("none"), day("great")],
@@ -186,10 +186,10 @@ it("puts the most great days first, then good ones, then good wind with no direc
   expect(order).toEqual(["great", "two", "both", "soon", "late", "open", "wrong"]);
 });
 
-it("gives each day the word, time and great mark of the spot view's day strip, today from now on", () => {
+it("gives each day the word, gust warning, time and great mark of the spot view's day strip, today from now on", () => {
   const today = dayStart(Date.parse("2026-12-26T19:00:00Z")), now = today + 13 * H;
   const spot = mergeSpots([{ id: "p", name: "Test pin", lat: 51.05, lng: -115.18, acceptable: ["W"] }])[0]!;
-  // by day: a good morning that is over, then by 2nd model: gusts make it strong, then blow it out, a wrong
+  // by day: a good morning that is over, then by 2nd model: a great day, a very gusty one, a wrong
   // direction, and a day the forecast ends in
   const model = (key: string, step: number, hoursOut: number, at: (day: number, h: number) => [number, number, number]): ChartSeries => {
     const times = Array.from({ length: Math.floor(hoursOut / step) + 1 }, (_, i) => today + i * step * H);
@@ -198,7 +198,7 @@ it("gives each day the word, time and great mark of the spot view's day strip, t
   };
   const series = [
     model("a", 1, 30, (d, h) => (d === 0 && h < 12 ? [28, 32, 270] : [15, 18, 270])),
-    model("b", 3, 4 * 24 + 12, (d) => [14, [20, 42, 60, 25, 20][d]!, d === 3 ? 90 : 270]),
+    model("b", 3, 4 * 24 + 12, (d) => [d === 1 || d === 2 ? 25 : 14, [20, 42, 60, 25, 20][d]!, d === 3 ? 90 : 270]),
   ];
 
   const days = outlookDays(now, 6), cells = outlookCells(series, spot, days, now);
@@ -209,18 +209,19 @@ it("gives each day the word, time and great mark of the spot view's day strip, t
   vi.useFakeTimers({ now });
   const view = renderToStaticMarkup(createElement(SpotSummary, { lat: spot.lat, lng: spot.lng, pin: spot.pin, series, t: now, setTime: () => {}, loading: false, failed: false, wx: null, labels: {} }));
   vi.useRealTimers();
+  const BADGE = /gust-badge[^>]*>(.*?)</;
   const chips = [...view.slice(view.indexOf('class="ss-days"')).matchAll(/<button.*?<\/button>/g)]
-    .map(([chip]) => ({ word: /<b>(.*?)<\/b>/.exec(chip)![1], great: chip.includes("ss-sun") }));
+    .map(([chip]) => ({ word: /<b>(.*?)<\/b>/.exec(chip)![1], gusty: BADGE.exec(chip)?.[1], great: chip.includes("ss-sun") }));
   const drawn = cells.flatMap((d, i) => {
     if (!d) return [];
     const html = renderToStaticMarkup(createElement(Cell, { d, day: String(i), oneModel: false, over: false, onOpen: () => {} }));
     const words = [...html.matchAll(/<span class="ol-word">(.*?)<\/span>/g)].map((w) => w[1]!.replace(/<svg.*<\/svg>/, ""));
     const great = html.includes("ol-cell great");
-    return [{ word: great ? words[1] ?? "Good" : words[0], great }];
+    return [{ word: great ? /<span class="ol-sub">(.*?)</.exec(html)![1] : words[0], gusty: BADGE.exec(html)?.[1], great }];
   });
   expect(drawn).toEqual(chips);
   expect(chips).toEqual([
-    { word: "Light", great: false }, { word: "Strong gusts", great: true }, { word: "Gusted out", great: false },
+    { word: "Light", great: false }, { word: "Good light", great: true }, { word: "Good light", gusty: "Very gusty", great: false },
     { word: "Light", great: false }, { word: "Light", great: false },
   ]);
 });

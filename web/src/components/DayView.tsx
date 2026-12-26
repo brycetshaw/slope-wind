@@ -1,5 +1,4 @@
-// The daily view of one spot: the day's verdict in the same words as elsewhere (lib/verdict through judgeDay and
-// gustWords; no rules of its own), then wind, direction, the levels, the models, cloud, temperature and the avalanche
+// The daily view of one spot: the day's verdict in the same words as elsewhere (lib/verdict through judgeDay; no rules of its own), then wind, direction, the levels, the models, cloud, temperature and the avalanche
 // forecast. Numbers and sentences are lib/dayview's, from the series the point view already has; only the windgram
 // (Open-Meteo, when opened) and the avalanche forecast are asked for here.
 
@@ -17,11 +16,12 @@ import {
 import { hourOf, thisHour, TZ } from "../lib/format";
 import { counting, modelValuesAt } from "../lib/spread";
 import { MODELS } from "../lib/models";
-import { dayCounts, dirsAt, gustsText, gustWords, uncountedText, judgeDay, peakBeyond, speedBehind } from "../lib/spotsummary";
+import { dayCounts, dirsAt, gustsText, outlierText, uncountedText, judgeDay, peakBeyond } from "../lib/spotsummary";
 import { nights } from "../lib/sun";
 import type { ChartSeries, Pin } from "../lib/types";
 import { convert, fmtSpeed, unitLabel } from "../lib/units";
-import { BLOWN_OUT_GUST, BLOWN_OUT_MEAN, rideable, skyOf, verdict, type DayVerdict, type Suits } from "../lib/verdict";
+import { expertOnly, GREAT_GUST_UNDER, rideable, skyOf, verdict, VERY_GUSTY_FROM, type DayVerdict, type Suits } from "../lib/verdict";
+import { GustBadge } from "./SpotSummary";
 import { Windgram } from "./Windgram";
 import "./dayview.css";
 
@@ -111,7 +111,7 @@ interface Area { cls: string; lo: (number | null)[]; hi: (number | null)[] }
 
 const M = { l: 30, t: 8, b: 18 };
 /** Room right of the plot for the names of its levels. */
-const NAMES = 58;
+const NAMES = 68;
 
 /** One day against speed: night shaded, ranges as areas, lines, the verdict's word levels and its best stretch. */
 function DayChart({ rows, place, lines, areas = [], levels = [], best, now, label, height = 170 }: {
@@ -326,15 +326,20 @@ interface Props {
   missing?: Missing | null;
 }
 
-function Heading({ v, series, day, res }: { v: DayVerdict; series: ChartSeries[]; day: number; res: (t: number) => number }) {
+/** Whether the day has wind someone can ride, so that its best stretch is worth naming. */
+const usable = (v: DayVerdict): boolean => rideable(v.word) || expertOnly(v.word);
+
+function Heading({ v, day, res }: { v: DayVerdict; day: number; res: (t: number) => number }) {
   const [mark, text] = SUITS[v.suits];
-  const speed = speedBehind(modelValuesAt(series, v.at), v), peak = peakBeyond(v);
+  const peak = peakBeyond(v);
   return (
     <>
       <div className="ss-main">
-        <span className="ss-word">{gustWords(v).long}</span>
-        <span className="ss-wind">{fmtSpeed(speed)} {unitLabel()}, {gustsText(v) ?? "gusts not known"}</span>
+        <span className="ss-word">{v.word}</span>
+        <span className="ss-wind">{fmtSpeed(v.speed)} {unitLabel()}, {gustsText(v) ?? "gusts not known"}</span>
+        <GustBadge v={v} />
       </div>
+      {v.outlier != null && <div className="ss-warn">{outlierText(v)}</div>}
       {peak && <div className="ss-warn">Peak gust {fmtSpeed(peak.gust)} {unitLabel()} {atWhen({ t: peak.at, res: res(peak.at) })}</div>}
       {v.uncountedPeak && <div className="ss-warn">{uncountedText(v)}</div>}
       {v.great && <div className="ss-great"><span aria-hidden="true">☀</span> <b>Great day</b>{v.gustsLost && <span className="ss-warn"> · gusts may be missing</span>}</div>}
@@ -343,7 +348,7 @@ function Heading({ v, series, day, res }: { v: DayVerdict; series: ChartSeries[]
       </div>
       {/* a "best" stretch of a day with no rideable wind would read as advice to go */}
       {/* a part of the day is named by its last hour, not by the moment after it */}
-      {rideable(v.word) && (
+      {usable(v) && (
         <div className="dv-bestline">
           {v.start != null
             ? <>Best <b>{span({ t: v.start, res: res(v.start) }, { t: res(v.start) > 1 || res(v.end! - HOUR) > 1 ? v.end! - HOUR : v.end!, res: res(v.end! - HOUR) })}</b>{day === dayStart(thisHour()) && " (from now on)"}</>
@@ -373,7 +378,7 @@ function ModelTable({ series, out, unfitted, rows, spot, at, labels, missing }: 
           return (
             <tr key={s.key}>
               <th scope="row">{short(labels[s.key] ?? s.label)}{(unfitted[s.key] || out.has(s.key)) && <small>{unfitted[s.key] ?? "not counted this day"}</small>}</th>
-              <td>{v ? gustWords(v).short : "no data"}</td>
+              <td>{v ? v.word : "no data"}</td>
               <td>
                 {x ? <>{fmtSpeed(x.speed)} {x.speed >= 2 ? compass(x.from) : ""}{v?.suits === "not" && <span className="dv-no" title="wrong direction"> ✕</span>}
                   <small>{x.gust == null ? none : `gust ${fmtSpeed(x.gust)}${only}`}</small></> : "–"}
@@ -432,14 +437,14 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
   const res = (t: number) => rows.find((r) => r.t === t)?.res ?? 1;
   const lit = judged.filter((r) => r.light);
   const at = v?.at ?? lit[Math.floor(lit.length / 2)]?.t ?? day + 12 * HOUR;
-  const best: [number, number] | null = v && v.start != null && rideable(v.word) ? [v.start, v.end!] : null;
-  // the mean wind's 45 is drawn only when some model gets near it: beside the gust line it would read as a gust limit
-  const near = rows.some((r) => r.wind && r.wind.hi >= BLOWN_OUT_MEAN - 10);
+  const best: [number, number] | null = v && v.start != null && usable(v) ? [v.start, v.end!] : null;
+  // the words up to a little above the day's strongest wind; the gust line where no word's name is in its way
+  const windiest = Math.max(20, ...rows.map((r) => r.wind?.hi ?? 0)), words = wordBands().filter((l) => l.from <= windiest + 10);
   const levels = [
-    ...wordBands().filter((l) => near || l.word !== "Blown out"),
-    ...(rows.some((r) => r.gust) ? [{ from: BLOWN_OUT_GUST, word: "Gust limit", cls: "dv-gustlimit" }] : []),
+    ...words,
+    ...(rows.some((r) => r.gust) && !words.some((l) => Math.abs(l.from - VERY_GUSTY_FROM) < 8) ? [{ from: VERY_GUSTY_FROM, word: "Very gusty", cls: "dv-gustlimit" }] : []),
   ];
-  const head = v && counted ? { speed: speedBehind(modelValuesAt(counted, v.at), v), from: v.from, at: v.at } : undefined;
+  const head = v && counted ? { speed: v.speed, from: v.from, at: v.at } : undefined;
   const clouds = cloudModels(counted ?? [], judged);
   const name = (k: string) => short(labels[k] ?? k);
   const vals = (f: (r: DayRow) => number | null | undefined) => rows.map((r) => f(r) ?? null);
@@ -448,7 +453,7 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
     <div id="dayview" ref={top} style={{ opacity: loading ? 0.5 : 1 }}>
       <h2 className="dv-date">{titleFmt.format(day)}</h2>
       {!series ? <p className="ss-none">{failed ? "The forecast couldn’t be loaded." : "Loading…"}</p>
-        : v ? <Heading v={v} series={counted!} day={day} res={res} />
+        : v ? <Heading v={v} day={day} res={res} />
           : <p className="ss-none">{day === dayStart(hour) && has ? "Today’s daylight is over." : "No forecast for this day’s daylight."}</p>}
 
       {series && has && (
@@ -458,13 +463,13 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
             {rest && <p className="hint">Sentences and tables are from {clock(judged[0]!.t)} on; the charts show the whole day.</p>}
             <p className="dv-say">{windSentence(judged)}</p>
             {/* "no model gives gusts" would be wrong when theirs didn't load */}
-            <p className="dv-say">{missing?.gust.length && !judged.some((r) => r.gust) ? "Gusts didn’t load for this day." : gustSentence(judged, v)}</p>
+            <p className="dv-say">{missing?.gust.length && !judged.some((r) => r.gust) ? "Gusts didn’t load for this day." : gustSentence(judged)}</p>
             <DayChart rows={rows} place={spot} now={Date.now()} label="Wind and gusts through the day, range across models"
               best={best} levels={levels}
               areas={[{ cls: "dv-gustband", lo: vals((r) => r.gust?.lo), hi: vals((r) => r.gust?.hi) }, { cls: "dv-windband", lo: vals((r) => r.wind?.lo), hi: vals((r) => r.wind?.hi) }]}
               lines={[{ cls: "dv-gustline", values: vals((r) => r.gust?.mid) }, { cls: "dv-windline", values: vals((r) => r.wind?.mid) }]} />
             <p className="dv-key"><span><i className="wind" />wind</span><span><i className="gust" />gusts</span><span>shade: {standIns ? "the models counted" : "all models"}, line: middle one</span><span>{unitLabel()}</span>
-              {best && <span><i className="best" />best stretch</span>}<span>Light, Good, Strong: the wind. Blown out from {fmtSpeed(BLOWN_OUT_GUST)} in the gusts or {fmtSpeed(BLOWN_OUT_MEAN)} in the wind</span></p>
+              {best && <span><i className="best" />best stretch</span>}<span>the words are for the wind; gusts are called gusty from {fmtSpeed(GREAT_GUST_UNDER)}, very gusty from {fmtSpeed(VERY_GUSTY_FROM)}</span></p>
           </section>
 
           <section aria-label="Direction">

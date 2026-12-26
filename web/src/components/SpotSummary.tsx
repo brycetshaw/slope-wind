@@ -12,7 +12,7 @@ import { thisHour, TZ } from "../lib/format";
 import { weatherRange, weatherText } from "../lib/met";
 import { pinReference } from "../lib/pins";
 import { counting, modelValuesAt } from "../lib/spread";
-import { dayCounts, dirsAt, gustsText, gustWords, uncountedText, judgeDay, peakBeyond, speedBehind } from "../lib/spotsummary";
+import { dayCounts, dirsAt, gustsText, outlierText, uncountedText, judgeDay, peakBeyond } from "../lib/spotsummary";
 import { agoLabel, fmtObsWind } from "../lib/stations";
 import type { ChartSeries, Pin, PointWx } from "../lib/types";
 import { fmtSpeed, unitLabel } from "../lib/units";
@@ -29,6 +29,10 @@ const SUITS: Record<Suits, [mark: string, text: string]> = {
   not: ["✕", "wrong direction"],
   unknown: ["?", "suitability not known"],
 };
+
+/** "Very gusty", beside or under a verdict's word. */
+export const GustBadge = ({ v }: { v: Pick<Verdict, "gusty"> }) =>
+  (v.gusty ? <span className={`gust-badge${v.gusty === "Very gusty" ? " very" : ""}`}>{v.gusty}</span> : null);
 
 /** Where the wind comes from, and whether that suits the spot. */
 function Direction({ v }: { v: Verdict }) {
@@ -103,9 +107,9 @@ export function SpotSummary({ lat, lng, pin, series, t, setTime, onDay, loading,
     for (const s of series) if (s.key !== "obs" && !s.extra) end = Math.max(end, s.times.at(-1) ?? 0);
     return daysIn(today, end).flatMap((d) => {
       const v = judgeDay(series, spot, d, nextDay(d), hour);
-      return v ? [{ d, v, speed: speedBehind(modelValuesAt(counting(series, skip(d)), v.at), v) }] : [];
+      return v ? [{ d, v }] : [];
     });
-  }, [series, spot, today, hour, skip]);
+  }, [series, spot, today, hour]);
   // the selected day, which may be one before the strip starts
   const day = useMemo(() => (series ? judgeDay(series, spot, selected, nextDay(selected), hour) : null), [series, spot, selected, hour]);
   // keep the selected day's chip in sight; only the strip scrolls, not the view someone may be reading further down
@@ -129,9 +133,11 @@ export function SpotSummary({ lat, lng, pin, series, t, setTime, onDay, loading,
       {v ? (
         <>
           <div className="ss-main">
-            <span className="ss-word">{gustWords(v).long}</span>
-            <span className="ss-wind">{fmtSpeed(speedBehind(values, v))} {unitLabel()}, {gustsText(v) ?? "gusts not known"}</span>
+            <span className="ss-word">{v.word}</span>
+            <span className="ss-wind">{fmtSpeed(v.speed)} {unitLabel()}, {gustsText(v) ?? "gusts not known"}</span>
+            <GustBadge v={v} />
           </div>
+          {v.outlier != null && <div className="ss-warn">{outlierText(v)}</div>}
           {day?.great && (
             <div className="ss-great">
               <span aria-hidden="true">☀</span> <b>Great day</b>
@@ -148,11 +154,12 @@ export function SpotSummary({ lat, lng, pin, series, t, setTime, onDay, loading,
       <WxLine wx={wx} out={skip(t)} labels={labels} />
       {days.length > 0 && (
         <div className="ss-days" role="group" aria-label="Coming days">
-          {days.map(({ d, v: dv, speed }) => (
+          {days.map(({ d, v: dv }) => (
             <button key={d} ref={d === selected ? on : undefined} type="button" className={dv.partial ? "partial" : undefined} aria-pressed={d === selected} onClick={() => { setTime(dv.at); onDay?.(d); }}>
               <span className="ss-wd">{fmtDayTick(d)}</span>
-              <b>{gustWords(dv).short}</b>
-              <span>{fmtSpeed(speed)} {unitLabel()}</span>
+              <b>{dv.word}</b>
+              <GustBadge v={dv} />
+              <span>{fmtSpeed(dv.speed)} {unitLabel()}</span>
               {dv.hi >= 2 && (
                 <span className={dv.suits === "not" ? "ss-from not" : "ss-from"}>
                   {dv.suits === "not" && <span role="img" aria-label="wrong direction">✕ </span>}from {compass(dv.from)}

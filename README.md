@@ -629,7 +629,7 @@ gust or agreement; the tables mark them. One exception: a day is not great when 
 Checked against stations at the long leads (8 runs from 25 November to
 16 December 2026, about 3,400 station-days each for days 4 to 6 and 7 to 9, wind only, own fits): the word's mean miss, in
 steps, is 0.88 without the two models and 0.87 with them on days 4 to 6, and 1.11 and 1.09 on days 7 to 9. With GFS's
-gusts counted it was 0.96 and 1.16, as the highest gust sets Strong and Blown out. Until one of the
+gusts counted it was 0.96 and 1.16, as the highest gust set Strong and Blown out then. Until one of the
 two has its own fit, the tables say "no fit yet: raw wind, not counted" under its name.
 
 ## Snow transport (v2, an indicator, not an avalanche forecast)
@@ -741,13 +741,15 @@ total-wind panel. The reader judges which fits the spot.
 ## Point view and the correction pipeline (0.18)
 
 The point view opens on a summary (`components/SpotSummary`): a word for the wind at the selected time
-(Too light, Light, Good, Strong, Blown out; `lib/verdict.ts`: blown out from 55 km/h in the gusts or 45 in
-the mean, Strong from 39 in either when some model has 12 of mean wind; a great day's hours all gust under 45; a day whose gusts reach 45 at
+(`lib/verdict.ts` SCALE, from the middle model's mean wind alone: Light from 12 km/h, Good light 20, Good strong 30,
+Strong 39, Very strong 51, Extreme 62, Blown out 75). Gusts are a warning beside the word: Gusty from 45 and Very gusty from
+55 when at least 1.4 times that wind, and always Very gusty from 75. One model far above the word is named, not followed.
+A great day is Good light to Strong with every hour's gusts under 45; a day whose gusts reach 45 at
 an hour other than the verdict's says the peak on its chip and Outlook cell) beside the speed and gusts, whether the
 direction suits the pin, whether the models agree, the weather, a pin's reference station if it names one,
 and a strip of day verdicts with the direction the wind comes from, ✕ where the spot doesn't work in it (tap one to go to that day; a sun marks a great day, and a day the forecast only
 partly covers is labelled; today is judged from the current hour on). A provisional site has its researched
-winds as directions, and a word set by the gusts rather than the wind says so. Everything below is behind **More detail**, closed until opened and remembered
+winds as directions. Everything below is behind **More detail**, closed until opened and remembered
 in this browser.
 
 The detail no longer follows the map's model. It shows **every model** at the selected time, one
