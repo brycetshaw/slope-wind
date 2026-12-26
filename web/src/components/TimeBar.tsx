@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { HOUR } from "../lib/data";
-import { dayJumps, dayStops, keyTimes, nearestKey, stepKey } from "../lib/keytimes";
+import { dayJumps, dayStep, dayStops, keyTimes, nearestKey, stepKey } from "../lib/keytimes";
 import { fmtTick, fmtTime, hourOf, thisHour } from "../lib/format";
 import { nights } from "../lib/sun";
 import { MAX_PINNED, pinLabel, pinLetter, pinTime } from "../lib/settings";
@@ -81,6 +81,8 @@ export function TimeBar({ times, t, setTime, status, warn, observed = false, sun
   if (today != null) shown.add(today);
   const stops = Number.isFinite(t) ? dayStops(keys, t) : [];
   const jumps = dayJumps(times, t, now);
+  const back = dayStep(times, t, -1), ahead = dayStep(times, t, 1);
+  const noAhead = ahead == null || (observed && ahead > now);
   const dark = useMemo(() => (lat != null && lng != null && t1 > t0 ? nights(t0, t1, lat, lng) : []), [lat, lng, t0, t1]);
   return (
     <div id="timebar" ref={ref as React.RefObject<HTMLDivElement>}>
@@ -89,11 +91,15 @@ export function TimeBar({ times, t, setTime, status, warn, observed = false, sun
         <button id="play" className="icon" title="Play" onClick={() => setPlaying((p) => !p)}>{playing ? "❚❚" : "▶"}</button>
         <button id="next" className="icon" title="Next key time (→)" aria-label="Next key time" onClick={() => setTime(stepKey(keys, t, 1))}>›</button>
         <button id="nowBtn" className="text" title="Jump to now" onClick={() => setTime(now)}>Now</button>
-        <span className="tb-days" role="group" aria-label="Next days">
+        <span className="tb-days" role="group" aria-label="Days">
+          <button id="prevDay" className="text" title="Previous day, same hour" aria-label="Previous day" disabled={back == null}
+            onClick={() => back != null && setTime(back)}>−1d</button>
           {jumps.map((j) => (
             <button key={j.label} className="text" title={j.full} aria-label={j.full} disabled={j.t == null || observed} aria-pressed={j.pressed}
               onClick={() => j.t != null && !observed && setTime(j.t)}>{j.label}</button>
           ))}
+          <button id="nextDay" className="text" title="Next day, same hour" aria-label="Next day" disabled={noAhead}
+            onClick={() => !noAhead && setTime(ahead)}>+1d</button>
         </span>
         {setPinned && (
           <button id="pinTime" className="text" aria-label="Pin this time" disabled={!Number.isFinite(t) || !times.length || pinned.includes(t) || observed}

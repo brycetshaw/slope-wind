@@ -223,7 +223,9 @@ LAN only for now (`http://cube:8097`).
   end (all within an hour on faster feeds; up to 9 h away where hours are missing), as depth sensors throw single wild values; the table shows them as sent. **Model forecast
   here** opens the model view for that station (its fits, latest-reading correction and an "Observed"
   line beside the models); it starts closed for every station opened.
-- Default model: RRFS 3 km.
+- Model shown: "Best available" by default, the most accurate model with data at the selected time (`web/src/lib/bestmodel.ts`
+  has the order and the measurements: HRDPS, then AIFS, then GDPS, RDPS, ECMWF, GFS, RRFS). A model you pick yourself is
+  kept while it has data; past its end the best one stands in, and the Map tab says so.
 - Weather: temperature, precipitation (rain vs snow) and freezing level per model.
   The ingest stores 2 m temperature, 700 hPa temperature and height, and the precipitation
   rate per step (`met/{model}/*.bin`, plus `hgt.bin`, the model's ground height; GDPS has
@@ -254,7 +256,7 @@ LAN only for now (`http://cube:8097`).
 - Time bar: the slider, ‹ ›, ←/→ and play move between key times (2am, 9am, 12pm, 4pm, 8pm,
   Mountain time) rather than every hour; dragging snaps to the nearest one, and five buttons
   pick a time of day on the selected day, and three more (the next three days, e.g. Sat Sun Mon)
-  jump to those days at the same local hour. Now, shared links and chart scrubs can still land on
+  jump to those days at the same local hour. −1d and +1d go one day back or on from the selected one, same hour. Now, shared links and chart scrubs can still land on
   any hour, which the slider shows at its true position. Play pauses 1.6 s on each stop.
 - Stations tab: every station, nearest first, with observed wind (avg–gust), temperature,
   snow height and its 24 h change, worked out as in the station view (changes > 80 cm or < -40 cm are

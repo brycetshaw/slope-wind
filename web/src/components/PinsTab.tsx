@@ -41,6 +41,8 @@ interface Props {
   toast: (msg: string) => void;
   /** How the list reads the wind (App's), so the pinned times read it the same way. */
   ctx?: WindCtx | null;
+  /** The model to read at a time (lib/bestmodel). */
+  modelOf: (t: number) => string;
   /** The panel is open (not collapsed): pinned-time winds are only fetched then. */
   shown?: boolean;
 }
@@ -126,12 +128,12 @@ const WORD = ["great", "good", "not kiteable"] as const;
 type Cell = Tier | null | undefined;
 
 /** One cell per pinned time: ★ great, ✓ good, – not, ? no data; … while loading. */
-function PinnedCols({ times, at, model, loading }: { times: number[]; at: (t: number) => Cell; model: string; loading: boolean }) {
+function PinnedCols({ times, at, model, loading }: { times: number[]; at: (t: number) => Cell; model: (t: number) => string; loading: boolean }) {
   return (
     <span className={`pt-cols${loading ? " loading" : ""}`}>
       {times.map((t, i) => {
         const k = at(t);
-        const what = k === undefined ? `${pinLabel(t)}: loading` : k === null ? `no data for ${model} at ${fmtTime(t)}` : `${pinLabel(t)}: ${WORD[k]}`;
+        const what = k === undefined ? `${pinLabel(t)}: loading` : k === null ? `no data for ${model(t)} at ${fmtTime(t)}` : `${pinLabel(t)}: ${WORD[k]} (${model(t)})`;
         return <span key={t} className={`pt-c${k == null ? (k === null ? " nd" : " ld") : ` g${k}`}`} title={what} aria-label={what}>
           {pinLetter(i)}{k === undefined ? "…" : k === null ? "?" : MARK[k]}</span>;
       })}
@@ -143,7 +145,7 @@ function SpotRow({ spot, view, tier, gust, bearing, range, busy, pinned, onOpen,
   spot: Spot; view: PinView | undefined; tier: 0 | 1 | 2; bearing: number; range: WindRange; busy: boolean;
   /** Undefined: gusts not asked for (the wind alone rules the spot out); "wait": on their way; null: unknown. */
   gust: number | "wait" | null | undefined;
-  pinned: { times: number[]; at: (t: number) => Cell; model: string; loading: boolean } | null;
+  pinned: { times: number[]; at: (t: number) => Cell; model: (t: number) => string; loading: boolean } | null;
   onOpen: () => void; onAdd: () => void; onDismiss: () => void; onRename: () => void; onDelete: () => void;
   onSaveDirs: (patch: PinExtras) => Promise<void>;
 }) {
@@ -193,7 +195,7 @@ function SpotRow({ spot, view, tier, gust, bearing, range, busy, pinned, onOpen,
   );
 }
 
-export function PinsTab({ hidden, api, spots, views, bearing, range, s, set, dismissed, setDismissed, onOpen, onAdd, toast, ctx = null, shown = true }: Props) {
+export function PinsTab({ hidden, api, spots, views, bearing, range, s, set, dismissed, setDismissed, onOpen, onAdd, toast, ctx = null, modelOf, shown = true }: Props) {
   const { ok, local, uploading } = api;
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const [showDismissed, setShowDismissed] = useState(false);
@@ -218,7 +220,7 @@ export function PinsTab({ hidden, api, spots, views, bearing, range, s, set, dis
   // pinned times: wind at each spot then (hooks/usePinnedWinds), ranked by how many of them are kiteable
   const pt = s.pt;
   const terrainOf = useCallback((id: string) => views.get(id)?.terrain, [views]);
-  const { winds: pinnedWind, loading } = usePinnedWinds(ctx, s.a, pt, spots, terrainOf, !hidden && shown && pt.length > 0);
+  const { winds: pinnedWind, loading } = usePinnedWinds(ctx, modelOf, pt, spots, terrainOf, !hidden && shown && pt.length > 0);
   // gusts, so a spot blown out by them isn't called good; unknown until they are all in (hooks/useSpotSeries useListGusts)
   const meanNow = (id: string) => views.get(id)?.info.wind;
   const gustable = spots.filter((p) => [meanNow(p.id), ...pt.map((t) => pinnedWind.get(p.id)?.get(t))].some((w) => w && tierOf(p, w) < 2));
@@ -241,7 +243,7 @@ export function PinsTab({ hidden, api, spots, views, bearing, range, s, set, dis
   }
   const good = ranked.filter((r) => r.good > 0);
   const others = ranked.filter((r) => r.good === 0);
-  const model = ctx?.manifest?.models[s.a]?.label || s.a;
+  const model = (t: number) => ctx?.manifest?.models[modelOf(t)]?.label || modelOf(t);
   const pinnedOf = (spot: Spot) => (across ? {
     times: pt, model, loading,
     at: (t: number): Cell => {
