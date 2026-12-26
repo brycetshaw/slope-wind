@@ -31,8 +31,9 @@ describe("tierOf", () => {
   });
 
   it("does not call wind only experts ride good, and treats missing gusts as unknown", () => {
-    expect(tierOf(minnewanka, { from: 90, speed: 55 })).toBe(2);
+    expect(tierOf(minnewanka, { from: 90, speed: 65 })).toBe(2);
     expect(tierOf(minnewanka, { from: 90, speed: 22, gust: 55 })).toBe(1); // gusts warn, the wind decides
+    expect([55, 65].map((speed) => tierOf(minnewanka, { from: 90, speed, gust: null }))).toEqual([1, 2]); // Very strong is good, not great
     expect(tierOf(minnewanka, { from: 90, speed: 22, gust: 75 })).toBe(2); // until they are blown out themselves
     expect(tierOf(minnewanka, { from: 90, speed: 22, gust: 41 })).toBe(0); // strong, still kiteable
     expect(tierOf(minnewanka, { from: 90, speed: 22, gust: null })).toBe(0);

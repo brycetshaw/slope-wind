@@ -41,7 +41,7 @@ const Sun = () => (
 );
 
 /** What a cell looks like: a suiting direction fills it, good wind with no directions saved outlines it, and blown
- * out and experts-only wind are a warning from any direction. */
+ * out and Extreme wind are a warning from any direction. */
 function kindOf(d: DayVerdict): string {
   if (d.great) return "great";
   if (d.word === "Blown out" || gustsBlownOut(d.gust)) return "blown";
@@ -188,9 +188,9 @@ export function Outlook({ hidden, on, manifest, choice, spots, views, onOpen }: 
     <div id="outlook" role="tabpanel" aria-labelledby="tabOutlook" hidden={hidden}>
       <div className="ol-head">
         <p className="ol-legend">
-          <span><i className="ol-key great"><Sun /></i>Great day: good wind, sunny</span>
-          <span><i className="ol-key good" />Good light to Strong</span>
-          <span><i className="ol-key expert" />experts only</span>
+          <span><i className="ol-key great"><Sun /></i>Great day: Good light to Strong, sunny</span>
+          <span><i className="ol-key good" />Good light to Very strong</span>
+          <span><i className="ol-key expert" />Extreme: experts only</span>
           <span><i className="ol-key nodir" />good wind, no directions saved</span>
           <span><i className="ol-key unsure" />dashed: less certain</span>
           <span>✕ wrong direction</span>

@@ -65,11 +65,13 @@ export type Sky = "sunny" | "mixed" | "overcast" | "unknown";
 export type Suits = Exclude<Match, null> | "not" | "unknown";
 type Dirs = Pick<Spot, "acceptable" | "preferred">;
 
-/** Whether there is wind most kiters can use. */
+/** Whether there is wind to ride: Light to Very strong. */
 export const rideable = (w: Word): boolean => w === "Light" || isGoodWind(w);
-export const isGoodWind = (w: Word): boolean => w === "Good light" || w === "Good strong" || w === "Strong";
-/** Wind for competent riders on small kites only. */
-export const expertOnly = (w: Word): boolean => w === "Very strong" || w === "Extreme";
+export const isGoodWind = (w: Word): boolean => step(w) >= step("Good light") && step(w) <= step("Very strong");
+/** Light to Strong: no model may be past this on a great day. */
+const greatWind = (w: Word): boolean => rideable(w) && w !== "Very strong";
+/** Wind for experts on tiny kites only. */
+export const expertOnly = (w: Word): boolean => w === "Extreme";
 
 export interface Verdict {
   word: Word;
@@ -139,7 +141,7 @@ export function verdict(values: readonly Pick<ModelValue, "speed" | "from" | "gu
   return {
     word, speed: mid.speed, gusty: gustyOf(mid.speed, gust), outlier: outlierOf(mid.speed, hi), lo, hi, gust, gustLo, uncountedGust: shown.length ? Math.max(...shown) : null, from: mid.from, suits, models: vals.length, gustModels: gusts.length,
     confidence, confidenceText, sky,
-    great: isGoodWind(word) && rideable(top) && fits(suits) && sky === "sunny" && !tooGustyForGreat(gust) && backers * 2 >= vals.length,
+    great: isGoodWind(word) && greatWind(top) && fits(suits) && sky === "sunny" && !tooGustyForGreat(gust) && backers * 2 >= vals.length,
   };
 }
 
@@ -200,7 +202,7 @@ export interface DayVerdict extends Verdict {
 }
 
 /** How good an hour is: wind you can ride from a suiting direction, then an unlisted one, then a wrong one; within
- * those the good winds, Strong, Light, then what only experts ride. Gusty hours come under calmer ones of the same
+ * those the good winds, Strong, Light, Very strong, then Extreme. Gusty hours come under calmer ones of the same
  * word, so the stretch prefers those, and very gusty Strong under Light. Good light and Good strong
  * are one kind, so a stretch may run through both. Hours with blown-out gusts come under everything rideable. Blown out comes above too light, so a day that is one or the other says there
  * was wind. */
@@ -210,7 +212,7 @@ function score(v: Verdict): number {
   if (gustsBlownOut(v.gust)) return 2;
   const dir = v.suits === "not" ? 0 : v.suits === "unknown" ? 1 : 2, pref = v.suits === "preferred" ? 1 : 0;
   const gusts = Math.round(v.gust ?? 0) >= VERY_GUSTY_FROM ? 3 : tooGustyForGreat(v.gust) ? 2 : 0;
-  const wind = expertOnly(v.word) ? (v.word === "Extreme" ? 0 : 1)
+  const wind = v.word === "Extreme" ? 0 : v.word === "Very strong" ? 1
     : v.word === "Light" ? 4 - gusts / 2 : v.word === "Strong" ? (gusts === 3 ? 1.5 : 7 - gusts) : 8.5 - gusts;
   return 10 + dir * 10 + wind + pref / 4;
 }
@@ -313,7 +315,7 @@ export function dayVerdict(all: ChartSeries[], spot: Dirs & { lat: number; lng: 
     peakGust: peak?.v.gust ?? null,
     peakGustAt: peak?.t ?? null,
     uncountedPeak: shown && { ...shown, alone: Math.round(peak?.v.gust ?? 0) < VERY_GUSTY_FROM },
-    great: v.great && !shown && isStretch && !partial && (lost == null || gustsKnown) && !best.some((r) => tooGustyForGreat(r.v.gust) || !rideable(windWord(r.v.hi))),
+    great: v.great && !shown && isStretch && !partial && (lost == null || gustsKnown) && !best.some((r) => tooGustyForGreat(r.v.gust) || !greatWind(windWord(r.v.hi))),
   };
 }
 
