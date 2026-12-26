@@ -337,8 +337,9 @@ LAN only for now (`http://cube:8097`).
   step 3 or 6 hours, it names a part of the day, not an hour.
 - Avalanche forecast (`lib/avalanche.ts`, `AVALANCHE_SHOW`, now `"full"`): Avalanche Canada's danger ratings, message
   and highlights as published, with issue and expiry times, the issuer, a link to the full forecast and any special
-  public warning, asked from `api.avalanche.ca` by the browser when a day is opened (CSP `connect-src`), kept in memory
-  only, for an hour and never past its valid-until time. Past that time no rating is shown. `"ratings"` leaves out the
+  public warning and their other notices (closures), times in the bulletin's own zone, asked from `api.avalanche.ca` by the browser when a day is opened (CSP `connect-src`), kept in memory
+  only, for an hour and never past its valid-until time. Past that time, or with no time given, no rating is shown; the
+  text is headed with the bulletin's issue time, and says so on days it wasn't written for. `"ratings"` leaves out the
   message and highlights; `"link"` shows only a link to their map and requests nothing. It never reaches the kiting
   verdict. Their [terms of use](https://avalanche.ca/terms-of-use) don't allow reproduction without written consent.
 
