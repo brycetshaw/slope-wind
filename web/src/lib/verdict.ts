@@ -206,7 +206,7 @@ export interface DayVerdict extends Verdict {
 
 /** How good an hour is: wind you can ride from a suiting direction, then an unlisted one, then a wrong one; within
  * those the good winds, Strong, Light, Very strong, then Extreme. Gusty hours come under calmer ones of the same
- * word, so the stretch prefers those, and very gusty Strong under Light. Good light and Good strong
+ * word, so the stretch prefers those, and very gusty Strong under Light (Very strong always gusts, so only from 75 there). Good light and Good strong
  * are one kind, so a stretch may run through both. Hours with blown-out gusts come under everything rideable. Blown out comes above too light, so a day that is one or the other says there
  * was wind. */
 function score(v: Verdict): number {
@@ -215,7 +215,7 @@ function score(v: Verdict): number {
   if (gustsBlownOut(v.gust, v.word)) return 2;
   const dir = v.suits === "not" ? 0 : v.suits === "unknown" ? 1 : 2, pref = v.suits === "preferred" ? 1 : 0;
   const gusts = Math.round(v.gust ?? 0) >= VERY_GUSTY_FROM ? 3 : tooGustyForGreat(v.gust) ? 2 : 0;
-  const wind = v.word === "Extreme" ? 0 : v.word === "Very strong" ? 1
+  const wind = v.word === "Extreme" ? 0 : v.word === "Very strong" ? (Math.round(v.gust ?? 0) >= BLOWN_OUT_FROM ? 0.5 : 1)
     : v.word === "Light" ? 4 - gusts / 2 : v.word === "Strong" ? (gusts === 3 ? 1.5 : 7 - gusts) : 8.5 - gusts;
   return 10 + dir * 10 + wind + pref / 4;
 }

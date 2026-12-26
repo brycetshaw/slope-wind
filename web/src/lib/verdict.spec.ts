@@ -237,6 +237,9 @@ describe("a day", () => {
   it("allows Very strong wind gusts under 90, still warning from 75", () => {
     const day = (gust: number) => dayVerdict([model("a", 1, 24, () => 55, () => gust)], spot, T0, T1)!;
     expect([75, 89, 90].map((g) => [day(g).gusty, isGood(day(g))])).toEqual([["Very gusty", true], ["Very gusty", true], ["Very gusty", false]]);
+    // and the calmer hours don't speak for those
+    const d = dayVerdict([model("a", 1, 24, () => 55, (h) => (h < 14 ? 60 : 88))], spot, T0, T1)!;
+    expect([d.gust, hour(d.end!), d.peakGust]).toEqual([60, 14, 88]);
   });
 
   it("counts Very strong as good wind but never great, and Extreme as neither", () => {
