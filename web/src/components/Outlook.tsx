@@ -10,12 +10,12 @@ import { TZ, thisHour } from "../lib/format";
 import { daylightLeft, isGood, outlookCells, outlookDays, rankOutlook, RANK_RULE } from "../lib/outlook";
 import type { Choice } from "../lib/pipeline";
 import type { Spot } from "../lib/spots";
-import { gustsText, outlierText, uncountedText, peakBeyond } from "../lib/spotsummary";
+import { gustsText, outlierText, uncountedText, windierText, peakBeyond } from "../lib/spotsummary";
 import type { Manifest } from "../lib/types";
 import { fmtSpeed, getUnit, unitLabel } from "../lib/units";
 import { expertOnly, GREAT_GUST_UNDER, SCALE, VERY_GUSTY_FROM, type DayVerdict } from "../lib/verdict";
 import type { PinView } from "./PinsTab";
-import { GustBadge } from "./SpotSummary";
+import { GustBadge, WindBadges } from "./SpotSummary";
 import "./outlook.css";
 
 interface Props {
@@ -40,14 +40,14 @@ const Sun = () => (
   </svg>
 );
 
-/** What a cell looks like: a suiting direction fills it, good wind with no directions saved outlines it, and blown out
- * is a warning from any direction. */
+/** What a cell looks like: a suiting direction fills it, good wind with no directions saved outlines it, and blown
+ * out and experts-only wind are a warning from any direction. */
 function kindOf(d: DayVerdict): string {
   if (d.great) return "great";
   if (d.word === "Blown out") return "blown";
   if (d.word === "Too light") return "calm";
-  if (d.suits === "not") return "wrong";
   if (expertOnly(d.word)) return "expert";
+  if (d.suits === "not") return "wrong";
   if (d.suits === "unknown") return isGood(d) ? "nodir" : "calm";
   return isGood(d) ? "good" : "light";
 }
@@ -74,6 +74,7 @@ function describe(d: DayVerdict, day: string): string {
     ...(peak ? [`Gusts to ${fmtSpeed(peak.gust)} ${unitLabel()} around ${hourFmt.format(peak.at)}`] : []),
     ...(d.uncountedPeak ? [uncountedText(d)!] : []),
     ...(d.gusty ? [d.gusty] : []),
+    ...(d.windier ? [windierText(d)!] : []),
     ...(d.outlier != null ? [outlierText(d)!] : []),
     d.confidenceText,
     ...(d.partial ? ["forecast covers only part of the day"] : []),
@@ -128,7 +129,7 @@ export function Cell({ d, day, oneModel, over, stop = false, onOpen, onFocus }: 
         tabIndex={stop ? 0 : -1} onFocus={onFocus} onClick={() => onOpen(d.at)}>
         <span className="ol-word">{d.great ? <><Sun />Great</> : d.word}</span>
         {d.great && <span className="ol-sub">{d.word}</span>}
-        <GustBadge v={d} />
+        <GustBadge v={d} /><WindBadges v={d} />
         <b>{fmtSpeed(d.lo) === fmtSpeed(d.hi) ? fmtSpeed(d.hi) : `${fmtSpeed(d.lo)}–${fmtSpeed(d.hi)}`}</b>
         <span className="ol-sub">
           {d.gust != null && <span>g{fmtSpeed(d.gust)}</span>}
@@ -194,7 +195,7 @@ export function Outlook({ hidden, on, manifest, choice, spots, views, onOpen }: 
           <span><i className="ol-key unsure" />dashed: less certain</span>
           <span>✕ wrong direction</span>
           <span>g = gust, {unitLabel()}</span>
-          <span>peak: gusts of {fmtSpeed(GREAT_GUST_UNDER)} or more at another hour</span>
+          <span>peak: gusts of {fmtSpeed(GREAT_GUST_UNDER)} or more at another hour; wind to: the same for the wind</span>
         </p>
         <p className="hint">By wind, {unitLabel()}: {SCALE.slice(1).map(([from, w]) => `${w} ${fmtSpeed(from)}`).join(", ")}. Gusty: gusts from {fmtSpeed(GREAT_GUST_UNDER)}, very gusty from {fmtSpeed(VERY_GUSTY_FROM)}, well above the wind.</p>
         <p className="hint">Each day's best daylight stretch. {RANK_RULE} Tap a day to open it.</p>

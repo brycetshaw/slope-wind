@@ -34,6 +34,11 @@ export const SCALE: readonly (readonly [from: number, word: Word])[] = [
 export const windWord = (speed: number): Word => SCALE.findLast(([from]) => Math.round(speed) >= from)?.[1] ?? "Too light";
 const step = (w: Word): number => SCALE.findIndex(([, x]) => x === w);
 const BLOWN_OUT_FROM = SCALE.at(-1)![0];
+/** The highest model's mean `hi` when that is Strong or more and at least two words above this wind, else null. */
+const outlierOf = (speed: number, hi: number): number | null =>
+  (step(windWord(hi)) >= step("Strong") && step(windWord(hi)) - step(windWord(speed)) >= 2 ? hi : null);
+/** Gusts in the blown-out part of the scale: whatever the wind, not a good hour or day. */
+export const gustsBlownOut = (gust: number | null | undefined): boolean => Math.round(gust ?? 0) >= BLOWN_OUT_FROM;
 
 /** Gusts (km/h) that rule an hour out of a great day, and from which it can be called gusty. */
 export const GREAT_GUST_UNDER = 45;
@@ -45,7 +50,7 @@ export type Gusty = "Gusty" | "Very gusty";
 /** The gust warning beside the word, or null. */
 export function gustyOf(speed: number, gust: number | null | undefined): Gusty | null {
   if (gust == null || !tooGustyForGreat(gust)) return null;
-  if (Math.round(gust) >= BLOWN_OUT_FROM) return "Very gusty";
+  if (gustsBlownOut(gust)) return "Very gusty";
   if (gust < GUSTY_RATIO * speed) return null;
   return Math.round(gust) >= VERY_GUSTY_FROM ? "Very gusty" : "Gusty";
 }
@@ -120,7 +125,6 @@ export function verdict(values: readonly Pick<ModelValue, "speed" | "from" | "gu
   const gust = gusts.length ? Math.max(...gusts) : null, gustLo = gusts.length ? Math.min(...gusts) : null;
   const shown = gusts.length ? [] : vals.flatMap((v) => v.uncountedGust ?? []);
   const word = windWord(mid.speed), top = windWord(hi);
-  const outlier = step(top) >= step("Strong") && step(top) - step(word) >= 2 ? hi : null;
   const suits = suitsOf(spot, mid.from);
   const backers = vals.filter((v) => rideable(windWord(v.speed)) && fits(suitsOf(spot, v.from))).length;
 
@@ -133,7 +137,7 @@ export function verdict(values: readonly Pick<ModelValue, "speed" | "from" | "gu
     : wind.agree ? `Models disagree on ${gustText}` : `${agreementText(wind)}, ${gustText}`;
 
   return {
-    word, speed: mid.speed, gusty: gustyOf(mid.speed, gust), outlier, lo, hi, gust, gustLo, uncountedGust: shown.length ? Math.max(...shown) : null, from: mid.from, suits, models: vals.length, gustModels: gusts.length,
+    word, speed: mid.speed, gusty: gustyOf(mid.speed, gust), outlier: outlierOf(mid.speed, hi), lo, hi, gust, gustLo, uncountedGust: shown.length ? Math.max(...shown) : null, from: mid.from, suits, models: vals.length, gustModels: gusts.length,
     confidence, confidenceText, sky,
     great: isGoodWind(word) && rideable(top) && fits(suits) && sky === "sunny" && !tooGustyForGreat(gust) && backers * 2 >= vals.length,
   };
@@ -187,6 +191,9 @@ export interface DayVerdict extends Verdict {
    * gusts. Worth saying beside a verdict whose own gust is lower. */
   peakGust: number | null;
   peakGustAt: number | null;
+  /** The middle model's strongest daylight wind and its first hour (ms), when that is Strong or more and a word above
+   * the verdict's: the day has far more wind than its best stretch. `outlier`, too, is over all the daylight. */
+  windier: { speed: number; at: number } | null;
   /** A daylight gust of VERY_GUSTY_FROM or more, from a model whose gusts don't count: it changes nothing but
    * `great`, and is said. `alone`: no gust that counts is that high this day. */
   uncountedPeak: { key: string; gust: number; alone: boolean } | null;
@@ -194,7 +201,8 @@ export interface DayVerdict extends Verdict {
 
 /** How good an hour is: wind you can ride from a suiting direction, then an unlisted one, then a wrong one; within
  * those the good winds, Strong, Light, then what only experts ride. Gusty hours come under calmer ones of the same
- * word, so the stretch prefers those. Blown out comes above too light, so a day that is one or the other says there
+ * word, so the stretch prefers those, and very gusty Strong under Light. No two kinds of hour score the same, or a
+ * stretch would run through both and speak for only one. Blown out comes above too light, so a day that is one or the other says there
  * was wind. */
 function score(v: Verdict): number {
   if (v.word === "Too light") return 0;
@@ -202,7 +210,7 @@ function score(v: Verdict): number {
   const dir = v.suits === "not" ? 0 : v.suits === "unknown" ? 1 : 2, pref = v.suits === "preferred" ? 1 : 0;
   const gusts = Math.round(v.gust ?? 0) >= VERY_GUSTY_FROM ? 3 : tooGustyForGreat(v.gust) ? 2 : 0;
   const wind = expertOnly(v.word) ? (v.word === "Extreme" ? 0 : 1)
-    : v.word === "Light" ? 4 - gusts / 2 : (v.word === "Strong" ? 7 : 8.5) - gusts;
+    : v.word === "Light" ? 4 - gusts / 2 : v.word === "Strong" ? (gusts === 3 ? 1.5 : 7 - gusts) : 8.5 - gusts;
   return 10 + dir * 10 + wind + pref / 4;
 }
 
@@ -293,15 +301,17 @@ export function dayVerdict(all: ChartSeries[], spot: Dirs & { lat: number; lng: 
   const gustsKnown = best.every((r) => r.v.gust != null);
   const peak = rows.reduce<Row | null>((a, r) => (r.v.gust != null && (!a || r.v.gust > a.v.gust!) ? r : a), null);
   const shown = uncountedPeak(all, hours);
+  const windiest = rows.reduce((a, r) => (r.v.speed > a.v.speed ? r : a));
+  const windier = step(windiest.v.word) >= step("Strong") && step(windiest.v.word) > step(v.word) ? { speed: windiest.v.speed, at: windiest.t } : null;
   return {
-    ...v, at, start: isStretch ? first : null, end: isStretch ? Math.min(last + HOUR, sunset, t1) : null,
+    ...v, windier, outlier: outlierOf(windier?.speed ?? v.speed, Math.max(...rows.map((r) => r.v.hi))), at, start: isStretch ? first : null, end: isStretch ? Math.min(last + HOUR, sunset, t1) : null,
     coverage, partial, gustsLost: lost != null,
     confidenceText: lost == null ? v.confidenceText
       : `${v.confidenceText}. Gusts here may be missing: ${fmtSpeed(lost)} ${unitLabel()} earlier, from a model with none now`,
     peakGust: peak?.v.gust ?? null,
     peakGustAt: peak?.t ?? null,
     uncountedPeak: shown && { ...shown, alone: Math.round(peak?.v.gust ?? 0) < VERY_GUSTY_FROM },
-    great: v.great && !shown && isStretch && !partial && (lost == null || gustsKnown) && !best.some((r) => tooGustyForGreat(r.v.gust)),
+    great: v.great && !shown && isStretch && !partial && (lost == null || gustsKnown) && !best.some((r) => tooGustyForGreat(r.v.gust) || !rideable(windWord(r.v.hi))),
   };
 }
 

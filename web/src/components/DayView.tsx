@@ -16,7 +16,7 @@ import {
 import { hourOf, thisHour, TZ } from "../lib/format";
 import { counting, modelValuesAt } from "../lib/spread";
 import { MODELS } from "../lib/models";
-import { dayCounts, dirsAt, gustsText, outlierText, uncountedText, judgeDay, peakBeyond } from "../lib/spotsummary";
+import { dayCounts, dirsAt, gustsText, outlierText, uncountedText, windierText, judgeDay, peakBeyond } from "../lib/spotsummary";
 import { nights } from "../lib/sun";
 import type { ChartSeries, Pin } from "../lib/types";
 import { convert, fmtSpeed, unitLabel } from "../lib/units";
@@ -125,7 +125,7 @@ function DayChart({ rows, place, lines, areas = [], levels = [], best, now, labe
   const all = [...lines.flatMap((l) => l.values), ...areas.flatMap((a) => a.hi), ...levels.map((l) => l.from)].flatMap((v) => (v == null ? [] : [convert(v)]));
   // the same plot width in both charts, so their hours line up
   const right = W - NAMES;
-  // room for the Good level even on a calm day, so a light day looks light
+  // room for the Good light level even on a calm day, so a light day looks light
   const raw = Math.max(convert(30), ...all), step = niceStep(raw), top = Math.ceil(raw / step) * step;
   const x = (t: number) => M.l + ((t - t0) / (t1 - t0)) * (right - M.l);
   const y = (v: number) => M.t + (1 - Math.min(1, convert(v) / top)) * (height - M.t - M.b);
@@ -339,6 +339,7 @@ function Heading({ v, day, res }: { v: DayVerdict; day: number; res: (t: number)
         <span className="ss-wind">{fmtSpeed(v.speed)} {unitLabel()}, {gustsText(v) ?? "gusts not known"}</span>
         <GustBadge v={v} />
       </div>
+      {v.windier && <div className="ss-warn">{windierText(v)}</div>}
       {v.outlier != null && <div className="ss-warn">{outlierText(v)}</div>}
       {peak && <div className="ss-warn">Peak gust {fmtSpeed(peak.gust)} {unitLabel()} {atWhen({ t: peak.at, res: res(peak.at) })}</div>}
       {v.uncountedPeak && <div className="ss-warn">{uncountedText(v)}</div>}
@@ -438,11 +439,11 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
   const lit = judged.filter((r) => r.light);
   const at = v?.at ?? lit[Math.floor(lit.length / 2)]?.t ?? day + 12 * HOUR;
   const best: [number, number] | null = v && v.start != null && usable(v) ? [v.start, v.end!] : null;
-  // the words up to a little above the day's strongest wind; the gust line where no word's name is in its way
+  // the words up to a little above the day's strongest wind; the gust line without its name where a word's is in the way
   const windiest = Math.max(20, ...rows.map((r) => r.wind?.hi ?? 0)), words = wordBands().filter((l) => l.from <= windiest + 10);
   const levels = [
     ...words,
-    ...(rows.some((r) => r.gust) && !words.some((l) => Math.abs(l.from - VERY_GUSTY_FROM) < 8) ? [{ from: VERY_GUSTY_FROM, word: "Very gusty", cls: "dv-gustlimit" }] : []),
+    ...(rows.some((r) => r.gust) ? [{ from: VERY_GUSTY_FROM, word: words.some((l) => Math.abs(l.from - VERY_GUSTY_FROM) < 8) ? "" : "Very gusty", cls: "dv-gustlimit" }] : []),
   ];
   const head = v && counted ? { speed: v.speed, from: v.from, at: v.at } : undefined;
   const clouds = cloudModels(counted ?? [], judged);
@@ -469,7 +470,7 @@ export function DayView({ lat, lng, elev, pin, series, loading, failed, day, set
               areas={[{ cls: "dv-gustband", lo: vals((r) => r.gust?.lo), hi: vals((r) => r.gust?.hi) }, { cls: "dv-windband", lo: vals((r) => r.wind?.lo), hi: vals((r) => r.wind?.hi) }]}
               lines={[{ cls: "dv-gustline", values: vals((r) => r.gust?.mid) }, { cls: "dv-windline", values: vals((r) => r.wind?.mid) }]} />
             <p className="dv-key"><span><i className="wind" />wind</span><span><i className="gust" />gusts</span><span>shade: {standIns ? "the models counted" : "all models"}, line: middle one</span><span>{unitLabel()}</span>
-              {best && <span><i className="best" />best stretch</span>}<span>the words are for the wind; gusts are called gusty from {fmtSpeed(GREAT_GUST_UNDER)}, very gusty from {fmtSpeed(VERY_GUSTY_FROM)}</span></p>
+              {best && <span><i className="best" />best stretch</span>}<span>the words are for the wind; gusts are called gusty from {fmtSpeed(GREAT_GUST_UNDER)}, very gusty from {fmtSpeed(VERY_GUSTY_FROM)} (orange line)</span></p>
           </section>
 
           <section aria-label="Direction">

@@ -205,6 +205,26 @@ describe("a day", () => {
     expect(d.confidenceText).toContain("60 km/h earlier");
   });
 
+  it("is not great, and says so, when one model blows up in any hour of the stretch", () => {
+    const calm = ["hrdps", "rdps"].map((k) => model(k, 1, 24, () => 25, () => 32));
+    const d = dayVerdict([...calm, model("rrfs", 1, 24, (h) => (h < 14 ? 25 : 80))], spot, T0, T1)!;
+    expect(d).toMatchObject({ word: "Good light", outlier: 80, windier: null, great: false });
+    expect(dayVerdict([...calm, model("rrfs", 1, 24, () => 25)], spot, T0, T1)).toMatchObject({ outlier: null, great: true });
+  });
+
+  it("says when another hour has far more wind than the stretch it speaks for", () => {
+    const d = dayVerdict([model("a", 1, 24, (h) => (h < 12 ? 25 : 80))], spot, T0, T1)!;
+    expect(d).toMatchObject({ word: "Good light", outlier: null, windier: { speed: 80 } });
+    expect([hour(d.end!), hour(d.windier!.at)]).toEqual([12, 12]);
+    expect(dayVerdict([model("a", 1, 24, (h) => (h < 12 ? 25 : 35))], spot, T0, T1)!.windier).toBeNull();
+  });
+
+  it("does not run a light stretch on through strong and very gusty hours", () => {
+    const d = dayVerdict([model("a", 1, 24, (h) => (h < 14 ? 15 : 45), (h) => (h < 14 ? 20 : 64))], spot, T0, T1)!;
+    expect(d).toMatchObject({ word: "Light", peakGust: 64, windier: { speed: 45 } });
+    expect(hour(d.end!)).toBe(14);
+  });
+
   it("marks a day whose forecast ends early as partial, and one hour as no stretch", () => {
     expect(dayVerdict([model("a", 1, 9, () => 25)], spot, T0, T1)).toMatchObject({ word: "Good light", partial: true, coverage: 1 / 8, start: null, end: null, great: false });
     const noon = dayVerdict([model("a", 3, 12, () => 25)], spot, T0, T1)!;

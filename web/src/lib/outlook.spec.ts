@@ -254,3 +254,19 @@ it("knows when today has no daylight left", () => {
   const day = outlookDays(Date.parse("2026-12-26T19:00:00Z"), 1)[0]!;
   expect([10, 16, 20].map((h) => daylightLeft(day.t0 + h * H, day.t1, 51.05, -115.18))).toEqual([true, true, false]);
 });
+
+it("shows a far windier model or hour in the cell and on the chip, not only in the label", () => {
+  const today = dayStart(Date.parse("2026-12-26T19:00:00Z")), now = today + 7 * H;
+  const spot = mergeSpots([{ id: "p", name: "Test pin", lat: 51.05, lng: -115.18, acceptable: ["W"] }])[0]!;
+  const times = Array.from({ length: 24 }, (_, h) => today + h * H);
+  const one = (key: string, at: (h: number) => number): ChartSeries => ({ key, label: key, color: "", times, speed: times.map((_, h) => at(h)), from: times.map(() => 270) });
+  const shown = (series: ChartSeries[]) => {
+    vi.useFakeTimers({ now });
+    const view = renderToStaticMarkup(createElement(SpotSummary, { lat: spot.lat, lng: spot.lng, pin: spot.pin, series, t: now, setTime: () => {}, loading: false, failed: false, wx: null, labels: {} }));
+    vi.useRealTimers();
+    const cell = renderToStaticMarkup(createElement(Cell, { d: outlookCells(series, spot, outlookDays(now, 1), now)[0]!, day: "Today", oneModel: false, over: false, onOpen: () => {} }));
+    return [view.slice(view.indexOf('class="ss-days"')), cell.replace(/(title|aria-label)="[^"]*"/g, "")];
+  };
+  for (const html of shown([one("a", () => 25), one("b", () => 25), one("c", () => 80)])) expect(html).toContain(">1 model 80<");
+  for (const html of shown([one("a", (h) => (h < 12 ? 25 : 80))])) expect(html).toContain(">wind to 80<");
+});

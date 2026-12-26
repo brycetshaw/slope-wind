@@ -12,7 +12,7 @@ import { thisHour, TZ } from "../lib/format";
 import { weatherRange, weatherText } from "../lib/met";
 import { pinReference } from "../lib/pins";
 import { counting, modelValuesAt } from "../lib/spread";
-import { dayCounts, dirsAt, gustsText, outlierText, uncountedText, judgeDay, peakBeyond } from "../lib/spotsummary";
+import { dayCounts, dirsAt, gustsText, outlierText, uncountedText, windierText, judgeDay, peakBeyond } from "../lib/spotsummary";
 import { agoLabel, fmtObsWind } from "../lib/stations";
 import type { ChartSeries, Pin, PointWx } from "../lib/types";
 import { fmtSpeed, unitLabel } from "../lib/units";
@@ -33,6 +33,14 @@ const SUITS: Record<Suits, [mark: string, text: string]> = {
 /** "Very gusty", beside or under a verdict's word. */
 export const GustBadge = ({ v }: { v: Pick<Verdict, "gusty"> }) =>
   (v.gusty ? <span className={`gust-badge${v.gusty === "Very gusty" ? " very" : ""}`}>{v.gusty}</span> : null);
+
+/** A day's wind beyond its word, short: at another hour, or in one model. */
+export const WindBadges = ({ v }: { v: DayVerdict }) => (
+  <>
+    {v.windier && <span className="gust-badge very">wind to {fmtSpeed(v.windier.speed)}</span>}
+    {v.outlier != null && <span className="gust-badge">1 model {fmtSpeed(v.outlier)}</span>}
+  </>
+);
 
 /** Where the wind comes from, and whether that suits the spot. */
 function Direction({ v }: { v: Verdict }) {
@@ -145,6 +153,8 @@ export function SpotSummary({ lat, lng, pin, series, t, setTime, onDay, loading,
               {day.gustsLost && <span className="ss-warn"> · gusts may be missing</span>}
             </div>
           )}
+          {day?.windier && <div className="ss-warn">{windierText(day)}</div>}
+          {day?.outlier != null && day.outlier !== v.outlier && <div className="ss-warn">{outlierText(day)} this day</div>}
           {day?.uncountedPeak && <div className="ss-warn">{uncountedText(day)}</div>}
           <Direction v={v} />
           <div className={`ss-conf ${v.confidence}`}>{notes.join(". ")}</div>
@@ -158,7 +168,7 @@ export function SpotSummary({ lat, lng, pin, series, t, setTime, onDay, loading,
             <button key={d} ref={d === selected ? on : undefined} type="button" className={dv.partial ? "partial" : undefined} aria-pressed={d === selected} onClick={() => { setTime(dv.at); onDay?.(d); }}>
               <span className="ss-wd">{fmtDayTick(d)}</span>
               <b>{dv.word}</b>
-              <GustBadge v={dv} />
+              <GustBadge v={dv} /><WindBadges v={dv} />
               <span>{fmtSpeed(dv.speed)} {unitLabel()}</span>
               {dv.hi >= 2 && (
                 <span className={dv.suits === "not" ? "ss-from not" : "ss-from"}>

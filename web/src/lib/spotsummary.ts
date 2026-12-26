@@ -1,7 +1,7 @@
 // What the spot summary (components/SpotSummary) needs on top of lib/verdict. No rules of its own.
 
 import { dayStart, hoursOfDay } from "./chart";
-import { thisHour } from "./format";
+import { thisHour, TZ } from "./format";
 import { short } from "./corrections";
 import { modelLabel } from "./models";
 import { SITES } from "./provisional";
@@ -20,6 +20,8 @@ export function dirsAt(pin: Pin | null, lat: number, lng: number): Pick<Spot, "a
   const spot = pin ? mergeSpots([pin])[0] : site && mergeSpots([], [site])[0];
   return { acceptable: spot?.acceptable ?? [], preferred: spot?.preferred ?? [] };
 }
+
+const hourText = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, hour: "numeric" });
 
 /** A day's verdict (lib/verdict dayVerdict), today's from this hour on: null once today's daylight is over. */
 export function judgeDay(series: ChartSeries[], spot: Parameters<typeof dayVerdict>[1], day: number, nextDay: number, now = Date.now()): DayVerdict | null {
@@ -44,6 +46,10 @@ export function dayCounts(series: readonly ChartSeries[], place: { lat: number; 
     return out;
   };
 }
+
+/** "Wind to 62 km/h around 3 p.m.": wind far above the verdict's at another hour of the day, or null. */
+export const windierText = ({ windier }: Pick<DayVerdict, "windier">): string | null =>
+  (windier == null ? null : `Wind to ${fmtSpeed(windier.speed)} ${unitLabel()} around ${hourText.format(windier.at)}`);
 
 /** What to say when one model sees much more wind than the word does, or null. */
 export const outlierText = ({ outlier }: Pick<Verdict, "outlier">): string | null =>

@@ -312,7 +312,7 @@ export function aloftSentence(rows: readonly DayRow[]): string {
   const gusts = got.flatMap((r) => (r.gust ? [r.gust.hi] : []));
   const gust = gusts.length ? Math.max(...gusts) : null;
   const unsure = gusts.length < got.length ? ` (gusts not ${got.some((r) => !r.gust && r.gustUncounted) ? "counted" : "known"} for all of the day)` : "";
-  // at the ground: a wind the verdict would call Good or more, not merely Light
+  // at the ground: a wind the verdict would call Good light or more, not merely Light
   const good = (v: number) => !["Too light", "Light"].includes(windWord(Math.min(v, 30)));
   const what = up >= 30 && low >= 0.5 * up && good(low) ? "Strong aloft and reaching the ground"
     : up >= 30 && gust != null && good(gust) ? `Strong aloft, partly reaching the ground in gusts (to ${speed(gust)})`

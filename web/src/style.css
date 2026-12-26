@@ -526,6 +526,8 @@ svg.chart .picked { fill: var(--accent); stroke: #fff; stroke-width: 1.5; }
   font-weight: 600; background: var(--surface-2); color: var(--text-2); border: 1px solid var(--line); }
 .pt-cols .pt-c.g1 { background: #2a3a30; border-color: #6b8a76; color: var(--text); }
 .pt-cols .pt-c.g0 { background: #3ecf72; border-color: #3ecf72; color: #06150c; }
+.pt-cols .pt-gust { color: #ff7a45; }
+.pt-cols .pt-c.g0 .pt-gust { color: #8a1c00; }
 .pt-cols .pt-c.nd { border-style: dashed; }
 .pt-cols .pt-c.ld, .pt-cols.loading .pt-c { animation: pt-pulse 1.2s ease-in-out infinite; }
 @keyframes pt-pulse { 50% { opacity: .45; } }
