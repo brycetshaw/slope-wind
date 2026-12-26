@@ -85,10 +85,9 @@ describe("daily view never says more than it knows", () => {
     expect(gustSentence(rows(some))).toContain("No gust forecast before noon or after 2 pm.");
   });
 
-  it("is never not gusty under a word the gusts set", () => {
-    const r = rows(model({ wind: () => 14, gust: () => 19 }));
-    expect(gustSentence(r)).toBe("Not especially gusty: gusts to 19 km/h.");
-    expect(gustSentence(r, { word: "Strong", hi: 14 })).toBe("Gusts to 19 km/h.");
+  it("is never not gusty with a gust too big for a great day", () => {
+    expect(gustSentence(rows(model({ wind: () => 14, gust: () => 19 })))).toBe("Not especially gusty: gusts to 19 km/h.");
+    expect(gustSentence(rows(model({ wind: () => 40, gust: () => 46 })))).toBe("Gusts to 46 km/h.");
   });
 
   it("says which hours have no gusts", () => {

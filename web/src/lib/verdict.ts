@@ -2,68 +2,83 @@
 // trust it, and the sky. The spot list (lib/spots tierOf) uses the same words, but from the selected model alone and,
 // until gusts are loaded for the list, from its mean wind only: it can still call good what this calls blown out.
 //
-// The word, on the Beaufort scale (lib/beaufort; km/h as displayed, so rounded):
-//   Too light  mean wind under force 3 (under 12)
-//   Light      force 3 (12-19)
-//   Good       force 4 and 5 (20-38)
-//   Strong     force 6 (39 and up) in the mean or the gusts, short of blown out. Gusts alone don't make it Strong when no model has
-//              12 of mean wind: gusts over a near calm are not kiteable, so the word stays and the gust figure tells.
-//   Blown out  BLOWN_OUT_GUST (55) and up in the gusts, whatever the mean, or BLOWN_OUT_MEAN (45) and up in the
-//              mean: this is stricter at the top than kiteable() (force 8, 74), which only sees the mean.
-//   Great      is held to lower gusts (under GREAT_GUST_UNDER, 45) than Blown out, in every hour of the day's
-//              stretch: such an hour may well be kiteable, but it is not one to single out.
+// The word is the mean wind's alone (SCALE; km/h as displayed, so rounded). Gusts never change it: they are a warning
+// beside it (gustyOf), as a gust limit called most rideable days blown out (56 stations, December 2026: of 66 days
+// called blown out a day ahead, 58 had a mean of 12 to 44). A great day still needs every hour of its stretch to gust
+// under GREAT_GUST_UNDER.
 //
-// Several models are never averaged. Too light, Light and Good are the middle model's mean (the windier of the two
-// when even); Strong and Blown out come from the model with the highest mean or gust, because one that sees too much
-// wind is worth a warning. The direction is that of the model that set the word, and the full range is always
+// Several models are never averaged: the word, speed and direction are the middle model's (the windier of the two when
+// even). One that sees much more wind doesn't set the word but is said (`outlier`), and the full range is always
 // returned. A model with no gusts is unknown, not calm: it adds nothing to the gust figure. Some models only count on
 // days that few others reach (lib/spread notCounted).
 
-import { beaufort } from "./beaufort";
 import { atTime } from "./met";
 import { matchOf, type Match, type Spot } from "./spots"; // spots imports windWord back; both only at call time
-import { agreement, agreementText, BLOWN_OUT_GUST, counting, modelValuesAt, notCounted, uncountedPeak, type ModelValue } from "./spread";
+import { agreement, agreementText, counting, modelValuesAt, notCounted, uncountedPeak, VERY_GUSTY_FROM, type ModelValue } from "./spread";
 import { nights } from "./sun";
 import type { ChartSeries } from "./types";
 import { fmtSpeed, unitLabel } from "./units";
 
 const HOUR = 3600e3;
 
-/** Mean wind and gusts (km/h) from which a spot is blown out. */
-export const BLOWN_OUT_MEAN = 45;
-export { BLOWN_OUT_GUST };
-const blownOut = (mean: number, gust: number | null | undefined): boolean =>
-  Math.round(mean) >= BLOWN_OUT_MEAN || Math.round(gust ?? 0) >= BLOWN_OUT_GUST;
-/** Gusts (km/h) that rule an hour out of a great day. Lower than BLOWN_OUT_GUST: 45 to 54 is often rideable, never great. */
+export type Word = "Too light" | "Light" | "Good light" | "Good strong" | "Strong" | "Very strong" | "Extreme" | "Blown out";
+/** The mean wind (km/h) each word starts at. */
+export const SCALE: readonly (readonly [from: number, word: Word])[] = [
+  [0, "Too light"], [12, "Light"], [20, "Good light"], [30, "Good strong"],
+  [39, "Strong"], // competent riders, grinning
+  [51, "Very strong"], // competent riders, ripping
+  [62, "Extreme"], // cranking, with small to tiny kites
+  [75, "Blown out"],
+];
+/** The word for a mean wind. */
+export const windWord = (speed: number): Word => SCALE.findLast(([from]) => Math.round(speed) >= from)?.[1] ?? "Too light";
+const step = (w: Word): number => SCALE.findIndex(([, x]) => x === w);
+const BLOWN_OUT_FROM = SCALE.at(-1)![0];
+/** The highest model's mean `hi` when that is Strong or more and at least two words above this wind, else null. */
+const outlierOf = (speed: number, hi: number): number | null =>
+  (step(windWord(hi)) >= step("Strong") && step(windWord(hi)) - step(windWord(speed)) >= 2 ? hi : null);
+/** Gusts in the blown-out part of the scale: whatever the wind, not a good hour or day. */
+export const gustsBlownOut = (gust: number | null | undefined): boolean => Math.round(gust ?? 0) >= BLOWN_OUT_FROM;
+
+/** Gusts (km/h) that rule an hour out of a great day, and from which it can be called gusty. */
 export const GREAT_GUST_UNDER = 45;
 export const tooGustyForGreat = (gust: number | null | undefined): boolean => Math.round(gust ?? 0) >= GREAT_GUST_UNDER;
+export { VERY_GUSTY_FROM };
+/** Gusts under this many times the mean are what that wind always brings: not said (unless they are over the scale). */
+const GUSTY_RATIO = 1.4;
+export type Gusty = "Gusty" | "Very gusty";
+/** The gust warning beside the word, or null. */
+export function gustyOf(speed: number, gust: number | null | undefined): Gusty | null {
+  if (gust == null || !tooGustyForGreat(gust)) return null;
+  if (gustsBlownOut(gust)) return "Very gusty";
+  if (gust < GUSTY_RATIO * speed) return null;
+  return Math.round(gust) >= VERY_GUSTY_FROM ? "Very gusty" : "Gusty";
+}
 /** Mean total cloud (%) over the daylight hours: sunny below the first, overcast from the second. */
 export const SUNNY_BELOW = 30;
 export const OVERCAST_FROM = 85;
 /** A day's verdict has to hold this many hours, so one good hour can't stand for a blown-out day. */
 const MIN_HOURS = 2;
 
-export type Word = "Too light" | "Light" | "Good" | "Strong" | "Blown out";
 export type Sky = "sunny" | "mixed" | "overcast" | "unknown";
 /** How the direction suits the spot; unknown when the spot has no directions listed. */
 export type Suits = Exclude<Match, null> | "not" | "unknown";
 type Dirs = Pick<Spot, "acceptable" | "preferred">;
 
-/** The word for a mean wind and gust (null: unknown). With several models: the middle mean, the highest gust, and
- * the highest mean as `hi`. */
-export function windWord(speed: number, gust: number | null | undefined, hi = speed): Word {
-  if (blownOut(hi, gust)) return "Blown out";
-  const peak = Math.max(hi, gust ?? 0);
-  if (beaufort(peak) >= 6 && beaufort(hi) >= 3) return "Strong";
-  const n = beaufort(speed);
-  return n >= 4 ? "Good" : n === 3 ? "Light" : "Too light";
-}
-
-/** Whether there is wind to kite in, and not too much of it. */
-export const rideable = (w: Word): boolean => w === "Light" || w === "Good" || w === "Strong";
+/** Whether there is wind most kiters can use. */
+export const rideable = (w: Word): boolean => w === "Light" || isGoodWind(w);
+export const isGoodWind = (w: Word): boolean => w === "Good light" || w === "Good strong" || w === "Strong";
+/** Wind for competent riders on small kites only. */
+export const expertOnly = (w: Word): boolean => w === "Very strong" || w === "Extreme";
 
 export interface Verdict {
   word: Word;
+  /** The mean wind behind the word, km/h: the middle model's. */
+  speed: number;
+  /** A warning beside the word when the highest gust is far above that wind. */
+  gusty: Gusty | null;
+  /** The highest model's mean when it is at least two words above and Strong or more, else null. */
+  outlier: number | null;
   /** Lowest and highest model mean wind, km/h. */
   lo: number;
   hi: number;
@@ -72,7 +87,7 @@ export interface Verdict {
   gustLo: number | null;
   /** With `gust` null: the highest gust of a model whose gusts don't count (lib/spread counting). */
   uncountedGust: number | null;
-  /** Direction the wind blows from (degrees), in the model that set the word. */
+  /** Direction the wind blows from (degrees), in the middle model. */
   from: number;
   suits: Suits;
   /** Models with a wind, and how many of them have gusts. */
@@ -83,8 +98,8 @@ export interface Verdict {
   /** The same in words, with the spread. */
   confidenceText: string;
   sky: Sky;
-  /** Good or Strong wind from a direction that suits, under a sunny sky, gusts under GREAT_GUST_UNDER (or unknown),
-   * with at least half the models each having rideable wind from a direction that suits: one outlier is not a great
+  /** Good light to Strong wind from a direction that suits, under a sunny sky, gusts under GREAT_GUST_UNDER (or unknown),
+   * with no model past Strong and at least half of them having rideable wind from a direction that suits: one outlier is not a great
    * day. */
   great: boolean;
 }
@@ -109,11 +124,9 @@ export function verdict(values: readonly Pick<ModelValue, "speed" | "from" | "gu
   const gusts = vals.flatMap((v) => (v.gust != null && Number.isFinite(v.gust) ? [v.gust] : []));
   const gust = gusts.length ? Math.max(...gusts) : null, gustLo = gusts.length ? Math.min(...gusts) : null;
   const shown = gusts.length ? [] : vals.flatMap((v) => v.uncountedGust ?? []);
-  const word = windWord(mid.speed, gust, hi);
-  const peak = (v: (typeof vals)[number]) => Math.max(v.speed, v.gust ?? 0);
-  const setter = word === "Strong" || word === "Blown out" ? vals.reduce((a, v) => (peak(v) > peak(a) ? v : a)) : mid;
-  const suits = suitsOf(spot, setter.from);
-  const backers = vals.filter((v) => rideable(windWord(v.speed, v.gust)) && fits(suitsOf(spot, v.from))).length;
+  const word = windWord(mid.speed), top = windWord(hi);
+  const suits = suitsOf(spot, mid.from);
+  const backers = vals.filter((v) => rideable(windWord(v.speed)) && fits(suitsOf(spot, v.from))).length;
 
   const wind = agreement(vals);
   // gusts agree by the same rule as speeds: one model alone with big gusts means the others may be missing the wind
@@ -124,9 +137,9 @@ export function verdict(values: readonly Pick<ModelValue, "speed" | "from" | "gu
     : wind.agree ? `Models disagree on ${gustText}` : `${agreementText(wind)}, ${gustText}`;
 
   return {
-    word, lo, hi, gust, gustLo, uncountedGust: shown.length ? Math.max(...shown) : null, from: setter.from, suits, models: vals.length, gustModels: gusts.length,
+    word, speed: mid.speed, gusty: gustyOf(mid.speed, gust), outlier: outlierOf(mid.speed, hi), lo, hi, gust, gustLo, uncountedGust: shown.length ? Math.max(...shown) : null, from: mid.from, suits, models: vals.length, gustModels: gusts.length,
     confidence, confidenceText, sky,
-    great: (word === "Good" || word === "Strong") && fits(suits) && sky === "sunny" && !tooGustyForGreat(gust) && backers * 2 >= vals.length,
+    great: isGoodWind(word) && rideable(top) && fits(suits) && sky === "sunny" && !tooGustyForGreat(gust) && backers * 2 >= vals.length,
   };
 }
 
@@ -178,19 +191,28 @@ export interface DayVerdict extends Verdict {
    * gusts. Worth saying beside a verdict whose own gust is lower. */
   peakGust: number | null;
   peakGustAt: number | null;
-  /** A daylight gust that would blow the spot out, from a model whose gusts don't count: it changes nothing but
+  /** The middle model's strongest daylight wind and its first hour (ms), when that is Strong or more and a word above
+   * the verdict's: the day has far more wind than its best stretch. `outlier`, too, is over all the daylight (left out when `windier` already says that word). */
+  windier: { speed: number; at: number } | null;
+  /** A daylight gust of VERY_GUSTY_FROM or more, from a model whose gusts don't count: it changes nothing but
    * `great`, and is said. `alone`: no gust that counts is that high this day. */
   uncountedPeak: { key: string; gust: number; alone: boolean } | null;
 }
 
-/** How good an hour is: wind you can ride from a suiting direction, then an unlisted one, then a wrong one; Strong
- * with gusts too big for a great day comes under other Strong, so the stretch prefers the calmer hours; blown out
- * comes above too light, so a day that is one or the other says there was wind. */
+/** How good an hour is: wind you can ride from a suiting direction, then an unlisted one, then a wrong one; within
+ * those the good winds, Strong, Light, then what only experts ride. Gusty hours come under calmer ones of the same
+ * word, so the stretch prefers those, and very gusty Strong under Light. Good light and Good strong
+ * are one kind, so a stretch may run through both. Hours with blown-out gusts come under everything rideable. Blown out comes above too light, so a day that is one or the other says there
+ * was wind. */
 function score(v: Verdict): number {
-  if (!rideable(v.word)) return v.word === "Blown out" ? 1 : 0;
-  const dir = v.suits === "not" ? 0 : v.suits === "unknown" ? 1 : 2;
-  const strong = tooGustyForGreat(v.gust) ? 2 : 4;
-  return 10 + dir * 10 + { Light: 0, Strong: strong, Good: 6 }[v.word as "Light" | "Good" | "Strong"] + (v.suits === "preferred" ? 1 : 0);
+  if (v.word === "Too light") return 0;
+  if (v.word === "Blown out") return 1;
+  if (gustsBlownOut(v.gust)) return 2;
+  const dir = v.suits === "not" ? 0 : v.suits === "unknown" ? 1 : 2, pref = v.suits === "preferred" ? 1 : 0;
+  const gusts = Math.round(v.gust ?? 0) >= VERY_GUSTY_FROM ? 3 : tooGustyForGreat(v.gust) ? 2 : 0;
+  const wind = expertOnly(v.word) ? (v.word === "Extreme" ? 0 : 1)
+    : v.word === "Light" ? 4 - gusts / 2 : v.word === "Strong" ? (gusts === 3 ? 1.5 : 7 - gusts) : 8.5 - gusts;
+  return 10 + dir * 10 + wind + pref / 4;
 }
 
 interface Row { t: number; vals: ModelValue[]; v: Verdict; s: number; cover: number }
@@ -280,15 +302,18 @@ export function dayVerdict(all: ChartSeries[], spot: Dirs & { lat: number; lng: 
   const gustsKnown = best.every((r) => r.v.gust != null);
   const peak = rows.reduce<Row | null>((a, r) => (r.v.gust != null && (!a || r.v.gust > a.v.gust!) ? r : a), null);
   const shown = uncountedPeak(all, hours);
+  const windiest = rows.reduce((a, r) => (r.v.speed > a.v.speed ? r : a));
+  const top = Math.max(...rows.map((r) => r.v.hi)), outlier = outlierOf(v.speed, top);
+  const windier = step(windiest.v.word) >= step("Strong") && step(windiest.v.word) > step(v.word) ? { speed: windiest.v.speed, at: windiest.t } : null;
   return {
-    ...v, at, start: isStretch ? first : null, end: isStretch ? Math.min(last + HOUR, sunset, t1) : null,
+    ...v, windier, outlier: windier && step(windWord(top)) <= step(windWord(windier.speed)) ? null : outlier, at, start: isStretch ? first : null, end: isStretch ? Math.min(last + HOUR, sunset, t1) : null,
     coverage, partial, gustsLost: lost != null,
     confidenceText: lost == null ? v.confidenceText
       : `${v.confidenceText}. Gusts here may be missing: ${fmtSpeed(lost)} ${unitLabel()} earlier, from a model with none now`,
     peakGust: peak?.v.gust ?? null,
     peakGustAt: peak?.t ?? null,
-    uncountedPeak: shown && { ...shown, alone: Math.round(peak?.v.gust ?? 0) < BLOWN_OUT_GUST },
-    great: v.great && !shown && isStretch && !partial && (lost == null || gustsKnown) && !best.some((r) => tooGustyForGreat(r.v.gust)),
+    uncountedPeak: shown && { ...shown, alone: Math.round(peak?.v.gust ?? 0) < VERY_GUSTY_FROM },
+    great: v.great && !shown && isStretch && !partial && (lost == null || gustsKnown) && !best.some((r) => tooGustyForGreat(r.v.gust) || !rideable(windWord(r.v.hi))),
   };
 }
 

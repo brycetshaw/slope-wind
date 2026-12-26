@@ -64,8 +64,8 @@ export function modelValuesAt(series: ChartSeries[], t: number, gapH = 6): Model
 const ENOUGH = 3;
 /** The first day they may, today being 0: the days before are what the other models are for. */
 const FROM_DAY = 4;
-/** Gusts (km/h) from which a spot is blown out. */
-export const BLOWN_OUT_GUST = 55;
+/** Gusts (km/h) that can be called very gusty (lib/verdict gustyOf). */
+export const VERY_GUSTY_FROM = 55;
 const NONE: ReadonlySet<string> = new Set();
 
 /**
@@ -89,13 +89,13 @@ export const counting = (series: readonly ChartSeries[], out: ReadonlySet<string
   series.filter((s) => !out.has(s.key))
     .map((s) => (s.gust && MODELS[s.key]?.gustsShownOnly ? { ...s, gust: undefined, uncountedGust: s.gust } : s));
 
-/** The highest gust over these hours from a model whose gusts are only shown, if it would blow the spot out.
+/** The highest gust over these hours from a model whose gusts are only shown, from VERY_GUSTY_FROM.
  * Not from one without a fit: raw wind decides no day. */
 export function uncountedPeak(series: readonly ChartSeries[], hours: readonly number[]): { key: string; gust: number } | null {
   let top: { key: string; gust: number } | null = null;
   for (const s of series) {
     if (!MODELS[s.key]?.gustsShownOnly || s.unfitted) continue;
-    for (const t of hours) for (const { gust } of modelValuesAt([s], t)) if (gust != null && Math.round(gust) >= BLOWN_OUT_GUST && gust > (top?.gust ?? 0)) top = { key: s.key, gust };
+    for (const t of hours) for (const { gust } of modelValuesAt([s], t)) if (gust != null && Math.round(gust) >= VERY_GUSTY_FROM && gust > (top?.gust ?? 0)) top = { key: s.key, gust };
   }
   return top;
 }

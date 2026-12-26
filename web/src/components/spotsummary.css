@@ -30,3 +30,7 @@
 .ss-lost { max-width: 84px; color: #f2c46b; font-size: 11px; line-height: 1.2; }
 #ptMore { width: 100%; margin: 0 0 4px; }
 @media (max-width: 700px) { #ptMore { height: 40px; } }
+/* the gust warning beside a verdict's word: here, in the daily view and in the outlook */
+.gust-badge { align-self: center; border-radius: 4px; padding: 0 6px; background: #f2c46b; color: #241800; font-size: 14px; font-weight: 700; line-height: 1.5; white-space: nowrap; }
+.gust-badge.very { background: #ff7a45; color: #1f0a00; }
+.ss-days .gust-badge, .ol-cell .gust-badge, .spot-list .gust-badge { padding: 0 4px; font-size: 10.5px; line-height: 1.4; }

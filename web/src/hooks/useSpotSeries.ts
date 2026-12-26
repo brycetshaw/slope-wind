@@ -126,7 +126,7 @@ export function useSpotSeries(manifest: Manifest | null, spots: readonly Spot[],
 }
 
 /**
- * The highest gust any model that counts that day has at a spot and time (km/h; null: unknown), for the spot list. Gusts only move a spot
+ * The highest gust any model that counts that day has at a spot and time (km/h; null: unknown), for the spot list. Gusts only move or mark a spot
  * that is kiteable on its mean wind, so only those need asking for. They are given out together, once every spot asked
  * for has its own or has failed (or after GUST_WAIT_MS), so that rows don't move one at a time as files arrive.
  */

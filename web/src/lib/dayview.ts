@@ -6,14 +6,13 @@ import { beaufort } from "./beaufort";
 import { hoursOfDay } from "./chart";
 import { compass } from "./data";
 import { hourOf } from "./format";
-import { gustWords } from "./spotsummary";
 import { atTime } from "./met";
 import { uvAt } from "./point";
 import { modelValuesAt } from "./spread";
 import { nights } from "./sun";
 import type { ChartSeries } from "./types";
 import { fmtSpeed, unitLabel } from "./units";
-import { OVERCAST_FROM, SUNNY_BELOW, tooGustyForGreat, windWord, type Sky, type Verdict } from "./verdict";
+import { OVERCAST_FROM, SUNNY_BELOW, tooGustyForGreat, windWord, type Sky } from "./verdict";
 
 const HOUR = 3600e3;
 /** A model step is at most this long where we still read between its hours (as lib/spread does). */
@@ -177,7 +176,7 @@ export function windSentence(rows: readonly DayRow[]): string {
   const missing = gaps(light, (r) => !!r.wind);
   const day = fromNow(rows) ? "the rest of the day" : "the day";
   if (swing < Math.max(8, 0.25 * peak)) {
-    const from = windWord(low, null), to = windWord(peak, null);
+    const from = windWord(low), to = windWord(peak);
     if (from === to) return `Little change through ${day}: ${spread(low, peak)}.${missing}`;
     // a change of word is worth telling, unless the wind just sits on the line between two
     if (swing < 4) return `${spread(low, peak)} ${missing ? "in the hours forecast" : fromNow(rows) ? "for the rest of the day" : "all day"}, on the line between ${from} and ${to}.${missing}`;
@@ -213,10 +212,10 @@ export function windSentence(rows: readonly DayRow[]): string {
 }
 
 /**
- * When it is gusty. It follows the verdict's own reading: where the gusts set the word, or any model has a gust too
+ * When it is gusty. Where any model has a gust too
  * big for a great day, it is never "not gusty" and that gust is named. Hours without a gust are said to be without.
  */
-export function gustSentence(rows: readonly DayRow[], v?: Pick<Verdict, "word" | "hi"> | null): string {
+export function gustSentence(rows: readonly DayRow[]): string {
   const light = rows.filter((r) => r.light);
   const has = (r: DayRow) => !!r.gust && r.gustWind != null;
   const got = light.filter(has);
@@ -225,7 +224,7 @@ export function gustSentence(rows: readonly DayRow[], v?: Pick<Verdict, "word" |
   const gusty = got.map((r) => r.gust!.mid >= 20 && r.gust!.mid >= 1.5 * r.gustWind!);
   const top = Math.max(...got.map((r) => r.gust!.mid)), most = Math.max(...got.map((r) => r.gust!.hi));
   const peak = got.find((r) => r.gust!.hi === most)!;
-  const strong = tooGustyForGreat(most) || (!!v && gustWords(v).long !== v.word);
+  const strong = tooGustyForGreat(most);
   const big = strong ? fmtSpeed(most) !== fmtSpeed(top) : most >= 30 && most >= 1.3 * top;
   const worst = big ? ` The gustiest model reaches ${speed(most)} ${atWhen(peak)}.` : "";
   // beside another model's bigger number, say whose the first one is
@@ -313,8 +312,8 @@ export function aloftSentence(rows: readonly DayRow[]): string {
   const gusts = got.flatMap((r) => (r.gust ? [r.gust.hi] : []));
   const gust = gusts.length ? Math.max(...gusts) : null;
   const unsure = gusts.length < got.length ? ` (gusts not ${got.some((r) => !r.gust && r.gustUncounted) ? "counted" : "known"} for all of the day)` : "";
-  // at the ground: a wind the verdict would call Good or more, not merely Light
-  const good = (v: number) => !["Too light", "Light"].includes(windWord(Math.min(v, 30), null));
+  // at the ground: a wind the verdict would call Good light or more, not merely Light
+  const good = (v: number) => !["Too light", "Light"].includes(windWord(Math.min(v, 30)));
   const what = up >= 30 && low >= 0.5 * up && good(low) ? "Strong aloft and reaching the ground"
     : up >= 30 && gust != null && good(gust) ? `Strong aloft, partly reaching the ground in gusts (to ${speed(gust)})`
       : up >= 30 && good(Math.max(...lows)) ? "Strong aloft, only partly reaching the ground"
@@ -418,9 +417,9 @@ export function tempSentences(rows: readonly DayRow[], elev: number): string[] {
 /** Where the verdict's word changes as the mean wind rises (km/h), read from lib/verdict so the chart can't differ. */
 export function wordBands(): { from: number; word: string }[] {
   const out: { from: number; word: string }[] = [];
-  let prev = windWord(0, null);
+  let prev = windWord(0);
   for (let v = 1; v <= 90; v++) {
-    const w = windWord(v, null);
+    const w = windWord(v);
     if (w !== prev) out.push({ from: v - 0.5, word: (prev = w) });
   }
   return out;

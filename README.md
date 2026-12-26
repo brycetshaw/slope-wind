@@ -304,18 +304,18 @@ LAN only for now (`http://cube:8097`).
   "Add to pins" makes a shared pin, "Bad idea" hides it in this browser's localStorage, with undo). A site that is
   dismissed, or within 1 km or has the same name as a pin, isn't listed separately. A compass badge shows the directions
   a spot works in (lit) and the really good ones (bright), with a needle for the wind now. Spots with rideable wind
-  (mean 12 km/h or more and under 45, gusts under 55; `web/src/lib/verdict.ts`) from within 45 degrees of an acceptable direction sort into
+  (mean 12 to 50 km/h, gusts under 75; `web/src/lib/verdict.ts`) from within 45 degrees of an acceptable direction sort into
   "Good now", preferred matches first (a preferred direction gusting 45 or more sorts with the acceptable ones;
   `web/src/lib/spots.ts`). A provisional site's `winds` are its acceptable directions; a pin never given any borrows the
   nearest site's within 1 km. Wind and slope numbers are for the selected time and model; clicking flies there.
   Provisional sites are drawn on the map as dashed circles, thinned to one per 24 px (`prov=0` in the URL hides them).
   Not verified spots: Jasper bans land kiting, Banff/Yoho/Kootenay need a check.
   The list also reads gusts: at a spot that is kiteable on its mean wind, the highest gust of any model (with the
-  pin's reference station fit, if it has one) can move it out of "Good now". Gusts not yet read, or that no model
+  pin's reference station fit, if it has one) is shown with a Gusty or Very gusty badge, takes away "Great" from 45, and moves it out of "Good now" from 75. Gusts not yet read, or that no model
   has, are unknown, not calm. The list keeps its order until the gusts are all in (8 s at most), so rows move once.
 - Outlook tab (URL `tab=outlook`): pinned spots as rows (provisional sites behind a checkbox), the next 10 days as
   columns. A cell is the verdict of that day's best daylight stretch, judged and worded as the spot view's day strip
-  (`web/src/lib/spotsummary.ts` `judgeDay`, `gustWords`; today from this hour on, "over" once no daylight is left) on
+  (`web/src/lib/spotsummary.ts` `judgeDay`; today from this hour on, "over" once no daylight is left) on
   the series the point view builds: the word, the range of the models' wind, the highest gust and the direction. Great
   day (good wind from a direction that works, sunny) is yellow with a sun; other good days are green, or only outlined
   where the pin has no directions saved; dashed cells are less certain (models split, one model, part of the day, gusts
@@ -332,7 +332,7 @@ LAN only for now (`http://cube:8097`).
   takes over when all of it is there, or after one re-read if it has wind; after a minute behind, a line says so. What
   didn't load is named (data missing, gusts didn't load) and asked for again while the view is open.
 - Daily view (`components/DayView`, `lib/dayview.ts`): tapping a day chip in the spot view, or an Outlook cell, opens
-  one spot's day: the verdict (the same `judgeDay` and `gustWords`), wind and gusts hour by hour across models with a
+  one spot's day: the verdict (the same `judgeDay`), wind and gusts hour by hour across models with a
   sentence on when it builds, peaks, gusts and drops, direction at 10 m and 700 mb, each model, cloud, temperature and
   the avalanche forecast. Back, previous and next day (Escape, left and right arrows); on a phone the back gesture leaves the
   day first. It uses the series already loaded; only the windgram (Open-Meteo, when opened) asks for more. Where models
@@ -629,7 +629,7 @@ gust or agreement; the tables mark them. One exception: a day is not great when 
 Checked against stations at the long leads (8 runs from 25 November to
 16 December 2026, about 3,400 station-days each for days 4 to 6 and 7 to 9, wind only, own fits): the word's mean miss, in
 steps, is 0.88 without the two models and 0.87 with them on days 4 to 6, and 1.11 and 1.09 on days 7 to 9. With GFS's
-gusts counted it was 0.96 and 1.16, as the highest gust sets Strong and Blown out. Until one of the
+gusts counted it was 0.96 and 1.16, as the highest gust set Strong and Blown out then. Until one of the
 two has its own fit, the tables say "no fit yet: raw wind, not counted" under its name.
 
 ## Snow transport (v2, an indicator, not an avalanche forecast)
@@ -741,13 +741,16 @@ total-wind panel. The reader judges which fits the spot.
 ## Point view and the correction pipeline (0.18)
 
 The point view opens on a summary (`components/SpotSummary`): a word for the wind at the selected time
-(Too light, Light, Good, Strong, Blown out; `lib/verdict.ts`: blown out from 55 km/h in the gusts or 45 in
-the mean, Strong from 39 in either when some model has 12 of mean wind; a great day's hours all gust under 45; a day whose gusts reach 45 at
+(`lib/verdict.ts` SCALE, from the middle model's mean wind alone: Light from 12 km/h, Good light 20, Good strong 30,
+Strong 39, Very strong 51, Extreme 62, Blown out 75). Gusts are a warning beside the word: Gusty from 45 and Very gusty from
+55 when at least 1.4 times that wind, and always Very gusty from 75. One model far above the word, and far more
+wind at another hour of the day, are said beside it, not followed.
+A great day is Good light to Strong with every hour's gusts under 45; a day whose gusts reach 45 at
 an hour other than the verdict's says the peak on its chip and Outlook cell) beside the speed and gusts, whether the
 direction suits the pin, whether the models agree, the weather, a pin's reference station if it names one,
 and a strip of day verdicts with the direction the wind comes from, ✕ where the spot doesn't work in it (tap one to go to that day; a sun marks a great day, and a day the forecast only
 partly covers is labelled; today is judged from the current hour on). A provisional site has its researched
-winds as directions, and a word set by the gusts rather than the wind says so. Everything below is behind **More detail**, closed until opened and remembered
+winds as directions. Everything below is behind **More detail**, closed until opened and remembered
 in this browser.
 
 The detail no longer follows the map's model. It shows **every model** at the selected time, one

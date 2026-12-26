@@ -1,22 +1,15 @@
 // What the spot summary (components/SpotSummary) needs on top of lib/verdict. No rules of its own.
 
 import { dayStart, hoursOfDay } from "./chart";
-import { thisHour } from "./format";
+import { thisHour, TZ } from "./format";
 import { short } from "./corrections";
 import { modelLabel } from "./models";
 import { SITES } from "./provisional";
-import { notCounted, type ModelValue } from "./spread";
+import { notCounted } from "./spread";
 import { mergeSpots, type Spot } from "./spots";
 import type { ChartSeries, Pin } from "./types";
-import { fmtSpeed } from "./units";
-import { daylight, dayVerdict, tooGustyForGreat, windWord, type DayVerdict, type Verdict, type Word } from "./verdict";
-
-/**
- * The wind speed to put beside a verdict's word: that of the model that set the word, which is the one whose
- * direction the verdict carries (lib/verdict), so the number, the direction and the word are one model's.
- */
-export const speedBehind = (values: readonly Pick<ModelValue, "speed" | "from">[], v: { from: number; hi: number }): number =>
-  values.find((m) => m.from === v.from)?.speed ?? v.hi;
+import { fmtSpeed, unitLabel } from "./units";
+import { daylight, dayVerdict, tooGustyForGreat, type DayVerdict, type Verdict } from "./verdict";
 
 /**
  * The directions that work at the point being looked at, as the spot list has them: the pin's, else those of the
@@ -27,6 +20,8 @@ export function dirsAt(pin: Pin | null, lat: number, lng: number): Pick<Spot, "a
   const spot = pin ? mergeSpots([pin])[0] : site && mergeSpots([], [site])[0];
   return { acceptable: spot?.acceptable ?? [], preferred: spot?.preferred ?? [] };
 }
+
+const hourText = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, hour: "numeric" });
 
 /** A day's verdict (lib/verdict dayVerdict), today's from this hour on: null once today's daylight is over. */
 export function judgeDay(series: ChartSeries[], spot: Parameters<typeof dayVerdict>[1], day: number, nextDay: number, now = Date.now()): DayVerdict | null {
@@ -52,21 +47,20 @@ export function dayCounts(series: readonly ChartSeries[], place: { lat: number; 
   };
 }
 
-/** The word as shown, saying so when the gusts and not the wind set it: in full, and short enough for a day's chip. */
-export function gustWords({ word, hi }: Pick<Verdict, "word" | "hi">): { long: Word | "Strong gusts" | "Blown out by gusts"; short: Word | "Strong gusts" | "Gusted out" } {
-  // gusts only ever raise a word to these two; without them it would have been something else
-  if ((word === "Strong" || word === "Blown out") && windWord(hi, null) !== word) {
-    return word === "Strong" ? { long: "Strong gusts", short: "Strong gusts" } : { long: "Blown out by gusts", short: "Gusted out" };
-  }
-  return { long: word, short: word };
-}
+/** "Wind to 62 km/h around 3 p.m.": wind far above the verdict's at another hour of the day, or null. */
+export const windierText = ({ windier }: Pick<DayVerdict, "windier">): string | null =>
+  (windier == null ? null : `Wind to ${fmtSpeed(windier.speed)} ${unitLabel()} around ${hourText.format(windier.at)}`);
+
+/** What to say when one model sees much more wind than the word does, or null. */
+export const outlierText = ({ outlier }: Pick<Verdict, "outlier">): string | null =>
+  (outlier == null ? null : `The windiest model says ${fmtSpeed(outlier)} ${unitLabel()}`);
 
 /** A verdict's gusts in words; a gust that doesn't count is named as that. */
 export function gustsText({ gust, uncountedGust }: Pick<Verdict, "gust" | "uncountedGust">): string | null {
   return gust != null ? `gusts ${fmtSpeed(gust)}` : uncountedGust != null ? `gusts ${fmtSpeed(uncountedGust)}, not counted` : null;
 }
 
-/** "GFS alone: gusts to 75": a day's gust that is over the limit but doesn't count, or null. */
+/** "GFS alone: gusts to 75": a day's very high gust that doesn't count, or null. */
 export function uncountedText({ uncountedPeak: p }: Pick<DayVerdict, "uncountedPeak">): string | null {
   return p && `${short(modelLabel(p.key))}${p.alone ? " alone" : ""}: gusts to ${fmtSpeed(p.gust)}`;
 }

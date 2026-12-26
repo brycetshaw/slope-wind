@@ -3,6 +3,8 @@ import { usePinnedWinds } from "../hooks/usePinnedWinds";
 import { useListGusts } from "../hooks/useSpotSeries";
 import type { WindCtx } from "../lib/point";
 import type { PinsApi } from "../hooks/usePins";
+import { gustyOf, type Gusty } from "../lib/verdict";
+import { GustBadge } from "./SpotSummary";
 import type { SetSettings } from "../hooks/useSettings";
 import { bftLabel } from "../lib/slopediagram";
 import { SlopeDiagram } from "./SlopeDiagram";
@@ -125,17 +127,17 @@ const MARK = ["★", "✓", "–"] as const;
 const WORD = ["great", "good", "not kiteable"] as const;
 
 /** What a pinned-time cell shows: a tier, null (no data for the model then) or undefined (loading). */
-type Cell = Tier | null | undefined;
+type Cell = { tier: Tier; gusty: Gusty | null } | null | undefined;
 
-/** One cell per pinned time: ★ great, ✓ good, – not, ? no data; … while loading. */
+/** One cell per pinned time: ★ great, ✓ good, – not, ? no data; … while loading; ! gusty. */
 function PinnedCols({ times, at, model, loading }: { times: number[]; at: (t: number) => Cell; model: (t: number) => string; loading: boolean }) {
   return (
     <span className={`pt-cols${loading ? " loading" : ""}`}>
       {times.map((t, i) => {
         const k = at(t);
-        const what = k === undefined ? `${pinLabel(t)}: loading` : k === null ? `no data for ${model(t)} at ${fmtTime(t)}` : `${pinLabel(t)}: ${WORD[k]} (${model(t)})`;
-        return <span key={t} className={`pt-c${k == null ? (k === null ? " nd" : " ld") : ` g${k}`}`} title={what} aria-label={what}>
-          {pinLetter(i)}{k === undefined ? "…" : k === null ? "?" : MARK[k]}</span>;
+        const what = k === undefined ? `${pinLabel(t)}: loading` : k === null ? `no data for ${model(t)} at ${fmtTime(t)}` : `${pinLabel(t)}: ${WORD[k.tier]}${k.gusty ? `, ${k.gusty.toLowerCase()}` : ""} (${model(t)})`;
+        return <span key={t} className={`pt-c${k == null ? (k === null ? " nd" : " ld") : ` g${k.tier}`}`} title={what} aria-label={what}>
+          {pinLetter(i)}{k === undefined ? "…" : k === null ? "?" : MARK[k.tier]}{k?.gusty && <b className="pt-gust">!</b>}</span>;
       })}
     </span>
   );
@@ -165,7 +167,7 @@ function SpotRow({ spot, view, tier, gust, bearing, range, busy, pinned, onOpen,
       <span className="pin-wind">
         {tier < 2 && <span className="chip on">{best ? "Great" : "Good"}</span>}
         {!view ? "–" : !w ? (t ? "no data" : "outside area") : (
-          <><Glyph info={info!} bearing={bearing} range={range} size={34} /><b>{fmtSpeed(w.speed)}</b> {unitLabel()} {compass(w.from)} <span className="bft">· {bftLabel(w.speed)}</span> {gust !== undefined && <span className="pin-wx">{gust === "wait" ? "gust …" : gust === null ? "gusts unknown" : `gust ${fmtSpeed(gust)}`}</span>}</>
+          <><Glyph info={info!} bearing={bearing} range={range} size={34} /><b>{fmtSpeed(w.speed)}</b> {unitLabel()} {compass(w.from)} <span className="bft">· {bftLabel(w.speed)}</span> {gust !== undefined && <span className="pin-wx">{gust === "wait" ? "gust …" : gust === null ? "gusts unknown" : `gust ${fmtSpeed(gust)}`}</span>}{typeof gust === "number" && <GustBadge v={{ gusty: gustyOf(w.speed, gust) }} />}</>
         )}
       </span>
       <div className="pin-sub">
@@ -221,7 +223,7 @@ export function PinsTab({ hidden, api, spots, views, bearing, range, s, set, dis
   const pt = s.pt;
   const terrainOf = useCallback((id: string) => views.get(id)?.terrain, [views]);
   const { winds: pinnedWind, loading } = usePinnedWinds(ctx, modelOf, pt, spots, terrainOf, !hidden && shown && pt.length > 0);
-  // gusts, so a spot blown out by them isn't called good; unknown until they are all in (hooks/useSpotSeries useListGusts)
+  // gusts, so that a gusty spot says so and isn't called great; unknown until they are all in (hooks/useSpotSeries useListGusts)
   const meanNow = (id: string) => views.get(id)?.info.wind;
   const gustable = spots.filter((p) => [meanNow(p.id), ...pt.map((t) => pinnedWind.get(p.id)?.get(t))].some((w) => w && tierOf(p, w) < 2));
   const gusts = useListGusts(ctx?.manifest ?? null, ctx?.choice, gustable, terrainOf, !hidden && shown);
@@ -250,7 +252,7 @@ export function PinsTab({ hidden, api, spots, views, bearing, range, s, set, dis
       const row = pinnedWind.get(spot.id);
       if (!row?.has(t)) return undefined;
       const w = windThen(spot.id, t);
-      return w ? tierOf(spot, w) : null;
+      return w ? { tier: tierOf(spot, w), gusty: gustyOf(w.speed, w.gust) } : null;
     },
   } : null);
   const gustOf = (id: string) => (!gusts.asked || !gustable.some((p) => p.id === id) ? undefined : gusts.pending(id) ? "wait" : gustAt(id, s.t));
@@ -272,7 +274,7 @@ export function PinsTab({ hidden, api, spots, views, bearing, range, s, set, dis
       {across && (
         <p className="pt-head">
           <span>{pt.map((t, i) => <span key={t}>{i > 0 && " · "}<b className="pt-l">{pinLetter(i)}</b> {pinLabel(t)}</span>)}</span>
-          <span>★ great · ✓ good</span>
+          <span>★ great · ✓ good · ! gusty</span>
         </p>
       )}
       {good.length > 0 && <><h3 className="grp g">{across ? "Good at a pinned time" : "Good now"} · {good.length}</h3>{list(good)}</>}

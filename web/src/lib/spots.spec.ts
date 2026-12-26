@@ -30,8 +30,10 @@ describe("tierOf", () => {
     expect(tierOf(minnewanka, null)).toBe(2);
   });
 
-  it("does not call a blown-out spot good, and treats missing gusts as unknown", () => {
-    expect(tierOf(minnewanka, { from: 90, speed: 22, gust: 55 })).toBe(2);
+  it("does not call wind only experts ride good, and treats missing gusts as unknown", () => {
+    expect(tierOf(minnewanka, { from: 90, speed: 55 })).toBe(2);
+    expect(tierOf(minnewanka, { from: 90, speed: 22, gust: 55 })).toBe(1); // gusts warn, the wind decides
+    expect(tierOf(minnewanka, { from: 90, speed: 22, gust: 75 })).toBe(2); // until they are blown out themselves
     expect(tierOf(minnewanka, { from: 90, speed: 22, gust: 41 })).toBe(0); // strong, still kiteable
     expect(tierOf(minnewanka, { from: 90, speed: 22, gust: null })).toBe(0);
     // tier 0 is the Great badge and the ★: not with gusts too big for a great day
