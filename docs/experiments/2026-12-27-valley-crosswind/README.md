@@ -23,6 +23,6 @@ The gain is the mean over the stations each rule covers, and the rules cover dif
 **Decision.** Fade from 45°, fixed, not another thing to fit. Starting at 30° or 60°, or cos², gave much the same.
 The 3° gate is unchanged, so models near it (RDPS, GDPS, GFS) may lose the turn at a calibration.
 
-**Not done.** Leaving out high ground: at stations from 1,900 m the turn gained nothing on average, with or without the
-fade (AIFS −1.0°, GDPS −0.9°, RDPS −1.2°, ECMWF +0.5°, GFS +2.0°), but that is 15–22 stations a model, too few to set a
-limit by.
+**Not done.** Leaving out high ground. At stations from 1,900 m the models don't agree on whether the turn helps (with
+the fade: RRFS +3.2°, GFS +2.0°, ECMWF +0.5°, HRDPS −0.4°, GDPS −0.9°, AIFS −1.0°, RDPS −1.2°), and that is 15–22
+stations a model, too few to set a limit by.
