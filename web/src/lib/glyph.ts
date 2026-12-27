@@ -100,6 +100,7 @@ export function glyphText(info: CardInfo): string[] {
   } else {
     lines.push(`${from}${Math.round(info.slope)}° ${compass(info.aspect)}-facing`);
   }
+  if (a?.split) lines.push(a.split);
   if (a) lines.push(`wind: middle of all models${info.failed ? " · data missing" : ""}`);
   const wx = weatherText(info.wx);
   // NB: with cloud data wx[2] is the cloud line, not the 24 h precipitation (behaviour kept from v0.7.0)
