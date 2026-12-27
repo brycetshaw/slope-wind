@@ -2,6 +2,8 @@
 // time with every series' value in the tooltip, and a legend that mirrors the lines.
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { dayStart } from "../lib/chart";
+import { fmtDate, fmtTime } from "../lib/format";
 
 export interface Line {
   key: string;
@@ -30,8 +32,6 @@ function niceStep(range: number, target: number): number {
   return (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * p;
 }
 
-const fmtDay = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-const fmtHour = (t: number) => new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 export function LineChart({ lines, unit, height = 220, span = "hours", yMin = 0 }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
@@ -79,8 +79,9 @@ export function LineChart({ lines, unit, height = 220, span = "hours", yMin = 0 
   const days = Math.max(1, Math.round((g.x1 - g.x0) / 86400e3));
   const every = Math.max(1, Math.ceil(days / Math.max(2, Math.floor(iw / 70))));
   const xTicks: number[] = [];
-  const d0 = new Date(g.x0); d0.setHours(0, 0, 0, 0);
-  for (let t = d0.getTime() + 86400e3, i = 0; t <= g.x1; t += 86400e3, i++) if (i % every === 0) xTicks.push(t);
+  // the Rockies' midnights; 26 h on from one is in the next day, clock changes included
+  const next = (t: number) => dayStart(t + 26 * 3600e3);
+  for (let t = next(dayStart(g.x0)), i = 0; t <= g.x1; t = next(t), i++) if (i % every === 0) xTicks.push(t);
 
   const onMove = (e: React.PointerEvent<SVGRectElement>) => {
     if (!g.times.length) return;
@@ -108,7 +109,7 @@ export function LineChart({ lines, unit, height = 220, span = "hours", yMin = 0 
           </g>
         ))}
         <text x={4} y={10} className="tick">{unit}</text>
-        {xTicks.map((t) => <text key={t} x={X(t)} y={height - 6} textAnchor="middle" className="tick">{fmtDay(t)}</text>)}
+        {xTicks.map((t) => <text key={t} x={X(t)} y={height - 6} textAnchor="middle" className="tick">{fmtDate(t)}</text>)}
         {lines.map((l, i) => (
           <path key={l.key} d={paths[i]} fill="none" stroke={l.color} strokeWidth={l.strong ? 2.5 : 2}
             strokeDasharray={l.dashed ? "5 4" : undefined} strokeLinejoin="round" strokeLinecap="round" />
@@ -118,7 +119,7 @@ export function LineChart({ lines, unit, height = 220, span = "hours", yMin = 0 
       </svg>
       {hover != null && (
         <div className="tip" style={{ left: Math.min(X(hover) + 12, w - 190), top: PAD.t }}>
-          <div className="tip-h">{span === "days" ? fmtDay(hover) : fmtHour(hover)}</div>
+          <div className="tip-h">{span === "days" ? fmtDate(hover) : fmtTime(hover)}</div>
           {lines.map((l) => {
             const v = valueAt(l, hover);
             return (

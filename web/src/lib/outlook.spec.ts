@@ -11,7 +11,7 @@ import { blockQuery, daylightLeft, limiter, outlookCells, outlookDays, rankOutlo
 import { choiceOf } from "./pipeline";
 import { pointSeries, spotFits } from "./point";
 import { mergeSpots } from "./spots";
-import { dirsAt, judgeDay } from "./spotsummary";
+import { dirsAt, judgeDay, spotVerdict } from "./spotsummary";
 import type { ChartSeries, Manifest } from "./types";
 import type { DayVerdict } from "./verdict";
 
@@ -134,6 +134,11 @@ it("leaves a damaged wind or weather hour out, for the point view and the outloo
     expect(series.times).toEqual(times);
     expect(series.speed).toEqual([want.speed![0], want.speed![2]]);
   }
+  // the list's answer at the missing hour comes from its neighbours, as the point view's does, not from a calm
+  const spot = { lat: s.lat, lng: s.lng, ...dirsAt(null, s.lat, s.lng) }, when = want.times[1]!;
+  const answer = spotVerdict(holed.mine, spot, when, when);
+  expect(answer).toEqual(spotVerdict(holed.view, spot, when, when));
+  expect(answer!.speed).toBeGreaterThan(0);
   expect(holed.view[0]!.wtimes).toEqual(times);
   expect(holed.view[0]!.temp).toEqual([want.temp![0], want.temp![2]]);
   clearFiles();

@@ -196,7 +196,8 @@ Push to `main` builds `:latest`; tag `vX.Y.Z` builds `:X.Y.Z`. The homelab repo'
 - Newest data: the app looks for a new forecast and new station readings every 10 minutes, and when
   the page comes back into view after more than 5. ↻ in the time bar looks at once and says whether
   there was a newer run or reading, and how old the newest are (`web/src/lib/refresh.ts`; the files'
-  own `updated` stamps change on every ingest pass, so they don't count). It keeps the map, the time and the open
+  own `updated` stamps change on every ingest pass, so they don't count). Newer means a later
+  model run or station reading than was on screen; with nothing on screen yet, nothing is. It keeps the map, the time and the open
   spot. It does not start an ingest pass: that runs on its own schedule.
 - Heading indicator: when the map is rotated or tilted (bearing off north, pitch of 5° or more),
   a pill at the top shows a compass needle, "Looking S (180°)" and "= the view a N wind blows along".
@@ -251,7 +252,8 @@ Push to `main` builds `:latest`; tag `vX.Y.Z` builds `:X.Y.Z`. The homelab repo'
   and mm rain. A model whose data starts later, or that has a missing step (a met entry at
   lead 0 without a precipitation run, `[run, 0]`, means missing, not zero), gets no total there;
   one with a hole later stops at the hole. The point panel also sums the last 24/48/72 h and
-  next 24 h, and reads "not enough data" instead of a partial sum.
+  next 24 h, and reads "not enough data" instead of a partial sum. The next-24 h line in the spot view and on the list cards reads
+  "at least …" when a model has part of the window, and "not enough data" when that part shows nothing: never "dry".
   `node web/test/met.test.mjs` checks the maths (run in the image build).
 - Cloud cover (%): RRFS gives total, low, mid and high cloud (TCDC/LCDC/MCDC/HCDC from
   `2dfld.13km`, instantaneous); HRDPS (`TCDC_Sfc`, ~2.8 MB/hour) and GDPS

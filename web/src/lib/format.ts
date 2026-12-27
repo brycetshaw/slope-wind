@@ -8,9 +8,15 @@ const time = new Intl.DateTimeFormat("en-CA", {
 });
 const tick = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, weekday: "short", day: "numeric" });
 const hour = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, hour: "numeric", hourCycle: "h23" });
+const clock = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
+const date = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, month: "short", day: "numeric" });
 
 /** "Mon, Dec 7, 1:00 p.m." */
 export const fmtTime = (t: number): string => time.format(t);
+/** "1:00 p.m." */
+export const fmtClock = (t: number): string => clock.format(t);
+/** "Dec 7" */
+export const fmtDate = (t: number): string => date.format(t);
 /** "Mon 7" */
 export const fmtTick = (t: number): string => tick.format(t);
 /** Local hour of day, 0–23. */

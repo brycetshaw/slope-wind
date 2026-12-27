@@ -4,7 +4,7 @@
 import { Component, Fragment, memo, useEffect, useMemo, useRef } from "react";
 import { STATION_GROUPS, gapHours, fmtReadoutTime, stationReadings, valuesOf } from "../lib/chart";
 import { compass } from "../lib/data";
-import { TZ, fmtTime } from "../lib/format";
+import { TZ, fmtClock, fmtTime } from "../lib/format";
 import { fmtSpeed, uText, unitLabel, type Unit } from "../lib/units";
 import type { Settings } from "../lib/settings";
 import { OBS_WINDOWS, OLD_AFTER, agoLabel, dailyNewSnow, fmtObsWind, depthChange, fmtSince, lastWith, newSnow, notReported, precipWindow, reports, rowAt, snowDepth, windowEnd, type ObsField } from "../lib/stations";
@@ -36,7 +36,6 @@ interface Props {
 }
 
 const day = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, weekday: "long", month: "short", day: "numeric" });
-const clock = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
 const wd = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, weekday: "short" });
 const num = (v: number, d = 1) => v.toFixed(d).replace(/^-(0\.?0*)$/, "$1").replace("-", "−");
 const signedCm = (v: number) => `${Math.round(v) > 0 ? "+" : ""}${num(v, 0)} cm`;
@@ -100,7 +99,7 @@ function Latest({ st, now, suspectAt }: { st: Station; now: number; suspectAt: P
           <><b>{fmtSpeed(st.spd[i]!)}</b> {unitLabel()}{st.dir[i] != null && ` ${compass(st.dir[i]!)}`}{st.gust[i] != null && <small> gust {fmtSpeed(st.gust[i]!)}</small>}</>
         )}</Tile>
         <Tile st={st} f="temp" label="Temperature" newest={at} now={now}>{(i) => <><b>{num(st.temp![i]!)}</b> °C</>}</Tile>
-        <Tile st={st} f="pcp" label={`${st.rain_only ? "Rain" : "Precip"}, hour to ${clock.format(st.times[Math.max(0, lastWith(st, ["pcp"]))])}`} newest={at} now={now}>{(i) => <><b>{num(st.pcp![i]!)}</b> mm</>}</Tile>
+        <Tile st={st} f="pcp" label={`${st.rain_only ? "Rain" : "Precip"}, hour to ${fmtClock(st.times[Math.max(0, lastWith(st, ["pcp"]))])}`} newest={at} now={now}>{(i) => <><b>{num(st.pcp![i]!)}</b> mm</>}</Tile>
         <Tile st={st} f="hs" label="Snow depth" newest={at} now={now}>{(i) => <><b>{num(snowDepth(st.hs![i]!), 0)}</b> cm</>}</Tile>
         <Tile st={st} f="swe" label="Snow water (SWE)" newest={at} now={now}>{(i) => <><b>{num(st.swe![i]!, 0)}</b> mm</>}</Tile>
       </div>
@@ -127,7 +126,7 @@ function Totals({ st, now }: { st: Station; now: number }) {
   if (!pcp && !hs) return null;
   const ws = OBS_WINDOWS.map((h) => precipWindow(st, h, now));
   // the windows run up to the newest reading: say so when that isn't this hour's
-  const until = (f: ObsField) => { const end = windowEnd(st, f, now); return end < Math.floor(now / HOUR) * HOUR && <small>up to {clock.format(end)}</small>; };
+  const until = (f: ObsField) => { const end = windowEnd(st, f, now); return end < Math.floor(now / HOUR) * HOUR && <small>up to {fmtClock(end)}</small>; };
   return (
     <section className="sd-totals">
       <table aria-label="Measured precipitation and snow-depth change">
@@ -226,7 +225,7 @@ const Day = memo(function Day({ st, label, rows, sel, has, gapH, suspectAt, u }:
           <Fragment key={st.times[i]}>
           {gap > gapH && <tr className="sd-gap"><td colSpan={8}>nothing sent for {Math.round(gap)} h</td></tr>}
           <tr className={i === sel ? "sel" : undefined} aria-current={i === sel ? "time" : undefined}>
-            <th scope="row">{clock.format(st.times[i])}</th>
+            <th scope="row">{fmtClock(st.times[i])}</th>
             {COLS.map(({ f, fmt }, c) => {
               const raw = st[f]?.[i], v = f === "hs" && raw != null ? snowDepth(raw) : raw;
               return has[c] ? <td key={f} className={why && c < 3 ? "sd-warn" : undefined} title={why && c < 3 ? `Sensor suspect: ${why}` : undefined}>{v != null ? fmt(v) : f === "pcp" && st.times[i] % HOUR ? "" : "–"}</td>
