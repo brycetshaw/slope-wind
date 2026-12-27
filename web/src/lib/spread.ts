@@ -51,7 +51,7 @@ export function splitText(vals: readonly { speed: number; from: number }[], show
   const by = new Map<string, number>();
   for (const v of off) by.set(compass(v.from), (by.get(compass(v.from)) ?? 0) + 1);
   const names = [...by].sort((a, b) => b[1] - a[1]).map(([d]) => d);
-  return `models split: ${off.length} of ${moving.length} say ${names.join(", ")}`;
+  return `models split: ${off.length} of ${moving.length} ${off.length === 1 ? "says" : "say"} ${names.join(", ")}`;
 }
 
 const models = (series: readonly ChartSeries[]) => series.filter((s) => s.key !== "obs" && !s.extra && s.speed?.length);
