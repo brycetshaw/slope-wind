@@ -137,7 +137,7 @@ export function CorrectionsModal({ s, set, calib, fit: mapFit, modelLabel: mapLa
               </select>
             </label>
             <div>{free ? "Its 10 m wind" : "Its own wind"} {wind(h.model)} → shown {wind(h.shown)} {unitLabel()}</div>
-            {h.card && <div style={{ color: "var(--text-2)" }}>This hour is between this model’s steps, where the card reads {wind(h.card)}.</div>}
+            {h.card && <div style={{ color: "var(--text-2)" }}>This hour is between this model’s steps, where the {model!.key === here!.middle ? "card" : "table of models"} reads {wind(h.card)}.</div>}
           </div>
         )}
         {rows.map((r) => {

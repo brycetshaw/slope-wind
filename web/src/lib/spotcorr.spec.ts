@@ -34,6 +34,8 @@ describe("what the corrections do at the open spot", () => {
     const at = (t: number) => hereOf({ ...ctx, series: [s], t }, "ecmwf", choiceOf(0, false))!.gust!.before;
     expect(at(H)).toBe(90);
     expect(at(2 * H)).toBe(28);
+    const h = hereOf({ ...ctx, series: [s], t: H }, "ecmwf", choiceOf(3, false))!, c = h.card ?? h.shown;
+    expect(c.speed).toBeCloseTo((18 * 2 + 0.9) / 3); // between the steps' own corrected winds
   });
   it("says why the latest reading does nothing", () => {
     const st = (x: Partial<HereCtx>, lev: 0 | 3 = 3) => hereOf({ ...ctx, kind: "station", ...x }, "hrdps", choiceOf(lev, true))!.noNow;
@@ -41,6 +43,9 @@ describe("what the corrections do at the open spot", () => {
     expect(st({ fits }, 0)).toContain("which is off");
     expect(st({})).toContain("passed its test");
     expect(st({ fits, series: [{ ...ser("hrdps"), nowWhy: "the sensor may be iced" }] })).toBe("the sensor may be iced");
+    const read = (at: number) => st({ fits, series: [{ ...ser("hrdps"), now: { fit: { a: [1], age_h: 1, end_h: 6, taper_h: 9 }, reading: { at, name: "S", spd: 9, prev: [] }, fitted: 9 } } as unknown as ChartSeries] });
+    expect(read(20 * 60e3)).toContain("before the newest reading");
+    expect(read(-30 * 3600e3)).toContain("too long before this hour");
   });
   it("has no turn for a model that didn't earn it, and says what a switched-off fit would give", () => {
     expect(hereOf(ctx, "hrdps", choiceOf(3, true))!.effect("turn")).toBeNull();
