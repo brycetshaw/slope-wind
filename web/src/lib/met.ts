@@ -117,16 +117,20 @@ export function covers(w: { times: number[]; missing?: boolean[] }, t0: number, 
  * the sum is then partial and must not be shown as a full one.
  */
 export function totals(w: Precip, t0: number, hours: number): { rain: number; snow: number; covered: boolean } {
-  const t1 = t0 + hours * HOUR;
+  const t1 = t0 + hours * HOUR, covered = covers(w, t0, t1);
   let rain = 0, snow = 0;
   for (let i = 1; i < w.times.length; i++) {
-    const a = Math.max(w.times[i - 1], t0), b = Math.min(w.times[i], t1);
+    // a step over a hole counts only for as long as the shorter step beside it: its rate says nothing of the rest
+    const d = w.times[i] - w.times[i - 1];
+    const beside = Math.min(d, w.times[i - 1] - (w.times[i - 2] ?? -Infinity), (w.times[i + 1] ?? Infinity) - w.times[i]);
+    const from = covered ? w.times[i - 1] : w.times[i] - beside;
+    const a = Math.max(from, t0), b = Math.min(w.times[i], t1);
     if (b <= a) continue;
     const h = (b - a) / HOUR;
     rain += w.rain[i] * h;
     snow += w.snow[i] * h;
   }
-  return { rain, snow, covered: covers(w, t0, t1) };
+  return { rain, snow, covered };
 }
 
 export type PrecipWindow = ReturnType<typeof totals>;
@@ -211,7 +215,8 @@ export function weatherText(wx: PointWx | null | undefined): string[] | null {
   const p: string[] = [];
   if (wx.snow24 >= 0.5) p.push(`${wx.snow24.toFixed(wx.snow24 < 10 ? 1 : 0)} cm snow`);
   if (wx.rain24 >= 0.5) p.push(`${wx.rain24.toFixed(1)} mm rain`);
-  parts.push(`next 24 h: ${p.length ? p.join(", ") : "dry"}${wx.covered ? "" : " (data incomplete)"}`);
+  // a sum over part of the window can only say that at least this much fell, never that it was dry
+  parts.push(`next 24 h: ${wx.covered ? (p.length ? p.join(", ") : "dry") : p.length ? `at least ${p.join(", ")}` : "not enough data"}`);
   return parts;
 }
 

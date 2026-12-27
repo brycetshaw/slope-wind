@@ -11,7 +11,7 @@ import { blockQuery, daylightLeft, limiter, outlookCells, outlookDays, rankOutlo
 import { choiceOf } from "./pipeline";
 import { pointSeries, spotFits } from "./point";
 import { mergeSpots } from "./spots";
-import { dirsAt, judgeDay } from "./spotsummary";
+import { dirsAt, judgeDay, spotVerdict } from "./spotsummary";
 import type { ChartSeries, Manifest } from "./types";
 import type { DayVerdict } from "./verdict";
 
@@ -32,7 +32,7 @@ const at = (cx: number, cy: number) => {
 const terrain = { de: 1, dn: 0, slope: 10, elev: 2100 };
 
 /** A block file whose values differ by hour, cell and channel; some gusts missing (-1). */
-function file(path: string): Uint8Array {
+let file = (path: string): Uint8Array => {
   if (path.endsWith("hgt.bin")) return new Uint8Array(new Int16Array(GRID.nx * GRID.ny).fill(1800).buffer);
   const [, prefix, bx, by] = /\/([gcm]?)(\d+)_(\d+)\.bin$/.exec(path)!;
   const n = prefix === "g" ? 1 : 4, out = new Int16Array(KEYS.length * 64 * n);
@@ -41,7 +41,7 @@ function file(path: string): Uint8Array {
     out[i] = prefix === "g" ? (x === 3 && t === 2 ? -1 : 900 + x * 20 + y + t * 100) : prefix === "c" ? (x + y + t) % 100 : 200 + x * 17 + y * 5 + t * 40 + (i % n) * 90;
   }
   return new Uint8Array(out.buffer);
-}
+};
 /** Files that answer HTTP 500, for both the point view and the outlook. */
 let broken: (path: string) => boolean = () => false;
 beforeAll(() => vi.stubGlobal("fetch", async (url: string) => (broken(url) ? new Response(null, { status: 500 }) : new Response(file(url) as BodyInit))));
@@ -114,6 +114,34 @@ it("keeps what the point view keeps when a file fails: the sky of a model withou
   const none = await both(at(10, 5));
   expect([none.mine, none.view].map((s) => s.map((x) => x.key))).toEqual([["rrfs"], ["rrfs"]]);
   broken = () => false;
+});
+
+it("leaves a damaged wind or weather hour out, for the point view and the outlook alike, before interpolating", async () => {
+  const s = at(3, 3), whole = await both(s);
+  const want = whole.view[0]!;
+  // the second hour is damaged in one of the four cells around the spot, in the wind and in the weather
+  const sound = file;
+  file = (path) => {
+    const b = sound(path);
+    if (/hrdps\/m?0_0\.bin$/.test(path)) new Int16Array(b.buffer).fill(-32768, (64 + 3 * 8 + 4) * 4, (64 + 3 * 8 + 5) * 4);
+    return b;
+  };
+  clearFiles();
+  const holed = await both(s);
+  file = sound;
+  const times = [want.times[0]!, want.times[2]!];
+  for (const series of [holed.view[0]!, holed.mine[0]!]) {
+    expect(series.times).toEqual(times);
+    expect(series.speed).toEqual([want.speed![0], want.speed![2]]);
+  }
+  // the list's answer at the missing hour comes from its neighbours, as the point view's does, not from a calm
+  const spot = { lat: s.lat, lng: s.lng, ...dirsAt(null, s.lat, s.lng) }, when = want.times[1]!;
+  const answer = spotVerdict(holed.mine, spot, when, when);
+  expect(answer).toEqual(spotVerdict(holed.view, spot, when, when));
+  expect(answer!.speed).toBeGreaterThan(0);
+  expect(holed.view[0]!.wtimes).toEqual(times);
+  expect(holed.view[0]!.temp).toEqual([want.temp![0], want.temp![2]]);
+  clearFiles();
 });
 
 /** Block queries watched as the hooks watch them, noting when (s) each file was read. */

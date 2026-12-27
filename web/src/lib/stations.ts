@@ -63,6 +63,23 @@ export function rowAt(st: Station, t: number): number {
   return best;
 }
 
+/** A reading this old (ms) at the time it is shown for no longer passes for the wind then. */
+export const OLD_AFTER = 3 * HOUR;
+
+/**
+ * The age to put beside a reading made at `at` and shown for the selected time t, or null while it is under 3 h old.
+ * The current hour (and its floor) counts from now. Ahead of it, the age is from now too: nothing is measured there.
+ */
+export function oldReading(at: number, t: number, now = Date.now()): string | null {
+  const hour = thisHour(now);
+  const ref = t >= hour && t < hour + HOUR ? now : t;
+  if (ref - at < OLD_AFTER) return null;
+  return t >= hour + HOUR ? fmtSince(now - at) : `${fmtStale(ref - at)} old`;
+}
+
+/** A snow depth to show: a sensor reading below the ground means no snow. */
+export const snowDepth = (cm: number): number => Math.max(0, cm);
+
 /** The windows of the station view's summary, hours. */
 export const OBS_WINDOWS = [24, 48, 72, 168] as const;
 

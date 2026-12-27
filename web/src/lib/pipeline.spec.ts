@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { choiceOf, corrected, iceSuspect, latestReading, nowWeight, correctedGust, mapShaderChain, mapUniforms, mapWind, shownStep, toggle, towardAxis, trace, type Spot } from "./pipeline";
 import type { FitUse, NowcastFit } from "./calib";
 
@@ -165,6 +165,14 @@ describe("latest reading at a station", () => {
     expect(now.from).toBeCloseTo(fitted.from);
     expect(now.info.what).toMatch(/Test reported 40 km\/h/);
     expect(shownStep(s).key).toBe("now");
+  });
+
+  it("says when the reading was made in the Rockies' time, wherever the viewer is", () => {
+    vi.stubEnv("TZ", "Asia/Tokyo");
+    const at = Date.parse("2026-12-27T20:30:00Z"), H1 = spot(at + 2 * H, 40);
+    const now = trace(uv, { ...H1, now: { ...H1.now!, reading: { ...H1.now!.reading, at } } }, choiceOf(3, false), "HRDPS").find((x) => x.key === "now")!;
+    vi.unstubAllEnvs();
+    expect(now.info.what).toMatch(/at 0?2:30\sp/); // 2:30 p.m. in Alberta
   });
 
   it("is off below the fitted level, never goes below calm, and is absent without a reading", () => {

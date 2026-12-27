@@ -19,6 +19,7 @@ import { blendWeight, compass, type Level } from "./data";
 import { arrowC, fitW, POW_S0, suspectAt, type FitUse, type NowcastFit, type QcFile } from "./calib";
 import type { Station } from "./types";
 import { wnAdjust, wnLookup, type WnTable } from "./windninja";
+import { fmtClock } from "./format";
 import { convert, fmtSpeed, speedText, tokNum, tokSpeed, unitLabel } from "./units";
 
 /** Elevations (m) where the fixed height blend goes from 10 m to 700 hPa. */
@@ -142,7 +143,6 @@ function nowAdj(spot: Spot, s0?: number): { a: number; k: number; e: number; del
 }
 
 const ageTxt = (ms: number) => { const m = Math.max(0, Math.round(ms / 60000)); return m < 90 ? `${m} min` : `${(m / 60).toFixed(1)} h`; };
-const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const sgn = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(convert(x)).toFixed(1)}`;
 
 interface State {
@@ -309,13 +309,13 @@ const CORRECTIONS: Correction[] = [
       const n = spot.now;
       if (!n) return INFO.now;
       const age = ageTxt(Date.now() - n.reading.at);
-      return { ...INFO.now, what: `${n.reading.name} reported ${speedText(n.reading.spd)} at ${clock(n.reading.at)} (${age} old now); this model's fitted wind said ${fmtSpeed(n.fitted)} then. ${INFO.now.what}` };
+      return { ...INFO.now, what: `${n.reading.name} reported ${speedText(n.reading.spd)} at ${fmtClock(n.reading.at)} (${age} old now); this model's fitted wind said ${fmtSpeed(n.fitted)} then. ${INFO.now.what}` };
     },
     has: (spot) => nowAdj(spot) != null,
     apply: (st, spot) => {
       const n = spot.now!, [fu, fv] = outFit(st), j = nowAdj(spot, Math.hypot(fu, fv) * 3.6)!;
       const ahead = (j.k - n.fit.age_h).toFixed(0);
-      const what = `${n.reading.name} read ${speedText(n.reading.spd)} at ${clock(n.reading.at)}; the fitted wind said ${fmtSpeed(n.fitted)} then (${sgn(j.e)}). ${Math.round(j.a * 100)}% of it carried to ${ahead} h ahead: ${sgn(j.delta)} ${unitLabel()}.`
+      const what = `${n.reading.name} read ${speedText(n.reading.spd)} at ${fmtClock(n.reading.at)}; the fitted wind said ${fmtSpeed(n.fitted)} then (${sgn(j.e)}). ${Math.round(j.a * 100)}% of it carried to ${ahead} h ahead: ${sgn(j.delta)} ${unitLabel()}.`
         + (j.damp < 1 ? ` The model itself has the wind rising ${speedText(n.fit.rise_kmh)} or more by then, so an ${j.e < 0 ? "downward" : "upward"} correction is cut to ${Math.round(j.damp * 100)}%.` : "");
       return { st: { ...st, nc: (st.nc ?? 0) + j.delta }, what };
     },

@@ -1,0 +1,10 @@
+/* A station reading 3 h old or more (lib/stations oldReading): grey, with its age beside it. */
+.station-marker.old .station-icon line { stroke: #8a8a8a; }
+.station-marker.old .station-icon path,
+.station-marker.old .station-icon circle,
+.station-marker.old .station-icon text { fill: #8a8a8a; }
+.station-label .st-age { color: #f2a65a; }
+.station-marker.old .station-label .st-value { color: #9a9a9a; }
+#stationList .pin-wind.st-old, #stationList .pin-wind.st-old b { color: var(--text-2); }
+#stationList .pin-wind .st-age { color: #f2a65a; font-size: 12px; }
+.sd-tile.st-old .v, .sd-tile.st-old .v small { color: var(--text-2); }

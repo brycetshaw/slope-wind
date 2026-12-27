@@ -62,3 +62,25 @@ it("gives up at once when offline, when the signal drops midway, and on a server
   server.manifest = server.stations = () => new Promise(() => {});
   expect(await press(50)).toBe(both);
 });
+
+it("does not call an old reading or an older run new", async () => {
+  const { client, server, press } = await app();
+  // a station that had dropped out of the file comes back with the reading already on screen from another one
+  server.stations = () => ({ updated: "17:59", stations: [...stations(NOW - 60 * MIN, "").stations, { id: "b", times: [NOW - 120 * MIN] }] });
+  expect(await press()).toBe(`Already up to date. ${AGES}`);
+  // an hour falls back to an earlier run
+  server.manifest = () => manifest("2026122706", "17:59");
+  expect(await press()).toMatch(/^Already up to date\./);
+  // an hour appears that only an already shown run covers
+  server.manifest = () => ({ updated: "18:00", models: { hrdps: { label: "HRDPS", hours: { "2026122718": ["2026122706", 12], "2026122719": ["2026122706", 13] } } } });
+  expect(await press()).toMatch(/^Already up to date\./);
+  expect(client.getQueryData(["manifest"])).toBeTruthy();
+});
+
+it("has nothing to call newer while the first load is still under way", async () => {
+  const client = new QueryClient();
+  const later = <T,>(v: T) => () => new Promise<T>((done) => setTimeout(() => done(v), 20));
+  stops.push(new QueryObserver(client, { queryKey: ["manifest"], queryFn: later(manifest("2026122712", "17:30")) }).subscribe(() => {}));
+  stops.push(new QueryObserver(client, { queryKey: ["stations"], queryFn: later(stations(NOW - 60 * MIN, "17:30")) }).subscribe(() => {}));
+  expect(refreshText(await refreshAll(client), NOW)).toBe(`Already up to date. ${AGES}`);
+});
