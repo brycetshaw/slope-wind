@@ -4,7 +4,8 @@
 
 At 1500-2200 m, where the kite spots are, **one or two stations decide the result.** The 18 stations sit in 12 blocks
 (largest 4) and 10 improve. Without the best one (station 14, 62 windy hours, one winter) the gain of -0.50 [-1.19,
-+0.04] becomes -0.30 [-0.85, +0.17]; without the best two, -0.14 [-0.79, +0.56]. All 9 reruns with other tree seeds
++0.04] becomes -0.30 [-0.85, +0.17]; without the best two, -0.14 [-0.79, +0.56]. It cuts both ways: without the worst one it is -0.69 [-1.54, -0.07], without
+the worst two -0.82 [-1.77, -0.24]. All 9 reruns with other tree seeds
 and block splits gain (-1.07 to -0.47), 3 of them clearly enough to pass the gate: not evidence against the model, only
 too little to judge it. Across all open stations the gain is clear. By the rules below: **data missing** for `trees`
 and `linear`, don't ship for `table`.
@@ -31,7 +32,7 @@ band read -0.58 [-1.24, -0.01] and the rules said ship.
 | land cover and terrain (against `trees, no GIS`) | -0.38 [-0.67, -0.12] | -0.09 [-1.14, +0.64] |
 
 - **Kite height:** nothing shows that land cover or terrain helps there. In E3 the no-GIS trees do better in the band
-  (-1.39 against -0.96, 23 stations).
+  (-1.39 [-2.32, -0.39] against -0.96 [-1.64, -0.29], 23 stations). Both are clear gains over the app's fit, on one autumn.
 - **Above 2200 m** (12 stations) the trees read worse, not clearly: `trees` +0.46 [-0.55, +0.98], `trees, no GIS`
   +0.56 [-0.09, +2.01]; `terrain only` is clearly worse, +0.29 [+0.01, +0.61]. No tree-cover class is worse with `trees`.
 - **Go/no-go barely moves:** "20-62 km/h" hit / false-alarm rate 0.48 / 0.30 today, 0.49 / 0.29 `trees`, 0.48 / 0.27
@@ -47,7 +48,7 @@ band read -0.58 [-1.24, -0.01] and the rules said ship.
    square-root estimate).
 2. **The rest of the winter at short lead** (21 January to 30 April, both winters): about 1,800 weighted calls.
 3. **Winter 2026-27**, which the live ingest is archiving: rerun in April 2027 as a third winter.
-4. **Exploratory, not a result:** `linear` is not the way (fails E3, nothing clear in the band). A review suggested a
+4. **Exploratory, not a result:** `linear` is not the way (fails both gates in E3, nothing clear in the band). A review suggested a
    small numpy correction from only the 10 m, 700 hPa and fitted speeds, but chose it after seeing these data. Write it
    down first, then test it beside the land cover trees on 2026-27.
 
@@ -74,7 +75,8 @@ python run.py DATA --audit --robust                    # 9 minutes, 4 processes;
 Sentinel data (2021) processed by the ESA WorldCover consortium). Forecasts: HRDPS, Environment and Climate Change
 Canada, through Open-Meteo (CC BY 4.0). Observations: Environment and Climate Change Canada, BC Wildfire Service, BC
 Ministry of Transportation and Infrastructure, Parks Canada, Avalanche Canada, Kananaskis Country and the other
-station owners. The method and features start from PR #48.
+station owners. The method, the features and the input pairs files come from PR #48 (closed; branch
+`block/B2`: `research/build_pairs.py`, `research/gis.py`).
 
 ---
 

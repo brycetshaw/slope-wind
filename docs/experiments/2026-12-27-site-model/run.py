@@ -538,7 +538,7 @@ def robust(ctx):
             print(f"  trees, 1500-2200 m: {len(hi)} stations in {blk.nunique()} blocks (largest {blk.value_counts().max()}), "
                   f"{(order < 0).sum()} improve")
             for k in (1, 2):
-                print(f"  without the best {k}: {fmt(boot(S, w[order.index[k:]]))}")
+                print(f"  without the best {k}: {fmt(boot(S, w[order.index[k:]]))}; without the worst {k}: {fmt(boot(S, w[order.index[:-k]]))}")
             best = order.index[0]
             hours = [int((S.windy & (S.station == best) & (S.season == s)).sum()) for s in (2024, 2025)]
             print(f"  the best is station {best}: {order.iloc[0]:+.2f}, windy hours per winter {hours}")
