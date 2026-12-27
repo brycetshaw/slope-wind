@@ -12,7 +12,8 @@ import { compass } from "./data";
 import { beaufort, beaufortName } from "./beaufort";
 import { weatherText } from "./met";
 import { arrowColor, offUpslope } from "./slopecolor";
-import type { GlyphInfo } from "./types";
+import { gustsText, type SpotVerdict } from "./spotsummary";
+import type { GlyphInfo, SlopeWind } from "./types";
 import { speedText } from "./units";
 
 export const GLYPH_SIZE = 72;
@@ -38,7 +39,7 @@ export interface GlyphShapes {
 export type WindRange = readonly [min: number, full: number];
 
 /** `range` defaults to the app's default settings. */
-export function glyphShapes(info: GlyphInfo, mapBearing = 0, range: WindRange = [15, 40]): GlyphShapes {
+export function glyphShapes(info: CardInfo, mapBearing = 0, range: WindRange = [15, 40]): GlyphShapes {
   const [nx, ny] = dirVec(-mapBearing);
   const north = { x1: C + nx * (RING - 4), y1: C + ny * (RING - 4), x2: C + nx * RING, y2: C + ny * RING };
   let fall: string | null = null;
@@ -68,17 +69,30 @@ export function glyphShapes(info: GlyphInfo, mapBearing = 0, range: WindRange = 
   return { north, fall, arrow };
 }
 
+/** A pin's card carries `answer` (lib/spotsummary spotVerdict, the middle of all models; its wind is `wind`): undefined
+ * while loading, null without data. The cursor has none: its wind is the map's model. */
+export interface CardInfo extends Omit<GlyphInfo, "wind"> {
+  wind: Pick<SlopeWind, "from" | "speed" | "up" | "cross"> | null;
+  answer?: SpotVerdict | null;
+}
+
 /** Text lines for the cursor / pin label. */
-export function glyphText(info: GlyphInfo): string[] {
+export function glyphText(info: CardInfo): string[] {
   const lines: string[] = [];
   const w = info.wind;
   const from = w ? `from ${compass(w.from)} · ` : "";
-  lines.push(w ? `${speedText(w.speed)} · ${beaufortName(w.speed)} (${beaufort(w.speed)})` : "no wind data");
+  const card = "answer" in info, a = info.answer;
+  if (card && a === undefined) lines.push("loading…");
+  else if (a) {
+    lines.push(`${a.word} · ${speedText(a.speed)}`);
+    lines.push(`${gustsText(a) ?? "gusts not known"}${a.gusty ? ` · ${a.gusty.toLowerCase()}` : ""}`);
+  } else lines.push(w ? `${speedText(w.speed)} · ${beaufortName(w.speed)} (${beaufort(w.speed)})` : "no wind data");
   if (info.flat) {
     lines.push(`${from}flat · ${Math.round(info.elev)} m`);
   } else {
     lines.push(`${from}${Math.round(info.slope)}° ${compass(info.aspect)}-facing`);
   }
+  if (a) lines.push("wind: middle of all models");
   const wx = weatherText(info.wx);
   // NB: with cloud data wx[2] is the cloud line, not the 24 h precipitation (behaviour kept from v0.7.0)
   if (wx) lines.push(`${wx[0]} · ${wx[2].replace("next 24 h: ", "24 h: ")}`);

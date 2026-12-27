@@ -5,11 +5,11 @@ import { thisHour, TZ } from "./format";
 import { short } from "./corrections";
 import { modelLabel } from "./models";
 import { SITES } from "./provisional";
-import { notCounted } from "./spread";
+import { counting, modelValuesAt, notCounted } from "./spread";
 import { mergeSpots, type Spot } from "./spots";
 import type { ChartSeries, Pin } from "./types";
 import { fmtSpeed, unitLabel } from "./units";
-import { daylight, dayVerdict, tooGustyForGreat, type DayVerdict, type Verdict } from "./verdict";
+import { daylight, dayVerdict, tooGustyForGreat, verdict, type DayVerdict, type Verdict } from "./verdict";
 
 /**
  * The directions that work at the point being looked at, as the spot list has them: the pin's, else those of the
@@ -45,6 +45,21 @@ export function dayCounts(series: readonly ChartSeries[], place: { lat: number; 
     days.set(day, out);
     return out;
   };
+}
+
+export type SpotVerdict = Verdict & { up: number | null; cross: number | null };
+
+/**
+ * A spot's answer at a time, the one the spot view, the list rows, the pinned times and the pin cards all give: the
+ * verdict over the models that count that day, with the middle model's slope components. Null: no model has data then.
+ * The series are the point view's (lib/point pointSeries, or lib/outlook spotSeries).
+ */
+export function spotVerdict(series: readonly ChartSeries[], spot: Pick<Spot, "lat" | "lng" | "acceptable" | "preferred">, t: number, now = thisHour()): SpotVerdict | null {
+  const values = modelValuesAt(counting(series, dayCounts(series, spot, now)(t)), t);
+  const v = verdict(values, spot);
+  if (!v) return null;
+  const mid = values.find((m) => m.speed === v.speed && m.from === v.from)!;
+  return { ...v, up: mid.up, cross: mid.cross };
 }
 
 /** "Wind to 62 km/h around 3 p.m.": wind far above the verdict's at another hour of the day, or null. */

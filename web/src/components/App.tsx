@@ -7,18 +7,20 @@ import { setUnit } from "../lib/units";
 import { useMap } from "../hooks/useMap";
 import { usePins } from "../hooks/usePins";
 import { useAxis, useCalib, useDecouple, useGap, useQc, useManifest, usePinData, usePointSeries, useRefresh, useSnow, useStations, useTune, useWeather, useWeatherAll, useWind, useWindNinja } from "../hooks/queries";
-import { fitUse, pinFitUse, decoupledAt, suspectAt } from "../lib/calib";
+import { fitUse, decoupledAt, suspectAt } from "../lib/calib";
 import { AUTO, modelAt } from "../lib/bestmodel";
 import { gapRelevant } from "../lib/gap";
 import { choiceOf, mapUniforms, mapWind, readingStatus } from "../lib/pipeline";
-import { wnTableFor, wnTablesFor } from "../lib/windninja";
+import { wnTablesFor } from "../lib/windninja";
 import { useDismissed } from "../hooks/useDismissed";
 import { flushSettingsUrl, useSettings } from "../hooks/useSettings";
 import { useThrottled } from "../hooks/useThrottled";
+import { useSpotSeries } from "../hooks/useSpotSeries";
+import { spotVerdict } from "../lib/spotsummary";
 import type { PinView } from "./PinsTab";
 import { terrainView, useTerrainPyramid } from "../hooks/useTerrain";
 import { keyTimes, stepKey } from "../lib/keytimes";
-import { bracket, clampTime, hourlyTimes, terrainPoint, toNorm } from "../lib/data";
+import { aspectOf, bracket, clampTime, hourlyTimes, terrainPoint, toNorm } from "../lib/data";
 import { prefetch } from "../lib/frames";
 import { sampleField } from "../lib/tiles";
 import { latestOnly } from "../hooks/latestOnly";
@@ -28,7 +30,7 @@ import { dayStart } from "../lib/chart";
 import { thisHour } from "../lib/format";
 import { applyBase, arrowFeatures, nearbyName, setArrows, setDataBounds, syncRelief } from "../lib/map";
 import { describeRun, glyphInfo, spotFits, type WindCtx } from "../lib/point";
-import { pinReference, pinsOnMap } from "../lib/pins";
+import { pinsOnMap } from "../lib/pins";
 import { PROV_GAP_PX, SITES, mapSites, pinName, type ProvSite } from "../lib/provisional";
 import { mergeSpots, type Spot } from "../lib/spots";
 import type { Tab } from "../lib/settings";
@@ -124,7 +126,6 @@ function Main() {
   const tMap = useThrottled(asked.t, MAP_TIME_MS);
   // everything below reads s, whose model is the one shown: the one asked for, or the best where it has no data
   const except = asked.compare !== "off" && asked.comp !== 2 ? asked.b : null;
-  const modelOf = useCallback((t: number) => modelAt(manifest, asked.a, t, { except }), [manifest, asked.a, except]);
   const shownModel = modelAt(manifest, asked.a, tMap, { except, snow: asked.comp === 2 });
   const s = useMemo(() => ({ ...asked, a: shownModel }), [asked, shownModel]);
   const stationData = useStations();
@@ -260,18 +261,22 @@ function Main() {
   const pinsActive = useMemo(() => new Set((pinsShown ? spots : pinsDrawn.shown).map((p) => p.id)), [spots, pinsShown, pinsDrawn]);
   const pinData = usePinData(manifest, spots, s.a, tMap, pinsActive);
   const wnFile = useWindNinja();
-  const pinViews = useMemo(() => {
-    const out = new Map<string, PinView>();
-    for (const p of spots) {
-      const d = pinData.get(p.id);
-      if (!d) continue;
-      const [nx, ny] = toNorm(p.lng, p.lat);
-      const wn = wnTableFor(wnFile, p.id, null, drawn);
-      const ref = pinReference(p.pin, stationData?.stations ?? []);
-      out.set(p.id, { terrain: d.terrain, info: { ...glyphInfo(windCtx, d.terrain, nx, ny, wn, ref && pinFitUse(calib, tune, drawn, ref, wn)), wx: d.wx } });
-    }
-    return out;
-  }, [spots, pinData, windCtx, wnFile, drawn, stationData, calib, tune]);
+  // the pins' wind, as their spot views have it: every model's series for those drawn (and, with the list open, all
+  // spots), read once the map's own wind is in
+  const seriesSpots = useMemo(() => spots.filter((p) => pinsActive.has(p.id)), [spots, pinsActive]);
+  const { states: spotStates } = useSpotSeries(manifest, seriesSpots, (id) => pinData.get(id)?.terrain, choice, wind !== null, { cloud: false });
+  const answerT = Number.isFinite(s.t) ? s.t : Date.now();
+  const pinViews = new Map<string, PinView>();
+  for (const p of spots) {
+    const d = pinData.get(p.id);
+    if (!d) continue;
+    const t = d.terrain, state = spotStates.get(p.id);
+    const answer = state === "error" ? null : state && spotVerdict(state.series, p, answerT);
+    pinViews.set(p.id, { terrain: t, info: {
+      slope: t?.slope ?? 0, elev: t?.elev ?? 0, flat: !t || t.slope < s.flatDeg, aspect: t ? aspectOf(t) : 0, wx: d.wx, answer,
+      wind: answer ? { from: answer.from, speed: answer.speed, up: answer.up ?? 0, cross: answer.cross ?? 0 } : null,
+    } });
+  }
 
   /** Open the point view; name (a provisional site's) is offered as the pin name. */
   const showPoint = useCallback(async (lng: number, lat: number, pin: Pin | null = null, station: Station | null = null, name: string | null = null, day: number | null = null) => {
@@ -503,7 +508,7 @@ function Main() {
         </header>
         <Controls s={s} picked={asked.a} set={set} manifest={manifest} hidden={tab !== "map"} fit={globalFit} onAddPin={startAdd} />
         <PinsTab hidden={tab !== "pins"} api={pinsApi} spots={spots} views={pinViews} bearing={bearing} range={[s.smin, s.scale]} s={s} set={set}
-          dismissed={dismissed} setDismissed={setDismissed} onOpen={openSpot} onAdd={addProv} toast={toast} ctx={windCtx} modelOf={modelOf} shown={pinsShown} />
+          dismissed={dismissed} setDismissed={setDismissed} onOpen={openSpot} onAdd={addProv} toast={toast} states={spotStates} shown={pinsShown} />
         <Outlook hidden={tab !== "outlook"} on={tab === "outlook" && !collapsed} manifest={manifest} choice={choice} spots={spots} views={pinViews}
           onOpen={(spot, at) => { openSpot(spot, dayStart(at)); setTime(at); }} />
         <StationsTab hidden={tab !== "stations"} data={stationData} t={now} center={center} onOpen={(st) => openStation(st, true)} />
