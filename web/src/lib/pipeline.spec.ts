@@ -41,6 +41,12 @@ describe("correction pipeline", () => {
     expect(r.gk).toBeCloseTo(1.5 * 0.8, 6);
   });
 
+  it("changes nothing on the fitted level by its own switch, whatever the fit (what WN_IDLE says)", () => {
+    const own: FitUse = { ...fit, wn, station: true }, none: FitUse = { ...fit, source: "default", blend: [1600, 2600, 0, 1] };
+    for (const f of [fit, own, none])
+      expect(corrected(uv, { elev: 2000, wn, fit: f }, choiceOf(3, true))).toEqual(corrected(uv, { elev: 2000, wn, fit: f }, choiceOf(3, false)));
+  });
+
   it("scales the gust with the surface corrections, never below the wind", () => {
     const r = corrected(uv, { elev: 1000, wn, fit: null }, choiceOf(0, true));
     expect(correctedGust(30, r)).toBeCloseTo(45);
