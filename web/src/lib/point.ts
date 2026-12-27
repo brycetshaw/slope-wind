@@ -1,23 +1,20 @@
 // What the map knows about one spot: wind relative to the slope now, weather, and the
-// series for the point chart.
+// series for the point chart, and the point view's history entries.
 
 import {
-  HOUR, aspectOf, cloudSeriesAt, gustSeriesAt, keyToMs, metSeriesAt, seriesAt, slopeWind,
+  HOUR, cloudSeriesAt, gustSeriesAt, keyToMs, metSeriesAt, seriesAt, slopeWind,
 } from "./data";
 import { fmtRun, thisHour } from "./format";
 import { accumulate, atTime, pointWeather, precipSummary, snowFraction, totals } from "./met";
 import { stationSeries } from "./stations";
 import type { WnTable } from "./windninja";
-import type { WindFrame } from "./frames";
-import { sampleField } from "./tiles";
 import { confidenceOf, errorRange, fitUse, nearestOpenKm, pinFitUse, withPinTurn, type AxisFile, type CalibFile, type FitUse, type Tune } from "./calib";
 import { pinReference } from "./pins";
 import { PRESETS, asUv, available, corrected, correctedGust, iceSuspect, iceWhy, type Choice, type Nowcast, type Reading, type Spot } from "./pipeline";
 import type {
-  Bracket, ChartSeries, CloudSeries, VariantKey, WindVariant, GlyphInfo, Manifest, MetSeries, Pin, PointWx, SlopeWind, Station, Terrain, WindSeries,
+  Bracket, ChartSeries, CloudSeries, VariantKey, WindVariant, Manifest, MetSeries, Pin, PointWx, Station, Terrain, WindSeries,
 } from "./types";
 
-export { BLEND } from "./pipeline";
 /** Chart series colours on the dark surface, fixed per model. The last two were searched for: each is at least 20 (OKLab
  * ΔE) from every other model and the station line in normal vision, and 10 for red- and green-blind eyes, with a contrast of 4.5 or more. */
 export const MODEL_COLORS: Record<string, string> = {
@@ -25,42 +22,6 @@ export const MODEL_COLORS: Record<string, string> = {
   aifs: "#e49cfc", gfs: "#d8fc3c",
 };
 const OTHER_COLOR = "#9887ef";
-
-/** What's needed to read the current wind at a spot. */
-export interface WindCtx {
-  manifest: Manifest | null;
-  frame: WindFrame | null;
-  /** The corrections switched on (lib/pipeline). */
-  choice: Choice;
-  flatDeg: number;
-  /** The fitted level's recipe away from stations (lib/calib); null until known. */
-  fit?: FitUse | null;
-}
-
-/**
- * The model's [u10, v10, u700, v700] (m/s) at a point in the current frame: from the 2 km tiles, else
- * (a pin on a zoomed-out map, or while the point's tile loads) from what the map draws; null if neither has it.
- */
-export function uvHere(ctx: WindCtx, nx: number, ny: number): number[] | null {
-  return ctx.frame ? sampleField(ctx.frame.fine, nx, ny) ?? sampleField(ctx.frame.view, nx, ny) : null;
-}
-
-/** Wind at a point now (current frame, corrections as chosen), or null. `fu` overrides the context's fit (a station's own). */
-export function windHere(ctx: WindCtx, nx: number, ny: number, t: Terrain | null, wn: WnTable | null = null, fu: FitUse | null = null): SlopeWind | null {
-  const uv = uvHere(ctx, nx, ny);
-  if (!uv) return null;
-  const spot: Spot = { elev: t?.elev ?? 2000, wn, fit: fu ?? ctx.fit ?? null };
-  return slopeWind(asUv(corrected(uv, spot, ctx.choice)), 0, t);
-}
-
-/** Everything the slope cursor shows, for a terrain sample and the current wind there. */
-export function glyphInfo(ctx: WindCtx, t: Terrain | null, nx: number, ny: number, wn: WnTable | null = null, fu: FitUse | null = null): GlyphInfo {
-  return {
-    slope: t?.slope ?? 0, elev: t?.elev ?? 0, flat: !t || t.slope < ctx.flatDeg,
-    aspect: t ? aspectOf(t) : 0,
-    wind: windHere(ctx, nx, ny, t, wn, fu),
-  };
-}
 
 /** "RRFS 3 km · run 07/12 12Z +7 h (interpolated)" */
 export function describeRun(manifest: Manifest, model: string, br: Bracket | null): string {
@@ -245,3 +206,17 @@ export function uvAt(s: ChartSeries, t: number): number[] | null {
   const f = (t - s.times[j - 1]) / (s.times[j] - s.times[j - 1]);
   return s.uv[j].map((x, i) => s.uv![j - 1][i] * (1 - f) + x * f);
 }
+
+// ---------------------------------------------------------------- the point view's history entries
+
+/** history.state: the point view has an entry on a phone, and so does its daily view, on top of it. */
+export type ViewEntry = { detail?: number; day?: number } | null;
+
+/** The entry to push when a spot opens, if any. */
+export const detailEntry = (state: ViewEntry, phone: boolean, open: boolean): ViewEntry => (!open && phone && !state?.detail ? { detail: 1 } : null);
+/** The entry to push when the daily view opens, if any. */
+export const dayEntry = (state: ViewEntry, phone: boolean): ViewEntry => (phone && state?.detail && !state.day ? { detail: 1, day: 1 } : null);
+/** How many entries closing the point view goes back: past the daily view and the point view; 0 = none, close it here. */
+export const closeSteps = (state: ViewEntry): number => (state?.day ? 2 : state?.detail ? 1 : 0);
+/** What going back (or forward) to this entry does to an open point view. */
+export const popped = (state: ViewEntry, phone: boolean): "close" | "spot" | null => (!state?.detail ? "close" : !state.day && phone ? "spot" : null);

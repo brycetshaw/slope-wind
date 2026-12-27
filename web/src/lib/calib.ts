@@ -6,7 +6,7 @@
 //   global:      w = wmax * smoothstep((elev - lo) / (hi - lo)), one scale per model
 //   per station: its own w and scale (pulled toward the global fit while data is short)
 
-import { blendWeight } from "./data";
+import { blendWeight, compass } from "./data";
 import type { WnTable } from "./windninja";
 import { TOK_UNIT, tokDec, tokNum } from "./units";
 
@@ -124,15 +124,12 @@ export function valleyTurn(calib: CalibFile | null, model: string, axes: AxisFil
   if (r.hmin != null && a.hmean < r.hmin) return null;
   const frac = r.s0 == null ? r.k : r.k * Math.min(1, a.amp / r.s0);
   if (frac <= 0) return null;
-  const ax = Math.round(a.axis), ends = `${compassOf(ax)}–${compassOf((ax + 180) % 360)}`;
+  const ax = Math.round(a.axis), ends = `${compass(ax)}–${compass(ax + 180)}`;
   return {
     axis: a.axis, frac,
     about: `${Math.round(frac * 100)}% of the way toward the valley axis (${ends}, from the terrain within ${axes!.r_km} km). Tested by treating each station as a pin, with the rule fitted on other stations: the median direction error fell by ${r.gain.toFixed(1)}° on average over ${r.n} stations (${r.worse} got worse)`,
   };
 }
-
-const COMPASS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
-const compassOf = (deg: number) => COMPASS[Math.round(((deg % 360) + 360) % 360 / 22.5) % 16];
 
 export interface PinTurn {
   /** null: no rule passed (pins keep the model's direction). */
@@ -165,7 +162,7 @@ export interface CalibFile {
 }
 
 /** The app's blend before calibration: 1600-2600 m, full 700 hPa above, no scale. */
-export const DEFAULT_FIT: Fit = { lo: 1600, hi: 2600, wmax: 1, scale: 1 }; // = point.ts BLEND
+export const DEFAULT_FIT: Fit = { lo: 1600, hi: 2600, wmax: 1, scale: 1 }; // = BLEND in pipeline.ts
 /** A model without a fit: the plain 10 m wind (the blend runs high on ridges, so it's no safe fallback). */
 export const NO_FIT: Fit = { lo: 1600, hi: 2600, wmax: 0, scale: 1 };
 

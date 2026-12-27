@@ -32,10 +32,6 @@ export const renamePin = (id: string, name: string) => api<Pin>("PATCH", `/${id}
 export const editPin = (id: string, patch: PinExtras) => api<Pin>("PATCH", `/${id}`, wire(patch));
 export const deletePin = (id: string) => api<unknown>("DELETE", `/${id}`);
 
-/** Same ids, names, directions and reference stations in the same order (positions never change). */
-export const samePins = (a: Pin[], b: Pin[]): boolean =>
-  a.length === b.length && a.every((p, i) => p.id === b[i].id && p.name === b[i].name && p.acceptable?.join() === b[i].acceptable?.join() && p.preferred?.join() === b[i].preferred?.join() && (p.station ?? null) === (b[i].station ?? null));
-
 const isPin = (p: unknown): p is Pin => !!p && typeof p === "object" && !!(p as Pin).name && Number.isFinite((p as Pin).lat);
 
 export function readLocalPins(storage: Pick<Storage, "getItem">): Pin[] {

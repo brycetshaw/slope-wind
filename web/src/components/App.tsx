@@ -30,7 +30,7 @@ import { atLevel, classify } from "../lib/snow";
 import { dayStart } from "../lib/chart";
 import { thisHour } from "../lib/format";
 import { applyBase, arrowFeatures, nearbyName, setArrows, setDataBounds, syncRelief } from "../lib/map";
-import { describeRun, spotFits } from "../lib/point";
+import { closeSteps, dayEntry, describeRun, detailEntry, popped, spotFits } from "../lib/point";
 import { pinsOnMap } from "../lib/pins";
 import { PROV_GAP_PX, SITES, mapSites, pinName, type ProvSite } from "../lib/provisional";
 import { mergeSpots, type Spot } from "../lib/spots";
@@ -86,9 +86,10 @@ let pointIds = 0;
 
 /** On a phone the daily view has its own history entry, so the back gesture leaves it before the point view. */
 function pushDay(): void {
-  if (!PHONE.matches || !history.state?.detail || history.state.day) return;
+  const entry = dayEntry(history.state, PHONE.matches);
+  if (!entry) return;
   flushSettingsUrl();
-  history.pushState({ detail: 1, day: 1 }, "", location.href);
+  history.pushState(entry, "", location.href);
 }
 
 /** How often the map, the URL and the network follow a dragged time at most (the cursor and chart readouts follow every step). */
@@ -283,9 +284,10 @@ function Main() {
       if (!terrain || !current()) return; // outside the area, or something else was opened or closed meanwhile
     }
     const placeholder = station?.name || name || (map ? nearbyName(map, [lng, lat]) : null) || "Name this place";
-    if (!pointRef.current && PHONE.matches && !history.state?.detail) {
+    const entry = detailEntry(history.state, PHONE.matches, !!pointRef.current);
+    if (entry) {
       flushSettingsUrl(); // the new entry copies the URL: not a stale one
-      history.pushState({ detail: 1 }, "", location.href);
+      history.pushState(entry, "", location.href);
     }
     if (day != null) pushDay();
     setPoint({ id: ++pointIds, lng, lat, nx, ny, terrain, pinId: pin?.id ?? null, stationId: station?.id ?? null, station, placeholder, day, fromOutlook: day != null });
@@ -380,8 +382,8 @@ function Main() {
 
   const closeDetail = useCallback(() => { opens(); setPoint(null); }, [opens]);
   const requestClose = useCallback(() => {
-    if (history.state?.day) history.go(-2); // past the daily view and the point view
-    else if (history.state?.detail) history.back(); // popstate closes it
+    const steps = closeSteps(history.state);
+    if (steps) history.go(-steps); // popstate closes it
     else closeDetail();
   }, [closeDetail]);
 
@@ -389,8 +391,9 @@ function Main() {
     if (history.state?.detail) history.replaceState(null, "", location.href); // reloaded with the view open
     const pop = () => {
       if (!pointRef.current) return;
-      if (!history.state?.detail) closeDetail();
-      else if (!history.state.day && PHONE.matches) setPoint((p) => p && { ...p, day: null, fromOutlook: false });
+      const to = popped(history.state, PHONE.matches);
+      if (to === "close") closeDetail();
+      else if (to === "spot") setPoint((p) => p && { ...p, day: null, fromOutlook: false });
     };
     addEventListener("popstate", pop);
     return () => removeEventListener("popstate", pop);

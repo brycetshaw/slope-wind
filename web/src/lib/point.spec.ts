@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { RETRY_AFTER_MS } from "./data";
-import { cloudFor, metFor, weatherAt } from "./point";
+import { closeSteps, cloudFor, dayEntry, detailEntry, metFor, popped, weatherAt, type ViewEntry } from "./point";
 import type { Manifest } from "./types";
 
 beforeEach(() => vi.useFakeTimers());
@@ -47,4 +47,41 @@ it("does not repeat a failed read at every time step", async () => {
   vi.advanceTimersByTime(RETRY_AFTER_MS);
   for (let t = 0; t < 30; t++) { await step(t); vi.advanceTimersByTime(1000); }
   expect(s.read).toHaveBeenCalledTimes(first + 2); // one more try each; the ground height is kept
+});
+
+/** A browser history with the point view on it, as the app drives it. */
+function view(phone: boolean) {
+  const entries: ViewEntry[] = [null];
+  let at = 0, open = false, day = false;
+  const push = (e: ViewEntry) => { if (e) entries.splice(++at, entries.length, e); };
+  const go = (n: number) => {
+    at -= n;
+    if (!open) return;
+    const to = popped(entries[at], phone);
+    if (to === "close") open = day = false;
+    else if (to === "spot") day = false;
+  };
+  return {
+    open: () => { push(detailEntry(entries[at], phone, open)); open = true; },
+    openDay: () => { push(dayEntry(entries[at], phone)); day = true; },
+    back: () => go(1),
+    close: () => { const n = closeSteps(entries[at]); if (n) go(n); else open = day = false; },
+    seen: () => ({ open, day, at }),
+  };
+}
+
+it("goes back from the daily view to the spot view and then to the map; closing from the daily view does both", () => {
+  const v = view(true);
+  v.open(); v.openDay();
+  expect(v.seen()).toEqual({ open: true, day: true, at: 2 });
+  v.back();
+  expect(v.seen()).toEqual({ open: true, day: false, at: 1 });
+  v.back();
+  expect(v.seen()).toEqual({ open: false, day: false, at: 0 });
+  v.open(); v.open(); v.openDay(); v.openDay(); // another spot or day adds no entry
+  v.close();
+  expect(v.seen()).toEqual({ open: false, day: false, at: 0 });
+  const wide = view(false); // beside the map: no entries, so nothing to go back through
+  wide.open(); wide.openDay(); wide.close();
+  expect(wide.seen()).toEqual({ open: false, day: false, at: 0 });
 });
