@@ -17,6 +17,20 @@ env:
   WN_IMAGE: ghcr.io/${{ github.repository_owner }}/slope-wind-windninja
 
 jobs:
+  # The ingest checks that need only numpy: an answer in a minute or two. The ingest image build below
+  # runs all of them, the GDAL ones too.
+  selftest:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: python3 -m venv "$RUNNER_TEMP/v" && "$RUNNER_TEMP/v/bin/pip" install -q numpy
+
+      - run: '"$RUNNER_TEMP/v/bin/python" -m slopewind selftest --no-gdal'
+        working-directory: ingest
+
   build:
     runs-on: ubuntu-latest
     permissions:

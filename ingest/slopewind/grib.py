@@ -18,11 +18,16 @@ import os
 import struct
 
 import numpy as np
-from osgeo import gdal, osr
 
 from . import grid as G
 
-gdal.UseExceptions()
+try:  # without GDAL the module still imports, for the numpy-only tests
+    from osgeo import gdal, osr
+except ModuleNotFoundError:
+    pass
+else:
+    gdal.UseExceptions()
+
 log = logging.getLogger(__name__)
 
 # A model domain may stop short of a corner of a large area (HRDPS's continental grid misses the open

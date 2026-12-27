@@ -1,3 +1,4 @@
+import type { HereCtx } from "../lib/spotcorr";
 import type { FitUse } from "../lib/calib";
 import { AUTO } from "../lib/bestmodel";
 import { useState } from "react";
@@ -58,9 +59,9 @@ function ModelSelect({ id, label, value, manifest, auto, disabled, onChange }: {
   );
 }
 
-export function Controls({ s, picked, set, manifest, hidden, fit = null, onAddPin }: {
+export function Controls({ s, picked, set, manifest, hidden, fit = null, here = null, onAddPin }: {
   /** s.a is the model shown now; `picked` the one asked for, or AUTO. */
-  s: Settings; picked: string; set: SetSettings; manifest: Manifest | null; hidden: boolean; fit?: FitUse | null; onAddPin: () => void }) {
+  s: Settings; picked: string; set: SetSettings; manifest: Manifest | null; hidden: boolean; fit?: FitUse | null; /** The open spot, for the corrections dialog. */ here?: HereCtx | null; onAddPin: () => void }) {
   const [corr, setCorr] = useState(false);
   const calib = useCalib();
   const modelLabel = manifest?.models[s.a]?.label ?? s.a;
@@ -75,7 +76,7 @@ export function Controls({ s, picked, set, manifest, hidden, fit = null, onAddPi
           <CorrectionsButton changed={notBest(s)} onClick={() => setCorr(true)} />
         </div>
         {picked !== AUTO && picked !== s.a && <p className="hint" id="standIn">{manifest?.models[picked]?.label ?? picked} has no data at this time, so this shows {modelLabel}, the best one that does.</p>}
-        {corr && <CorrectionsModal s={s} set={set} calib={calib} fit={fit} modelLabel={modelLabel} onClose={() => setCorr(false)} />}
+        {corr && <CorrectionsModal s={s} set={set} calib={calib} fit={fit} modelLabel={modelLabel} here={here} onClose={() => setCorr(false)} />}
       </fieldset>
 
       <fieldset>
