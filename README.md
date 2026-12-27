@@ -787,7 +787,7 @@ The detail no longer follows the map's model. It shows **every model** at the se
 row each (wind, direction, gust, up/cross slope, a small slope glyph, gap-flow estimate), under the
 models' range and whether they agree. The **corrections** (height blend, fitted to stations, WindNinja,
 gap flow, or the 700 hPa wind instead) are switches shared by all models and with the map panel's
-Corrections list (under Model, where WindNinja and gap flow are marked pins and stations only); each has an "i" with what it does, its source and its limits. Opening a model's row shows
+Corrections list (under Model, where WindNinja and gap flow are marked pins and stations only, and WindNinja's switch says that it changes nothing on the Fitted level); each has an "i" with what it does, its source and its limits. Opening a model's row shows
 how its number was made, step by step, including the corrections that are off and what they would give.
 The map's model is only marked ("map"); weather is shown as the models' range (per model on tap).
 Night (sunset to sunrise; darker after civil twilight) is shaded on the point chart and as a strip
