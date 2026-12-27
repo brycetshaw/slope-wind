@@ -478,7 +478,8 @@ calibration. 11 Dec: RDPS 5.6°, GDPS 4.6° (hmin 2°), ECMWF 4.9° (no check) p
 stations gain ~0.4° unchecked. 27 Dec, 30 days, with the fade (`docs/experiments/2026-12-27-valley-crosswind`): AIFS 3.5°,
 ECMWF 3.7°, GFS 3.0°, RDPS 2.9°, GDPS 2.7°, HRDPS 1.4°, so a model near the 3° gate may lose its turn. Only below
 1,900 m, in the test and at pins: at the 19–22 stations above that no model has a gain clear of zero
-(`docs/experiments/2026-12-27-valley-turn-height`), and W wind at Sunshine Meadows (2,375 m) came out WNW. Pins only: stations keep their own turn, the map the model's direction.
+(`docs/experiments/2026-12-27-valley-turn-height`). Without them the gains are ECMWF 4.3°, AIFS 3.9°, GFS 3.5°,
+RDPS 3.3°, GDPS 3.2°, all past the gate. W wind at Sunshine Meadows (2,375 m) came out WNW. Pins only: stations keep their own turn, the map the model's direction.
 
 **0.35 decoupled hours** (`decouple.py`, `verify/decouple.json`, `python -m slopewind decouple`): an hour is
 decoupled when the station is ≥ 10 km/h and 2× off its usual correction (or ≥ 90° off) AND a layer ≥ 200 m
