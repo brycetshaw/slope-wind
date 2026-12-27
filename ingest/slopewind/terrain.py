@@ -35,7 +35,6 @@ import time
 from dataclasses import replace
 
 import numpy as np
-from osgeo import gdal
 
 from . import grid as G
 from .store import DATA, write_bin
@@ -87,15 +86,20 @@ def levels(g: G.Grid = G.TERRAIN) -> list[tuple[str, int, int]]:
 TERRAIN_M = G.TERRAIN_GROUND_M
 LEVELS = tuple(levels())
 
-gdal.UseExceptions()
-gdal.SetConfigOption("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
-gdal.SetConfigOption("CPL_VSIL_CURL_ALLOWED_EXTENSIONS", ".tif")
-gdal.SetConfigOption("GDAL_HTTP_MAX_RETRY", "5")
-gdal.SetConfigOption("GDAL_HTTP_RETRY_DELAY", "2")
-# GDAL's block cache defaults to 5 % of the machine's RAM (~700 MB on cube), which the BC + Alberta
-# build filled (peak RSS 1.1 GB); tiles are read once, so a small cache costs nothing.
-if "GDAL_CACHEMAX" not in os.environ:
-    gdal.SetCacheMax(256 * 1024 * 1024)
+try:  # without GDAL the module still imports, for the numpy-only tests
+    from osgeo import gdal
+except ModuleNotFoundError:
+    pass
+else:
+    gdal.UseExceptions()
+    gdal.SetConfigOption("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
+    gdal.SetConfigOption("CPL_VSIL_CURL_ALLOWED_EXTENSIONS", ".tif")
+    gdal.SetConfigOption("GDAL_HTTP_MAX_RETRY", "5")
+    gdal.SetConfigOption("GDAL_HTTP_RETRY_DELAY", "2")
+    # GDAL's block cache defaults to 5 % of the machine's RAM (~700 MB on cube), which the BC + Alberta
+    # build filled (peak RSS 1.1 GB); tiles are read once, so a small cache costs nothing.
+    if "GDAL_CACHEMAX" not in os.environ:
+        gdal.SetCacheMax(256 * 1024 * 1024)
 
 
 def fetch_dem(g: G.Grid, path: str, resample: str = "bilinear", src: str = MRDEM_URL) -> None:

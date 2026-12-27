@@ -11,8 +11,8 @@ This repository is public: no server addresses, server paths, secrets or persona
 
 ## Verify
 - Web: `cd web && npm run typecheck && npm test && npm run build`. For UI changes, also look at it at 390 px and at desktop width.
-- Ingest: `docker build -t sw-ingest ingest`, then
-  `docker run --rm -v $PWD/data:/data sw-ingest python3 -m slopewind selftest`.
+- Ingest: `cd ingest && python3 -m slopewind selftest --no-gdal` (numpy only; names what it skips), and for all of it
+  `docker build -t sw-ingest ingest`, which runs the selftest.
 - Pins: `python3 pins/test_server.py`.
 - Tests are few and test behaviour, not implementation.
 
