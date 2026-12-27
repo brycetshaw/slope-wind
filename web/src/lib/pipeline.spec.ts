@@ -126,8 +126,13 @@ describe("0.36 towardAxis", () => {
     const [u, v] = towardAxis(...wind(60), 90, 0.5);
     expect(from(u, v)).toBeCloseTo(75);
     expect(Math.hypot(u, v)).toBeCloseTo(10);
-    const [u2, v2] = towardAxis(...wind(350), 90, 0.5);
-    expect(from(u2, v2)).toBeCloseTo(310);
+    const [u2, v2] = towardAxis(...wind(310), 90, 0.5);
+    expect(from(u2, v2)).toBeCloseTo(290);
+  });
+  it("leaves a wind across the valley alone, whichever end is a degree nearer", () => {
+    // Sunshine Meadows, 28 Dec 2026: axis 131°, models at 218–228° came out as SSE and WNW
+    for (const deg of [218, 221, 222, 228]) expect(Math.abs(from(...towardAxis(...wind(deg), 131.3, 0.8)) - deg)).toBeLessThan(12);
+    expect(from(...towardAxis(...wind(30), 90, 0.8))).toBeCloseTo(62);
   });
 });
 

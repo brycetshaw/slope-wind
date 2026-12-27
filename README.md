@@ -469,10 +469,13 @@ keep the model's direction.
 **0.36 valley turn at pins** (`axis.py`, `valley_turn` in calib.json per model, `verify/axis.json`): the DEM
 valley axis at each station and pin (lowest-horizon direction out to 15 km on the 90 m DEM, mod 180; `amp`
 how clearly; `hmean` above 0 = below its surroundings). A pin's model direction turns toward the nearer end
-by k·min(1, amp/s0), only where hmean ≥ hmin (the ridge check). k, s0, hmin are chosen on 3 of 4 station
+by k·min(1, amp/s0) of the angle, fading from 45° off the axis to nothing at 90° (a wind straight across has no
+nearer end; until 27 Dec it swung to one or the other, and SW models at Sunshine Meadows showed SSE and WNW), and
+only where hmean ≥ hmin (the ridge check). k, s0, hmin are chosen on 3 of 4 station
 groups and scored on the hidden one; published only with a ≥ 3° mean gain over ≥ 15 stations, re-tested every
 calibration. 11 Dec: RDPS 5.6°, GDPS 4.6° (hmin 2°), ECMWF 4.9° (no check) pass; HRDPS 1.9° doesn't; ridge-top
-stations gain ~0.4° unchecked. Pins only: stations keep their own turn, the map the model's direction.
+stations gain ~0.4° unchecked. 27 Dec, 30 days, with the fade (`docs/experiments/2026-12-27-valley-crosswind`): AIFS 3.5°,
+ECMWF 3.7°, GFS 3.0°, RDPS 2.9°, GDPS 2.7°, HRDPS 1.4°, so a model near the 3° gate may lose its turn. Pins only: stations keep their own turn, the map the model's direction.
 
 **0.35 decoupled hours** (`decouple.py`, `verify/decouple.json`, `python -m slopewind decouple`): an hour is
 decoupled when the station is ≥ 10 km/h and 2× off its usual correction (or ≥ 90° off) AND a layer ≥ 200 m

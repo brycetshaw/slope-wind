@@ -192,13 +192,16 @@ interface Correction {
 
 const kmh = (u: number, v: number) => Math.hypot(u, v) * 3.6;
 /** 0.36: the wind (u, v) with its from-direction turned by frac of the angle to the nearer end of the axis
- * (as axis.toward in the ingest); speed unchanged. */
+ * (as axis.toward in the ingest); speed unchanged. The turn fades from FADE_FROM off the axis to nothing square to it:
+ * there neither end is nearer, and a degree either way would swing the wind to opposite ends. */
+const FADE_FROM = 45;
 export function towardAxis(u: number, v: number, axis: number, frac: number): [number, number] {
   const sp = Math.hypot(u, v);
   if (!(sp > 0)) return [u, v];
   const th = dirFrom(u, v), w = (x: number) => ((x + 180) % 360 + 360) % 360 - 180;
   const d1 = w(axis - th), d2 = w(axis + 180 - th), d = Math.abs(d1) <= Math.abs(d2) ? d1 : d2;
-  const phi = ((th + frac * d) * Math.PI) / 180;
+  const fade = Math.min(1, (90 - Math.abs(d)) / (90 - FADE_FROM));
+  const phi = ((th + frac * fade * d) * Math.PI) / 180;
   return [-sp * Math.sin(phi), -sp * Math.cos(phi)];
 }
 
