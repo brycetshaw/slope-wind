@@ -331,7 +331,8 @@ Push to `main` builds `:latest`; tag `vX.Y.Z` builds `:X.Y.Z`. The homelab repo'
   opened point give the same word, speed,
   direction and gust as the spot view (`web/src/lib/spotsummary.ts` `spotVerdict`): the middle of all models that count
   that day, on the series the point view builds (each model's fit, a pin's reference station or valley turn, WindNinja),
-  with the highest model gust. It is not the map's selected model, which still colours the map. Spots with good wind
+  with the highest model gust. The direction is that one model's, so a card adds "models split: 2 of 5 say SW" when models
+  with 10 km/h or more have it over 60 degrees elsewhere (`splitText`). It is not the map's selected model, which still colours the map. Spots with good wind
   (20 to 61 km/h as the middle model's mean, gusts under 75, or 90 from 51 km/h of wind; `web/src/lib/verdict.ts`) from
   within 45 degrees of an acceptable direction sort into "Good now" (the heading names the selected time when it isn't
   this hour), preferred matches first (a preferred direction gusting 45 or more, or with Very strong wind, sorts with
@@ -479,10 +480,16 @@ keep the model's direction.
 **0.36 valley turn at pins** (`axis.py`, `valley_turn` in calib.json per model, `verify/axis.json`): the DEM
 valley axis at each station and pin (lowest-horizon direction out to 15 km on the 90 m DEM, mod 180; `amp`
 how clearly; `hmean` above 0 = below its surroundings). A pin's model direction turns toward the nearer end
-by k·min(1, amp/s0), only where hmean ≥ hmin (the ridge check). k, s0, hmin are chosen on 3 of 4 station
+by k·min(1, amp/s0) of the angle, fading from 45° off the axis to nothing at 90° (a wind straight across has no
+nearer end; until 27 Dec it swung to one or the other, and SW models at Sunshine Meadows showed SSE and WNW), and
+only where hmean ≥ hmin (the ridge check). k, s0, hmin are chosen on 3 of 4 station
 groups and scored on the hidden one; published only with a ≥ 3° mean gain over ≥ 15 stations, re-tested every
 calibration. 11 Dec: RDPS 5.6°, GDPS 4.6° (hmin 2°), ECMWF 4.9° (no check) pass; HRDPS 1.9° doesn't; ridge-top
-stations gain ~0.4° unchecked. Pins only: stations keep their own turn, the map the model's direction.
+stations gain ~0.4° unchecked. 27 Dec, 30 days, with the fade (`docs/experiments/2026-12-27-valley-crosswind`): AIFS 3.5°,
+ECMWF 3.7°, GFS 3.0°, RDPS 2.9°, GDPS 2.7°, HRDPS 1.4°, so a model near the 3° gate may lose its turn. Only below
+1,900 m, in the test and at pins: at the 19–22 stations above that no model has a gain clear of zero
+(`docs/experiments/2026-12-27-valley-turn-height`). Without them the gains are ECMWF 4.3°, AIFS 3.9°, GFS 3.5°,
+RDPS 3.3°, GDPS 3.2°, all past the gate. W wind at Sunshine Meadows (2,375 m) came out WNW. Pins only: stations keep their own turn, the map the model's direction.
 
 **0.35 decoupled hours** (`decouple.py`, `verify/decouple.json`, `python -m slopewind decouple`): an hour is
 decoupled when the station is ≥ 10 km/h and 2× off its usual correction (or ≥ 90° off) AND a layer ≥ 200 m
@@ -793,7 +800,9 @@ The detail no longer follows the map's model. It shows **every model** at the se
 row each (wind, direction, gust, up/cross slope, a small slope glyph, gap-flow estimate), under the
 models' range and whether they agree. The **corrections** (height blend, fitted to stations, WindNinja,
 gap flow, or the 700 hPa wind instead) are switches shared by all models and with the map panel's
-Corrections list (under Model, where WindNinja and gap flow are marked pins and stations only); each has an "i" with what it does, its source and its limits. Opening a model's row shows
+Corrections list (under Model, where WindNinja and gap flow are marked pins and stations only, and WindNinja's switch says that it changes nothing on the Fitted level); each has an "i" with what it does, its source and its limits. With a spot open the list also says what each one did to
+one model's wind there (first the model its card shows; `lib/spotcorr.ts`), including the parts without a switch: the direction
+turn, the latest reading and the gust's scaling. Opening a model's row shows
 how its number was made, step by step, including the corrections that are off and what they would give.
 The map's model is only marked ("map"); weather is shown as the models' range (per model on tap).
 Night (sunset to sunrise; darker after civil twilight) is shaded on the point chart and as a strip

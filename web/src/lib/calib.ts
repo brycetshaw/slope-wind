@@ -116,18 +116,21 @@ export async function loadAxis(): Promise<AxisFile | null> {
   return r.ok ? r.json() : null;
 }
 
-/** The valley turn for a pin under a model's tested rule, or null (no rule, no axis, or on a ridge). */
-export function valleyTurn(calib: CalibFile | null, model: string, axes: AxisFile | null, pinId: string | null):
+/** m: from here up the valley turn has not beaten the model's own direction at hidden stations (axis.MAX_ELEV in the ingest). */
+const VALLEY_MAX_ELEV = 1900;
+
+/** The valley turn for a pin under a model's tested rule, or null (no rule, no axis, on a ridge, or on high ground). */
+export function valleyTurn(calib: CalibFile | null, model: string, axes: AxisFile | null, pinId: string | null, elev: number):
   { axis: number; frac: number; about: string } | null {
   const r = calib?.models[model]?.valley_turn?.rule, a = pinId ? axes?.pins[pinId] : undefined;
-  if (!r || !a) return null;
+  if (!r || !a || elev >= VALLEY_MAX_ELEV) return null;
   if (r.hmin != null && a.hmean < r.hmin) return null;
   const frac = r.s0 == null ? r.k : r.k * Math.min(1, a.amp / r.s0);
   if (frac <= 0) return null;
   const ax = Math.round(a.axis), ends = `${compassOf(ax)}–${compassOf((ax + 180) % 360)}`;
   return {
     axis: a.axis, frac,
-    about: `${Math.round(frac * 100)}% of the way toward the valley axis (${ends}, from the terrain within ${axes!.r_km} km). Tested by treating each station as a pin, with the rule fitted on other stations: the median direction error fell by ${r.gain.toFixed(1)}° on average over ${r.n} stations (${r.worse} got worse)`,
+    about: `${Math.round(frac * 100)}% of the way toward the valley axis (${ends}, from the terrain within ${axes!.r_km} km), less for winds more than 45° off it and not at all for winds straight across. Tested by treating each station as a pin, with the rule fitted on other stations: the median direction error fell by ${r.gain.toFixed(1)}° on average over ${r.n} stations (${r.worse} got worse)`,
   };
 }
 
@@ -283,6 +286,8 @@ export interface FitUse {
   turnZ?: number[] | null;
   /** In words, the turn's evidence. */
   turnAbout?: string;
+  /** At a pin without a turn: why it has none, in words. */
+  noTurn?: string;
   /** Share of the turn's angle used (a borrowed turn at a pin may use half). Default 1. */
   turnFrac?: number;
   /** 0.36: at a pin, turn toward the valley axis (deg, either end) by this share of the angle. */
@@ -462,8 +467,18 @@ export function withPinTurn(fu: FitUse, calib: CalibFile | null, model: string, 
   if (fu.ref || fu.source === "tuned") return fu;
   const bt = borrowedTurn(calib, model, stations, at.lat, at.lng, at.elev);
   if (bt) return { ...fu, turnZ: bt.z, turnFrac: bt.frac, turnAbout: bt.about };
-  const vt = valleyTurn(calib, model, axes, at.pinId);
-  return vt ? { ...fu, axisTurn: { axis: vt.axis, frac: vt.frac }, turnAbout: vt.about } : fu;
+  const vt = valleyTurn(calib, model, axes, at.pinId, at.elev);
+  return vt ? { ...fu, axisTurn: { axis: vt.axis, frac: vt.frac }, turnAbout: vt.about }
+    : at.pinId ? { ...fu, noTurn: whyNoTurn(calib, model, axes, at.pinId, at.elev) } : fu;
+}
+
+/** Why valleyTurn gives a pin nothing. */
+function whyNoTurn(calib: CalibFile | null, model: string, axes: AxisFile | null, pinId: string, elev: number): string {
+  if (elev >= VALLEY_MAX_ELEV) return `this pin is at ${Math.round(elev)} m, and from ${VALLEY_MAX_ELEV} m up the turn hasn't beaten the models' own direction`;
+  const vt = calib?.models[model]?.valley_turn, a = axes?.pins[pinId];
+  if (!vt?.rule) return vt?.gain != null ? `for this model it gained only ${vt.gain.toFixed(1)}° at the stations it was tested on, and it needs 3°` : "it hasn't been tested for this model yet";
+  if (!a) return "this pin's valley hasn't been worked out from the terrain yet";
+  return "this pin stands above its surroundings, not in a valley";
 }
 
 /** 700 hPa share of the fitted wind at an elevation. */

@@ -273,8 +273,10 @@ def selfcheck() -> list[tuple[str, bool]]:
     rid = AX._horizon(2500.0 - 800.0 * (1 - np.exp(-(xx / 3000.0) ** 2)), halo, res)
     check("valley axis: E-W valley 90 deg, below its horizon", abs(val["axis"] - 90) < 3 and val["hmean"] > 0, f"{val}")
     check("valley axis: N-S ridge reads across (90 deg), above its horizon", abs(rid["axis"] - 90) < 3 and rid["hmean"] < 0, f"{rid}")
-    tw = AX.toward(np.array([60.0, 200.0, 350.0]), 90.0, 0.5)
-    check("valley axis: turns toward the nearer end", np.allclose(tw, [75.0, 235.0, 310.0]), f"{tw}")
+    tw = AX.toward(np.array([60.0, 230.0, 310.0]), 90.0, 0.5)
+    check("valley axis: turns toward the nearer end", np.allclose(tw, [75.0, 250.0, 290.0]), f"{tw}")
+    tw = AX.toward(np.array([30.0, 179.0, 181.0]), 90.0, 0.8)
+    check("valley axis: the turn fades out across the valley", np.allclose(tw, [62.0, 179.0, 181.0], atol=2), f"{tw}")
     d = S.derive({"t2": -15.0, "t7": -5.0, "z7": 3000.0, "hgt": 1000.0, "u10": 1.0, "v10": 0.0, "u7": 3.0, "v7": 0.0})
     check("derive: dry set gives Ri and lapse rate only", d["ri"] > 1 and d["lapse_g7"] < 0 and d["li"] is None)
     # 0.32 station arrow: a station that always sees the wind 30° anticlockwise of the model's, at 0.8 of its

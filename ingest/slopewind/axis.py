@@ -8,7 +8,8 @@ below its surroundings, in a valley or basin; below 0: on a ridge or summit, whe
 the lowest horizon lies *across* the ridge, so an unchecked rule would turn ridge winds to cross the crest).
 
 The rule (valley_turn): the model's direction theta turns toward the nearer end of the axis by
-frac = k * min(1, amp / s0) of the angle between them, and only where hmean >= hmin (the ridge check; hmin =
+frac = k * min(1, amp / s0) of the angle between them (less from FADE_FROM deg off the axis, nothing at 90: a wind
+square to the valley has no nearer end, and a degree either way used to swing it to opposite ends), and only where hmean >= hmin (the ridge check; hmin =
 None: everywhere). k, s0 and hmin are chosen on three quarters of the stations and scored on the hidden
 quarter (calib.GROUPS); a rule is published only if the hidden stations it covers gain TURN_MARGIN (3 deg)
 of median direction error on average, over at least PIN_MIN_N (15) of them. It is re-tested every calibration.
@@ -17,6 +18,10 @@ terrain without stations); a station uses its own turn.
 
 Test of 11 Dec (45 days, scales 2-15 km): observed windy axes within 20 deg of the DEM axis at ~half the
 stations (chance 22 %); hidden-station gain at 15 km ECMWF 4.6, RDPS 3.6, GDPS 3.0, HRDPS 2.0 deg.
+Test of 27 Dec (30 days, docs/experiments/2026-12-27-valley-crosswind): without the fade, hours 75 deg or more off
+the axis got worse than unturned for six of seven models; with it, for none, at a similar mean gain.
+Same day (docs/experiments/2026-12-27-valley-turn-height): at the 19-22 stations from MAX_ELEV up no model has a
+gain clear of zero (means -1.0 to +2.5 deg), so stations and pins up there are left out.
 """
 
 from __future__ import annotations
@@ -42,6 +47,8 @@ OUT = DATA / "verify" / "axis.json"
 K_GRID = np.round(np.arange(0.2, 1.01, 0.1), 2)
 S0_Q = (None, 0.25, 0.5, 0.75)
 HMIN = (None, -2.0, 0.0, 2.0)
+MAX_ELEV = 1900.0  # m: from here up the turn has not won, so it is neither fitted nor applied; calib.ts has the same
+FADE_FROM = 45.0  # deg off the axis where the turn starts to fade; pipeline.ts towardAxis has the same
 
 
 def _horizon(z: np.ndarray, halo: int, res: float) -> dict | None:
@@ -101,10 +108,12 @@ def axes(points: dict) -> dict:
 
 # ---------- the rule ----------
 def toward(theta: np.ndarray, axis: float, frac: float) -> np.ndarray:
-    """From-directions theta (deg) turned by frac of the signed angle to the nearer of axis, axis + 180."""
+    """From-directions theta (deg) turned by frac of the signed angle to the nearer of axis, axis + 180,
+    fading from FADE_FROM off the axis to nothing square to it."""
     d1 = (axis - theta + 180.0) % 360.0 - 180.0
     d2 = (axis + 180.0 - theta + 180.0) % 360.0 - 180.0
-    return (theta + frac * np.where(np.abs(d1) <= np.abs(d2), d1, d2)) % 360.0
+    d = np.where(np.abs(d1) <= np.abs(d2), d1, d2)
+    return (theta + frac * np.clip((90.0 - np.abs(d)) / (90.0 - FADE_FROM), 0.0, 1.0) * d) % 360.0
 
 
 def frac_of(rule: dict, a: dict) -> float:

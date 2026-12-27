@@ -624,14 +624,14 @@ def calibrate_model(d: Data, exposure: bool | None = None, fit_on: str | None = 
 def valley_turn(d: Data, allm: np.ndarray, prior: dict) -> dict | None:
     """0.36: does turning the model's direction toward the DEM's valley axis help where there's no station?
     (axis.py; each station stands in for a pin: the global fit's 700 hPa share at its elevation, no fit of
-    its own, hours with at least DIR_KMH observed.)"""
+    its own, hours with at least DIR_KMH observed; below axis.MAX_ELEV, where pins use it.)"""
     from . import axis
     axes = getattr(d, "axes", None) or {}
     o, targets = d.obs, {}
     for sid in sorted(set(d.station[allm])):
         a = axes.get(str(sid))
         ms = allm & (d.station == sid) & (o >= DIR_KMH) & ~np.isnan(d.odir)
-        if not a or ms.sum() < MIN_DIR_H:
+        if not a or ms.sum() < MIN_DIR_H or d.elev[ms][0] >= axis.MAX_ELEV:
             continue
         w_g = float(smooth(np.array([d.elev[ms][0]]), prior["lo"], prior["hi"], prior["wmax"])[0])
         V = station_vec(d, ms, w_g)

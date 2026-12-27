@@ -187,18 +187,22 @@ interface Correction {
   infoFor?: (spot: Spot) => CorrInfo;
   /** Whether it exists here at all (listed in the steps). */
   has: (spot: Spot) => boolean;
-  apply: (st: State, spot: Spot) => { st: State; what: string };
+  /** `turn`: in words, the direction turn that is part of it (its own step in `trace`). */
+  apply: (st: State, spot: Spot) => { st: State; what: string; turn?: string };
 }
 
 const kmh = (u: number, v: number) => Math.hypot(u, v) * 3.6;
 /** 0.36: the wind (u, v) with its from-direction turned by frac of the angle to the nearer end of the axis
- * (as axis.toward in the ingest); speed unchanged. */
+ * (as axis.toward in the ingest); speed unchanged. The turn fades from FADE_FROM off the axis to nothing square to it:
+ * there neither end is nearer, and a degree either way would swing the wind to opposite ends. */
+const FADE_FROM = 45;
 export function towardAxis(u: number, v: number, axis: number, frac: number): [number, number] {
   const sp = Math.hypot(u, v);
   if (!(sp > 0)) return [u, v];
   const th = dirFrom(u, v), w = (x: number) => ((x + 180) % 360 + 360) % 360 - 180;
   const d1 = w(axis - th), d2 = w(axis + 180 - th), d = Math.abs(d1) <= Math.abs(d2) ? d1 : d2;
-  const phi = ((th + frac * d) * Math.PI) / 180;
+  const fade = Math.min(1, (90 - Math.abs(d)) / (90 - FADE_FROM));
+  const phi = ((th + frac * fade * d) * Math.PI) / 180;
   return [-sp * Math.sin(phi), -sp * Math.cos(phi)];
 }
 
@@ -206,7 +210,7 @@ const dirFrom = (u: number, v: number) => ((Math.atan2(-u, -v) * 180) / Math.PI 
 const pc = (x: number) => `${Math.round(x * 100)}%`;
 const freeTxt = (st: State) => `${fmtSpeed(kmh(st.fu, st.fv))} from ${compass(dirFrom(st.fu, st.fv))}`;
 
-export const INFO: Record<CorrId | "gap" | "model" | "free", CorrInfo> = {
+export const INFO: Record<CorrId | "gap" | "model" | "free" | "turn", CorrInfo> = {
   now: {
     title: "Latest reading", scope: "spot",
     what: "At a weather station, the fitted wind of the first hours is nudged by how far the station's newest reading is from what the fit said at that time. The share carried forward is largest for the next hour and falls to nothing by about 9 hours.",
@@ -242,6 +246,12 @@ export const INFO: Record<CorrId | "gap" | "model" | "free", CorrInfo> = {
     what: "How much 700 hPa wind to mix in, and an overall speed scale, fitted against weather-station observations: globally on the open stations, or a station's own fit at that station. Fitted for the lowest typical miss (mean absolute error), so one gusty hour doesn't drag it.",
     source: "The app's calibration (ingest calib.py), refitted every 3 h; checked on whole weeks it wasn't fitted on and used only if it wins there by 0.3 km/h or more. Scores and tuning on /skill.",
     limits: "Still a model, not the wind at your spot. Open stations are few, and a station's fit says nothing about the next ridge over.",
+  },
+  turn: {
+    title: "Direction turn", scope: "spot",
+    what: "Turns the fitted wind; the speed stays the same. At a pin it goes part of the way toward the line of its valley, taken from the terrain within 15 km: less for wind more than 45° off that line, and nothing straight across it. At a station it is that station's own turn, where it has one.",
+    source: "The app's calibration, re-tested every 3 h. A model turns pins only if that cuts the direction error by 3° or more on average at stations left out of the fit.",
+    limits: "Not at pins from 1,900 m up, where it hasn't beaten the model's own direction. Not on the map: only at pins and stations. At about a third of the stations it made the direction slightly worse.",
   },
   gap: {
     title: "Gap flow", scope: "estimate",
@@ -295,12 +305,12 @@ const CORRECTIONS: Correction[] = [
       const f = spot.fit!, w = fitW(f, spot.elev), k = f.blend[3];
       const what = f.source === "default" ? `${f.how}.`
         : `${f.station ? "" : `${Math.round(spot.elev)} m: `}${pc(w)} of the way to the 700 hPa wind (${freeTxt(st)}), then ×${k.toFixed(2)}. How: ${f.how}.`;
-      const turn = f.axisTurn ? ` Direction turned ${f.turnAbout}.`
-        : !f.turnZ ? "" : f.station ? ` Direction turned by ${fitAt(f)}'s own fit: ${f.turnAbout}.` : ` Direction turned by ${f.turnAbout}.`;
+      const turn = f.axisTurn ? `${f.turnAbout}.`
+        : !f.turnZ ? undefined : f.station ? `by ${fitAt(f)}'s own fit: ${f.turnAbout}.` : `by ${f.turnAbout}.`;
       const speed = f.arrowZ && f.ref ? ` Speed and direction from ${f.ref.name}'s arrow fit (it stretches and turns the wind, by direction).`
         : f.arrowZ ? ` Speed from ${fitAt(f)}'s arrow fit (it stretches the wind by direction).`
         : f.b != null ? ` Speed grows as speed^${f.b.toFixed(2)} (×${k.toFixed(2)} at ${speedText(POW_S0)}), ${fitAt(f)}'s own power law.` : "";
-      return { st: { ...st, w, k, gk: st.gk * k, b: f.b ?? 1, az: f.arrowZ ?? null, tz: f.turnZ ?? null, tf: f.turnFrac ?? 1, ax: f.axisTurn?.axis ?? null, af: f.axisTurn?.frac ?? 0 }, what: what + speed + turn };
+      return { st: { ...st, w, k, gk: st.gk * k, b: f.b ?? 1, az: f.arrowZ ?? null, tz: f.turnZ ?? null, tf: f.turnFrac ?? 1, ax: f.axisTurn?.axis ?? null, af: f.axisTurn?.frac ?? 0 }, what: what + speed, turn };
     },
   },
   {
@@ -336,6 +346,9 @@ function conflict(a: CorrId, b: CorrId, spot: Spot): string | null {
   }
   return null;
 }
+
+/** What the WindNinja switch says on the Fitted level, where `resolve` decides without it (pipeline.spec holds that). */
+export const WN_IDLE = "This switch changes nothing while “Fitted to stations” is on: that level uses each model’s fit, or a simpler wind where it has none. WindNinja is part of it only at stations whose own fit was made on WindNinja’s wind, and at pins that use such a station, and there it is always on.";
 
 /** The corrections that run, and why each listed one doesn't. `force` switches one on (for "would give"). */
 function resolve(choice: Choice, spot: Spot, force?: CorrId): { act: Set<CorrId>; why: Partial<Record<CorrId, string>> } {
@@ -393,12 +406,12 @@ function outFit(st: State): [number, number] {
 function runChain(uv: readonly number[], spot: Spot, choice: Choice, force?: CorrId) {
   const { act, why } = resolve(choice, spot, force);
   let st = start(uv, choice.base);
-  const done: { id: CorrId; st: State; what: string }[] = [];
+  const done: { id: CorrId; st: State; what: string; turn?: string }[] = [];
   for (const c of CORRECTIONS) {
     if (!act.has(c.id)) continue;
     const r = c.apply(st, spot);
     st = r.st;
-    done.push({ id: c.id, st, what: r.what });
+    done.push({ id: c.id, st, what: r.what, turn: r.turn });
   }
   return { st, act, why, done };
 }
@@ -436,7 +449,8 @@ export const correctedGust = (g0: number | null | undefined, c: Corrected): numb
   g0 == null ? null : Math.max(kmh(c.u, c.v), g0 * c.gk);
 
 export interface Step {
-  key: "model" | CorrId;
+  /** "turn" is the fit's direction turn: it comes and goes with the fit, but is shown as a step of its own. */
+  key: "model" | "turn" | CorrId;
   label: string;
   /** What it did here (or would do), in words. */
   detail: string;
@@ -465,20 +479,22 @@ export function trace(uv: readonly number[], spot: Spot, choice: Choice, model: 
   }];
   if (base) return steps;
   const r = runChain(uv, spot, choice);
+  // an arrow fit sets speed and direction together, so it has no turn to split off
+  const unturned = (st: State): State => (st.az ? st : { ...st, tz: null, ax: null });
+  const windOf = (st: State) => { const [u, v] = out(st); return { speed: kmh(u, v), from: dirFrom(u, v) }; };
   for (const c of CORRECTIONS) {
     if (!c.has(spot)) continue;
     const d = r.done.find((x) => x.id === c.id);
     const step: Step = { key: c.id, label: c.label(spot), info: c.infoFor?.(spot) ?? c.info, off: d ? null : r.why[c.id] ?? "off", detail: "", speed: 0, from: 0 };
     if (c.id === "fit") step.source = spot.fit?.about;
-    if (d) {
-      const [u, v] = out(d.st);
-      Object.assign(step, { detail: d.what + (c.id === "wn" && r.act.has("fit") && spot.fit?.wn ? `; part of ${fitAt(spot.fit)}'s fit` : ""), speed: kmh(u, v), from: dirFrom(u, v) });
-    } else {
-      const f = runChain(uv, spot, choice, c.id), fd = f.done.find((x) => x.id === c.id);
-      const [u, v] = out(f.st);
-      Object.assign(step, { detail: fd?.what ?? "", speed: kmh(u, v), from: dirFrom(u, v) });
-    }
+    const f = d ? null : runChain(uv, spot, choice, c.id), at = d ?? f!.done.find((x) => x.id === c.id), st = d ? d.st : f!.st;
+    Object.assign(step, { detail: (at?.what ?? "") + (d && c.id === "wn" && r.act.has("fit") && spot.fit?.wn ? `; part of ${fitAt(spot.fit)}'s fit` : ""), ...windOf(c.id === "fit" ? unturned(st) : st) });
     steps.push(step);
+    if (c.id === "fit" && at?.turn && !st.az) {
+      const to = windOf(st), by = Math.round(((to.from - step.from + 540) % 360) - 180);
+      steps.push({ key: "turn", label: "Direction turn", info: INFO.turn, off: d ? null : "it is part of “Fitted to stations”, which is off", ...to,
+        detail: `${by ? `${Math.abs(by)}° ${by > 0 ? "clockwise" : "anticlockwise"}` : "No turn at this wind"}: ${at.turn}` });
+    }
   }
   return steps;
 }

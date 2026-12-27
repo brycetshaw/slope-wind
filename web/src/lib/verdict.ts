@@ -14,7 +14,7 @@
 
 import { atTime } from "./met";
 import { matchOf, type Match, type Spot } from "./spots"; // spots imports windWord back; both only at call time
-import { agreement, agreementText, counting, modelValuesAt, notCounted, uncountedPeak, VERY_GUSTY_FROM, type ModelValue } from "./spread";
+import { agreement, agreementText, counting, modelValuesAt, notCounted, splitText, uncountedPeak, VERY_GUSTY_FROM, type ModelValue } from "./spread";
 import { nights } from "./sun";
 import type { ChartSeries } from "./types";
 import { fmtSpeed, unitLabel } from "./units";
@@ -95,6 +95,8 @@ export interface Verdict {
   uncountedGust: number | null;
   /** Direction the wind blows from (degrees), in the middle model. */
   from: number;
+  /** The models that have it from somewhere else, in words (lib/spread splitText), or null. */
+  split: string | null;
   suits: Suits;
   /** Models with a wind, and how many of them have gusts. */
   models: number;
@@ -143,7 +145,7 @@ export function verdict(values: readonly Pick<ModelValue, "speed" | "from" | "gu
     : wind.agree ? `Models disagree on ${gustText}` : `${agreementText(wind)}, ${gustText}`;
 
   return {
-    word, speed: mid.speed, gusty: gustyOf(mid.speed, gust), outlier: outlierOf(mid.speed, hi), lo, hi, gust, gustLo, uncountedGust: shown.length ? Math.max(...shown) : null, from: mid.from, suits, models: vals.length, gustModels: gusts.length,
+    word, speed: mid.speed, gusty: gustyOf(mid.speed, gust), outlier: outlierOf(mid.speed, hi), lo, hi, gust, gustLo, uncountedGust: shown.length ? Math.max(...shown) : null, from: mid.from, split: splitText(vals, mid), suits, models: vals.length, gustModels: gusts.length,
     confidence, confidenceText, sky,
     great: isGoodWind(word) && greatWind(top) && fits(suits) && sky === "sunny" && !tooGustyForGreat(gust) && backers * 2 >= vals.length,
   };
