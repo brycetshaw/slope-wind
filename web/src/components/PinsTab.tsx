@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { SpotState } from "../hooks/useSpotSeries";
 import type { PinsApi } from "../hooks/usePins";
-import type { Gusty, Word } from "../lib/verdict";
+import type { Gusty, Suits, Word } from "../lib/verdict";
 import { gustsText, spotVerdict, type SpotVerdict } from "../lib/spotsummary";
-import { GustBadge } from "./SpotSummary";
+import { GustBadge, SUITS } from "./SpotSummary";
 import type { SetSettings } from "../hooks/useSettings";
 import { SlopeDiagram } from "./SlopeDiagram";
 import { compass, facing } from "../lib/data";
@@ -125,7 +125,7 @@ function DirEditor({ spot, onSave, onClose }: { spot: Spot; onSave: (patch: PinE
 const MARK = ["★", "✓", "–"] as const;
 
 /** What a pinned-time cell shows: a tier, null (no data for the model then) or undefined (loading). */
-type Cell = { tier: Tier; word: Word; gusty: Gusty | null } | null | undefined;
+type Cell = { tier: Tier; word: Word; suits: Suits; gusty: Gusty | null } | null | undefined;
 
 /** One cell per pinned time: ★ good from a best direction, ✓ good, – not, ? no data; … while loading; ! gusty. */
 function PinnedCols({ times, at }: { times: number[]; at: (t: number) => Cell }) {
@@ -133,7 +133,7 @@ function PinnedCols({ times, at }: { times: number[]; at: (t: number) => Cell })
     <span className="pt-cols">
       {times.map((t, i) => {
         const k = at(t);
-        const what = `${pinLabel(t)}: ${k === undefined ? "loading" : k === null ? "no data" : `${k.word}${k.tier === 2 ? ", not good here" : k.tier === 0 ? ", best direction" : ""}${k.gusty ? `, ${k.gusty.toLowerCase()}` : ""}`}`;
+        const what = `${pinLabel(t)}: ${k === undefined ? "loading" : k === null ? "no data" : `${k.word}, ${SUITS[k.suits][1]}${k.gusty ? `, ${k.gusty.toLowerCase()}` : ""}`}`;
         return <span key={t} className={`pt-c${k == null ? (k === null ? " nd" : " ld") : ` g${k.tier}`}`} title={what} aria-label={what}>
           {pinLetter(i)}{k === undefined ? "…" : k === null ? "?" : MARK[k.tier]}{k?.gusty && <b className="pt-gust">!</b>}</span>;
       })}
@@ -232,8 +232,9 @@ export function PinsTab({ hidden, api, spots, views, bearing, range, s, set, dis
   const across = pt.length > 0;
   let ranked = across ? rankAcross(spots, pt, windThen, windNow)
     : rankSpots(spots, windNow).map((r) => ({ ...r, good: r.tier < 2 ? 1 : 0 }));
-  // while series load, rows keep their last place and group (no jumping), new spots last: they move once all are in,
-  // or once after LOAD_WAIT_MS with what is there
+  // while series load, rows keep their last place and group (no jumping as files arrive), new spots last: they move once
+  // all are in, or once after LOAD_WAIT_MS with what is there. Another time or level is ranked at once, and no row is
+  // in a good group without an answer that is good.
   const complete = spots.every((p) => states.get(p.id) !== undefined);
   const waiting = !hidden && shown && !complete;
   const [late, setLate] = useState(false);
@@ -242,17 +243,17 @@ export function PinsTab({ hidden, api, spots, views, bearing, range, s, set, dis
     const id = setTimeout(() => setLate(true), LOAD_WAIT_MS);
     return () => clearTimeout(id);
   }, [waiting]);
-  const last = useRef<{ ids: string[]; good: ReadonlySet<string> }>({ ids: [], good: new Set() });
+  const asked = [s.t, pt.join(), s.level, s.wn].join("|");
+  const last = useRef<{ asked: string; ids: string[]; good: ReadonlySet<string> }>({ asked: "", ids: [], good: new Set() });
   const lateRanked = useRef(false);
-  if (complete) lateRanked.current = false;
-  if (!complete && (!late || lateRanked.current)) {
+  if (!complete && asked === last.current.asked && (!late || lateRanked.current)) {
     const { ids, good: was } = last.current;
     const order = [...byId.keys()];
     const at = (id: string) => { const i = ids.indexOf(id); return i < 0 ? ids.length + order.indexOf(id) : i; };
-    ranked = ranked.map((r) => ({ ...r, good: was.has(r.spot.id) ? 1 : 0 })).sort((a, b) => at(a.spot.id) - at(b.spot.id));
+    ranked = ranked.map((r) => ({ ...r, good: was.has(r.spot.id) ? r.good : 0 })).sort((a, b) => at(a.spot.id) - at(b.spot.id));
   } else {
-    lateRanked.current = !complete;
-    last.current = { ids: ranked.map((r) => r.spot.id), good: new Set(ranked.filter((r) => r.good > 0).map((r) => r.spot.id)) };
+    lateRanked.current = !complete && late;
+    last.current = { asked, ids: ranked.map((r) => r.spot.id), good: new Set(ranked.filter((r) => r.good > 0).map((r) => r.spot.id)) };
   }
   const good = ranked.filter((r) => r.good > 0);
   const others = ranked.filter((r) => r.good === 0);
@@ -260,7 +261,7 @@ export function PinsTab({ hidden, api, spots, views, bearing, range, s, set, dis
     times: pt,
     at: (t: number): Cell => {
       const a = windThen(spot.id, t);
-      return a && { tier: tierOf(spot, a), word: a.word, gusty: a.gusty };
+      return a && { tier: tierOf(spot, a), word: a.word, suits: a.suits, gusty: a.gusty };
     },
   } : null);
   const failed = (id: string) => { const state = states.get(id); return state === "error" || !!state?.failed; };

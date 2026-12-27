@@ -16,11 +16,12 @@ import { useDismissed } from "../hooks/useDismissed";
 import { flushSettingsUrl, useSettings } from "../hooks/useSettings";
 import { useThrottled } from "../hooks/useThrottled";
 import { useSpotSeries } from "../hooks/useSpotSeries";
-import { spotVerdict } from "../lib/spotsummary";
+import { dirsAt, spotVerdict } from "../lib/spotsummary";
+import { cardInfo } from "../lib/glyph";
 import type { PinView } from "./PinsTab";
 import { terrainView, useTerrainPyramid } from "../hooks/useTerrain";
 import { keyTimes, stepKey } from "../lib/keytimes";
-import { aspectOf, bracket, clampTime, hourlyTimes, terrainPoint, toNorm } from "../lib/data";
+import { bracket, clampTime, hourlyTimes, terrainPoint, toNorm } from "../lib/data";
 import { prefetch } from "../lib/frames";
 import { sampleField } from "../lib/tiles";
 import { latestOnly } from "../hooks/latestOnly";
@@ -29,7 +30,7 @@ import { atLevel, classify } from "../lib/snow";
 import { dayStart } from "../lib/chart";
 import { thisHour } from "../lib/format";
 import { applyBase, arrowFeatures, nearbyName, setArrows, setDataBounds, syncRelief } from "../lib/map";
-import { describeRun, glyphInfo, spotFits, type WindCtx } from "../lib/point";
+import { describeRun, spotFits } from "../lib/point";
 import { pinsOnMap } from "../lib/pins";
 import { PROV_GAP_PX, SITES, mapSites, pinName, type ProvSite } from "../lib/provisional";
 import { mergeSpots, type Spot } from "../lib/spots";
@@ -165,14 +166,11 @@ function Main() {
 
   // ---------------------------------------------------------------- wind on the map
   const snowView = s.comp === 2;
-  // the tiles to load: the view's, and those under the opened point and (while their list is open) the pins
+  // the tiles to load: the view's, and those under the opened point (for its snow class)
   const pinsShown = tab === "pins" && !collapsed;
   // the shared pins and the provisional sites that aren't one of them, as one list
   const spots = useMemo(() => mergeSpots(pins, SITES, dismissed), [pins, dismissed]);
-  const points = useMemo(() => [
-    ...(modelPoint ? [[modelPoint.lng, modelPoint.lat] as const] : []),
-    ...(pinsShown ? spots.map((p) => [p.lng, p.lat] as const) : []),
-  ], [modelPoint, pinsShown, spots]);
+  const points = useMemo(() => (modelPoint ? [[modelPoint.lng, modelPoint.lat] as const] : []), [modelPoint]);
   const need = useNeed(map, ready, view, manifest, points);
   const wind = useWind(manifest, s.a, s.b, s.compare !== "off" && !snowView, tMap, need);
   // the model of the wind on screen: its fit and label go with it until the next model's frame is in
@@ -249,8 +247,6 @@ function Main() {
   }, [map, ready, s.arrows, wind, manifest, choice, globalFit, coarse, view]);
 
   // ---------------------------------------------------------------- spots: the point view and pins
-  const windCtx = useMemo<WindCtx>(() => ({ manifest, frame: wind?.A ?? null, choice, flatDeg: s.flatDeg, fit: globalFit }),
-    [manifest, wind, choice, s.flatDeg, globalFit]);
   // The pins drawn: in view and thinned like the stations; cards only when zoomed in and apart.
   // Their terrain is the 30 m the point view shows, at any zoom (hooks/queries usePinTerrain, lib/pinterrain): kept
   // from earlier visits, else one small file, else that pin's own tile for those drawn (or listed); a pin's card
@@ -261,21 +257,19 @@ function Main() {
   const pinsActive = useMemo(() => new Set((pinsShown ? spots : pinsDrawn.shown).map((p) => p.id)), [spots, pinsShown, pinsDrawn]);
   const pinData = usePinData(manifest, spots, s.a, tMap, pinsActive);
   const wnFile = useWindNinja();
+  const answerT = Number.isFinite(s.t) ? s.t : Date.now();
   // the pins' wind, as their spot views have it: every model's series for those drawn (and, with the list open, all
   // spots), read once the map's own wind is in
   const seriesSpots = useMemo(() => spots.filter((p) => pinsActive.has(p.id)), [spots, pinsActive]);
   const { states: spotStates } = useSpotSeries(manifest, seriesSpots, (id) => pinData.get(id)?.terrain, choice, wind !== null, { cloud: false });
-  const answerT = Number.isFinite(s.t) ? s.t : Date.now();
   const pinViews = new Map<string, PinView>();
   for (const p of spots) {
     const d = pinData.get(p.id);
     if (!d) continue;
-    const t = d.terrain, state = spotStates.get(p.id);
+    const state = spotStates.get(p.id);
     const answer = state === "error" ? null : state && spotVerdict(state.series, p, answerT);
-    pinViews.set(p.id, { terrain: t, info: {
-      slope: t?.slope ?? 0, elev: t?.elev ?? 0, flat: !t || t.slope < s.flatDeg, aspect: t ? aspectOf(t) : 0, wx: d.wx, answer,
-      wind: answer ? { from: answer.from, speed: answer.speed, up: answer.up ?? 0, cross: answer.cross ?? 0 } : null,
-    } });
+    const failed = state === "error" || !!state?.failed;
+    pinViews.set(p.id, { terrain: d.terrain, info: cardInfo(d.terrain, s.flatDeg, answer, d.wx, failed) });
   }
 
   /** Open the point view; name (a provisional site's) is offered as the pin name. */
@@ -343,7 +337,6 @@ function Main() {
   const suspect = station ? suspectAt(qc, String(station.id), Number.isFinite(s.t) ? s.t : Date.now()) : null;
   const decoupled = station ? decoupledAt(dcpl, String(station.id), Number.isFinite(s.t) ? s.t : Date.now()) : false;
   const stationSuspect = useCallback((t: number) => suspectAt(qc, String(point?.stationId), t), [qc, point?.stationId]);
-  const pointFit = pointFits?.[drawn] ?? null;
   // 0.38: the station's newest reading, for the latest-reading correction (none when stale or flagged by QC)
   const [minute, setMinute] = useState(0);  // a reading ages while the tab stays open: look again every minute
   useEffect(() => { const id = setInterval(() => setMinute((m) => m + 1), 60_000); return () => clearInterval(id); }, []);
@@ -359,7 +352,6 @@ function Main() {
   const gapKey = modelPoint ? (modelPoint.pinId ? `pin:${modelPoint.pinId}` : modelPoint.stationId != null ? `st:${modelPoint.stationId}` : null) : null;
   const gapFileAll = useGap(gapKey);
   const gapFile = gapFileAll && gapRelevant(gapFileAll.site) ? gapFileAll : null;
-  const pointInfo = useMemo(() => (modelPoint ? glyphInfo(windCtx, modelPoint.terrain, modelPoint.nx, modelPoint.ny, wnAvail?.[drawn] ?? null, pointFit) : null), [modelPoint, windCtx, wnAvail, pointFit, drawn]);
   const pointSnow = useMemo(() => {
     const point = modelPoint;
     if (!snowView || !snow || !point) return null;
@@ -369,6 +361,11 @@ function Main() {
     const p = atLevel(qp, point.terrain.elev, choice, globalFit);
     return classify(q, p, point.terrain);
   }, [snowView, snow, modelPoint, choice, globalFit]);
+  // the opened point's marker, where it isn't a pin's: the answer its spot view gives, from the same series
+  const cursorAnswer = !modelPoint || seriesQ.isFetching ? undefined
+    : baseSeries ? spotVerdict(baseSeries, { lat: modelPoint.lat, lng: modelPoint.lng, ...dirsAt(pin, modelPoint.lat, modelPoint.lng) }, answerT)
+    : seriesQ.isError ? null : undefined;
+  const cursorFailed = seriesQ.isError || !!(seriesQ.missing?.wind.length || seriesQ.missing?.gust.length);
   const spotWx = useMemo(() => modelPoint && { nx: modelPoint.nx, ny: modelPoint.ny, elev: modelPoint.terrain.elev }, [modelPoint]);
   // the point view shows one manifest: its weather and run names follow the series on screen
   const shownManifest = seriesQ.manifest ?? manifest;
@@ -524,7 +521,7 @@ function Main() {
         <StationDetail key={`st-${point.id}`} st={station} pin={pin} suspectAt={stationSuspect} s={s} t={now} setTime={setTime}
           onForecast={manifest?.terrain ? openForecast : null} opening={opening === point.id} returned={!!point.returned} onClose={requestClose} />
       )}
-      {modelPoint && pointInfo && (
+      {modelPoint && (
         <Detail key={modelPoint.id} point={modelPoint} onBack={station ? closeForecast : null} pin={pin} station={station} nowWhy={readingSt.why} suspect={suspect} decoupled={decoupled} snow={pointSnow} wnTables={wnAvail} fits={pointFits} wx={pointWxAll} runOf={runOf}
           day={point!.day} onDay={openDay} dayBack={dayBack}
           gap={gapFile} bearing={bearing} labels={labels} s={s} set={set} series={baseSeries} loading={loading} failed={seriesQ.isError} missing={seriesQ.missing} oldSince={seriesQ.oldSince} setTime={setTime}
@@ -543,9 +540,9 @@ function Main() {
           </MapMarker>
         );
       })}
-      {map && modelPoint && pointInfo && !pin && (
+      {map && modelPoint && !pin && (
         <MapMarker key={`cursor-${modelPoint.id}`} map={map} lng={modelPoint.lng} lat={modelPoint.lat} className="glyph-marker cursor">
-          <GlyphMarkerBody info={{ ...pointInfo, wx: pointWx }} bearing={bearing} range={[s.smin, s.scale]} />
+          <GlyphMarkerBody info={cardInfo(modelPoint.terrain, s.flatDeg, cursorAnswer, pointWx, cursorFailed)} bearing={bearing} range={[s.smin, s.scale]} />
         </MapMarker>
       )}
       {map && provOnMap.map((site) => <ProvMarker key={site.id} map={map} site={site} onClick={(x) => openProv(x, null)} />)}

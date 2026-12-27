@@ -8,12 +8,11 @@
 // Drawn north-up, then turned by the map's bearing so it stays true when the map rotates.
 // Geometry here; components/Glyph.tsx draws it.
 
-import { compass } from "./data";
-import { beaufort, beaufortName } from "./beaufort";
+import { aspectOf, compass } from "./data";
 import { weatherText } from "./met";
 import { arrowColor, offUpslope } from "./slopecolor";
 import { gustsText, type SpotVerdict } from "./spotsummary";
-import type { GlyphInfo, SlopeWind } from "./types";
+import type { GlyphInfo, PointWx, SlopeWind, Terrain } from "./types";
 import { speedText } from "./units";
 
 export const GLYPH_SIZE = 72;
@@ -39,7 +38,7 @@ export interface GlyphShapes {
 export type WindRange = readonly [min: number, full: number];
 
 /** `range` defaults to the app's default settings. */
-export function glyphShapes(info: CardInfo, mapBearing = 0, range: WindRange = [15, 40]): GlyphShapes {
+export function glyphShapes(info: Pick<CardInfo, "slope" | "flat" | "aspect" | "wind">, mapBearing = 0, range: WindRange = [15, 40]): GlyphShapes {
   const [nx, ny] = dirVec(-mapBearing);
   const north = { x1: C + nx * (RING - 4), y1: C + ny * (RING - 4), x2: C + nx * RING, y2: C + ny * RING };
   let fall: string | null = null;
@@ -69,11 +68,20 @@ export function glyphShapes(info: CardInfo, mapBearing = 0, range: WindRange = [
   return { north, fall, arrow };
 }
 
-/** A pin's card carries `answer` (lib/spotsummary spotVerdict, the middle of all models; its wind is `wind`): undefined
- * while loading, null without data. The cursor has none: its wind is the map's model. */
+/** A pin's card, or the marker of an opened point. `answer` is the spot view's (lib/spotsummary spotVerdict, the middle
+ * of all models; its wind is `wind`): undefined while loading, null without data. `failed`: the forecast, or part of
+ * it, couldn't be read. */
 export interface CardInfo extends Omit<GlyphInfo, "wind"> {
   wind: Pick<SlopeWind, "from" | "speed" | "up" | "cross"> | null;
-  answer?: SpotVerdict | null;
+  answer: SpotVerdict | null | undefined;
+  failed: boolean;
+}
+
+export function cardInfo(t: Terrain | null, flatDeg: number, answer: SpotVerdict | null | undefined, wx: PointWx | null, failed: boolean): CardInfo {
+  return {
+    slope: t?.slope ?? 0, elev: t?.elev ?? 0, flat: !t || t.slope < flatDeg, aspect: t ? aspectOf(t) : 0, wx, answer, failed,
+    wind: answer ? { from: answer.from, speed: answer.speed, up: answer.up ?? 0, cross: answer.cross ?? 0 } : null,
+  };
 }
 
 /** Text lines for the cursor / pin label. */
@@ -81,18 +89,18 @@ export function glyphText(info: CardInfo): string[] {
   const lines: string[] = [];
   const w = info.wind;
   const from = w ? `from ${compass(w.from)} · ` : "";
-  const card = "answer" in info, a = info.answer;
-  if (card && a === undefined) lines.push("loading…");
-  else if (a) {
+  const a = info.answer;
+  if (!a) lines.push(info.failed ? "couldn’t load" : a === undefined ? "loading…" : "no wind data");
+  else {
     lines.push(`${a.word} · ${speedText(a.speed)}`);
     lines.push(`${gustsText(a) ?? "gusts not known"}${a.gusty ? ` · ${a.gusty.toLowerCase()}` : ""}`);
-  } else lines.push(w ? `${speedText(w.speed)} · ${beaufortName(w.speed)} (${beaufort(w.speed)})` : "no wind data");
+  }
   if (info.flat) {
     lines.push(`${from}flat · ${Math.round(info.elev)} m`);
   } else {
     lines.push(`${from}${Math.round(info.slope)}° ${compass(info.aspect)}-facing`);
   }
-  if (a) lines.push("wind: middle of all models");
+  if (a) lines.push(`wind: middle of all models${info.failed ? " · data missing" : ""}`);
   const wx = weatherText(info.wx);
   // NB: with cloud data wx[2] is the cloud line, not the 24 h precipitation (behaviour kept from v0.7.0)
   if (wx) lines.push(`${wx[0]} · ${wx[2].replace("next 24 h: ", "24 h: ")}`);

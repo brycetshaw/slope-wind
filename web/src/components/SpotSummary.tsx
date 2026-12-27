@@ -22,7 +22,7 @@ const HOUR = 3600e3;
 const hourText = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, hour: "numeric" });
 const nextDay = (d: number) => hoursOfDay(d).at(-1)! + HOUR;
 
-const SUITS: Record<Suits, [mark: string, text: string]> = {
+export const SUITS: Record<Suits, [mark: string, text: string]> = {
   preferred: ["✓", "preferred direction"],
   acceptable: ["✓", "direction works"],
   not: ["✕", "wrong direction"],

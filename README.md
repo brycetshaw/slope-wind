@@ -65,7 +65,7 @@ more than 36). The overview's grid starts at the grid's north-west corner
 and is `ovnx·4` cells wide, so when nx or ny isn't a multiple of 4 it reaches a little past the
 grid's edge and every full box sits exactly over its cells. The tiles are put into a full-size wind
 texture (`texSubImage2D`) with a mask: cells not loaded draw transparent, never as calm. The point
-view, pins (while their list is open) and the snow class at a point read full-resolution tiles,
+view and the snow class at a point read full-resolution tiles,
 loaded on demand. Prefetching the next hours fetches only the view's tiles. Today's area is 3×3
 tiles, so it always draws at full resolution, pixel for pixel as before (checked on cube against
 the live site). Per model-hour a full view costs about the same as the old single file (~118 KB gz
@@ -308,7 +308,8 @@ Push to `main` builds `:latest`; tag `vX.Y.Z` builds `:X.Y.Z`. The homelab repo'
   "Add to pins" makes a shared pin, "Bad idea" hides it in this browser's localStorage, with undo). A site that is
   dismissed, or within 1 km or has the same name as a pin, isn't listed separately. A compass badge shows the directions
   a spot works in (lit) and the really good ones (bright), with a needle for the wind then.
-  **One answer per spot:** the list rows, the pinned-time cells and the pin cards on the map give the same word, speed,
+  **One answer per spot:** the list rows, the pinned-time cells, the pin cards on the map and the marker of any other
+  opened point give the same word, speed,
   direction and gust as the spot view (`web/src/lib/spotsummary.ts` `spotVerdict`): the middle of all models that count
   that day, on the series the point view builds (each model's fit, a pin's reference station or valley turn, WindNinja),
   with the highest model gust. It is not the map's selected model, which still colours the map. Spots with good wind
@@ -322,7 +323,8 @@ Push to `main` builds `:latest`; tag `vX.Y.Z` builds `:X.Y.Z`. The homelab repo'
   Not verified spots: Jasper bans land kiting, Banff/Yoho/Kootenay need a check.
   Every model's series (`series/`, as the Outlook reads them) is read after the map's own wind, for the pins drawn on
   the map, and for all spots once the list is open; a row or card says "loading…" until its own is in. The list keeps
-  its order until all are in (8 s at most), so rows move once.
+  its order until all are in (8 s at most), so rows move once;
+  another time or level is ranked at once.
 - Outlook tab (URL `tab=outlook`): pinned spots as rows (provisional sites behind a checkbox), the next 10 days as
   columns. A cell is the verdict of that day's best daylight stretch, judged and worded as the spot view's day strip
   (`web/src/lib/spotsummary.ts` `judgeDay`; today from this hour on, "over" once no daylight is left) on

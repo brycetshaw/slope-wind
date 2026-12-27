@@ -1,8 +1,9 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
-import type { AxisFile, CalibFile } from "./calib";
+import { emptyTune, type AxisFile, type CalibFile } from "./calib";
 import { indexModels, toNorm } from "./data";
-import { glyphText } from "./glyph";
-import { spotFiles, spotSeries } from "./outlook";
+import { cardInfo, glyphText } from "./glyph";
+import { builtSeries } from "../hooks/useSpotSeries";
+import { spotFiles } from "./outlook";
 import { choiceOf } from "./pipeline";
 import { pointSeries, spotFits } from "./point";
 import { mergeSpots } from "./spots";
@@ -145,19 +146,20 @@ describe("spotVerdict: the list row, the pin card and the spot view give one ans
   it("matches word, speed, direction and gust across the two ways the series are built", async () => {
     vi.stubGlobal("fetch", async (url: string) => new Response(bytes(url) as BodyInit));
     const [nx, ny] = toNorm(lng, lat), choice = choiceOf(3, false);
-    const fits = spotFits(manifest, { lat, lng, terrain, pinId: "p", stationId: null }, pin, stations, calib, null, axes, null);
-    // the list and the cards (hooks/useSpotSeries)
+    const fits = spotFits(manifest, { lat, lng, terrain, pinId: "p", stationId: null }, pin, stations, calib, emptyTune(), axes, null);
+    // the list and the cards: what hooks/useSpotSeries builds from the files, given only what the hook is given
     const f = spotFiles(manifest, Object.keys(WINDS), nx, ny, false, bytes);
     expect(f.state).toBe("ready");
     const spot = mergeSpots([pin])[0]!;
-    const list = spotVerdict(spotSeries(manifest, f.build(), terrain, choice, null, fits), spot, at, at)!;
+    const built = builtSeries(manifest, f.build(), spot, terrain, choice, { stations, calib, tune: emptyTune(), axes, wnFile: null });
+    const list = spotVerdict(built, spot, at, at)!;
     // the spot view (lib/point pointSeries), which knows the directions through dirsAt
     const { series } = await pointSeries(manifest, nx, ny, terrain, choice, null, null, fits);
     const view = spotVerdict(series, { lat, lng, ...dirsAt(pin, lat, lng) }, at, at)!;
     const shown = (v: typeof list) => [v.word, Math.round(v.speed), Math.round(v.from), Math.round(v.gust!)];
     expect(shown(list)).toEqual(shown(view));
     // the card shows the same answer
-    expect(glyphText({ slope: 10, elev: 1700, flat: false, aspect: 180, wind: null, answer: list }).slice(0, 2))
+    expect(glyphText(cardInfo(terrain, 4, list, null, false)).slice(0, 2))
       .toEqual([`${view.word} · ${Math.round(view.speed)} km/h`, expect.stringContaining(`gusts ${Math.round(view.gust!)}`)]);
     // the middle model (RDPS, 25 km/h, turned toward the valley), and the outlier's gusts
     expect(fits.hrdps!.ref).toBeTruthy();
