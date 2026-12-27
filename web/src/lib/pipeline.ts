@@ -338,7 +338,7 @@ function conflict(a: CorrId, b: CorrId, spot: Spot): string | null {
 }
 
 /** What the WindNinja switch says on the Fitted level, where `resolve` decides without it (pipeline.spec holds that). */
-export const WN_IDLE = "This switch changes nothing while “Fitted to stations” is on: the fit takes priority, as using both would count the terrain twice. Only stations whose own fit was made on WindNinja’s wind use it, and they always do.";
+export const WN_IDLE = "This switch changes nothing while “Fitted to stations” is on: that level uses each model’s fit, or a simpler wind where it has none. WindNinja is part of it only at stations whose own fit was made on WindNinja’s wind, and at pins that use such a station, and there it is always on.";
 
 /** The corrections that run, and why each listed one doesn't. `force` switches one on (for "would give"). */
 function resolve(choice: Choice, spot: Spot, force?: CorrId): { act: Set<CorrId>; why: Partial<Record<CorrId, string>> } {

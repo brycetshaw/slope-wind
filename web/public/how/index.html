@@ -556,7 +556,7 @@ w = wmax · smoothstep((elev − lo) / (hi − lo))</div>
   <li>Run 16 times, wind from 0°, 22.5°, … at 10 m/s (10 m height, "domain average" start, grass roughness).</li>
   <li>Keep, at the site, the <b>speed ratio</b> (output ÷ 10 m/s) and the <b>turn</b> (degrees). About 25 s per site in total.</li>
   <li>Also keep the <b>mean speed over boxes</b> the size of each model's grid cell around the site (2.5, 3 and 10 km, and the whole 12 km domain).</li>
-  <li>In the browser, the model's 10 m wind at any hour is multiplied by the ratio for its direction (interpolated between table entries) and turned. Because the solver is linear, one reference speed serves all speeds. It replaces the height blend (Lesson 7) rather than multiplying it: the ratio is the terrain's speed-up of the surface wind, and applied to the 700 hPa wind it counts the ridge twice (version 0.15.0 briefly did, and put Lookout at 120 km/h against 23 measured). The point view lists each step with what it changed, and WindNinja can be switched off there.</li>
+  <li>In the browser, the model's 10 m wind at any hour is multiplied by the ratio for its direction (interpolated between table entries) and turned. Because the solver is linear, one reference speed serves all speeds. It replaces the height blend (Lesson 7) rather than multiplying it: the ratio is the terrain's speed-up of the surface wind, and applied to the 700 hPa wind it counts the ridge twice (version 0.15.0 briefly did, and put Lookout at 120 km/h against 23 measured). The point view lists each step with what it changed, and WindNinja can be switched off there (except on the Fitted level, the default, where its switch changes nothing: Lesson 7).</li>
  </ol>
  <figure>
   <div class="chips" id="wchips"></div>
