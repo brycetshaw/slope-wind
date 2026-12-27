@@ -152,7 +152,7 @@ export function CorrectionsModal({ s, set, calib, fit: mapFit, modelLabel: mapLa
               <div style={{ margin: "2px 0 0 24px", fontSize: 12.5 }}>
                 {h && <HereLine id={r.id} h={h} ctx={here!} model={model!.key} />}
                 <div style={h ? { color: "var(--text-2)" } : undefined}>{r.what}</div>
-                {(r.score || r.note) && <div style={{ color: "var(--text-2)" }}>{r.score}{r.note ? ` ${r.note}` : ""}</div>}
+                {(r.score || r.note) && <div style={{ color: "var(--text-2)" }}>{renderUnits(r.score ?? "")}{r.note ? ` ${r.note}` : ""}</div>}
               </div>
             </div>
           );
