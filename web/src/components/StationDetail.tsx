@@ -7,14 +7,15 @@ import { compass } from "../lib/data";
 import { TZ, fmtTime } from "../lib/format";
 import { fmtSpeed, uText, unitLabel, type Unit } from "../lib/units";
 import type { Settings } from "../lib/settings";
-import { OBS_WINDOWS, agoLabel, dailyNewSnow, fmtObsWind, depthChange, fmtSince, lastWith, newSnow, notReported, precipWindow, reports, rowAt, windowEnd, type ObsField } from "../lib/stations";
+import { OBS_WINDOWS, OLD_AFTER, agoLabel, dailyNewSnow, fmtObsWind, depthChange, fmtSince, lastWith, newSnow, notReported, precipWindow, reports, rowAt, snowDepth, windowEnd, type ObsField } from "../lib/stations";
 import type { Pin, Station } from "../lib/types";
 import { Chart } from "./Chart";
 import { useHeightVar } from "./TimeBar";
+import "./stations.css";
 
 const HOUR = 3600e3;
 /** A feed this far behind has probably stopped. */
-const QUIET = 3 * HOUR;
+const QUIET = OLD_AFTER;
 
 interface Props {
   st: Station;
@@ -73,12 +74,12 @@ class KeepPlace extends Component<{ children: React.ReactNode }> {
 function Tile({ st, f, label, newest, now, children }: { st: Station; f: ObsField; label: string; newest: number; now: number; children: (i: number) => React.ReactNode }) {
   const i = lastWith(st, [f]);
   if (i < 0) return null;
-  const behind = newest - st.times[i] > 1.5 * HOUR;
+  const behind = newest - st.times[i] > 1.5 * HOUR, old = now - st.times[i] >= OLD_AFTER;
   return (
-    <div className={behind ? "sd-tile old" : "sd-tile"}>
+    <div className={`sd-tile${behind ? " old" : ""}${old ? " st-old" : ""}`}>
       <span className="k">{label}</span>
       <span className="v">{children(i)}</span>
-      {behind && <span className="sd-warn">{fmtSince(now - st.times[i])}</span>}
+      {(behind || old) && <span className="sd-warn">{fmtSince(now - st.times[i])}</span>}
     </div>
   );
 }
@@ -100,7 +101,7 @@ function Latest({ st, now, suspectAt }: { st: Station; now: number; suspectAt: P
         )}</Tile>
         <Tile st={st} f="temp" label="Temperature" newest={at} now={now}>{(i) => <><b>{num(st.temp![i]!)}</b> °C</>}</Tile>
         <Tile st={st} f="pcp" label={`${st.rain_only ? "Rain" : "Precip"}, hour to ${clock.format(st.times[Math.max(0, lastWith(st, ["pcp"]))])}`} newest={at} now={now}>{(i) => <><b>{num(st.pcp![i]!)}</b> mm</>}</Tile>
-        <Tile st={st} f="hs" label="Snow depth" newest={at} now={now}>{(i) => <><b>{num(st.hs![i]!, 0)}</b> cm</>}</Tile>
+        <Tile st={st} f="hs" label="Snow depth" newest={at} now={now}>{(i) => <><b>{num(snowDepth(st.hs![i]!), 0)}</b> cm</>}</Tile>
         <Tile st={st} f="swe" label="Snow water (SWE)" newest={at} now={now}>{(i) => <><b>{num(st.swe![i]!, 0)}</b> mm</>}</Tile>
       </div>
       {why && <div className="sd-warn" title="Left out of the fits and the scores (station QC)">Wind sensor suspect ({why})</div>}
@@ -164,7 +165,7 @@ function Totals({ st, now }: { st: Station; now: number }) {
           )}
         </tbody>
       </table>
-      {hs && <p className="hint">Net change: between the medians of the three or more readings nearest each end, so one wild reading doesn't count. New snow: the rises in the depth, wild readings dropped and 1 cm of jitter ignored, so snow that has since settled still counts.</p>}
+      {hs && <p className="hint">Net change: between the medians of the three or more readings nearest each end, so one wild reading doesn't count. New snow: the rises in the depth, wild readings dropped and rises of 1.5 cm or less ignored as jitter, so snow that has since settled still counts.</p>}
       {pcp && st.rain_only && <p className="hint warn">This gauge measures rain and under-reads snow. A 0 in freezing weather doesn't mean it was dry.</p>}
     </section>
   );
@@ -189,7 +190,7 @@ function NewSnowBars({ st, now }: { st: Station; now: number }) {
 /** Every chart for which the station has readings, over the days kept. */
 const Charts = memo(function Charts({ st, hour, t, setTime, band }: { st: Station; hour: number; t: number; setTime: (t: number) => void; band: string | null; u: Unit }) {
   const end = Math.max(hour, st.times[st.times.length - 1] ?? 0), start = end - 168 * HOUR;
-  const series = useMemo(() => [stationReadings(st, start)], [st, start]);
+  const series = useMemo(() => [stationReadings({ ...st, hs: st.hs?.map((v) => (v == null ? v : snowDepth(v))) }, start)], [st, start]);
   const sun = useMemo(() => ({ lat: st.lat, lng: st.lng }), [st]);
   return (
     <div id="chart">
@@ -227,7 +228,7 @@ const Day = memo(function Day({ st, label, rows, sel, has, gapH, suspectAt, u }:
           <tr className={i === sel ? "sel" : undefined} aria-current={i === sel ? "time" : undefined}>
             <th scope="row">{clock.format(st.times[i])}</th>
             {COLS.map(({ f, fmt }, c) => {
-              const v = st[f]?.[i];
+              const raw = st[f]?.[i], v = f === "hs" && raw != null ? snowDepth(raw) : raw;
               return has[c] ? <td key={f} className={why && c < 3 ? "sd-warn" : undefined} title={why && c < 3 ? `Sensor suspect: ${why}` : undefined}>{v != null ? fmt(v) : f === "pcp" && st.times[i] % HOUR ? "" : "–"}</td>
                 : <td key={f} className="nr" />;
             })}
@@ -287,7 +288,7 @@ function Selected({ st, t, i, now }: { st: Station; t: number; i: number; now: n
   const spd = v("spd"), gust = v("gust"), dir = v("dir"), temp = v("temp"), pcp = v("pcp"), hs = v("hs"), swe = v("swe");
   const bits = [
     spd != null && fmtObsWind(spd, dir, gust),
-    temp != null && `${num(temp)} °C`, pcp != null && `${num(pcp)} mm${st.rain_only ? " rain" : ""}`, hs != null && `${num(hs, 0)} cm snow`, swe != null && `SWE ${num(swe, 0)} mm`,
+    temp != null && `${num(temp)} °C`, pcp != null && `${num(pcp)} mm${st.rain_only ? " rain" : ""}`, hs != null && `${num(snowDepth(hs), 0)} cm snow`, swe != null && `SWE ${num(swe, 0)} mm`,
   ].filter(Boolean);
   return <div className="sd-sel"><b>{fmtReadoutTime(st.times[i])} · {ago(st.times[i])}</b> <span>{bits.join(" · ")}</span></div>;
 }

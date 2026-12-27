@@ -4,7 +4,7 @@
 
 import type { QueryClient } from "@tanstack/react-query";
 import { keyToMs } from "./data";
-import type { Manifest, ModelMeta, StationsFile } from "./types";
+import type { Manifest, ModelMeta, RunRef, StationsFile } from "./types";
 
 /** What else changes on the server while the app is open. Outside services (avalanche bulletins, windgram) keep their own timing. */
 const OTHERS = ["pins", "calib", "qc", "decouple", "axis", "windninja", "gap", "pinFile"] as const;
@@ -22,15 +22,29 @@ export interface Refreshed {
 type What = "a newer forecast" | "newer station readings";
 
 // Newer is judged by the runs and readings themselves: the ingest restamps both files' `updated` on every pass,
-// also when its sources gave it nothing new.
+// also when its sources gave it nothing new. Newer means a later run or reading than was on screen: with nothing on
+// screen yet (the first load) nothing is.
 const PARTS = ["hours", "met", "cloud", "gust"] as const;
-const hasNewRun = (old: Manifest | undefined, m: Manifest | undefined): boolean => !!m && Object.entries(m.models).some(([k, mm]) =>
-  PARTS.some((p) => Object.entries(mm[p] ?? {}).some(([hour, ref]) => String(old?.models[k]?.[p]?.[hour]) !== String(ref))));
+const latestRun = (refs: (RunRef | undefined)[]): string => refs.reduce((a, r) => (r && r[0] > a ? r[0] : a), "");
+const modelRun = (mm: ModelMeta | undefined): string => latestRun(PARTS.flatMap((p) => Object.values(mm?.[p] ?? {})));
+
+function hasNewRun(old: Manifest | undefined, m: Manifest | undefined): boolean {
+  if (!old || !m) return false;
+  const shown = Object.values(old.models).map(modelRun).reduce((a, r) => (r > a ? r : a), "");
+  return Object.entries(m.models).some(([k, mm]) => {
+    const was = old.models[k], newest = modelRun(was) || shown;
+    // an hour that was on screen needs a later run than it had; a new one, a later run than any of the model's
+    return PARTS.some((p) => Object.entries(mm[p] ?? {}).some(([hour, ref]) => ref[0] > (was?.[p]?.[hour]?.[0] ?? newest)));
+  });
+}
 
 const last = (times: number[]): number => times[times.length - 1] ?? -Infinity;
+const newestReading = (f: StationsFile): number => f.stations.reduce((a, s) => Math.max(a, last(s.times)), -Infinity);
 function hasNewReading(old: StationsFile | undefined, f: StationsFile | undefined): boolean {
-  const had = new Map(old?.stations.map((s) => [s.id, last(s.times)]));
-  return !!f?.stations.some((s) => last(s.times) > (had.get(s.id) ?? -Infinity));
+  if (!old || !f) return false;
+  const had = new Map(old.stations.map((s) => [s.id, last(s.times)])), shown = newestReading(old);
+  // a station that wasn't there counts only with a reading later than any that was
+  return f.stations.some((s) => last(s.times) > (had.get(s.id) ?? shown));
 }
 
 function newestRun(m: Manifest | undefined): Refreshed["run"] {
@@ -59,7 +73,7 @@ export async function refreshAll(client: QueryClient, wait = WAIT): Promise<Refr
   const [mOk, sOk] = await Promise.all([ask(client, "manifest", wait), ask(client, "stations", wait)]);
   const [m, s] = files();
   const pick = (forecast: boolean, stations: boolean): What[] => [...(forecast ? ["a newer forecast" as const] : []), ...(stations ? ["newer station readings" as const] : [])];
-  const reading = Math.max(-Infinity, ...(s?.stations ?? []).map((x) => last(x.times)));
+  const reading = s ? newestReading(s) : -Infinity;
   return {
     newer: pick(mOk && hasNewRun(m0, m), sOk && hasNewReading(s0, s)),
     failed: pick(!mOk, !sOk),

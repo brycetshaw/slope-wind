@@ -324,8 +324,17 @@ export function file(updated: string, path: string, length: number): Promise<Uin
   return kept.p;
 }
 
-/** n-channel (default 4) int16 time series at a point from series/{model}/{prefix}{bx}_{by}.bin. */
-async function blockSeries(manifest: Manifest, model: string, nx: number, ny: number, prefix: string, T: number, n = 4): Promise<number[][]> {
+/** What the ingest writes in every plane of a wind or weather hour whose file is missing or damaged. Never a value. */
+const DAMAGED = -32768;
+/** Whether hour t has no real wind ("") or weather ("m") in any of the cells around a point: it is left out. */
+export const damagedHour = (cells: ((t: number, k: number) => number | undefined)[], prefix: string, t: number, n: number): boolean =>
+  (prefix === "" || prefix === "m") && cells.some((c) => Array.from({ length: n }, (_, k) => c(t, k)).includes(DAMAGED));
+
+/**
+ * n-channel (default 4) int16 time series at a point from series/{model}/{prefix}{bx}_{by}.bin. `at` holds the
+ * indices of the hours the channels have values for: all of them but the damaged ones.
+ */
+async function blockSeries(manifest: Manifest, model: string, nx: number, ny: number, prefix: string, T: number, n = 4): Promise<{ ch: number[][]; at: number[] }> {
   const g = manifest.grid;
   const B = manifest.series_block;
   const { cx, cy, wx, wy } = cellPos(g, nx, ny);
@@ -340,22 +349,25 @@ async function blockSeries(manifest: Manifest, model: string, nx: number, ny: nu
     cell(cx, cy), cell(cx + 1, cy), cell(cx, cy + 1), cell(cx + 1, cy + 1),
   ]);
   const out: number[][] = Array.from({ length: n }, () => []);
+  const at: number[] = [];
   for (let t = 0; t < T; t++) {
+    if (damagedHour([c00, c10, c01, c11], prefix, t, n)) continue;
+    at.push(t);
     for (let k = 0; k < n; k++) {
       if (prefix === "g" && Math.min(c00(t, k), c10(t, k), c01(t, k), c11(t, k)) < 0) { out[k].push(-1); continue; }
       out[k].push((c00(t, k) * (1 - wx) + c10(t, k) * wx) * (1 - wy) + (c01(t, k) * (1 - wx) + c11(t, k) * wx) * wy);
     }
   }
-  return out;
+  return { ch: out, at };
 }
 
 /** Bilinear wind series at a normalized mercator point (m/s). */
 export async function seriesAt(manifest: Manifest, model: string, nx: number, ny: number): Promise<WindSeries> {
   const mm = manifest.models[model];
   const s = 1 / manifest.wind_scale;
-  const [u10, v10, u700, v700] = await blockSeries(manifest, model, nx, ny, "", mm.keys.length);
+  const { ch: [u10, v10, u700, v700], at } = await blockSeries(manifest, model, nx, ny, "", mm.keys.length);
   const sc = (a: number[]) => a.map((v) => v * s);
-  return { times: mm.times, u10: sc(u10), v10: sc(v10), u700: sc(u700), v700: sc(v700) };
+  return { times: at.map((i) => mm.times[i]), u10: sc(u10), v10: sc(v10), u700: sc(u700), v700: sc(v700) };
 }
 
 /** Model ground height (m) at a point, from met/{model}/hgt.bin. The ground doesn't change with a new run. */
@@ -372,12 +384,12 @@ export async function modelHeightAt(manifest: Manifest, model: string, nx: numbe
 export async function metSeriesAt(manifest: Manifest, model: string, nx: number, ny: number): Promise<MetSeries | null> {
   const mm = manifest.models[model];
   if (!mm.metKeys?.length) return null;
-  const [[t2, t700, z700, pr], hgt] = await Promise.all([
+  const [{ ch: [t2, t700, z700, pr], at }, hgt] = await Promise.all([
     blockSeries(manifest, model, nx, ny, "m", mm.metKeys.length),
     modelHeightAt(manifest, model, nx, ny),
   ]);
   return {
-    times: mm.metTimes, hgt, z700, precipOk: mm.metPrecipOk,
+    times: at.map((i) => mm.metTimes[i]), hgt, z700, precipOk: mm.metPrecipOk && at.map((i) => mm.metPrecipOk[i]),
     t2: t2.map((v) => v / 100), t700: t700.map((v) => v / 100), prate: pr.map((v) => Math.max(0, v / 100)),
   };
 }
@@ -391,7 +403,7 @@ export function cloudChannels(ch: number[][]): ((number | null)[] | null)[] {
 export async function cloudSeriesAt(manifest: Manifest, model: string, nx: number, ny: number): Promise<CloudSeries | null> {
   const mm = manifest.models[model];
   if (!mm.cloudKeys?.length) return null;
-  const ch = await blockSeries(manifest, model, nx, ny, "c", mm.cloudKeys.length);
+  const { ch } = await blockSeries(manifest, model, nx, ny, "c", mm.cloudKeys.length);
   const [total, low, mid, high] = cloudChannels(ch);
   return { times: mm.cloudTimes, total, low, mid, high };
 }
@@ -400,7 +412,7 @@ export async function cloudSeriesAt(manifest: Manifest, model: string, nx: numbe
 export async function gustSeriesAt(manifest: Manifest, model: string, nx: number, ny: number): Promise<{ times: number[]; gust: (number | null)[] } | null> {
   const mm = manifest.models[model];
   if (!mm.gustKeys?.length) return null;
-  const [g] = await blockSeries(manifest, model, nx, ny, "g", mm.gustKeys.length, 1);
+  const { ch: [g] } = await blockSeries(manifest, model, nx, ny, "g", mm.gustKeys.length, 1);
   const k = 3.6 / manifest.wind_scale;
   return { times: mm.gustTimes, gust: g.map((v) => (v < 0 ? null : v * k)) };
 }

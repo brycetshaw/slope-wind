@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { STATION_MIN_ZOOM, depthChange, dailyNewSnow, depthChange24, fmtObsWind, latestReportLabel, mergeNoWind, newSnow, notReported, obsAt, precipWindow, reports, rowAt, stationSeries, stationsInView, agoLabel } from "./stations";
+import { STATION_MIN_ZOOM, depthChange, dailyNewSnow, depthChange24, fmtObsWind, latestReportLabel, mergeNoWind, newSnow, notReported, obsAt, precipWindow, reports, rowAt, stationSeries, stationsInView, agoLabel, oldReading } from "./stations";
 import { hourOf } from "./format";
 import type { Station } from "./types";
 
@@ -10,6 +10,16 @@ const station = (over: Partial<Station> = {}): Station => ({
   times: [0, 1, 2, 3].map((h) => t0 + h * H),
   spd: [10, null, 20, 30], gust: [15, null, 30, 40], dir: [180, null, 270, 0], temp: [-5, null, -6, -7],
   ...over,
+});
+
+it("gives a reading an age once it is 3 h old at the selected time", () => {
+  const now = t0 + 10 * H + 40 * 60e3, hour = t0 + 10 * H;
+  expect(oldReading(t0 + 8 * H, hour, now)).toBeNull();
+  // under the floored current hour it is judged by the clock: 3 h 40 min old, not 2 h 20
+  expect(oldReading(t0 + 7 * H + 40 * 60e3, hour, now)).toBe("3 h old");
+  expect(oldReading(t0, t0 + 6 * H, now)).toBe("6 h old");
+  // ahead of now nothing is measured: the age is from now, and a fresh reading still isn't the wind then
+  expect(oldReading(t0 + 10 * H, t0 + 24 * H, now)).toBe("40 min ago");
 });
 
 describe("obsAt", () => {

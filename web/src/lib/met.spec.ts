@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accumulate, freezingLevel, pointWeather, precipSummary, snowFraction, tempAt, totals, weatherRange, windowText } from "./met";
+import { accumulate, freezingLevel, pointWeather, precipSummary, snowFraction, tempAt, totals, weatherRange, weatherText, windowText } from "./met";
 import type { MetSeries } from "./types";
 
 const H = 3600e3;
@@ -108,5 +108,15 @@ describe("weather line with partly covered models", () => {
   it("uses only fully covered models, says how many, and never shows a partial sum", () => {
     expect(weatherRange([wx(true, 10), wx(false, 3)])!.at(-1)).toBe("24 h after selected time: 10 cm snow (1 of 2 models)");
     expect(weatherRange([wx(false, 3), wx(false, 4)])!.at(-1)).toBe("24 h after selected time: not enough data");
+  });
+  it("never reads a window it has only part of as dry: at least what fell, else not enough data", () => {
+    expect(weatherText(wx(true, 0))!.at(-1)).toBe("next 24 h: dry");
+    expect(weatherText(wx(false, 0))!.at(-1)).toBe("next 24 h: not enough data");
+    expect(weatherText(wx(false, 3))!.at(-1)).toBe("next 24 h: at least 3.0 cm snow");
+  });
+  it("counts nothing for an hour that is a hole", () => {
+    const times = [0, 1, 2, 3, 5, 6, 7].map((h) => t0 + h * H); // hour 4 left out
+    const w = { times, rain: times.map(() => 0), snow: times.map(() => 1) };
+    expect(totals(w, t0, 7)).toEqual({ rain: 0, snow: 6, covered: false });
   });
 });

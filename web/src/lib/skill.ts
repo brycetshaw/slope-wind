@@ -75,9 +75,9 @@ export const VARIANTS: { key: Variant; label: string; color: string }[] = [
   { key: "10m", label: "10 m", color: "#338ced" },
   { key: "wn", label: "10 m × WindNinja", color: "#00c49a" },
   { key: "700", label: "700 hPa", color: "#e24d8b" },
-  { key: "blend", label: "Blend (app default)", color: "#d28e05" },
+  { key: "blend", label: "Blend", color: "#d28e05" },
   { key: "tuned", label: "Tuned (yours)", color: "#0aac23" },
-  { key: "fitted", label: "Fitted", color: "#9887ef" },
+  { key: "fitted", label: "Fitted (app default)", color: "#9887ef" },
 ];
 export const OBS_COLOR = "#efefef";
 

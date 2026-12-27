@@ -2,7 +2,7 @@
 // model file read once and shared by the spots in its block, and the order of the rows.
 
 import { dayStart, hoursOfDay } from "./chart";
-import { cellPos, cloudChannels, retryAfter } from "./data";
+import { cellPos, cloudChannels, damagedHour, retryAfter } from "./data";
 import { dirsAt, judgeDay } from "./spotsummary";
 import type { Spot } from "./spots";
 import { nights } from "./sun";
@@ -87,7 +87,7 @@ export function blockQuery(updated: string, b: Block, read: (path: string) => Pr
 }
 
 /** lib/data's blockSeries over files already read (outlook.spec holds them equal). */
-function blockValues(manifest: Manifest, read: Read, model: string, nx: number, ny: number, prefix: string, T: number, n: number): number[][] {
+function blockValues(manifest: Manifest, read: Read, model: string, nx: number, ny: number, prefix: string, T: number, n: number): { ch: number[][]; at: number[] } {
   const B = manifest.series_block;
   const { cx, cy, wx, wy } = cellPos(manifest.grid, nx, ny);
   const cell = (x: number, y: number) => {
@@ -97,13 +97,16 @@ function blockValues(manifest: Manifest, read: Read, model: string, nx: number, 
   };
   const c00 = cell(cx, cy), c10 = cell(cx + 1, cy), c01 = cell(cx, cy + 1), c11 = cell(cx + 1, cy + 1);
   const out: number[][] = Array.from({ length: n }, () => []);
+  const at: number[] = [];
   for (let t = 0; t < T; t++) {
+    if (damagedHour([c00, c10, c01, c11], prefix, t, n)) continue;
+    at.push(t);
     for (let k = 0; k < n; k++) {
       if (prefix === "g" && Math.min(c00(t, k), c10(t, k), c01(t, k), c11(t, k)) < 0) { out[k]!.push(-1); continue; }
       out[k]!.push((c00(t, k) * (1 - wx) + c10(t, k) * wx) * (1 - wy) + (c01(t, k) * (1 - wx) + c11(t, k) * wx) * wy);
     }
   }
-  return out;
+  return { ch: out, at };
 }
 
 export interface RawModel {
@@ -159,12 +162,13 @@ export function spotFiles(manifest: Manifest, models: readonly string[], nx: num
     const sc = 1 / manifest.wind_scale;
     const out = parts.flatMap(({ k, mm, wind, gust, cloud, met }) => {
       const raw: RawModel = { wind: null, gust: null, cloud: null };
-      if (typeof cloud === "function") raw.cloud = { times: mm.cloudTimes, total: cloudChannels(cloud())[0] ?? null };
+      if (typeof cloud === "function") raw.cloud = { times: mm.cloudTimes, total: cloudChannels(cloud().ch)[0] ?? null };
       if (typeof wind === "function") {
-        const [u10, v10, u700, v700] = wind().map((a) => a.map((v) => v * sc)) as [number[], number[], number[], number[]];
-        raw.wind = { times: mm.times, u10, v10, u700, v700 };
+        const { ch, at } = wind();
+        const [u10, v10, u700, v700] = ch.map((a) => a.map((v) => v * sc)) as [number[], number[], number[], number[]];
+        raw.wind = { times: at.map((i) => mm.times[i]!), u10, v10, u700, v700 };
         if (typeof gust === "function") {
-          const g = gust()[0]!;
+          const g = gust().ch[0]!;
           raw.gust = new Map(mm.gustTimes.map((t, i) => [t, g[i]! < 0 ? null : g[i]! * (3.6 / manifest.wind_scale)]));
         }
       } else if (!raw.cloud || typeof met !== "function") return [];

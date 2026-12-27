@@ -217,6 +217,9 @@ Push to `main` builds `:latest`; tag `vX.Y.Z` builds `:X.Y.Z`. The homelab repo'
   provider flags suppressed (SWOB qa -10) are null. Partner stations with no wind sensor are in
   `no_wind`, never in `stations`, so nothing in the wind fits or scores sees them; the web adds
   them to its map and Stations tab (`loadStations`). A marker without a wind reading shows the temperature.
+  A reading 3 h old or more at the selected time is grey, with its age beside it, in the marker's label, the
+  Stations tab and the station view's latest values (`oldReading` in `web/src/lib/stations.ts`); ahead of now
+  the age is counted from now. A snow depth below 0 shows as 0.
 - Station view: only what the station reported over the 7 days kept, with nothing from the models
   loaded or computed. The header gives the selected row's time and how long ago it was (or "No reading at <t>" with the last report); the Stations tab says "Values for <time> · N ago" for a past or current time. Per-day new-snow bars (cm, local days, today so far) sit under the depth chart, which keeps its line plot. Latest reading and its age, what the station doesn't report, measured
   precipitation, snow-depth "Net change" and "New snow" over 24/48/72 h and 7 days with the hours of readings each
@@ -391,8 +394,8 @@ pass; a failure is retried after 3 h, a rate limit the next UTC day). State: `st
   3 days that an answer did not complete is given up on after 4 such answers on different UTC days (a transient
   fault doesn't lose it); `--backfill` resets the attempts for its range. Given-up days count as missing.
 - Scored: October to April only; a day counts when EVERY compared model puts its mean temperature below -0.5 C
-  (the winter's dropped share is published and shown; measured on 2025-26 with HRDPS and ECMWF both required to be
-  cold, it dropped about 27% of station-days and 17% of days with >= 10 mm), the pillow has a reading on both days and moved < 150 mm.
+  (the winter's dropped share is published and shown; in the live file for 2025-26, with four models compared, it
+  drops about 35% of station-days and 25% of days with >= 10 mm), the pillow has a reading on both days and moved < 150 mm.
   Per winter, models with >= 80% of the days expected so far, at >= 80% of ALL that winter's pillows (pillows with a
   reading, not the model's own), are compared on the station-days they all have; a day is stored for a model when
   at least 80% of those pillows have it. Expected so far runs to today minus 2 days (the provider's lag), never to the

@@ -1,7 +1,8 @@
 import type { Map as MapLibreMap } from "maplibre-gl";
-import { fmtObsWind, latestReportLabel, obsAt, reports } from "../lib/stations";
+import { fmtObsWind, latestReportLabel, obsAt, oldReading, reports } from "../lib/stations";
 import type { Station } from "../lib/types";
 import { MapMarker } from "./MapMarker";
+import "./stations.css";
 
 /** Square marker (square = measured, round = model) with an arrow where the wind blows to, or the temperature where there is no wind reading. */
 export function StationIcon({ st, i, bearing }: { st: Station; i: number | null; bearing: number }) {
@@ -49,9 +50,10 @@ export function StationMarker({ map, st, t, bearing, open = false, onClick }: Pr
   const o = obsAt(st, t);
   const temp = o ? st.temp?.[o.i] : null;
   const latest = o && latestReportLabel(st, o, t);
+  const old = o ? oldReading(st.times[o.i], t) : null;
   return (
     <MapMarker map={map} lng={st.lng} lat={st.lat} className="station-marker"
-      toggles={{ stale: !!o?.stale, none: !o, open }}
+      toggles={{ stale: !!o?.stale, old: !!old, none: !o, open }}
       title={`${st.name} (${st.elev} m) · ${st.network} weather station`} onClick={() => onClick(st)}>
       <div className="station-icon"><StationIcon st={st} i={o?.i ?? null} bearing={bearing} /></div>
       <div className="station-label">
@@ -59,9 +61,9 @@ export function StationMarker({ map, st, t, bearing, open = false, onClick }: Pr
         {o ? (
           <>
             <div>
-              {[fmtObsWind(st.spd[o.i], st.dir[o.i], st.gust[o.i]), temp != null ? `${temp.toFixed(0)} °C` : null,
+              <span className="st-value">{[fmtObsWind(st.spd[o.i], st.dir[o.i], st.gust[o.i]), temp != null ? `${temp.toFixed(0)} °C` : null,
                 st.spd[o.i] == null && temp == null && st.pcp?.[o.i] != null ? `${st.pcp[o.i]!.toFixed(1)} mm in the hour` : null]
-                .filter(Boolean).join(" · ") || "no wind or temperature"}{reports(st, "spd") === "no" && " · no wind sensor"}
+                .filter(Boolean).join(" · ") || "no wind or temperature"}</span>{old && <span className="st-age"> · {old}</span>}{reports(st, "spd") === "no" && " · no wind sensor"}
             </div>
             {latest && <div className="age">{latest}</div>}
           </>

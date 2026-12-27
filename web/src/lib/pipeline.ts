@@ -19,6 +19,7 @@ import { blendWeight, compass, type Level } from "./data";
 import { arrowC, fitW, POW_S0, suspectAt, type FitUse, type NowcastFit, type QcFile } from "./calib";
 import type { Station } from "./types";
 import { wnAdjust, wnLookup, type WnTable } from "./windninja";
+import { TZ } from "./format";
 import { convert, fmtSpeed, speedText, tokNum, tokSpeed, unitLabel } from "./units";
 
 /** Elevations (m) where the fixed height blend goes from 10 m to 700 hPa. */
@@ -142,7 +143,7 @@ function nowAdj(spot: Spot, s0?: number): { a: number; k: number; e: number; del
 }
 
 const ageTxt = (ms: number) => { const m = Math.max(0, Math.round(ms / 60000)); return m < 90 ? `${m} min` : `${(m / 60).toFixed(1)} h`; };
-const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
 const sgn = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(convert(x)).toFixed(1)}`;
 
 interface State {

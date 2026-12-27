@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { compass } from "../lib/data";
 import { fmtTime } from "../lib/format";
-import { agoLabel, depthChange24, latestReportLabel, newSnow, obsAt } from "../lib/stations";
+import { agoLabel, depthChange24, latestReportLabel, newSnow, obsAt, oldReading, snowDepth } from "../lib/stations";
 import type { Station, StationsFile } from "../lib/types";
 import { fmtSpeed, unitLabel } from "../lib/units";
+import "./stations.css";
 
 interface Props {
   hidden: boolean;
@@ -25,11 +26,12 @@ function StationRow({ st, t, onOpen }: { st: Station; t: number; onOpen: () => v
   const o = obsAt(st, t);
   const i = o?.i ?? -1;
   const latest = o && latestReportLabel(st, o, t);
+  const old = o ? oldReading(st.times[i]!, t) : null;
   const bits: string[] = [];
   if (o) {
     const temp = st.temp?.[i], hs = st.hs?.[i];
     if (temp != null) bits.push(`${temp.toFixed(1)} °C`);
-    if (hs != null) bits.push(`snow ${Math.round(hs)} cm`);
+    if (hs != null) bits.push(`snow ${Math.round(snowDepth(hs))} cm`);
     if (temp == null && st.spd[i] == null && st.pcp?.[i] != null) bits.push(`${st.pcp[i]!.toFixed(1)} mm in the hour`);
     const d24 = depthChange24(st, t);
     const n24 = newSnow(st, 24, t >= Math.floor(Date.now() / 3600e3) * 3600e3 ? Date.now() : t);
@@ -46,7 +48,7 @@ function StationRow({ st, t, onOpen }: { st: Station; t: number; onOpen: () => v
       {noSensor ? <span className="pin-wind muted">no wind sensor</span>
         : !o ? <span className="pin-wind">no report</span>
         : spd != null
-          ? <span className="pin-wind"><b>{fmtSpeed(spd)}</b> {unitLabel()}{dir != null ? ` ${compass(dir)}` : ""}{gust != null ? `, gust ${fmtSpeed(gust)}` : ""}</span>
+          ? <span className={old ? "pin-wind st-old" : "pin-wind"}><b>{fmtSpeed(spd)}</b> {unitLabel()}{dir != null ? ` ${compass(dir)}` : ""}{gust != null ? `, gust ${fmtSpeed(gust)}` : ""}{old && <span className="st-age">{old}</span>}</span>
           : <span className="pin-wind muted">no valid wind reading</span>}
       <div className="pin-sub">
         {o && <span>{bits.join(" · ")}</span>}
