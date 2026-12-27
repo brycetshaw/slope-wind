@@ -196,18 +196,22 @@ def selftest() -> int:
     def series_whole(data, model, keys, kind, g):  # the pre-0.29 build, kept here as the reference
         prefix = {"met": "m", "cloud": "c", "gust": "g"}.get(kind, "")
         planes = 1 if kind == "gust" else 4
-        cube = np.full((len(keys), g.ny, g.nx, planes), -1 if kind in ("cloud", "gust") else 0, "<i2")
+        fill = -1 if kind in ("cloud", "gust") else tiles.MISSING
+        cube = np.full((len(keys), g.ny, g.nx, planes), fill, "<i2")
+        gone = []
         for i, k in enumerate(keys):
             try:
                 cube[i] = np.frombuffer((data / kind / model / f"{k}.bin").read_bytes(), "<i2").reshape(g.ny, g.nx, planes)
             except (FileNotFoundError, ValueError):
-                pass
+                gone.append(i)
         res = {}
         for by in range(0, g.ny, series.BLOCK):
             for bx in range(0, g.nx, series.BLOCK):
                 blk = np.full((len(keys), series.BLOCK, series.BLOCK, planes), -1 if kind == "gust" else 0, "<i2")
                 part = cube[:, by:by + series.BLOCK, bx:bx + series.BLOCK]
                 blk[:, :part.shape[1], :part.shape[2]] = part
+                if fill == tiles.MISSING:
+                    blk[gone] = fill
                 res[f"{prefix}{bx // series.BLOCK}_{by // series.BLOCK}.bin"] = blk.tobytes()
         return res
 
@@ -442,6 +446,10 @@ def selftest() -> int:
         check(name, passed)
     for name, passed in checks.precip_selfcheck():
         check("precip: " + name, passed)
+    for name, passed in checks.calib_selfcheck():
+        check("calib: " + name, passed)
+    for name, passed in checks.series_selfcheck():
+        check("series: " + name, passed)
     print(f"terrain grid {G.TERRAIN.nx}x{G.TERRAIN.ny}, wind grid {G.WIND.nx}x{G.WIND.ny}")
     return 0 if ok else 1
 
