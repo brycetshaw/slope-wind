@@ -239,7 +239,6 @@ svg.chart .pinlbl { fill: #f2c46b; font-size: 10px; font-weight: 700; }
 .pin-wind { display: flex; align-items: center; gap: 6px; justify-self: end; white-space: nowrap; }
 .pin-wind b { font-size: 15px; }
 .pin-wind { min-width: 0; }
-.pin-wind .bft { overflow: hidden; text-overflow: ellipsis; min-width: 0; color: var(--text-2); font-size: 12px; }
 .pin-sub { grid-column: 1 / -1; color: var(--text-2); font-size: 12px; display: flex; gap: 10px; flex-wrap: wrap; }
 .pin-tools { display: flex; gap: 4px; }
 .pin-tools button { background: none; border: 0; color: var(--text-2); cursor: pointer; padding: 0 3px; font-size: 13px; }
@@ -523,7 +522,8 @@ svg.chart .picked { fill: var(--accent); stroke: #fff; stroke-width: 1.5; }
 .spot-list .pin-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .spot-list .pin-name .nm { overflow: hidden; text-overflow: ellipsis; }
 .spot-list .tag { flex: none; font-size: 11px; font-weight: 400; color: var(--text-2); border: 1px dashed var(--line); border-radius: 999px; padding: 0 6px; }
-.spot-list .chip.on { flex: none; font-size: 11px; background: #3ecf72; color: #06150c; font-weight: 600; border-radius: 999px; padding: 0 7px; }
+.spot-list .chip { flex: none; font-size: 11px; border: 1px solid var(--line); color: var(--text-2); font-weight: 600; border-radius: 999px; padding: 0 7px; }
+.spot-list .chip.on { background: #3ecf72; border-color: #3ecf72; color: #06150c; }
 .spot-list .spot-desc, .spot-list .prov-details, .spot-list .prov-actions, .spot-list .dir-editor { grid-column: 1 / -1; }
 .spot-list .spot-desc { margin: 2px 0 0; }
 /* one column per pinned time: great / good / — */
@@ -535,9 +535,9 @@ svg.chart .picked { fill: var(--accent); stroke: #fff; stroke-width: 1.5; }
 .pt-cols .pt-gust { color: #ff7a45; }
 .pt-cols .pt-c.g0 .pt-gust { color: #8a1c00; }
 .pt-cols .pt-c.nd { border-style: dashed; }
-.pt-cols .pt-c.ld, .pt-cols.loading .pt-c { animation: pt-pulse 1.2s ease-in-out infinite; }
+.pt-cols .pt-c.ld { animation: pt-pulse 1.2s ease-in-out infinite; }
 @keyframes pt-pulse { 50% { opacity: .45; } }
-@media (prefers-reduced-motion: reduce) { .pt-cols .pt-c.ld, .pt-cols.loading .pt-c { animation: none; opacity: .6; } }
+@media (prefers-reduced-motion: reduce) { .pt-cols .pt-c.ld { animation: none; opacity: .6; } }
 .pt-head { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin: 8px 6px 0; font-size: 12px; color: var(--text-2); }
 .pt-head .pt-l { color: #f2a65a; }
 .spot-list .pin-name .pt-cols { margin-left: auto; }
@@ -546,7 +546,6 @@ svg.chart .picked { fill: var(--accent); stroke: #fff; stroke-width: 1.5; }
 .spot-list li { grid-template-columns: 1fr; }
 .spot-list .pin-name .nm { white-space: normal; overflow: visible; min-width: 0; flex: 0 1 auto; overflow-wrap: anywhere; }
 .spot-list .pin-wind { justify-self: start; flex-wrap: wrap; white-space: normal; }
-.spot-list .pin-wind .bft { overflow: visible; }
 .grp { font-size: 12px; font-weight: 500; color: var(--text-2); margin: 10px 0 0; padding: 0 4px; }
 .grp.g { color: #7fdc9f; }
 .rosette { flex: none; }

@@ -1,6 +1,6 @@
 // A plain answer for kiting at a spot: a word beside the wind numbers, whether the direction suits, how far to
-// trust it, and the sky. The spot list (lib/spots tierOf) uses the same words, but from the selected model alone and,
-// until gusts are loaded for the list, from its mean wind only: it can still call good what this calls blown out.
+// trust it, and the sky. The spot view, the spot list, its pinned times and the pin cards all take their
+// answer from here through lib/spotsummary spotVerdict, over every model; lib/spots ranks by the same words.
 //
 // The word is the mean wind's alone (SCALE; km/h as displayed, so rounded). Gusts never change it: they are a warning
 // beside it (gustyOf), as a gust limit called most rideable days blown out (56 stations, December 2026: of 66 days

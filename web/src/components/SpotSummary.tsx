@@ -11,19 +11,18 @@ import { compass } from "../lib/data";
 import { thisHour, TZ } from "../lib/format";
 import { weatherRange, weatherText } from "../lib/met";
 import { pinReference } from "../lib/pins";
-import { counting, modelValuesAt } from "../lib/spread";
-import { dayCounts, dirsAt, gustsText, outlierText, uncountedText, windierText, judgeDay, peakBeyond } from "../lib/spotsummary";
+import { dayCounts, dirsAt, gustsText, outlierText, uncountedText, windierText, judgeDay, peakBeyond, spotVerdict } from "../lib/spotsummary";
 import { agoLabel, fmtObsWind } from "../lib/stations";
 import type { ChartSeries, Pin, PointWx } from "../lib/types";
 import { fmtSpeed, unitLabel } from "../lib/units";
-import { verdict, type DayVerdict, type Suits, type Verdict } from "../lib/verdict";
+import type { DayVerdict, Suits, Verdict } from "../lib/verdict";
 import "./spotsummary.css";
 
 const HOUR = 3600e3;
 const hourText = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, hour: "numeric" });
 const nextDay = (d: number) => hoursOfDay(d).at(-1)! + HOUR;
 
-const SUITS: Record<Suits, [mark: string, text: string]> = {
+export const SUITS: Record<Suits, [mark: string, text: string]> = {
   preferred: ["✓", "preferred direction"],
   acceptable: ["✓", "direction works"],
   not: ["✕", "wrong direction"],
@@ -129,8 +128,7 @@ export function SpotSummary({ lat, lng, pin, series, t, setTime, onDay, loading,
     strip.scrollLeft += c.left < s.left ? c.left - s.left : Math.max(0, c.right - s.right);
   }, [selected, days.length > 0]);
 
-  const values = series ? modelValuesAt(counting(series, skip(t)), t) : [];
-  const v = verdict(values, spot);
+  const v = series ? spotVerdict(series, spot, t, hour) : null;
   const notes = v ? [v.confidenceText,
     day?.gustsLost && "Gusts may be missing for part of this day",
     day?.partial && "The forecast covers only part of this day"].filter(Boolean) : [];

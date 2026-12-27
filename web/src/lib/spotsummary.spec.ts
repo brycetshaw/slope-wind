@@ -1,10 +1,23 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { emptyTune, type AxisFile, type CalibFile } from "./calib";
+import { indexModels, toNorm } from "./data";
+import { cardInfo, glyphText } from "./glyph";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { PinsTab } from "../components/PinsTab";
+import type { PinsApi } from "../hooks/usePins";
+import { builtSeries } from "../hooks/useSpotSeries";
+import { spotFiles } from "./outlook";
+import { choiceOf } from "./pipeline";
+import { pointSeries, spotFits } from "./point";
+import { parseSettings } from "./settings";
+import { mergeSpots } from "./spots";
 import { dayStart, hoursOfDay } from "./chart";
 import { dayRows, gustSentence } from "./dayview";
 import { SITES } from "./provisional";
-import { dayCounts, dirsAt, gustsText, uncountedText, judgeDay } from "./spotsummary";
+import { dayCounts, dirsAt, gustsText, uncountedText, judgeDay, spotVerdict } from "./spotsummary";
 import { agreementAt, counting, modelValuesAt } from "./spread";
-import type { ChartSeries } from "./types";
+import type { ChartSeries, Manifest, Station } from "./types";
 import { verdict } from "./verdict";
 
 const ANY = { acceptable: [], preferred: [] };
@@ -105,5 +118,65 @@ describe("AIFS and GFS stand in only from day 4, on days few other models reach"
     expect({ ...v, great: true, uncountedPeak: null }).toEqual(calm);
     expect([calm.great, v.great, uncountedText(v)]).toEqual([true, false, "GFS alone: gusts to 75"]);
     expect(judge([...usual, { ...gfs, gust: gfs.gust.map(() => 54) }], 0)).toEqual(calm);
+  });
+});
+
+describe("spotVerdict: the list row, the pin card and the spot view give one answer", () => {
+  // a pin that names a reference station (two models take its fit; RDPS has none there, so takes the general fit and the
+  // valley's turn); one model is a gusty outlier
+  const R = 6378137, GRID = { nx: 4, ny: 4, xmin: -12880000, ymin: 6600000, xmax: -12872000, ymax: 6608000 };
+  const lat = (Math.atan(Math.sinh((GRID.ymax - 3000) / R)) * 180) / Math.PI, lng = ((GRID.xmin + 3000) / R) * (180 / Math.PI);
+  const KEYS = ["2026122619", "2026122620"], at = Date.parse("2026-12-26T19:00:00Z");
+  const hours = Object.fromEntries(KEYS.map((k) => [k, ["2026122612", 7]]));
+  const WINDS: Record<string, [u: number, gust: number]> = { hrdps: [500, 800], rdps: [700, 900], ecmwf: [1500, 2200] }; // cm/s, from the west
+  const manifest = indexModels({ updated: "v", wind_scale: 100, series_block: 8, grid: GRID,
+    models: Object.fromEntries(Object.keys(WINDS).map((k) => [k, { label: k, hours: { ...hours }, gust: { ...hours } }])) } as unknown as Manifest);
+  const bytes = (path: string) => {
+    const [, k, gust] = /series\/(\w+)\/(g?)/.exec(path)!, n = gust ? 1 : 4, out = new Int16Array(KEYS.length * 64 * n);
+    for (let i = 0; i < out.length; i += n) out[i] = WINDS[k!]![gust ? 1 : 0];
+    return new Uint8Array(out.buffer);
+  };
+  const terrain = { de: 0, dn: 1, slope: 10, elev: 1700 };
+  const pin = { id: "p", name: "P", lat, lng, station: "ref", preferred: ["W" as const], acceptable: ["W" as const, "SW" as const] };
+  const stations = [{ id: "ref", name: "Ref", lat, lng: lng + 0.02, elev: 1700, times: [], spd: [], dir: [], gust: [] }] as unknown as Station[];
+  const calib = { models: Object.fromEntries(Object.keys(WINDS).map((k) => [k, {
+    global: { ready: true, wmax: 0, lo: 1500, hi: 2500, scale: 1, n: 500, n_stations: 3 },
+    stations: k === "rdps" ? {} : { ref: { use: true, ready: true, w: 0, scale: 1.2, w_fit: 0, scale_fit: 1.2, weight: 0.9, dir: 0, n: 500, mae: {} } },
+    valley_turn: { ready: true, rule: { k: 0.5, hmin: null, s0: null, gain: 2, n: 40, worse: 5 } },
+  }])) } as unknown as CalibFile;
+  const axes = { r_km: 3, pins: { p: { axis: 45, amp: 1, hmean: 500 } } } as unknown as AxisFile;
+
+  afterAll(() => vi.unstubAllGlobals());
+
+  it("matches word, speed, direction and gust across the two ways the series are built", async () => {
+    vi.stubGlobal("fetch", async (url: string) => new Response(bytes(url) as BodyInit));
+    const [nx, ny] = toNorm(lng, lat), choice = choiceOf(3, false);
+    const fits = spotFits(manifest, { lat, lng, terrain, pinId: "p", stationId: null }, pin, stations, calib, emptyTune(), axes, null);
+    // the list and the cards: what hooks/useSpotSeries builds from the files, given only what the hook is given
+    const f = spotFiles(manifest, Object.keys(WINDS), nx, ny, false, bytes);
+    expect(f.state).toBe("ready");
+    const spot = mergeSpots([pin])[0]!;
+    const built = builtSeries(manifest, f.build(), spot, terrain, choice, { stations, calib, tune: emptyTune(), axes, wnFile: null });
+    const list = spotVerdict(built, spot, at, at)!;
+    // the spot view (lib/point pointSeries), which knows the directions through dirsAt
+    const { series } = await pointSeries(manifest, nx, ny, terrain, choice, null, null, fits);
+    const view = spotVerdict(series, { lat, lng, ...dirsAt(pin, lat, lng) }, at, at)!;
+    const shown = (v: typeof list) => [v.word, Math.round(v.speed), Math.round(v.from), Math.round(v.gust!)];
+    expect(shown(list)).toEqual(shown(view));
+    // the card shows the same answer
+    expect(glyphText(cardInfo(terrain, 4, list, null, false)).slice(0, 2))
+      .toEqual([`${view.word} · ${Math.round(view.speed)} km/h`, expect.stringContaining(`gusts ${Math.round(view.gust!)}`)]);
+    // the list row itself shows that speed, not another model's
+    const info = cardInfo(terrain, 4, list, null, false);
+    const row = renderToStaticMarkup(createElement(PinsTab, {
+      hidden: false, api: { ok: true, local: [], uploading: false } as unknown as PinsApi, spots: [spot], views: new Map([[spot.id, { terrain, info }]]),
+      states: new Map(), bearing: 0, range: [15, 40] as const, s: parseSettings(""), set: () => {}, dismissed: new Set<string>(),
+      setDismissed: () => {}, onOpen: () => {}, onAdd: async () => true, toast: () => {},
+    }));
+    expect(row).toContain(`<b>${Math.round(view.speed)}</b> km/h`);
+    // the middle model (RDPS, 25 km/h, turned toward the valley), and the outlier's gusts
+    expect(fits.hrdps!.ref).toBeTruthy();
+    expect(shown(list)).toEqual(["Good light", 25, 248, 95]);
+    expect(list.outlier).toBeGreaterThan(60);
   });
 });

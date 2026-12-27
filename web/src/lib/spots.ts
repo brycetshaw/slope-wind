@@ -1,9 +1,9 @@
 // One list of spots: the shared pins and the researched provisional sites together, with the ones that
-// are kiteable right now (suitable wind from a direction they work in) ranked first.
+// are good right now (good wind from a direction they work in) ranked first.
 
 import { DIRS, SITES, distanceM, pinName, type Dir, type ProvSite } from "./provisional";
 import type { Pin } from "./types";
-import { gustsBlownOut, rideable, tooGustyForGreat, windWord } from "./verdict";
+import { gustsBlownOut, isGoodWind, tooGustyForGreat, windWord } from "./verdict";
 
 /** Bearing (degrees, wind from) of each of the 8 points. */
 export const DIR_DEG: Record<Dir, number> = { N: 0, NE: 45, E: 90, SE: 135, S: 180, SW: 225, W: 270, NW: 315 };
@@ -31,7 +31,7 @@ export interface Spot {
 
 export type Match = "preferred" | "acceptable" | null;
 
-/** One model's wind at a spot, km/h. gust: null or left out when not known, which is not the same as calm. */
+/** A wind at a spot, km/h. gust: null or left out when not known, which is not the same as calm. */
 export interface WindNow { from: number; speed: number; gust?: number | null }
 
 const angleDiff = (a: number, b: number): number => {
@@ -48,9 +48,9 @@ export function matchOf(spot: Pick<Spot, "acceptable" | "preferred">, from: numb
   return near(from, spot.acceptable) ? "acceptable" : null;
 }
 
-/** 0: kiteable wind (lib/verdict rideable: Light to Very strong) from a preferred direction, gusts not too big for a great day; 1: from an acceptable one, or a preferred one with such gusts or Very strong wind; 2: the rest, Extreme wind and gusts of 75 (90 in Very strong wind) included. */
+/** 0: good wind (lib/verdict isGoodWind: Good light, from 20 km/h, to Very strong) from a preferred direction, gusts not too big for a great day; 1: from an acceptable one, or a preferred one with such gusts or Very strong wind; 2: the rest, Light, Extreme wind and gusts of 75 (90 in Very strong wind) included. */
 export function tierOf(spot: Pick<Spot, "acceptable" | "preferred">, wind: WindNow | null | undefined): 0 | 1 | 2 {
-  if (!wind || !rideable(windWord(wind.speed)) || gustsBlownOut(wind.gust, windWord(wind.speed))) return 2;
+  if (!wind || !isGoodWind(windWord(wind.speed)) || gustsBlownOut(wind.gust, windWord(wind.speed))) return 2;
   const m = matchOf(spot, wind.from);
   // Very strong wind gusts past the great limit, known or not
   return m === "preferred" && windWord(wind.speed) !== "Very strong" && !tooGustyForGreat(wind.gust) ? 0 : m ? 1 : 2;
@@ -94,8 +94,8 @@ export function mergeSpots(pins: readonly Pin[], sites: readonly ProvSite[] = SI
 export type Tier = 0 | 1 | 2;
 
 /**
- * Spots in display order when times are pinned: the more pinned times a spot is kiteable at (tier < 2), the
- * higher; then the more of them great (tier 0); then the fewer known not kiteable (a time with no data, windAt
+ * Spots in display order when times are pinned: the more pinned times a spot is good at (tier < 2), the
+ * higher; then the more of them great (tier 0); then the fewer known not good (a time with no data, windAt
  * null or undefined, counts as neither good nor bad); then its tier now; otherwise the order they came in.
  * `tiers` holds the spot's tier at each pinned time, in the order given, null where there is no data.
  */
