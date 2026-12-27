@@ -162,13 +162,21 @@ try:
         except OSError:
             raise AssertionError(f"no answer to nested JSON; server exit code {child.wait(5)}") from None
     assert answers == [400, 400, 400], answers
-    # many at once, then how much memory the server ever held (Linux only; the container is small)
-    many = [threading.Thread(target=lambda i=i: answers.append(call("POST", "/api/pins", deep[i % 3], base=url)[0]))
-            for i in range(48)]
-    for x in many:
-        x.start()
-    for x in many:
-        x.join()
+    # many request threads alive at once (each request lacks its last byte until all are connected), then how much
+    # memory the server ever held (Linux only; the container is small)
+    held = []
+    for i in range(48):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+        c.putrequest("POST", "/api/pins")
+        c.putheader("Content-Type", "application/json")
+        c.putheader("Content-Length", str(len(deep[i % 3])))
+        c.endheaders(deep[i % 3][:-1])
+        held.append((c, deep[i % 3][-1:]))
+    for c, last in held:
+        c.send(last)
+    for c, _ in held:
+        answers.append(c.getresponse().status)
+        c.close()
     assert answers == [400] * 51, answers
     assert call("GET", "/api/healthz", base=url) == (200, {"ok": True})
     if os.path.exists(f"/proc/{child.pid}/status"):
