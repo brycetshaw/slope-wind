@@ -43,7 +43,7 @@ const wind = (w: Wind) => <b style={{ whiteSpace: "nowrap" }}>{fmtSpeed(w.speed)
 const moved = (e: Effect) => fmtSpeed(e.before.speed) !== fmtSpeed(e.after.speed) || compass(e.before.from) !== compass(e.after.from) || Math.abs(((e.after.from - e.before.from + 540) % 360) - 180) >= 3;
 
 /** What one correction does at the open spot, in a line. */
-function HereLine({ id, h, ctx, model }: { id: Id; h: Here; ctx: HereCtx; model: string }) {
+function HereLine({ id, h, ctx, model, gapOn }: { id: Id; h: Here; ctx: HereCtx; model: string; gapOn: boolean }) {
   const fit = ctx.fits?.[model];
   const none = (why: string) => <>no change ({renderUnits(why)}).</>;
   const step = (e: Effect | null, why: string) => !e ? none(why)
@@ -51,10 +51,10 @@ function HereLine({ id, h, ctx, model }: { id: Id; h: Here; ctx: HereCtx; model:
     : moved(e) ? <>{wind(e.before)} → {wind(e.after)}{e.detail && ` (${renderUnits(e.detail.replace(/\.$/, ""))})`}.</> : none(e.detail.replace(/\.$/, "") || "nothing to correct at this wind");
   const line = h.free.off == null && id !== "free" && id !== "gap" ? none("the 700 hPa wind is shown as is")
     : id === "gust" ? (h.gust ? <><b>{fmtSpeed(h.gust.before)}</b> → <b>{fmtSpeed(h.gust.after)}</b> {unitLabel()}.</> : <>this model has no gusts at this time.</>)
-    : id === "gap" ? (h.gap ? <>an estimate of {wind(h.gap)}, shown beside the wind and not mixed into it.</> : none(ctx.kind === "point" ? "it is worked out only for saved pins and stations" : "no estimate for this model here"))
+    : id === "gap" ? (h.gap && !gapOn ? <>not shown; it would give an estimate of {wind(h.gap)} beside the wind.</> : h.gap ? <>an estimate of {wind(h.gap)}, shown beside the wind and not mixed into it.</> : none(ctx.kind === "point" ? "it is worked out only for saved pins and stations" : "no estimate for this model here"))
     : id === "free" ? step(h.free, "")
-    : id === "turn" ? step(h.effect("turn"), ctx.kind === "point" ? "only saved pins and stations are turned" : fit?.noTurn ?? (fit?.arrowZ ? "the station fit already turns the wind" : "the station's own fit has no turn that passed its test"))
-    : id === "now" ? step(h.effect("now"), ctx.kind !== "station" ? "it needs a reading, so it works only at a weather station itself" : ctx.nowWhy ?? "no reading to use for this model")
+    : id === "turn" ? step(h.effect("turn"), ctx.kind === "point" ? "only saved pins and stations are turned" : fit?.source === "tuned" ? "your own tuning from the Model vs stations page is in use, and it turns nothing" : fit?.noTurn ?? (fit?.arrowZ ? "the station fit already turns the wind" : "the station's own fit has no turn that passed its test"))
+    : id === "now" ? step(h.effect("now"), h.noNow)
     : id === "wn" ? step(h.effect("wn"), ctx.kind === "point" ? "only saved pins and stations have a terrain table" : "no terrain table here yet")
     : id === "height" ? step(h.effect("height"), `this spot is below ${BLEND[0]} m`)
     : step(h.effect(id), "no fit for this model yet");
@@ -79,7 +79,7 @@ export function CorrectionsModal({ s, set, calib, fit: mapFit, modelLabel: mapLa
       score: sc.fit, note: hasFit ? undefined : `${modelLabel}: ${renderUnits(fit?.how ?? "no fit yet")}.` },
     { id: "turn", name: "Direction turn", on: s.level === 3, partOf: "Fitted to stations", scope: "pins and stations only",
       what: "Turns the wind toward the line of a pin's valley, or by a station's own fit. The speed stays the same.",
-      score: h && fit?.station ? (fit.turnZ && fit.turnAbout ? `${fit.turnAbout[0]!.toUpperCase()}${fit.turnAbout.slice(1)}.` : undefined) : sc.turn },
+      score: h && (fit?.station || here!.kind === "station") ? (fit?.turnZ && fit.turnAbout ? `${fit.turnAbout[0]!.toUpperCase()}${fit.turnAbout.slice(1)}.` : undefined) : sc.turn },
     { id: "now", name: "Latest reading", on: s.level === 3, partOf: "Fitted to stations", scope: "stations only",
       what: "Nudges the next hours by how far the station's newest reading is from the fitted wind, fading out by about 9 hours." },
     { id: "wn", name: "WindNinja terrain", on: s.wn, scope: "pins and stations only",
@@ -137,6 +137,7 @@ export function CorrectionsModal({ s, set, calib, fit: mapFit, modelLabel: mapLa
               </select>
             </label>
             <div>{free ? "Its 10 m wind" : "Its own wind"} {wind(h.model)} → shown {wind(h.shown)} {unitLabel()}</div>
+            {h.card && <div style={{ color: "var(--text-2)" }}>This hour is between this model’s steps, where the card reads {wind(h.card)}.</div>}
           </div>
         )}
         {rows.map((r) => {
@@ -150,7 +151,7 @@ export function CorrectionsModal({ s, set, calib, fit: mapFit, modelLabel: mapLa
                 <span>{r.name}{r.partOf && <span style={{ fontWeight: 400, color: "var(--text-2)" }}> · comes with {r.partOf}</span>}{r.scope && <span style={{ fontWeight: 400, color: "var(--text-2)" }}> · {r.scope}</span>}</span>
               </label>
               <div style={{ margin: "2px 0 0 24px", fontSize: 12.5 }}>
-                {h && <HereLine id={r.id} h={h} ctx={here!} model={model!.key} />}
+                {h && <HereLine id={r.id} h={h} ctx={here!} model={model!.key} gapOn={s.gap} />}
                 <div style={h ? { color: "var(--text-2)" } : undefined}>{r.what}</div>
                 {(r.score || r.note) && <div style={{ color: "var(--text-2)" }}>{renderUnits(r.score ?? "")}{r.note ? ` ${r.note}` : ""}</div>}
               </div>

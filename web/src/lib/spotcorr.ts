@@ -6,6 +6,7 @@ import type { FitUse } from "./calib";
 import { gapAt, type GapFile } from "./gap";
 import { corrected, correctedGust, trace, type Choice, type Spot, type Step } from "./pipeline";
 import { uvAt } from "./point";
+import { modelValuesAt } from "./spread";
 import type { ChartSeries } from "./types";
 import type { WnTable } from "./windninja";
 
@@ -34,12 +35,16 @@ export interface Effect {
 export interface Here {
   model: Wind;
   shown: Wind;
+  /** What the card and the table say, where that differs: between a model's steps they read the corrected wind of both. */
+  card: Wind | null;
   /** What a correction does here, or null where it doesn't exist. */
   effect: (key: Step["key"]) => Effect | null;
   /** The 700 hPa wind: what is shown with that switch on, else what it would give. */
   free: Effect;
   gust: { before: number; after: number } | null;
   gap: Wind | null;
+  /** Why the latest reading does nothing here, when it doesn't. */
+  noNow: string;
 }
 
 /** The models with wind at the spot and time, the card's first. */
@@ -56,6 +61,13 @@ function brief(s: Step, fit: FitUse | null): string {
   return (by ? `${by}: ` : "") + (how ? s.detail.split(", then ×")[0]! + how : s.detail.split(". How: ")[0]!);
 }
 
+function noNow(h: HereCtx, key: string, choice: Choice, ser: ChartSeries): string {
+  if (h.kind !== "station") return "it needs a reading, so it works only at a weather station itself";
+  if (!choice.on.has("fit")) return "it corrects the station-fitted wind, which is off";
+  if (!h.fits?.[key]?.nowcast) return "it hasn't passed its test for this model";
+  return h.nowWhy ?? ser.nowWhy ?? (ser.now ? "the newest reading is too far from this hour to say anything about it" : "no reading to use");
+}
+
 export function hereOf(h: HereCtx, key: string, choice: Choice): Here | null {
   const ser = h.series.find((s) => s.key === key), uv = ser && uvAt(ser, h.t);
   if (!ser || !uv) return null;
@@ -63,13 +75,16 @@ export function hereOf(h: HereCtx, key: string, choice: Choice): Here | null {
   const steps = trace(uv, spot, choice, short(ser.label));
   const on = steps.filter((s) => !s.off), wind = ({ speed, from }: Step): Wind => ({ speed, from });
   const g = gapAt(h.gap, key, h.t);
-  // the series keeps the gust as a factor on the model's own 10 m wind
-  const j = ser.times.findIndex((x) => x >= h.t), gf = ser.gf?.[j], raw = gf == null ? null : gf * Math.hypot(ser.uv![j]![0]!, ser.uv![j]![1]!) * 3.6;
-  const c = corrected(ser.uv![j]!, { ...spot, at: ser.times[j]! }, choice), gust = choice.base === "700" ? null : correctedGust(raw, c);
+  // the gust is the nearer step's, as on the card (lib/spread modelValuesAt)
+  const next = ser.times.findIndex((x) => x >= h.t), j = next > 0 && h.t - ser.times[next - 1]! < ser.times[next]! - h.t ? next - 1 : next;
+  const raw = ser.gust0?.[j] ?? null, c = corrected(ser.uv![j]!, { ...spot, at: ser.times[j]! }, choice), gust = choice.base === "700" ? null : correctedGust(raw, c);
+  const shown = wind(on.at(-1)!), v = modelValuesAt([ser], h.t)[0];
+  const same = !v || (Math.round(v.speed) === Math.round(shown.speed) && Math.abs(((v.from - shown.from + 540) % 360) - 180) < 6);
   const ten = trace(uv, spot, { base: "10m", on: new Set() }, "")[0]!, free = trace(uv, spot, { base: "700", on: new Set() }, "")[0]!;
   return {
     free: { before: wind(ten), after: wind(free), off: choice.base === "700" ? null : "off", detail: "" },
-    model: wind(ten), shown: wind(on.at(-1)!),
+    model: wind(ten), shown, card: same ? null : { speed: v!.speed, from: v!.from },
+    noNow: noNow(h, key, choice, ser),
     effect: (k) => {
       const i = steps.findIndex((s) => s.key === k), s = steps[i];
       if (!s) return null;

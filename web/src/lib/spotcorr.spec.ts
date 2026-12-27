@@ -6,7 +6,7 @@ import type { ChartSeries } from "./types";
 
 // 10 m/s from 260° at 10 m and aloft, gusting to twice that
 const u = 10 * Math.sin((80 * Math.PI) / 180), v = 10 * Math.cos((80 * Math.PI) / 180);
-const ser = (key: string): ChartSeries => ({ key, label: `${key.toUpperCase()} (9km)`, color: "", times: [0], uv: [[u, v, u, v]], gf: [2] }) as unknown as ChartSeries;
+const ser = (key: string): ChartSeries => ({ key, label: `${key.toUpperCase()} (9km)`, color: "", times: [0], uv: [[u, v, u, v]], gust0: [72] }) as unknown as ChartSeries;
 const fit = (x: Partial<FitUse>): FitUse => ({ blend: [1600, 2600, 0, 0.5], wn: null, source: "fitted", station: false, n: 1, about: "", how: "a fit", ...x }) as FitUse;
 const ctx: HereCtx = {
   name: "P", elev: 1500, t: 0, kind: "pin", series: [ser("hrdps"), ser("ecmwf")], wnTables: null, gap: null, middle: "ecmwf", nowWhy: null,
@@ -28,6 +28,19 @@ describe("what the corrections do at the open spot", () => {
     expect(h.shown).toEqual(t.after);
     expect(h.gust!.before).toBeCloseTo(72);
     expect(h.gust!.after).toBeCloseTo(36);
+  });
+  it("takes the gust of the nearer step, as the card does, also in light wind", () => {
+    const H = 3600e3, s = { ...ser("ecmwf"), times: [0, 3 * H], uv: [[u, v, u, v], [0.5, 0, 0.5, 0]], gust0: [90, 28] } as unknown as ChartSeries;
+    const at = (t: number) => hereOf({ ...ctx, series: [s], t }, "ecmwf", choiceOf(0, false))!.gust!.before;
+    expect(at(H)).toBe(90);
+    expect(at(2 * H)).toBe(28);
+  });
+  it("says why the latest reading does nothing", () => {
+    const st = (x: Partial<HereCtx>, lev: 0 | 3 = 3) => hereOf({ ...ctx, kind: "station", ...x }, "hrdps", choiceOf(lev, true))!.noNow;
+    const fits = { hrdps: fit({ nowcast: {} as FitUse["nowcast"] }) };
+    expect(st({ fits }, 0)).toContain("which is off");
+    expect(st({})).toContain("passed its test");
+    expect(st({ fits, series: [{ ...ser("hrdps"), nowWhy: "the sensor may be iced" }] })).toBe("the sensor may be iced");
   });
   it("has no turn for a model that didn't earn it, and says what a switched-off fit would give", () => {
     expect(hereOf(ctx, "hrdps", choiceOf(3, true))!.effect("turn")).toBeNull();
