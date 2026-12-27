@@ -1,0 +1,40 @@
+import { describe, expect, it } from "vitest";
+import type { FitUse } from "./calib";
+import { choiceOf } from "./pipeline";
+import { hereModels, hereOf, type HereCtx } from "./spotcorr";
+import type { ChartSeries } from "./types";
+
+// 10 m/s from 260° at 10 m and aloft, gusting to twice that
+const u = 10 * Math.sin((80 * Math.PI) / 180), v = 10 * Math.cos((80 * Math.PI) / 180);
+const ser = (key: string): ChartSeries => ({ key, label: `${key.toUpperCase()} (9km)`, color: "", times: [0], uv: [[u, v, u, v]], gf: [2] }) as unknown as ChartSeries;
+const fit = (x: Partial<FitUse>): FitUse => ({ blend: [1600, 2600, 0, 0.5], wn: null, source: "fitted", station: false, n: 1, about: "", how: "a fit", ...x }) as FitUse;
+const ctx: HereCtx = {
+  name: "P", elev: 1500, t: 0, kind: "pin", series: [ser("hrdps"), ser("ecmwf")], wnTables: null, gap: null, middle: "ecmwf", nowWhy: null,
+  fits: { hrdps: fit({ noTurn: "it failed" }), ecmwf: fit({ axisTurn: { axis: 131, frac: 0.8 }, turnAbout: "part of the way" }) },
+};
+
+describe("what the corrections do at the open spot", () => {
+  it("starts with the model the card shows", () => {
+    expect(hereModels(ctx).map((m) => m.key)).toEqual(["ecmwf", "hrdps"]);
+  });
+  it("tells the speed fit and the direction turn apart, and they add up to the wind shown", () => {
+    const h = hereOf(ctx, "ecmwf", choiceOf(3, true))!, f = h.effect("fit")!, t = h.effect("turn")!;
+    expect(h.model.speed).toBeCloseTo(36);
+    expect(f.after.speed).toBeCloseTo(18);
+    expect(f.after.from).toBeCloseTo(260);
+    expect(t.before).toEqual(f.after);
+    expect(t.after.speed).toBeCloseTo(18);
+    expect(t.after.from).toBeGreaterThan(290);
+    expect(h.shown).toEqual(t.after);
+    expect(h.gust!.before).toBeCloseTo(72);
+    expect(h.gust!.after).toBeCloseTo(36);
+  });
+  it("has no turn for a model that didn't earn it, and says what a switched-off fit would give", () => {
+    expect(hereOf(ctx, "hrdps", choiceOf(3, true))!.effect("turn")).toBeNull();
+    const h = hereOf(ctx, "ecmwf", choiceOf(0, false))!;
+    expect(h.shown).toEqual(h.model);
+    expect(h.effect("fit")!.off).toBe("off");
+    expect(h.effect("fit")!.after.speed).toBeCloseTo(18);
+    expect(h.effect("turn")!.off).toContain("Fitted to stations");
+  });
+});

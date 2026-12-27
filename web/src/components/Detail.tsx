@@ -26,6 +26,7 @@ import type { ChartSeries, Pin, PointWx, Station, Terrain } from "../lib/types";
 import { Chart } from "./Chart";
 import { CorrectionsButton, CorrectionsModal } from "./CorrectionsModal";
 import { useCalib } from "../hooks/queries";
+import type { HereCtx } from "../lib/spotcorr";
 import { relToSlope } from "../lib/slopediagram";
 import { SlopeFigure } from "./SlopeDiagram";
 import { Seg } from "./Controls";
@@ -71,6 +72,8 @@ interface Props {
   runOf: (model: string) => string | null;
   /** Gap-flow file, when this pin or station sits in a valley or basin. */
   gap?: GapFile | null;
+  /** This spot, for the corrections dialog. */
+  here?: HereCtx | null;
   bearing: number;
   labels: Record<string, string>;
   s: Settings;
@@ -235,7 +238,7 @@ function PastPrecip({ series, labels }: { series: ChartSeries[] | null | undefin
 
 const clockTime = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
 
-export function Detail({ point, pin, station, suspect = null, decoupled = false, nowWhy = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, bearing, labels, s, set, series, loading, failed, missing = null, oldSince = null, setTime, day, onDay, dayBack, onClose, onBack = null }: Props) {
+export function Detail({ point, pin, station, suspect = null, decoupled = false, nowWhy = null, snow, wnTables = null, fits = null, wx = null, runOf, gap = null, here = null, bearing, labels, s, set, series, loading, failed, missing = null, oldSince = null, setTime, day, onDay, dayBack, onClose, onBack = null }: Props) {
   const header = useHeightVar("--hd-h", 6);
   // opened from the station view's button, which is gone now: the keyboard goes on from the way back
   const back = useRef<HTMLButtonElement>(null);
@@ -334,7 +337,7 @@ export function Detail({ point, pin, station, suspect = null, decoupled = false,
             options={[["charts", "Charts"], ["gram", "Windgram"]]} />
           <CorrectionsButton changed={notBest(s)} onClick={() => setCorr(true)} />
         </div>
-        {corr && <CorrectionsModal s={s} set={set} calib={calib} fit={fits?.[s.a] ?? null} modelLabel={short(labels[s.a] ?? s.a)} onClose={() => setCorr(false)} />}
+        {corr && <CorrectionsModal s={s} set={set} calib={calib} fit={fits?.[s.a] ?? null} modelLabel={short(labels[s.a] ?? s.a)} here={here} onClose={() => setCorr(false)} />}
         {s.chartView === "charts" && focus && (
           <div className="chart-lines">
             <Seg name="lines" className="seg small" value={s.lines} onChange={(lines) => set({ lines })}
