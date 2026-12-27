@@ -127,7 +127,7 @@ export function valleyTurn(calib: CalibFile | null, model: string, axes: AxisFil
   const ax = Math.round(a.axis), ends = `${compassOf(ax)}–${compassOf((ax + 180) % 360)}`;
   return {
     axis: a.axis, frac,
-    about: `${Math.round(frac * 100)}% of the way toward the valley axis (${ends}, from the terrain within ${axes!.r_km} km). Tested by treating each station as a pin, with the rule fitted on other stations: the median direction error fell by ${r.gain.toFixed(1)}° on average over ${r.n} stations (${r.worse} got worse)`,
+    about: `${Math.round(frac * 100)}% of the way toward the valley axis (${ends}, from the terrain within ${axes!.r_km} km), less for winds more than 45° off it and not at all for winds straight across. Tested by treating each station as a pin, with the rule fitted on other stations: the median direction error fell by ${r.gain.toFixed(1)}° on average over ${r.n} stations (${r.worse} got worse)`,
   };
 }
 
