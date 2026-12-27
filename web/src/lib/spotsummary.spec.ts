@@ -2,10 +2,15 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { emptyTune, type AxisFile, type CalibFile } from "./calib";
 import { indexModels, toNorm } from "./data";
 import { cardInfo, glyphText } from "./glyph";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { PinsTab } from "../components/PinsTab";
+import type { PinsApi } from "../hooks/usePins";
 import { builtSeries } from "../hooks/useSpotSeries";
 import { spotFiles } from "./outlook";
 import { choiceOf } from "./pipeline";
 import { pointSeries, spotFits } from "./point";
+import { parseSettings } from "./settings";
 import { mergeSpots } from "./spots";
 import { dayStart, hoursOfDay } from "./chart";
 import { dayRows, gustSentence } from "./dayview";
@@ -161,6 +166,14 @@ describe("spotVerdict: the list row, the pin card and the spot view give one ans
     // the card shows the same answer
     expect(glyphText(cardInfo(terrain, 4, list, null, false)).slice(0, 2))
       .toEqual([`${view.word} · ${Math.round(view.speed)} km/h`, expect.stringContaining(`gusts ${Math.round(view.gust!)}`)]);
+    // the list row itself shows that speed, not another model's
+    const info = cardInfo(terrain, 4, list, null, false);
+    const row = renderToStaticMarkup(createElement(PinsTab, {
+      hidden: false, api: { ok: true, local: [], uploading: false } as unknown as PinsApi, spots: [spot], views: new Map([[spot.id, { terrain, info }]]),
+      states: new Map(), bearing: 0, range: [15, 40] as const, s: parseSettings(""), set: () => {}, dismissed: new Set<string>(),
+      setDismissed: () => {}, onOpen: () => {}, onAdd: async () => true, toast: () => {},
+    }));
+    expect(row).toContain(`<b>${Math.round(view.speed)}</b> km/h`);
     // the middle model (RDPS, 25 km/h, turned toward the valley), and the outlier's gusts
     expect(fits.hrdps!.ref).toBeTruthy();
     expect(shown(list)).toEqual(["Good light", 25, 248, 95]);

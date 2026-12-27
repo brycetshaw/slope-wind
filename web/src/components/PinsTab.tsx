@@ -251,7 +251,7 @@ export function PinsTab({ hidden, api, spots, views, bearing, range, s, set, dis
     const order = [...byId.keys()];
     const at = (id: string) => { const i = ids.indexOf(id); return i < 0 ? ids.length + order.indexOf(id) : i; };
     ranked = ranked.map((r) => ({ ...r, good: was.has(r.spot.id) ? r.good : 0 })).sort((a, b) => at(a.spot.id) - at(b.spot.id));
-  } else {
+  } else if (!hidden && shown) { // a closed list has only the drawn pins' series: no order to keep
     lateRanked.current = !complete && late;
     last.current = { asked, ids: ranked.map((r) => r.spot.id), good: new Set(ranked.filter((r) => r.good > 0).map((r) => r.spot.id)) };
   }

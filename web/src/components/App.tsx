@@ -365,7 +365,8 @@ function Main() {
   const cursorAnswer = !modelPoint || seriesQ.isFetching ? undefined
     : baseSeries ? spotVerdict(baseSeries, { lat: modelPoint.lat, lng: modelPoint.lng, ...dirsAt(pin, modelPoint.lat, modelPoint.lng) }, answerT)
     : seriesQ.isError ? null : undefined;
-  const cursorFailed = seriesQ.isError || !!(seriesQ.missing?.wind.length || seriesQ.missing?.gust.length);
+  // (while fetching, `missing` may still be the point opened before)
+  const cursorFailed = seriesQ.isError || (!seriesQ.isFetching && !!(seriesQ.missing?.wind.length || seriesQ.missing?.gust.length));
   const spotWx = useMemo(() => modelPoint && { nx: modelPoint.nx, ny: modelPoint.ny, elev: modelPoint.terrain.elev }, [modelPoint]);
   // the point view shows one manifest: its weather and run names follow the series on screen
   const shownManifest = seriesQ.manifest ?? manifest;
