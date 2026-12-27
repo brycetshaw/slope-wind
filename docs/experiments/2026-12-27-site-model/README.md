@@ -1,62 +1,65 @@
 # Land cover site model at pins: offline result
 
-## Answer: not yet. The data at kite-spot height is missing.
+## Answer: don't build it yet. Too few stations at kite-spot height to tell.
 
-Do not build it from this evidence. Across all open stations a terrain and land-cover correction clearly beats the
-app's own fit. At 1500-2200 m, where the kite spots are, the gain is not established: 18 stations, and the pass
-depends on the random seed. The rules below, taken literally, say **ship** for `trees` (and data missing for
-`linear`, don't ship for `table`). That pass clears zero by 0.01 km/h, and a check added after seeing it does not hold
-it up, so the answer here is more cautious than the rules.
+At 1500-2200 m, where the kite spots are, **one or two stations decide the result.** The 18 stations sit in 12 blocks
+(largest 4) and 10 improve. Without the best one (station 14, 62 windy hours, one winter) the gain of -0.50 [-1.19,
++0.04] becomes -0.30 [-0.85, +0.17]; without the best two, -0.14 [-0.79, +0.56]. All 9 reruns with other tree seeds
+and block splits gain (-1.07 to -0.47), 3 of them clearly enough to pass the gate: not evidence against the model, only
+too little to judge it. Across all open stations the gain is clear. By the rules below: **data missing** for `trees`
+and `linear`, don't ship for `table`.
 
-**1500-2200 m** (change in windy MAE, km/h, negative is better; 95 % interval)
+All numbers: change in windy-hour MAE, km/h, negative is better, [95 % interval]. E2 and E3 are against the app's fit.
 
-| `trees` against | result | stations |
-|---|---|---|
-| the app's fit, short lead, two winters (E2) | -0.58 [-1.24, -0.01], all hours +0.20 | 18 |
-| the same, 9 reruns (seed, block split) | -1.07 to -0.53; passes B11's gate in **4 of 9** | 18 |
-| the same, one block left out at a time | -0.71 to -0.43; interval below zero in 3 of 12 | 17 or fewer |
-| the app's fit, autumn 2026 (E3) | -1.02 [-1.90, -0.13] | 23 |
-| itself without terrain and land cover, E2 | -0.23 [-1.20, +0.50]: **land cover adds nothing shown here** | 18 |
+**Faulty sensors** (found in review). Rule: a month with mean reading at least 45 km/h and at least 3 times the HRDPS
+10 m mean drops that station's winter. It drops stations 123, 124 and 125, winter 2024-25 (124 and 125 read a mean at
+or above their gust; 125 is Waterton townsite, 123 Maligne). 125 was in E2, so every figure was rerun. With it in, the
+band read -0.58 [-1.24, -0.01] and the rules said ship.
 
-**All open stations**, against the app's fit (E2, 181 stations, baseline 11.19 km/h; E3, 152 stations, 11.53)
-
-| form | E2 2024-25 | E2 2025-26 | E2 all hours | E3 | today's gate | B11's gate |
+| all open stations | E2 2024-25 | E2 2025-26 | E2 all hours | E2 1500-2200 m | E3 | gates (today's and B11's) |
 |---|---|---|---|---|---|---|
-| `table` | +0.08 [-0.06, +0.24] | +0.08 [-0.08, +0.26] | -0.06 | -0.03 [-0.22, +0.18] | fail | fail |
-| `linear` (numpy only) | -0.58 [-0.86, -0.29] | -0.80 [-1.09, -0.52] | -0.27 | -0.25 [-0.54, +0.04] | E2 pass, E3 fail | E2 pass, E3 fail |
-| `trees` | -1.11 [-1.42, -0.78] | -1.22 [-1.59, -0.85] | -0.17 | -0.87 [-1.17, -0.60] | pass | pass |
-| `trees, no GIS` | -0.62 [-0.87, -0.35] | -0.70 [-1.04, -0.36] | +0.02 | -0.61 [-0.93, -0.31] | pass | pass |
+| `table` | +0.10 [-0.04, +0.25] | +0.07 [-0.09, +0.24] | -0.05 | +0.19 [-0.61, +0.77] | -0.03 [-0.21, +0.18] | fail |
+| `linear` (numpy only) | -0.58 [-0.86, -0.29] | -0.68 [-0.97, -0.41] | -0.28 | -0.13 [-0.82, +0.47] | -0.24 [-0.53, +0.05] | pass E2, fail E3 |
+| `trees` | -1.09 [-1.40, -0.76] | -0.98 [-1.27, -0.68] | -0.26 | -0.50 [-1.19, +0.04] | -0.80 [-1.11, -0.54] | pass |
+| `trees, no GIS` | -0.59 [-0.84, -0.33] | -0.64 [-0.93, -0.36] | +0.02 | -0.33 [-1.13, +0.70] | -0.61 [-0.91, -0.33] | pass |
 
-- **Land cover and terrain** are worth -0.49 [-0.74, -0.23] of the trees' -1.18 (both winters pooled). The rest is the
-  small gains together: height above model ground, lapse rate, hour, gust, elevation.
-- **Forest:** no tree-cover class or elevation band is clearly worse with `trees`. Above 2200 m it reads worse (+0.66
-  [-0.45, +1.21], 12 stations). `table` makes 800-1500 m and 30-60 % tree cover clearly worse.
-- **Go/no-go barely moves:** for "20-62 km/h" the hit / false-alarm rate is 0.48 / 0.31 today, 0.50 / 0.30 with
-  `trees`, 0.48 / 0.27 with `linear`.
-- **Smallest form:** neither small form is good enough (`table` does nothing, `linear` fails at 1500-2200 m: +0.13
-  [-0.29, +0.64]). `trees` needs scikit-learn to train. Running it needs only numpy if the trees are exported as
-  arrays (not built or tried here).
-- **Day-ahead** (E1, two whole winters) `trees` gains -2.14 [-2.78, -1.51], -4.13 [-5.47, -2.87] at 1500-2200 m, but
-  against a 10 m scale fit that is much weaker than the app's, so it says nothing about shipping.
-- **The audit's numbers reproduce** (E0): -0.56 [-0.92, -0.21] for land cover day-ahead (audit -0.50) and -1.21
-  [-1.48, -0.93] against a 700 hPa fit, weeks hidden (audit -1.17).
+181 stations (baseline 11.04 km/h) in E2, 152 (11.53) in E3.
 
-**What is missing, in the order to get it**
-1. **More open stations at 1500-2200 m.** With 18 the interval is about ±0.6 to ±0.8. To judge a gain of 0.6 four times
-   in five would take about three times as many (a square-root estimate, not tested).
-2. **The rest of the winter at short lead.** E2 stops at 20 January. 21 January to 30 April for both winters is about
-   1,800 weighted Open-Meteo calls, over this block's cap.
-3. **Winter 2026-27**, which the live ingest is already archiving: run this again in April 2027 as a third winter.
-4. **Real pins.** Every score is at stations. Not compared: WindNinja, pins that borrow a reference station, lead
-   beyond the first hours against the app's fit.
+| what `trees` owes to | all stations | 1500-2200 m |
+|---|---|---|
+| land cover alone (against `trees, terrain only`) | -0.31 [-0.49, -0.11] | -0.05 [-0.67, +0.43] |
+| land cover and terrain (against `trees, no GIS`) | -0.38 [-0.67, -0.12] | -0.09 [-1.14, +0.64] |
 
-**Other limits.** "Open" stations are picked from their whole record, scored winter included. The 90 m elevation
-model used for the terrain features has no recorded source, and the ingest's 30 m one would give somewhat different
-features. E3's autumn and the 2025-26 winter had been seen by the audit; 2024-25 at short lead had not.
+- **Kite height:** nothing shows that land cover or terrain helps there. In E3 the no-GIS trees do better in the band
+  (-1.39 against -0.96, 23 stations).
+- **Above 2200 m** (12 stations) the trees read worse, not clearly: `trees` +0.46 [-0.55, +0.98], `trees, no GIS`
+  +0.56 [-0.09, +2.01]; `terrain only` is clearly worse, +0.29 [+0.01, +0.61]. No tree-cover class is worse with `trees`.
+- **Go/no-go barely moves:** "20-62 km/h" hit / false-alarm rate 0.48 / 0.30 today, 0.49 / 0.29 `trees`, 0.48 / 0.27
+  `linear`.
+- **Running it:** `trees` needs scikit-learn to train; exported as arrays they would need only numpy (not built).
+- **Day-ahead** (E1): `trees` -1.95 [-2.56, -1.38], in the band -3.66 [-4.95, -2.58], but against a 10 m scale fit far
+  weaker than the app's, so it says nothing about shipping.
+- **The audit reproduces** (E0): land cover day-ahead -0.42 [-0.74, -0.09] (audit -0.50, faulty sensors in), against
+  a 700 hPa fit -1.21 [-1.48, -0.93] (audit -1.17).
 
-**Departures from the rules below:** the trees train on every third row (as in the audit; set for run time before
-any score was seen); the app's fit is refitted per window of about 56 days on 3-hourly rows; the reruns and
-leave-one-out checks were added after the first scores and made the answer more cautious.
+**Next**
+1. **More open stations at 1500-2200 m:** about three times as many to judge a gain of 0.6 four times in five (a
+   square-root estimate).
+2. **The rest of the winter at short lead** (21 January to 30 April, both winters): about 1,800 weighted calls.
+3. **Winter 2026-27**, which the live ingest is archiving: rerun in April 2027 as a third winter.
+4. **Exploratory, not a result:** `linear` is not the way (fails E3, nothing clear in the band). A review suggested a
+   small numpy correction from only the 10 m, 700 hPa and fitted speeds, but chose it after seeing these data. Write it
+   down first, then test it beside the land cover trees on 2026-27.
+
+**Limits.** All scores are at stations. Not compared: WindNinja, pins that borrow a reference station, longer lead
+against the app's fit. The short-lead set covers only the 250 windiest stations. The audit had already seen 2025-26, E3's
+autumn and 2024-25 day-ahead. "Open" stations are picked from their whole record. The 90 m elevation model behind the
+terrain features has no recorded source; the ingest's 30 m one would differ.
+
+**Departures from the rules below:** the sensor rule; trees train on every third row (as in the audit); the app's fit
+is refitted per window of about 56 days on 3-hourly rows; reruns and leave-out checks were added after the first
+scores. git shows that the rules predate the scores, not the code: `run.py` was first committed with results (its tree
+settings match PR #48's).
 
 **Re-run** (from the repo root; `DATA` is the private data folder, never committed)
 
@@ -66,8 +69,6 @@ pip install numpy pandas pyarrow scikit-learn          # made with 2.5.5, 3.1.2,
 python fetch.py DATA                                   # once: 1,014 weighted calls, 9 minutes
 python run.py DATA --audit --robust                    # 9 minutes, 4 processes; without the flags, 2 minutes
 ```
-
-The plain run takes 2 minutes, not 1: most of it is fitting trees and the app's fit per hidden block.
 
 **Credits.** Land cover: ESA WorldCover 2021 v200, CC BY 4.0 (ESA WorldCover project / contains modified Copernicus
 Sentinel data (2021) processed by the ESA WorldCover consortium). Forecasts: HRDPS, Environment and Climate Change

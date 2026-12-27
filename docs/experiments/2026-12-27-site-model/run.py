@@ -101,6 +101,25 @@ def features(d, st):
     return F.astype("float32")
 
 
+def broken_winters(*frames):
+    """Faulty sensors: {(station, winter)}. A month whose mean reading is at least 45 km/h and at least 3 times the
+    mean HRDPS 10 m wind of the same hours condemns the station's whole winter, in every dataset. Added in review
+    (a departure, marked in README.md); it looks at readings and forecasts, never at a score."""
+    out = set()
+    for d in frames:
+        f = np.hypot(d.hrdps_u10, d.hrdps_v10) * 3.6
+        g = pd.DataFrame({"station": d.station, "month": pd.to_datetime(d.t, unit="s").dt.strftime("%Y-%m"),
+                          "season": season(d.t.values), "o": d.spd, "f": f})
+        m = g.groupby(["station", "season", "month"])[["o", "f"]].mean()
+        out |= {(st, int(sn)) for st, sn, _ in m.index[(m.o >= 45) & (m.o >= 3 * m.f)]}
+    return out
+
+
+def drop(d, bad):
+    keep = [(st, sn) not in bad for st, sn in zip(d.station, season(d.t.values))]
+    return d[np.array(keep)].reset_index(drop=True)
+
+
 class Set:
     def __init__(self, d, st, windows=True):
         self.F = features(d, st)
@@ -354,6 +373,11 @@ def load(data):
         new[f"hrdps_u{lv}"], new[f"hrdps_v{lv}"] = -new["ws" + lv] * np.sin(r), -new["ws" + lv] * np.cos(r)
     new = new.rename(columns={"gust": "hrdps_gust", "t2": "hrdps_t2", "t7": "hrdps_t7"}).drop(columns=["ws10", "wd10", "ws7", "wd7"])
     obs, dst = read(D / "pairs_hist_prev1.parquet")
+    spike, pst = read(D / "pairs_spike.parquet")
+    bad = broken_winters(obs, d, spike)
+    print("faulty sensor, station-winters dropped:", ", ".join(f"{st} {sn}-{(sn + 1) % 100}" for st, sn in sorted(bad)),
+          f"(of them in E2's station set: {', '.join(sorted(st_ for st_, _ in bad if st_ in st.index)) or 'none'})")
+    obs, d, spike = (drop(x, bad) for x in (obs, d, spike))
     day = obs[obs.t % 10800 == 0].reset_index(drop=True)
     # 2024-25: observations (already quality-checked) from the day-ahead pairs, forecasts from fetch.py
     obs = obs[(season(obs.t.values) == 2024) & obs.station.isin(st.index)]
@@ -363,7 +387,7 @@ def load(data):
     d = pd.concat([d, old], ignore_index=True).sort_values(["station", "t"]).reset_index(drop=True)
     T["short"] = Set(d, st)
     T["day"] = Set(day, dst)
-    T["spike"] = Set(*read(D / "pairs_spike.parquet"))
+    T["spike"] = Set(spike, pst)
     T["short"].has700 = T["spike"].has700 = True
     T["day"].has700 = False
     deal_blocks()
@@ -510,6 +534,14 @@ def robust(ctx):
         if (tree, blocks) == (0, 0):
             w, al, hi = band_row(S, P, "trees")
             blk = pd.Series(S.blk, index=S.station).groupby(level=0).first().reindex(hi)
+            order = w[hi].sort_values()
+            print(f"  trees, 1500-2200 m: {len(hi)} stations in {blk.nunique()} blocks (largest {blk.value_counts().max()}), "
+                  f"{(order < 0).sum()} improve")
+            for k in (1, 2):
+                print(f"  without the best {k}: {fmt(boot(S, w[order.index[k:]]))}")
+            best = order.index[0]
+            hours = [int((S.windy & (S.station == best) & (S.season == s)).sum()) for s in (2024, 2025)]
+            print(f"  the best is station {best}: {order.iloc[0]:+.2f}, windy hours per winter {hours}")
             for what, drops in (("station", [[x] for x in hi]), ("~100 km block", [list(blk.index[blk == b]) for b in blk.unique()])):
                 res = [boot(S, w[hi.difference(x)]) for x in drops]
                 print(f"  trees, 1500-2200 m, leaving out one {what} at a time ({len(res)}): mean {min(r[0] for r in res):+.2f} to "
