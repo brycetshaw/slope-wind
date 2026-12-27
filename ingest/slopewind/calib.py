@@ -77,6 +77,7 @@ the /skill page) and DATA/verify/pairs.json (the hourly pairs, for the /skill pa
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import os
@@ -97,6 +98,7 @@ DAYS = float(os.environ.get("SW_CALIB_DAYS", "45"))
 PAIRS_DAYS = float(os.environ.get("SW_PAIRS_DAYS", "30"))
 EVERY_H = float(os.environ.get("SW_CALIB_EVERY_H", "3"))
 STATE = DATA / "state" / "calib.json"
+RETRY_H = 1  # after an attempt that didn't finish (killed, or it raised)
 WGRID = np.round(np.linspace(0, 1, 51), 2)
 DEFAULT = {"lo": 1600.0, "hi": 2600.0, "wmax": 1.0, "scale": 1.0}  # the app before calibration
 MIN_GLOBAL_H = 240   # observed station-hours before the global fit may replace the default
@@ -762,13 +764,19 @@ def _err_table(d: Data, hid: np.ndarray, openm: np.ndarray, windy: np.ndarray, i
     return out
 
 
-def _load(days: float, clean: bool = True):
-    """Hourly pairs and station metadata. clean (0.31): QC-flagged hours dropped (qc.py), readings
-    under 0.5 m/s set to zero. Returns (rows, meta, flags)."""
+def _pairs(days: float):
+    """Hourly pairs as stored and station metadata: (rows, meta)."""
     with closing(verify.connect()) as c:
         rows = verify.hourly_pairs(c, int(time.time() - days * 86400))
         meta = {sid: (name, elev, lat, lng, net) for sid, name, lat, lng, elev, net in
                 c.execute("SELECT id, name, lat, lng, elev, network FROM station")}
+    return rows, meta
+
+
+def _load(days: float, clean: bool = True, loaded: tuple | None = None):
+    """Hourly pairs and station metadata. clean (0.31): QC-flagged hours dropped (qc.py), readings
+    under 0.5 m/s set to zero. loaded: _pairs(days) already read. Returns (rows, meta, flags)."""
+    rows, meta = loaded or _pairs(days)
     fl = qc.flags(rows) if clean else {}
     if clean:
         bad = set()
@@ -807,7 +815,10 @@ def _gap_rows(model_rows: list[tuple], conn) -> dict | None:
     if not chan or not model_rows:
         return None
     model = model_rows[0][0]
-    gp = {(sid, t): (dp, dpf) for t, sid, dp, dpf in conn.execute("SELECT t, station, dp, dpf FROM gap WHERE model = ?", (model,))}
+    ids = sorted(chan)  # only what can pair: the table holds 400 days of every station, the rows cover DAYS
+    gp = {(sid, t): (dp, dpf) for t, sid, dp, dpf in conn.execute(
+        f"SELECT t, station, dp, dpf FROM gap WHERE model = ? AND t >= ? AND station IN ({','.join('?' * len(ids))})",
+        (model, min(r[2] for r in model_rows), *ids))}
     out = {k: [] for k in ("st", "t", "s10", "obs", "dp", "dpf")}
     for m, sid, t, lead, u10, v10, u7, v7, g, ospd, og, od in model_rows:
         if sid not in chan or ospd is None or u10 is None or (sid, t) not in gp:
@@ -915,8 +926,9 @@ def station_tpi(meta: dict) -> dict:
         return {}
 
 
-def calibrate(days: float = DAYS, exposure: bool | None = None, fit_on: str | None = None) -> dict:
-    rows, meta, fl = _load(days)
+def calibrate(days: float = DAYS, exposure: bool | None = None, fit_on: str | None = None,
+              loaded: tuple | None = None) -> dict:
+    rows, meta, fl = _load(days, loaded=loaded)
     elev = {k: v[1] for k, v in meta.items() if v[1] is not None}
     coords = {k: (v[2], v[3]) for k, v in meta.items() if v[2] is not None}
     wn = verify.wn_tables()
@@ -955,10 +967,10 @@ def calibrate(days: float = DAYS, exposure: bool | None = None, fit_on: str | No
     return out
 
 
-def export_pairs(days: float = PAIRS_DAYS) -> dict:
+def export_pairs(days: float = PAIRS_DAYS, loaded: tuple | None = None) -> dict:
     """Compact hourly pairs for the browser: per station its observations, per model and station the
     forecast's u/v (0.1 m/s) at the observed hours. Times are hours since `t0`."""
-    rows, meta, _ = _load(days)
+    rows, meta, _ = _load(days, loaded=loaded)
     t0 = int(time.time() - days * 86400) // 3600 * 3600
     obs, models = {}, {}
     for m, sid, t, lead, u10, v10, u7, v7, gust, ospd, ogust, odir in rows:
@@ -983,22 +995,36 @@ def export_pairs(days: float = PAIRS_DAYS) -> dict:
 
 def publish(force: bool = False) -> dict | None:
     state = read_json(STATE, {})
-    if not force and time.time() - state.get("last", 0) < EVERY_H * 3600:
-        return None
+    last, tried = state.get("last", 0), state.get("tried", 0)
+    if not force:
+        if time.time() - last < EVERY_H * 3600:
+            return None
+        if tried > last and time.time() - tried < RETRY_H * 3600:
+            return None
     t0 = time.time()
-    cal = calibrate()
+    # written before the work: a pass killed for memory must not start over at once, again and again
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    STATE.write_text(json.dumps({"last": last, "tried": t0}))
+    raw = _pairs(DAYS)
+    cal = calibrate(loaded=raw)
+    # the browser's pairs are the newest part of the same hours (read again only if they reach further back)
+    recent = None
+    if PAIRS_DAYS <= DAYS:
+        since = int(time.time() - PAIRS_DAYS * 86400)
+        recent = [r for r in raw[0] if r[2] >= since], raw[1]
+    del raw
     flags = cal.pop("_flags", {})
     write_json(DATA / "verify" / "calib.json", cal)
+    write_json(DATA / "verify" / "pairs.json", export_pairs(loaded=recent))
+    del recent
     try:  # 0.36: the valley axis at every pin, for the point view
         from . import axis, stability
         axis.publish(cal, stability.pins())
     except Exception:
         log.exception("pin axes")
-    write_json(DATA / "verify" / "pairs.json", export_pairs())
     write_json(DATA / "verify" / "qc.json", {"generated": cal["generated"], "zero_kmh": qc.ZERO_KMH, "run_h": qc.RUN_H,
                                              "flags": flags})
-    STATE.parent.mkdir(parents=True, exist_ok=True)
-    STATE.write_text(__import__("json").dumps({"last": time.time()}))
+    STATE.write_text(json.dumps({"last": time.time()}))
     rep = {m: {"n": v["n"], "ready": v["global"].get("ready"), "stations_ready": sum(s["ready"] for s in v["stations"].values())}
            for m, v in cal["models"].items()}
     rep["seconds"] = round(time.time() - t0, 1)

@@ -3,7 +3,7 @@ import type { Dir } from "./provisional";
 import { tierOf } from "./spots";
 import type { ChartSeries } from "./types";
 import { isGood } from "./outlook";
-import { isGoodWind, SCALE, dayVerdict, gustyOf, rideable, skyOf, verdict, windWord } from "./verdict";
+import { gustsBlownOut, isGoodWind, SCALE, dayVerdict, gustyOf, skyOf, verdict, windWord } from "./verdict";
 
 const m = (speed: number, gust: number | null = null, from = 250) => ({ speed, gust, from });
 const WEST = { acceptable: ["W"] as Dir[], preferred: [] as Dir[] };
@@ -79,10 +79,13 @@ describe("verdict", () => {
     }
   });
 
-  it("agrees with the spot list for one model", () => {
-    for (const w of [m(8), m(15), m(25, 30), m(25, 55), m(45), m(60), m(80)]) {
-      expect(tierOf(WEST, w) < 2).toBe(rideable(verdict([w], WEST)!.word));
+  it("agrees with the spot list for one model on what is good: 20 km/h to Very strong, gusts not blown out", () => {
+    const winds = [m(8), m(11), m(12), m(19), m(20), m(25, 30), m(25, 55), m(25, 75), m(45), m(55, 89), m(55, 90), m(61), m(62), m(80)];
+    for (const w of winds) {
+      const v = verdict([w], WEST)!;
+      expect(tierOf(WEST, w) < 2).toBe(isGoodWind(v.word) && !gustsBlownOut(v.gust, v.word));
     }
+    expect(winds.map((w) => (tierOf(WEST, w) < 2 ? 1 : 0)).join("")).toBe("00001110110100");
   });
 });
 

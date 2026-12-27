@@ -1,8 +1,7 @@
-import { GLYPH_SIZE, RING, glyphShapes, glyphText, type WindRange } from "../lib/glyph";
+import { GLYPH_SIZE, RING, glyphShapes, glyphText, type CardInfo, type WindRange } from "../lib/glyph";
 import { beaufort } from "../lib/beaufort";
 import { RAIL_DOTS, railColor, railDots } from "../lib/rail";
 import { css, slopeColor } from "../lib/slopecolor";
-import type { GlyphInfo } from "../lib/types";
 
 const C = GLYPH_SIZE / 2;
 const FLAT_RING = css(slopeColor(0, 0.5));
@@ -26,7 +25,7 @@ function Rail({ speed }: { speed: number }) {
 }
 
 /** The slope cursor icon (see lib/glyph.ts). */
-export function Glyph({ info, bearing, range, size = GLYPH_SIZE, rail = false }: { info: GlyphInfo; bearing: number; range?: WindRange; size?: number; rail?: boolean }) {
+export function Glyph({ info, bearing, range, size = GLYPH_SIZE, rail = false }: { info: CardInfo; bearing: number; range?: WindRange; size?: number; rail?: boolean }) {
   const g = glyphShapes(info, bearing, range);
   return (
     <svg viewBox={`0 0 ${GLYPH_SIZE} ${GLYPH_SIZE}`} width={size} height={size} className="glyph" aria-hidden="true">
@@ -48,7 +47,7 @@ export function Glyph({ info, bearing, range, size = GLYPH_SIZE, rail = false }:
 }
 
 /** Glyph centred on the point with its label underneath (inside a map marker). */
-export function GlyphMarkerBody({ info, bearing, range, name }: { info: GlyphInfo; bearing: number; range?: WindRange; name?: string | null }) {
+export function GlyphMarkerBody({ info, bearing, range, name }: { info: CardInfo; bearing: number; range?: WindRange; name?: string | null }) {
   return (
     <>
       <div className="glyph-icon"><Glyph info={info} bearing={bearing} range={range} rail /></div>

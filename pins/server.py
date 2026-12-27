@@ -104,11 +104,26 @@ def clean_dirs(v) -> list[str] | None:
     return [d for d in DIRS if d in v]
 
 
+def utf8(v: str) -> bool:
+    """False for text that can be neither stored nor sent, such as a lone surrogate from a "\\ud800" escape."""
+    try:
+        v.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def refused(what: str, v, rule: str) -> dict:
+    """The answer for a name or description that was not accepted."""
+    unsaveable = isinstance(v, str) and not utf8(v)
+    return {"error": f"{what} contains characters that can't be saved." if unsaveable else rule}
+
+
 def clean_desc(v) -> str | None:
     if not isinstance(v, str):
         return None
     v = " ".join(v.split())
-    return v if len(v) <= MAX_DESC and not re.search(r"[\x00-\x1f\x7f]", v) else None
+    return v if len(v) <= MAX_DESC and utf8(v) and not re.search(r"[\x00-\x1f\x7f]", v) else None
 
 
 def clean_station(v) -> str | None:
@@ -146,7 +161,7 @@ def clean_name(v) -> str | None:
     if not isinstance(v, str):
         return None
     v = " ".join(v.split())
-    return v if NAME_RE.match(v) else None
+    return v if NAME_RE.match(v) and utf8(v) else None
 
 
 def in_area(lat, lng) -> bool:
@@ -192,6 +207,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
             raise ValueError("Content-Type must be application/json")
         n = int(self.headers.get("Content-Length") or 0)
+        if n < 0:
+            raise ValueError("invalid Content-Length")
         if n > MAX_BODY:
             raise ValueError("request too large")
         data = json.loads(self.rfile.read(n) or b"{}")
@@ -239,6 +256,8 @@ class Handler(BaseHTTPRequestHandler):
             data = self.body() if self.command != "DELETE" else {}
         except (ValueError, json.JSONDecodeError) as e:
             return self.send(400, {"error": str(e)})
+        except RecursionError:
+            return self.send(400, {"error": "JSON is nested too deeply"})
         with lock:
             return fn(pin_id, data, who)
 
@@ -249,7 +268,7 @@ class Handler(BaseHTTPRequestHandler):
             name = clean_name(d.get("name"))
             lat, lng = d.get("lat"), d.get("lng")
             if not name:
-                return self.send(400, {"error": "Name must be 1-60 characters."})
+                return self.send(400, refused("Name", d.get("name"), "Name must be 1-60 characters."))
             if not in_area(lat, lng):
                 return self.send(400, {"error": "That spot is outside the map area."})
             if DB.execute("SELECT COUNT(*) FROM pins WHERE deleted IS NULL").fetchone()[0] >= MAX_PINS:
@@ -260,7 +279,8 @@ class Handler(BaseHTTPRequestHandler):
             if (acc is None and d.get("acceptable") is not None) or (pref is None and d.get("preferred") is not None):
                 return self.send(400, {"error": "Directions must be a list of N, NE, E, SE, S, SW, W, NW."})
             if desc is None:
-                return self.send(400, {"error": f"Description must be at most {MAX_DESC} characters."})
+                rule = f"Description must be at most {MAX_DESC} characters."
+                return self.send(400, refused("Description", d.get("description"), rule))
             station = clean_station(d.get("station"))
             if station is None and d.get("station") is not None:
                 return self.send(400, {"error": "That isn't a station id."})
@@ -290,7 +310,7 @@ class Handler(BaseHTTPRequestHandler):
             if "name" in d:
                 name = clean_name(d["name"])
                 if not name:
-                    return self.send(400, {"error": "Name must be 1-60 characters."})
+                    return self.send(400, refused("Name", d.get("name"), "Name must be 1-60 characters."))
                 sets["name"] = name
             for key in ("acceptable", "preferred"):
                 if key in d and d[key] is None:
@@ -303,7 +323,8 @@ class Handler(BaseHTTPRequestHandler):
             if "description" in d:
                 desc = clean_desc(d["description"])
                 if desc is None:
-                    return self.send(400, {"error": f"Description must be at most {MAX_DESC} characters."})
+                    rule = f"Description must be at most {MAX_DESC} characters."
+                    return self.send(400, refused("Description", d.get("description"), rule))
                 sets["description"] = desc
             if "station" in d:
                 station = clean_station(d["station"])
@@ -338,6 +359,7 @@ def main():
     SALT = DB.execute("SELECT v FROM settings WHERE k = 'salt'").fetchone()[0]
     n = DB.execute("SELECT COUNT(*) FROM pins WHERE deleted IS NULL").fetchone()[0]
     log.info("pins API on :%d, db %s, %d live pins", PORT, DB_PATH, n)
+    threading.stack_size(4 << 20)  # for request threads: Alpine's default is too small for nested JSON
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
 
 
