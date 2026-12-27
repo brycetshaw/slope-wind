@@ -123,6 +123,8 @@ def main(argv=None) -> int:
     p.add_argument("--selftest", action="store_true", help="snowverify: offline checks")
     p.add_argument("--no-gdal", action="store_true", help="selftest: skip the checks that need GDAL")
     a = p.parse_args(argv)
+    if a.cmd != "selftest":
+        from osgeo import gdal, osr  # noqa: F401  (without GDAL, stop here and not model by model)
     if a.cmd == "selftest":
         from . import tests
         return tests.run(a.no_gdal)

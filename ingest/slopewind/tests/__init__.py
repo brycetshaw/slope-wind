@@ -53,6 +53,9 @@ def run(no_gdal: bool = False) -> int:
     if no_gdal:
         skipped = [n for n in names if getattr(importlib.import_module(f"{__name__}.{n}"), "NEEDS_GDAL", False)]
         names = [n for n in names if n not in skipped]
+    if not names:
+        print("FAIL  no test modules found")
+        return 1
     t0 = time.monotonic()
     passed, failed, times = 0, [], []
     with ThreadPoolExecutor(max_workers=max(2, os.cpu_count() or 1)) as pool:
@@ -61,9 +64,9 @@ def run(no_gdal: bool = False) -> int:
             n = sum(line.startswith("PASS  ") for line in out.splitlines())
             passed += n
             times.append(f"{name} {n} in {secs:.1f} s")
-            if code:
+            if code or not n:  # no PASS line: it stopped before reporting, whatever its exit code says
                 failed.append(name)
-                print(f"FAIL  tests/{name}.py exited {code}")
+                print(f"FAIL  tests/{name}.py exited {code} with {n} PASS lines")
     for name in skipped:
         doc = (importlib.import_module(f"{__name__}.{name}").__doc__ or "").strip().split("\n")[0]
         print(f"SKIP  tests/{name}.py (needs GDAL): {doc}")
