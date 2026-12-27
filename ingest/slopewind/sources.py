@@ -61,6 +61,10 @@ class Failed(NotAvailable):
     """Http gave up after its retries: the server is in trouble, which says nothing about the file."""
 
 
+class RateLimited(Failed):
+    """Failed, and the last answer was 429: asking again soon only makes it worse."""
+
+
 class Later(NotAvailable):
     """Not to be had now, but the run has it: ask again next pass."""
 
@@ -147,7 +151,8 @@ class Http:
                 err = e
             if not once:
                 time.sleep(2 ** attempt)
-        raise Failed(f"{url}: {err!r}")
+        limited = isinstance(err, urllib.error.HTTPError) and err.code == 429
+        raise (RateLimited if limited else Failed)(f"{url}: {err!r}")
 
     def exists(self, url: str) -> bool:
         try:

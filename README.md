@@ -55,6 +55,10 @@ too old (`PRUNE_LATE_H`). Their files are deleted after the manifest that drops 
 series take their space twice (HRDPS at BC + Alberta: about 4.5 GB), one model at a time. Only one pass
 runs at a time (`state/ingest.lock`): a manual `once` during the loop's pass stops with an error.
 
+A wind or weather hour whose hourly file is missing or damaged (the wrong size) is -32768 in every plane of
+the series files, cells past the grid's edge included: no data, never calm, 0 °C and dry. No stored value can
+be that (both clip at -32767). Cloud and gust series use -1.
+
 ### Tiled hourly grids (0.28)
 
 So the area can grow (~30× for BC + Alberta) without every phone downloading all of it every hour,
@@ -505,6 +509,11 @@ fitted 6.3 km/h (cross-validated 6.28), windy hours 14.8 → 8.2; HRDPS mixes up
 wind at × 0.5–0.75.
 
 `python -m slopewind calib` refits now and prints every station.
+
+The loop writes the time of an attempt to `state/calib.json` before it starts: after one that didn't finish (the
+process was killed for memory, or it raised) the next is at least 1 h later, after a finished one
+`SW_CALIB_EVERY_H`. Writing `{"last": 0}` there makes the next pass calibrate. The hourly pairs are read once
+for the fit and `pairs.json`, and the gap fit reads only the channelled stations over the hours being fitted.
 
 ## Stations
 

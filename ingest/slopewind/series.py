@@ -23,6 +23,7 @@ import numpy as np
 
 from . import grid as G
 from .store import DATA, read_rows, write_bin
+from .tiles import MISSING
 
 log = logging.getLogger(__name__)
 BLOCK = 8
@@ -67,8 +68,9 @@ def rebuild(model: str, keys: list[str], kind: str = "wind", g: G.Grid | None = 
     if not keys:
         return
     prefix, planes = PREFIX[kind], _planes(kind)
-    # a missing cloud/gust hour must read as "no data" (-1), not 0
-    fill = -1 if kind in ("cloud", "gust") else 0
+    # A missing or damaged hour must read as "no data", never 0 (calm, 0 °C, dry): -1 for cloud and gust,
+    # MISSING in every plane for wind and met, which no stored value is (both clip at -32767).
+    fill = -1 if kind in ("cloud", "gust") else MISSING
     pad = -1 if kind == "gust" else 0  # cells past the grid's edge in edge blocks
     paths = []
     for k in keys:
@@ -81,6 +83,7 @@ def rebuild(model: str, keys: list[str], kind: str = "wind", g: G.Grid | None = 
             log.warning("series: missing %s", p)
         paths.append(p if good else None)
     out = out or data / "series" / model
+    gone = [i for i, p in enumerate(paths) if p is None]
     for by in range(0, g.ny, BLOCK):
         h = min(BLOCK, g.ny - by)
         band = np.full((len(keys), h, g.nx, planes), fill, "<i2")
@@ -93,5 +96,7 @@ def rebuild(model: str, keys: list[str], kind: str = "wind", g: G.Grid | None = 
             blk = np.full((len(keys), BLOCK, BLOCK, planes), pad, "<i2")
             part = band[:, :, bx:bx + BLOCK]
             blk[:, :part.shape[1], :part.shape[2]] = part
+            if fill == MISSING:
+                blk[gone] = fill  # the cells past the edge too: every plane of the hour
             write_bin(out / f"{prefix}{bx // BLOCK}_{by // BLOCK}.bin", blk.tobytes())
     log.info("series %s %s: %d hours", model, kind, len(keys))

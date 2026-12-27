@@ -46,7 +46,7 @@ from datetime import date, datetime, timedelta, timezone
 import numpy as np
 
 from .archive import OM_MODELS, URL
-from .sources import Http, NotAvailable
+from .sources import Http, NotAvailable, RateLimited
 from .store import DATA, read_json, write_json
 
 log = logging.getLogger(__name__)
@@ -422,7 +422,7 @@ def update_forecasts(c, http: Http, windows: list[tuple[date, date]], pause: flo
         except (NotAvailable, OSError, ValueError, KeyError) as e:
             log.warning("snowverify %s %s..%s: %s", model, a, b, e)
             rep[f"{model}_errors"] = rep.get(f"{model}_errors", 0) + 1
-            if "HTTP Error 429" in str(e):
+            if isinstance(e, RateLimited):
                 streak += 1
                 if streak >= 2:
                     rep["rate_limited"] = True
@@ -804,6 +804,19 @@ class _World:
             d += timedelta(days=1)
         return "\n".join(out) + "\n"
 
+    def _refuse(self, url: str, code: int):
+        """Raise what Http raises for this status: the real Http, on a urlopen that answers it (no waiting)."""
+        import urllib.error
+        import urllib.request
+        from email.message import Message
+        from unittest import mock
+
+        def urlopen(req, timeout):
+            raise urllib.error.HTTPError(req.full_url, code, "refused", Message(), None)
+
+        with mock.patch.object(urllib.request, "urlopen", urlopen), mock.patch.object(time, "sleep"):
+            Http().get(url)
+
     def get(self, url, *a, **k):
         from urllib.parse import parse_qs, urlparse
         if url.startswith(ASWS):
@@ -813,11 +826,11 @@ class _World:
                                              "geometry": {"coordinates": [-120.0, 49.0 + i * 0.1]}} for i, x in enumerate(self.ids)]}).encode()
         self.requests += 1
         if self.fail:
-            raise NotAvailable(f"HTTP Error {self.fail}")
+            self._refuse(url, int(self.fail))
         q = {k_: v[0] for k_, v in parse_qs(urlparse(url).query).items()}
         self.ends.append(q["end_date"])
         if self.fail_if and self.fail_if(q):
-            raise NotAvailable("HTTP Error 500")
+            self._refuse(url, 500)
         t0 = int(datetime.fromisoformat(q["start_date"]).replace(tzinfo=timezone.utc).timestamp())
         t1 = int(datetime.fromisoformat(q["end_date"]).replace(tzinfo=timezone.utc).timestamp()) + 86400
         ts = list(range(t0, t1, 3600))
