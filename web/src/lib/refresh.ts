@@ -1,44 +1,70 @@
 // The refresh button: look for newer data on the server now, instead of at the next poll (hooks/queries).
-// Model files are keyed by the manifest's `updated` stamp, so asking for the manifest again is enough to bring
-// in a new run; nothing is downloaded twice. The ingest itself runs on its own schedule and is not started from here.
+// Model files are keyed by the manifest, so asking for it again is enough to bring in a new run; nothing is
+// downloaded twice. The ingest itself runs on its own schedule and is not started from here.
 
 import type { QueryClient } from "@tanstack/react-query";
-import type { Manifest, StationsFile } from "./types";
+import { keyToMs } from "./data";
+import type { Manifest, ModelMeta, StationsFile } from "./types";
 
-/** The two files that say how current the app is. */
-const MAIN = ["manifest", "stations"] as const;
 /** What else changes on the server while the app is open. Outside services (avalanche bulletins, windgram) keep their own timing. */
 const OTHERS = ["pins", "calib", "qc", "decouple", "axis", "windninja", "gap", "pinFile"] as const;
+/** Give up waiting after this long; what arrives later is still shown. */
+const WAIT = 30e3;
 
 export interface Refreshed {
-  /** Something newer than what was on screen came in. */
-  changed: boolean;
-  /** Which of the forecast and the stations could not be checked. */
-  failed: ("forecast" | "stations")[];
-  /** When the server last wrote each, ms; null if never loaded. */
-  forecast: number | null;
-  stations: number | null;
+  /** Which had something newer than what was on screen, and which could not be checked. */
+  newer: What[];
+  failed: What[];
+  /** The latest model run there is, and the latest station reading, ms. */
+  run: { label: string; at: number } | null;
+  reading: number | null;
+}
+type What = "a newer forecast" | "newer station readings";
+
+// Newer is judged by the runs and readings themselves: the ingest restamps both files' `updated` on every pass,
+// also when its sources gave it nothing new.
+const PARTS = ["hours", "met", "cloud", "gust"] as const;
+const hasNewRun = (old: Manifest | undefined, m: Manifest | undefined): boolean => !!m && Object.entries(m.models).some(([k, mm]) =>
+  PARTS.some((p) => Object.entries(mm[p] ?? {}).some(([hour, ref]) => String(old?.models[k]?.[p]?.[hour]) !== String(ref))));
+
+const last = (times: number[]): number => times[times.length - 1] ?? -Infinity;
+function hasNewReading(old: StationsFile | undefined, f: StationsFile | undefined): boolean {
+  const had = new Map(old?.stations.map((s) => [s.id, last(s.times)]));
+  return !!f?.stations.some((s) => last(s.times) > (had.get(s.id) ?? -Infinity));
 }
 
-const stamp = (client: QueryClient, key: string): number | null => {
-  const at = Date.parse(client.getQueryData<Manifest | StationsFile>([key])?.updated ?? "");
-  return Number.isFinite(at) ? at : null;
-};
+function newestRun(m: Manifest | undefined): Refreshed["run"] {
+  const runOf = (mm: ModelMeta) => Object.values(mm.hours).reduce((a, r) => (r[0] > a ? r[0] : a), "");
+  const [run, label] = Object.values(m?.models ?? {}).map((mm) => [runOf(mm), mm.label]).sort((a, b) => +b[0] - +a[0])[0] ?? [];
+  return run ? { label: label.split(" (")[0], at: keyToMs(run) } : null;
+}
 
-export async function refreshAll(client: QueryClient): Promise<Refreshed> {
-  const before = MAIN.map((k) => stamp(client, k));
-  for (const k of OTHERS) void client.invalidateQueries({ queryKey: [k] });
-  await Promise.all(MAIN.map((k) => client.invalidateQueries({ queryKey: [k] })));
-  const [forecast, stations] = MAIN.map((k) => stamp(client, k));
-  // offline, a query waits ("paused") rather than failing
-  const bad = MAIN.map((k) => {
-    const q = client.getQueryState([k]);
-    return !q || q.status !== "success" || q.fetchStatus === "paused";
+/** Ask for a file again; whether that worked. A query offline waits ("paused") for the network: that is a no, not a wait. */
+function ask(client: QueryClient, key: string, wait: number): Promise<boolean> {
+  return new Promise((done) => {
+    const cache = client.getQueryCache();
+    const end = (ok: boolean) => { clearTimeout(timer); stop(); done(ok); };
+    const state = () => client.getQueryState([key]);
+    const timer = setTimeout(() => end(false), wait);
+    // the signal lost between two tries: the promise below would wait until it is back
+    const stop = cache.subscribe((e) => { if (e.query.queryKey[0] === key && state()?.fetchStatus === "paused") end(false); });
+    void client.invalidateQueries({ queryKey: [key] }).then(() => end(state()?.status === "success" && state()?.fetchStatus === "idle"));
   });
+}
+
+export async function refreshAll(client: QueryClient, wait = WAIT): Promise<Refreshed> {
+  const files = () => [client.getQueryData<Manifest>(["manifest"]), client.getQueryData<StationsFile>(["stations"])] as const;
+  const [m0, s0] = files();
+  for (const k of OTHERS) void client.invalidateQueries({ queryKey: [k] });
+  const [mOk, sOk] = await Promise.all([ask(client, "manifest", wait), ask(client, "stations", wait)]);
+  const [m, s] = files();
+  const pick = (forecast: boolean, stations: boolean): What[] => [...(forecast ? ["a newer forecast" as const] : []), ...(stations ? ["newer station readings" as const] : [])];
+  const reading = Math.max(-Infinity, ...(s?.stations ?? []).map((x) => last(x.times)));
   return {
-    changed: forecast !== before[0] || stations !== before[1],
-    failed: [...(bad[0] ? ["forecast" as const] : []), ...(bad[1] ? ["stations" as const] : [])],
-    forecast, stations,
+    newer: pick(mOk && hasNewRun(m0, m), sOk && hasNewReading(s0, s)),
+    failed: pick(!mOk, !sOk),
+    run: newestRun(m),
+    reading: Number.isFinite(reading) ? reading : null,
   };
 }
 
@@ -51,9 +77,13 @@ const age = (at: number, now: number): string => {
 /** What the refresh found, in words. */
 export function refreshText(r: Refreshed, now = Date.now()): string {
   const ages = [
-    r.forecast != null && `forecast ${age(r.forecast, now)}`,
-    r.stations != null && `stations ${age(r.stations, now)}`,
+    r.run && `newest model run ${age(r.run.at, now)} (${r.run.label})`,
+    r.reading != null && `newest station reading ${age(r.reading, now)}`,
   ].filter(Boolean).join(", ");
-  const head = r.failed.length ? `Couldn't check the ${r.failed.join(" or the ")} for new data.` : r.changed ? "New data loaded." : "Already up to date.";
-  return ages ? `${head} Last updated: ${ages}.` : head;
+  return [
+    r.newer.length > 0 && `Found ${r.newer.join(" and ")}.`,
+    r.failed.length > 0 && `Couldn't check for ${r.failed.join(" or ")}.`,
+    !r.newer.length && !r.failed.length && "Already up to date.",
+    ages && `${ages[0].toUpperCase()}${ages.slice(1)}.`,
+  ].filter(Boolean).join(" ");
 }
