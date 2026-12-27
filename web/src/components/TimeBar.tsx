@@ -18,6 +18,9 @@ interface Props {
   /** Pinned times to compare spots across (Settings.pt), and how to change them. */
   pinned?: number[];
   setPinned?: (pt: number[]) => void;
+  /** Look for newer data now (lib/refresh), and whether that is under way. */
+  refreshing: boolean;
+  onRefresh: () => void;
 }
 
 /** Sets a CSS variable on <html> to an element's height, so other panels can stay clear of it. */
@@ -35,7 +38,7 @@ export function useHeightVar(name: string, extra = 0) {
 
 const STOP_LABELS = ["2am", "9am", "12pm", "4pm", "8pm"];
 
-export function TimeBar({ times, t, setTime, status, warn, observed = false, sun = null, pinned = [], setPinned }: Props) {
+export function TimeBar({ times, t, setTime, status, warn, observed = false, sun = null, pinned = [], setPinned, refreshing, onRefresh }: Props) {
   const [playing, setPlaying] = useState(false);
   const ref = useHeightVar("--tb-h");
   const keys = useMemo(() => keyTimes(times), [times]);
@@ -107,6 +110,8 @@ export function TimeBar({ times, t, setTime, status, warn, observed = false, sun
             onClick={() => setPinned(pinTime(pinned, t))}>📌</button>
         )}
         <div className="tb-label"><b id="timeLabel">{Number.isFinite(t) && times.length ? fmtTime(t) : "–"}</b> <span id="status" className={warn ? "warn" : ""}>{status}</span></div>
+        <button id="refresh" className="icon" title="Check for new forecasts and station readings" aria-label="Check for new data" aria-busy={refreshing} aria-disabled={refreshing}
+          onClick={onRefresh}><span aria-hidden="true">↻</span></button>
       </div>
       <input type="range" id="time" min={t0} max={Math.max(t0 + HOUR, t1)} step={HOUR} aria-label="Forecast time"
         value={times.length && Number.isFinite(t) ? t : t0}

@@ -190,6 +190,10 @@ LAN only for now (`http://cube:8097`).
 
 ## Map extras
 
+- Newest data: the app looks for a new forecast and new station readings every 10 minutes, and when
+  the page comes back into view after more than 5. ↻ in the time bar looks at once and says how long
+  ago the server last wrote each (`web/src/lib/refresh.ts`). It keeps the map, the time and the open
+  spot. It does not start an ingest pass: that runs on its own schedule.
 - Heading indicator: when the map is rotated or tilted (bearing off north, pitch of 5° or more),
   a pill at the top shows a compass needle, "Looking S (180°)" and "= the view a N wind blows along".
   Tap it to reset north-up and flat. It replaces MapLibre's built-in compass (the zoom buttons
