@@ -19,7 +19,7 @@ BASE = f"http://127.0.0.1:{httpd.server_port}"
 
 
 def call(method, path, body=None, ctype="application/json", ip="1.1.1.1"):
-    data = json.dumps(body).encode() if body is not None else None
+    data = body if isinstance(body, bytes) else None if body is None else json.dumps(body).encode()
     req = urllib.request.Request(BASE + path, data=data, method=method,
                                  headers={"Content-Type": ctype, "X-Client-IP": ip})
     try:
@@ -91,6 +91,31 @@ for bad in ("", "a b", "eccc-WZG\n", "../x", "x" * 41, 7, ["eccc-WZG"]):
 assert call("POST", "/api/pins", {"name": "C", "lat": 51, "lng": -115, "station": "a b"}, ip="5.5.5.5")[0] == 400
 assert call("PATCH", f"/api/pins/{w['id']}", {"station": None}, ip="4.4.4.4")[1]["station"] is None
 assert {x["id"]: x["station"] for x in call("GET", "/api/pins")[1]}[w["id"]] is None
+
+# text that can't be UTF-8 (a lone surrogate) and bad JSON get a 400, not a dropped connection
+lone = "a\ud800b"
+for bad in ({"name": lone}, {"name": "x", "description": lone}):
+    assert call("POST", "/api/pins", {"lat": 51, "lng": -115, **bad}, ip="6.6.6.6")[0] == 400, ascii(bad)
+for bad in ({"name": lone}, {"description": lone}):
+    assert call("PATCH", f"/api/pins/{w['id']}", bad, ip="6.6.6.6")[0] == 400, ascii(bad)
+for bad in (b"{", b"[1]", b"\xff"):
+    assert call("POST", "/api/pins", bad, ip="6.6.6.6")[0] == 400, bad
+# 500 characters are fine, accented or outside the 16-bit range
+for text in ("\u00e9" * 500, "\U0001F600" * 500):
+    s, w = call("PATCH", f"/api/pins/{w['id']}", {"description": text}, ip="7.7.7.7")
+    assert s == 200 and w["description"] == text, (s, w)
+
+# a full list refuses another pin
+full, server.MAX_PINS = server.MAX_PINS, len(call("GET", "/api/pins")[1])
+assert call("POST", "/api/pins", {"name": "one more", "lat": 51, "lng": -115}, ip="8.8.8.8")[0] == 409
+server.MAX_PINS = full
+
+# deleting again is fine, and changes neither the time of deletion nor the log
+assert call("DELETE", f"/api/pins/{w['id']}", ip="8.8.8.8")[0] == 200
+db.execute("UPDATE pins SET deleted = 1 WHERE id = ?", (w["id"],))
+assert call("DELETE", f"/api/pins/{w['id']}", ip="8.8.8.8")[0] == 200
+assert db.execute("SELECT deleted FROM pins WHERE id = ?", (w["id"],)).fetchone()[0] == 1
+assert db.execute("SELECT COUNT(*) FROM log WHERE pin_id = ? AND action = 'delete'", (w["id"],)).fetchone()[0] == 1
 
 # migration: an old-schema WAL database gets backed up (including rows only in the -wal), the new columns,
 # existing pins approved; running again changes nothing

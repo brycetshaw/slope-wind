@@ -104,11 +104,20 @@ def clean_dirs(v) -> list[str] | None:
     return [d for d in DIRS if d in v]
 
 
+def utf8(v: str) -> bool:
+    """False for text that can be neither stored nor sent, such as a lone surrogate from a "\\ud800" escape."""
+    try:
+        v.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def clean_desc(v) -> str | None:
     if not isinstance(v, str):
         return None
     v = " ".join(v.split())
-    return v if len(v) <= MAX_DESC and not re.search(r"[\x00-\x1f\x7f]", v) else None
+    return v if len(v) <= MAX_DESC and utf8(v) and not re.search(r"[\x00-\x1f\x7f]", v) else None
 
 
 def clean_station(v) -> str | None:
@@ -146,7 +155,7 @@ def clean_name(v) -> str | None:
     if not isinstance(v, str):
         return None
     v = " ".join(v.split())
-    return v if NAME_RE.match(v) else None
+    return v if NAME_RE.match(v) and utf8(v) else None
 
 
 def in_area(lat, lng) -> bool:
