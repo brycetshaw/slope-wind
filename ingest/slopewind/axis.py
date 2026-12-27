@@ -20,6 +20,8 @@ Test of 11 Dec (45 days, scales 2-15 km): observed windy axes within 20 deg of t
 stations (chance 22 %); hidden-station gain at 15 km ECMWF 4.6, RDPS 3.6, GDPS 3.0, HRDPS 2.0 deg.
 Test of 27 Dec (30 days, docs/experiments/2026-12-27-valley-crosswind): without the fade, hours 75 deg or more off
 the axis got worse than unturned for six of seven models; with it, for none, at a similar mean gain.
+Same day (docs/experiments/2026-12-27-valley-turn-height): at the 19-22 stations from MAX_ELEV up no model has a
+gain clear of zero (means -1.0 to +2.5 deg), so stations and pins up there are left out.
 """
 
 from __future__ import annotations
@@ -45,6 +47,7 @@ OUT = DATA / "verify" / "axis.json"
 K_GRID = np.round(np.arange(0.2, 1.01, 0.1), 2)
 S0_Q = (None, 0.25, 0.5, 0.75)
 HMIN = (None, -2.0, 0.0, 2.0)
+MAX_ELEV = 1900.0  # m: from here up the turn has not won, so it is neither fitted nor applied; calib.ts has the same
 FADE_FROM = 45.0  # deg off the axis where the turn starts to fade; pipeline.ts towardAxis has the same
 
 
