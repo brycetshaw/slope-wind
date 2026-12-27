@@ -186,7 +186,6 @@ Settings are env vars (`SW_*`, see `ingest/slopewind/sources.py` and `ingest.py`
 
 Push to `main` builds `:latest`; tag `vX.Y.Z` builds `:X.Y.Z`. The homelab repo's
 `stacks/slope-wind` pins the version (Renovate bumps it) and Komodo deploys it.
-LAN only for now (`http://cube:8097`).
 
 ## Map extras
 
