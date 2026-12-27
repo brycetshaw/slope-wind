@@ -172,7 +172,7 @@ Temporal gaps (RRFS/GDPS are 3-hourly) are interpolated in the browser, up to 6 
 
 ```bash
 docker build -t sw-ingest ingest
-docker run --rm -v $PWD/data:/data sw-ingest python3 -m slopewind selftest   # offline maths checks
+docker run --rm -v $PWD/data:/data sw-ingest python3 -m slopewind selftest   # all offline checks (also run by the image build)
 docker run --rm -v $PWD/data:/data sw-ingest python3 -m slopewind probe      # what runs exist
 docker run --rm -v $PWD/data:/data sw-ingest python3 -m slopewind terrain
 docker run --rm -v $PWD/data:/data sw-ingest python3 -m slopewind check      # rotation vs HRDPS WDIR
@@ -183,6 +183,16 @@ cd web && npm ci && SW_DATA_DIR=$PWD/../data npm run dev
 cd web && SW_PROXY=https://wind.skeenahub.ca npm run dev   # dev against the live site's data (read-only use)
 cd web && npm run typecheck && npm test                    # also run by the web Dockerfile
 ```
+
+Without Docker or GDAL, most of the ingest checks run with numpy alone:
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install numpy
+cd ingest && ../.venv/bin/python -m slopewind selftest --no-gdal   # names what it skips; CI runs it too
+```
+
+The checks are the modules in `ingest/slopewind/tests/`, found by name and run side by side: a new one
+needs only a `selfcheck()` returning `(name, passed)` pairs (see that folder's `__init__.py`).
 
 Settings are env vars (`SW_*`, see `ingest/slopewind/sources.py` and `ingest.py`).
 

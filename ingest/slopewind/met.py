@@ -26,11 +26,15 @@ import logging
 from pathlib import Path
 
 import numpy as np
-from osgeo import gdal
 
 from . import grib
 from . import grid as G
 from .store import DATA, write_bin
+
+try:  # without GDAL the module still imports, for the numpy-only tests
+    from osgeo import gdal
+except ModuleNotFoundError:
+    pass
 
 log = logging.getLogger(__name__)
 
