@@ -286,6 +286,8 @@ export interface FitUse {
   turnZ?: number[] | null;
   /** In words, the turn's evidence. */
   turnAbout?: string;
+  /** At a pin without a turn: why it has none, in words. */
+  noTurn?: string;
   /** Share of the turn's angle used (a borrowed turn at a pin may use half). Default 1. */
   turnFrac?: number;
   /** 0.36: at a pin, turn toward the valley axis (deg, either end) by this share of the angle. */
@@ -466,7 +468,17 @@ export function withPinTurn(fu: FitUse, calib: CalibFile | null, model: string, 
   const bt = borrowedTurn(calib, model, stations, at.lat, at.lng, at.elev);
   if (bt) return { ...fu, turnZ: bt.z, turnFrac: bt.frac, turnAbout: bt.about };
   const vt = valleyTurn(calib, model, axes, at.pinId, at.elev);
-  return vt ? { ...fu, axisTurn: { axis: vt.axis, frac: vt.frac }, turnAbout: vt.about } : fu;
+  return vt ? { ...fu, axisTurn: { axis: vt.axis, frac: vt.frac }, turnAbout: vt.about }
+    : at.pinId ? { ...fu, noTurn: whyNoTurn(calib, model, axes, at.pinId, at.elev) } : fu;
+}
+
+/** Why valleyTurn gives a pin nothing. */
+function whyNoTurn(calib: CalibFile | null, model: string, axes: AxisFile | null, pinId: string, elev: number): string {
+  if (elev >= VALLEY_MAX_ELEV) return `this pin is at ${Math.round(elev)} m, and from ${VALLEY_MAX_ELEV} m up the turn hasn't beaten the models' own direction`;
+  const vt = calib?.models[model]?.valley_turn, a = axes?.pins[pinId];
+  if (!vt?.rule) return vt?.gain != null ? `for this model it gained only ${vt.gain.toFixed(1)}° at the stations it was tested on, and it needs 3°` : "it hasn't been tested for this model yet";
+  if (!a) return "this pin's valley hasn't been worked out from the terrain yet";
+  return "this pin stands above its surroundings, not in a valley";
 }
 
 /** 700 hPa share of the fitted wind at an elevation. */

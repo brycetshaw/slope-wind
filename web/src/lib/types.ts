@@ -276,6 +276,8 @@ export interface ChartSeries {
   uncountedGust?: (number | null)[];
   /** Models only: gust ÷ 10 m mean wind at `times`. */
   gf?: (number | null)[];
+  /** The model's own gust at each step, uncorrected, km/h. */
+  gust0?: (number | null)[];
   // weather
   wtimes?: number[];
   temp?: (number | null)[];

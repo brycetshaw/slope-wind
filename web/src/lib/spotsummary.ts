@@ -62,6 +62,12 @@ export function spotVerdict(series: readonly ChartSeries[], spot: Pick<Spot, "la
   return { ...v, up: mid.up, cross: mid.cross };
 }
 
+/** The model whose wind the verdict and the card show: the one with the middle speed. */
+export function middleModel(series: readonly ChartSeries[], spot: Pick<Spot, "lat" | "lng" | "acceptable" | "preferred">, t: number, now = thisHour()): string | null {
+  const v = spotVerdict(series, spot, t, now);
+  return v && modelValuesAt(counting(series, dayCounts(series, spot, now)(t)), t).find((m) => m.speed === v.speed && m.from === v.from)?.key || null;
+}
+
 /** "Wind to 62 km/h around 3 p.m.": wind far above the verdict's at another hour of the day, or null. */
 export const windierText = ({ windier }: Pick<DayVerdict, "windier">): string | null =>
   (windier == null ? null : `Wind to ${fmtSpeed(windier.speed)} ${unitLabel()} around ${hourText.format(windier.at)}`);

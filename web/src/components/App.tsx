@@ -16,7 +16,8 @@ import { useDismissed } from "../hooks/useDismissed";
 import { flushSettingsUrl, useSettings } from "../hooks/useSettings";
 import { useThrottled } from "../hooks/useThrottled";
 import { useSpotSeries } from "../hooks/useSpotSeries";
-import { dirsAt, spotVerdict } from "../lib/spotsummary";
+import { dirsAt, middleModel, spotVerdict } from "../lib/spotsummary";
+import type { HereCtx } from "../lib/spotcorr";
 import { cardInfo } from "../lib/glyph";
 import type { PinView } from "./PinsTab";
 import { terrainView, useTerrainPyramid } from "../hooks/useTerrain";
@@ -468,6 +469,11 @@ function Main() {
   };
   const selectTab = (which: Tab) => { set({ tab: which }); setCollapsed(false); };
   const now = Number.isFinite(s.t) ? s.t : Date.now();
+  const here: HereCtx | null = !modelPoint || !baseSeries ? null : {
+    name: pin?.name ?? (station ? `${station.name} station` : "This spot"), elev: modelPoint.terrain.elev, t: now,
+    kind: modelPoint.pinId ? "pin" : station ? "station" : "point", series: baseSeries, fits: pointFits, wnTables: wnAvail, gap: gapFile,
+    middle: middleModel(baseSeries, { lat: modelPoint.lat, lng: modelPoint.lng, ...dirsAt(pin, modelPoint.lat, modelPoint.lng) }, now), nowWhy: readingSt.why,
+  };
   const mapNow = Number.isFinite(tMap) ? tMap : Date.now();
   const center = useMemo(() => (map ? map.getCenter() : null), [map, view]);
   // ~400 stations over BC + Alberta: only those in view, none when zoomed far out, thinned so markers don't pile up
@@ -504,7 +510,7 @@ function Main() {
           <button id="collapse" className="icon" aria-expanded={!collapsed} title={collapsed ? "Show panel" : "Hide panel"}
             onClick={() => setCollapsed((c) => !c)}>{collapsed ? "▸" : "▾"}</button>
         </header>
-        <Controls s={s} picked={asked.a} set={set} manifest={manifest} hidden={tab !== "map"} fit={globalFit} onAddPin={startAdd} />
+        <Controls s={s} picked={asked.a} set={set} manifest={manifest} hidden={tab !== "map"} fit={globalFit} here={here} onAddPin={startAdd} />
         <PinsTab hidden={tab !== "pins"} api={pinsApi} spots={spots} views={pinViews} bearing={bearing} range={[s.smin, s.scale]} s={s} set={set}
           dismissed={dismissed} setDismissed={setDismissed} onOpen={openSpot} onAdd={addProv} toast={toast} states={spotStates} shown={pinsShown} />
         <Outlook hidden={tab !== "outlook"} on={tab === "outlook" && !collapsed} manifest={manifest} choice={choice} spots={spots} views={pinViews}
@@ -525,7 +531,7 @@ function Main() {
       {modelPoint && (
         <Detail key={modelPoint.id} point={modelPoint} onBack={station ? closeForecast : null} pin={pin} station={station} nowWhy={readingSt.why} suspect={suspect} decoupled={decoupled} snow={pointSnow} wnTables={wnAvail} fits={pointFits} wx={pointWxAll} runOf={runOf}
           day={point!.day} onDay={openDay} dayBack={dayBack}
-          gap={gapFile} bearing={bearing} labels={labels} s={s} set={set} series={baseSeries} loading={loading} failed={seriesQ.isError} missing={seriesQ.missing} oldSince={seriesQ.oldSince} setTime={setTime}
+          gap={gapFile} here={here} bearing={bearing} labels={labels} s={s} set={set} series={baseSeries} loading={loading} failed={seriesQ.isError} missing={seriesQ.missing} oldSince={seriesQ.oldSince} setTime={setTime}
           onClose={requestClose} />
       )}
 

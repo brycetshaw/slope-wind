@@ -195,7 +195,7 @@ export async function pointSeries(manifest: Manifest, nx: number, ny: number, t:
       const g0 = gAt.get(tt), m10 = Math.hypot(s.u10[j], s.v10[j]) * 3.6;
       return g0 == null || m10 < 5 ? null : g0 / m10;
     }) : undefined;
-    series.push({ ...base(models[i]), times: s.times, unfitted: unfitted(fits?.[models[i]]), ...main, gf, variants, uv: s.times.map((_, j) => [s.u10[j], s.v10[j], s.u700[j], s.v700[j]]), ...(now ? { now } : {}), ...(ice.why && nf ? { nowWhy: ice.why } : {}) });
+    series.push({ ...base(models[i]), times: s.times, unfitted: unfitted(fits?.[models[i]]), ...main, gf, ...(gAt ? { gust0: s.times.map((tt) => gAt.get(tt) ?? null) } : {}), variants, uv: s.times.map((_, j) => [s.u10[j], s.v10[j], s.u700[j], s.v700[j]]), ...(now ? { now } : {}), ...(ice.why && nf ? { nowWhy: ice.why } : {}) });
   });
   const mets = await metsP;
   const nowMs = Date.now(), from = thisHour() - 48 * HOUR;
