@@ -75,8 +75,14 @@ At most 1,500 weighted Open-Meteo calls; about 1,420 planned.
 | Ratio F, forecast water (0.58 cm/mm) | **Don't ship.** Same, and it is the same number as M. |
 | Temperature inside 3 and 6 h steps | **Don't ship.** HRDPS 24 h gains +0.06 [-0.04, +0.16] and +0.12 [-0.12, +0.38] cm: not clear of zero. |
 
-Both ratios pass every HRDPS rule. The requirement that ECMWF be no worse (rule 4) is stricter than the plan's
-wording; it was fixed before scoring, and it is what fails them.
+**On HRDPS alone, 0.58 passes every rule.** The plan names both forecast models, so counting ECMWF (rule 4, fixed
+before scoring) is a fair reading of it, and ECMWF decides the result: above all its Rockies stations, where 10:1
+already shows too little and 0.58 makes it worse.
+
+**Conclusion.** 10:1 is not supported as a snow ratio: measured depth over water, summed over days with 5 mm or
+more, is 0.65 and 0.75 cm per mm for measured water and 0.63 and 0.70 for HRDPS (the two seasons; checked after
+scoring). But ECMWF in the Rockies is already low at 10:1, so no single replacement is supported either. 0.72, or
+a ratio per model, needs a fresh test on new data.
 
 ### Ratio, lead 0, 2026-27 at 64 held-out stations (21 Rockies)
 
@@ -94,18 +100,39 @@ Error in cm, 10:1 to candidate, and the gain with its 95 % interval.
 F, fitted on HRDPS, also came out at 0.58 (1,391 station-days, 20 stations); its rows differ by at most 0.02 cm.
 M was fitted on 1,247 station-days at 36 stations. The same forecast fit with ECMWF gives 0.67 (report only).
 
-**Closer is not the same as right.** The gain comes from calling less:
+**Closer is not the same as right.** Totals and big days:
 
 | 2026-27, held-out stations | 10:1 | 0.58 | measured |
 |---|---|---|---|
-| Total shown / total measured, HRDPS, all / Rockies | 1.01 / 0.85 | 0.58 / 0.49 | 1 |
-| Total shown / total measured, ECMWF, all / Rockies | 1.02 / 0.75 | 0.59 / 0.43 | 1 |
+| Total shown / total measured, every complete day, HRDPS, all / Rockies | 1.01 / 0.85 | 0.58 / 0.49 | 1 |
+| Total shown / total measured, every complete day, ECMWF, all / Rockies | 1.02 / 0.75 | 0.59 / 0.43 | 1 |
 | Event-day bias, HRDPS (cm) | +1.04 | -2.46 | 0 |
-| Mean on the 199 days with 15 cm or more, HRDPS (cm) | 21.8 | 12.6 | 22.4 |
-| Mean on the same days, ECMWF (cm) | 19.0 | 11.0 | 22.4 |
+| Days **measured** 15 cm or more (199), HRDPS mean (cm) | 21.8 | 12.6 | 22.4 |
+| Days **forecast** 15 mm or more by HRDPS (242), mean (cm) | 26.3 | 15.2 | 16.5 |
+| Days measured 15 cm or more (199), ECMWF mean (cm) | 19.0 | 11.0 | 22.4 |
+| Days forecast 15 mm or more by ECMWF (189), mean (cm) | 26.0 | 15.0 | 16.9 |
 
-A forecast that misses where and when it snows has less absolute error if it says less. With 0.58 a big day would
-show as about half of what the sensor records, and Rockies totals, already low at 10:1, as under half.
+The two ways of choosing big days give opposite answers because of regression to the mean: days picked for a high
+measurement are ones where the forecast was on average too low, and days picked for a high forecast are ones where
+it was on average too high. A user sees the forecast, so the second is what a big shown number means: at 10:1 it
+is well over what the sensor then records, and 0.58 is close.
+
+The gain therefore comes only **partly** from hedging (saying less because the forecast misses where and when it
+snows). Added after scoring, shown over measured at 10:1:
+
+| 10:1 shown / measured, 2026-27 | HRDPS | ECMWF |
+|---|---|---|
+| Event days (the ones scored) | 1.14 | 1.09 |
+| All other days | 0.29 | 0.60 |
+| Days the pillow gained 5 mm or more (962) | 1.16 | 1.04 |
+| Cold days, day mean below -0.5 C (3,072) | 0.90 | 0.89 |
+| The same, less the quiet-day mean rise (see Sensor noise) | 1.24 | 1.22 |
+
+On the days that are scored, and on days when water clearly fell, 10:1 shows too much. The all-day total near 1
+is made up by rises on days with little forecast water, part of which is sensor noise. Noise only adds snow, so it
+favours 10:1. Subtracting the whole quiet-day mean is a rough correction and may take too much. 0.58 still shows
+less than measured on event days, so some of its gain is hedging. Rockies stations are the exception: there ECMWF
+is already low at 10:1.
 
 ### Which cm per mm? (25-75 % range)
 
@@ -121,6 +148,9 @@ show as about half of what the sensor records, and Rockies totals, already low a
 Days with 5 mm or more of water; measured-water rows also need a day mean below -0.5 C. The range is about twofold,
 and about threefold or more with forecast water. On cold days HRDPS had 0.87 (fit) and 0.92 (score) of the pillow's
 water, ECMWF 0.75 and 0.92.
+
+The rules say M is fitted on eligible stations; the run used every non-scoring station (36). On the 32 eligible ones
+alone it is also 0.58 (1,211 station-days).
 
 M is below the audit's 0.72 mainly by method: the audit kept only days where the depth rose and took a plain
 median (0.67 here on 2025-26), while M keeps days with no rise and weights by water, as the error does.
@@ -153,24 +183,45 @@ clearly helps (all four intervals above zero; 6 h days off by 3 mm or more fall 
 that, so the answer is "don't". Shipping it as an arithmetic fix would be a separate decision.
 On 2025-26 at the fit stations (not part of the rules) the signs are mixed around zero for HRDPS 24 h and 3 days.
 
+The steps above end at 16 UTC and every 3 or 6 h before it (the scoring window), not on the models' own hours
+(00, 03, ... UTC). Checked after scoring with steps on the models' hours, a step cut by the window counted pro rata:
+24 h gains +0.04 [-0.06, +0.13] (HRDPS 3 h), +0.04 [-0.01, +0.09] (ECMWF 3 h), +0.07 [-0.13, +0.26] (HRDPS 6 h) and
++0.06 [-0.04, +0.15] (ECMWF 6 h). All smaller or similar, all positive, none clear of zero. HRDPS is hourly in the
+app, so its rows only imitate coarser steps; the change would act on models with 3 or 6 h steps.
+
 ### Sensor noise, and what "measured" means
 
 - On cold days with a dry gauge and a steady pillow, the station rule still reports 0.75 cm (2025-26) and 0.99 cm
   (2026-27) of new snow a day on average; 24 and 29 % of days are above zero and 8 and 12 % are 3 cm or more.
-  Some may be snow the gauge missed. It adds error to the baseline and the candidates alike.
+  Some may be snow the gauge missed. Noise only ever adds snow, so it does not treat the candidates alike: it
+  favours the higher ratio, 10:1.
 - "Is 10:1 too high?" depends on the depth rule. HRDPS total shown at 10:1 over total measured is 1.01 with the
   station rule, 1.16 with a 2.5 cm floor and 1.54 with net 24 h depth rise (which lets settling of the old snow
   cancel new snow). ECMWF: 1.02, 1.17, 1.55.
-- Refitted on other truths: net rise gives M 0.47, F 0.44; 2.5 cm floor gives M 0.56, F 0.55. The gain of 0.58
-  over 10:1 stays positive under both (+1.71 and +0.96 cm, HRDPS 24 h), so the direction of the day-to-day result
-  does not hinge on the rule. The size of the best ratio does.
+- Refitted on other truths: net rise gives M 0.47, F 0.44; 2.5 cm floor gives M 0.56, F 0.55.
+
+0.58 against 10:1 under each truth, gain in cm (ECMWF and the pass marks for the two other truths were added after
+scoring):
+
+| | station rule | 2.5 cm floor | net depth rise |
+|---|---|---|---|
+| HRDPS 24 h | +0.74 [+0.20, +1.37] | +0.96 [+0.40, +1.60] | +1.71 [+1.14, +2.39] |
+| HRDPS 3 days | +0.21 [-0.86, +1.56] | +0.84 [-0.36, +2.30] | +4.79 [+3.05, +6.69] |
+| HRDPS 24 h Rockies | +0.26 [-0.19, +0.72] | +0.46 [-0.04, +0.97] | +1.32 [+0.71, +1.88] |
+| ECMWF 24 h | +0.34 [-0.15, +0.90] | +0.54 [+0.03, +1.11] | +1.12 [+0.62, +1.70] |
+| ECMWF 3 days | -0.17 [-1.28, +1.04] | +0.40 [-0.77, +1.63] | +3.62 [+2.26, +5.15] |
+| ECMWF 24 h Rockies | -0.48 [-0.94, +0.01] | -0.36 [-0.85, +0.17] | +0.09 [-0.39, +0.63] |
+| By the rules | don't ship | don't ship (ECMWF Rockies) | would pass every rule |
+
+The verdict rests on the station rule, as fixed beforehand (it is what the app shows at stations). The HRDPS 24 h
+direction holds under all three; whether 0.58 passes overall depends on the truth.
 
 ### Looked at after scoring (not part of the rules; no decision rests on it)
 
 The audit's 0.72, on the same held-out days: HRDPS 24 h +0.77 [+0.37, +1.23], three days +0.63 [-0.15, +1.62],
 Rockies +0.44 [+0.08, +0.79]; ECMWF 24 h +0.43 [+0.09, +0.82], three days +0.32 [-0.44, +1.18], Rockies
--0.21 [-0.51, +0.09]. It would also fail rule 4 (ECMWF Rockies), and it also under-calls totals. It is a
-candidate to test on new data, not one to ship from this run.
+-0.21 [-0.51, +0.09]. It would also fail rule 4 (ECMWF Rockies). On days forecast 15 mm or more it would show
+18.9 cm (HRDPS) against 16.5 measured. It is a candidate to test on new data, not one to ship from this run.
 
 ### What this cannot say
 - The scoring season is 2 October to 26 December 2026: one autumn, no midwinter or spring.
@@ -178,7 +229,9 @@ candidate to test on new data, not one to ship from this run.
 - Temperature is Open-Meteo's 2 m value at the pillow's elevation, not the app's ground-to-700 hPa interpolation.
   ECMWF's hourly values are themselves filled in from longer native steps.
 - Lead 0 is a stitched short-lead series and flatters the models.
-- The station rule was reimplemented in Python (with the depth-jump limit), not run from the web code.
+- The station rule was reimplemented in Python, not run from the web code. Its depth-jump limit was added to the
+  script after the rules were committed and before any scoring; leaving it out changes no result (only two of the
+  station-day counts in the range table, by 1 and 3).
 - No candidate covers the other models (RDPS, GDPS, GFS, AIFS, RRFS).
 
 ## Re-running

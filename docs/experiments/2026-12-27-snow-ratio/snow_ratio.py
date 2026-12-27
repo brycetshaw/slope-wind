@@ -260,6 +260,21 @@ def stepped(f: dict, h1: int, length: int, step: int, interpolate: bool):
     return total
 
 
+def on_model_hours(f: dict, h1: int, length: int, step: int, interpolate: bool):
+    """As `stepped`, with steps ending at 00, step, 2 x step ... UTC; a step cut by the window counts pro rata."""
+    total = 0.0
+    for k in range(h1 - length + 1, h1 + 1):
+        end = -(-k // step) * step
+        hours = range(end - step, end + 1)
+        if any(h not in f for h in hours):
+            return None
+        t0, t1 = f[end - step][1], f[end][1]
+        mm = sum(f[h][0] for h in hours[1:]) / step
+        total += mm * (sum(frac(t0 + (t1 - t0) * j / step) for j in range(1, step + 1)) / step if interpolate
+                       else frac(t1))
+    return total
+
+
 # ---- scoring -------------------------------------------------------------------------------------
 
 def best_ratio(x, y) -> float:
@@ -488,6 +503,78 @@ def score(audit: Path, dl: Path) -> None:
         for key in ("hn25", "net"):
             v = [r for r in every if r[key] is not None]
             print(f"  {m} 10:1 total shown / total {key}: {sum(r['w'] for r in v) / sum(r[key] for r in v):.2f}")
+
+    review(audit, meta, truth, fc, fit, sc, east, dry, M)
+
+
+def review(audit, meta, truth, fc, fit, sc, east, dry, M):
+    """Checks asked for in review. Added after scoring; the rules do not use them."""
+    print("\n== after scoring: review checks ==")
+    quiet = {k: np.mean([r["hn"] for s in truth for r in truth[s][k][24].values()
+                         if r["gauge"] is not None and r["gauge"] <= 0 and r["dq"] is not None and abs(r["dq"]) <= 1
+                         and r["t"] < -0.5]) for k in SEASONS}
+    for m in MODELS:
+        every = rows_for(truth, fc, "score", m, sc)
+
+        def total(v, c=1.0, noise=0.0):
+            return c * sum(r["w"] for r in v) / sum(r["hn"] - noise for r in v)
+
+        cold = [r for r in every if r["t"] < -0.5]
+        wet = [r for r in every if r["dq"] is not None and r["dq"] >= 5]
+        print(f"  {m} 10:1 shown / measured: event days {total([r for r in every if event(r)]):.2f}, other days "
+              f"{total([r for r in every if not event(r)]):.2f}, pillow gain >= 5 mm {total(wet):.2f} (n={len(wet)}), "
+              f"cold days {total(cold):.2f}, cold days less the quiet-day mean {total(cold, noise=quiet['score']):.2f} "
+              f"(n={len(cold)}), all days less it {total(every, noise=quiet['score']):.2f}")
+        for lab, big in (("forecast snow water >= 15 mm", [r for r in every if r["w"] >= 15]),
+                         ("measured >= 15 cm", [r for r in every if r["hn"] >= 15])):
+            print(f"  {m} days chosen by {lab}: n={len(big)}, mean measured {np.mean([r['hn'] for r in big]):.1f}, shown "
+                  + ", ".join(f"{c:.2f}: {c * np.mean([r['w'] for r in big]):.1f}" for c in (1.0, M, 0.72)))
+
+    print("  depth per water, sum over sum, days with 5 mm or more (measured water also below -0.5 C):")
+    for season, sites in (("fit", fit), ("score", sc)):
+        x = [r for s in truth for r in truth[s][season][24].values()
+             if r["dq"] is not None and r["dq"] >= 5 and r["t"] < -0.5]
+        print(f"    {season} measured water {sum(r['hn'] for r in x) / sum(r['dq'] for r in x):.2f}", end="")
+        for m in MODELS:
+            x = [r for r in rows_for(truth, fc, season, m, sites) if r["w"] >= 5]
+            print(f", {m} {sum(r['hn'] for r in x) / sum(r['w'] for r in x):.2f}", end="")
+        print()
+
+    for key, lab in (("hn", "station rule"), ("hn25", "2.5 cm floor"), ("net", "net depth rise")):
+        checks = []
+        for m in MODELS:
+            def swap(length):
+                return [{**r, "hn": r[key]} for r in rows_for(truth, fc, "score", m, sc, length=length)
+                        if r[key] is not None]
+            d = [r for r in swap(24) if event(r)]
+            d3 = [r for r in swap(72) if event(r, 72)]
+            for name, v in (("24 h", d), ("3 days", d3), ("24 h Rockies", [r for r in d if r["s"] in east])):
+                c = compare(v, lambda r: r["w"], lambda r: M * r["w"])
+                show(f"truth {lab}: {m} {name}", c)
+                checks.append((f"{m} {name}", c["lo"] > 0 if (m, name) == ("hrdps", "24 h") else c["gain"] >= 0))
+        verdict(f"{M:.2f} by the rules, truth = {lab}", checks)
+
+    eligible = [s for s in truth if s not in sc
+                and sum(r["dq"] is not None for r in truth[s]["fit"][24].values()) >= SEASONS["fit"][4]]
+    x = [r for s in eligible for r in truth[s]["fit"][24].values()
+         if r["dq"] is not None and r["dq"] >= 5 and r["t"] < -0.5]
+    print(f"  M on eligible stations only: {best_ratio([r['dq'] for r in x], [r['hn'] for r in x]):.2f} "
+          f"(n={len(x)}, {len(eligible)} stations)")
+
+    print("  step test with steps on the models' own hours (ending 00, 03, ... UTC), HRDPS 24 h then ECMWF:")
+    for step in (3, 6):
+        for m in MODELS:
+            out = {24: [], 72: []}
+            for length in out:
+                for r in rows_for(truth, fc, "score", m, sc, length=length):
+                    if not (-3 <= r["t"] <= 4 and r["all"] >= 1):
+                        continue
+                    end, cand = (on_model_hours(r["f"], r["h"], length, step, i) for i in (False, True))
+                    if end is not None:
+                        out[length].append({**r, "end": end, "int": cand})
+            dr = [r for r in out[24] if r["s"] in east]
+            for name, v in (("24 h", out[24]), ("3 days", out[72]), ("24 h Rockies", dr)):
+                show(f"  {m} {step} h {name}", compare(v, lambda r: r["end"], lambda r: r["int"]))
 
 
 if __name__ == "__main__":
