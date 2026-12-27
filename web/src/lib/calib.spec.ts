@@ -133,14 +133,18 @@ describe("0.36 valley turn at pins", () => {
   const axes = { generated: "", r_km: 15, pins: { a: { axis: 90, amp: 4, hmean: 3 }, ridge: { axis: 0, amp: 4, hmean: -2 } } };
   const rule = { k: 0.8, s0: 2, hmin: 0, gain: 3.5, n: 120, worse: 40 };
   it("turns a pin in a valley, not one on a ridge or without a passing rule", () => {
-    expect(valleyTurn(cal(rule), "rdps", axes, "a")?.frac).toBeCloseTo(0.8);
-    expect(valleyTurn(cal(rule), "rdps", axes, "ridge")).toBeNull();
-    expect(valleyTurn(cal(null), "rdps", axes, "a")).toBeNull();
-    expect(valleyTurn(cal(rule), "rdps", axes, null)).toBeNull();
+    expect(valleyTurn(cal(rule), "rdps", axes, "a", 1500)?.frac).toBeCloseTo(0.8);
+    expect(valleyTurn(cal(rule), "rdps", axes, "ridge", 1500)).toBeNull();
+    expect(valleyTurn(cal(null), "rdps", axes, "a", 1500)).toBeNull();
+    expect(valleyTurn(cal(rule), "rdps", axes, null, 1500)).toBeNull();
+  });
+  it("leaves pins on high ground alone, where it has not beaten the model", () => {
+    expect(valleyTurn(cal(rule), "rdps", axes, "a", 1899)).not.toBeNull();
+    expect(valleyTurn(cal(rule), "rdps", axes, "a", 2375)).toBeNull(); // Sunshine Meadows
   });
   it("weakens the turn where the valley is shallow", () => {
     const shallow = { ...axes, pins: { a: { axis: 90, amp: 1, hmean: 3 } } };
-    expect(valleyTurn(cal(rule), "rdps", shallow, "a")?.frac).toBeCloseTo(0.4);
+    expect(valleyTurn(cal(rule), "rdps", shallow, "a", 1500)?.frac).toBeCloseTo(0.4);
   });
 });
 
@@ -165,10 +169,10 @@ describe("a pin's reference station", () => {
     expect(pinFitUse(calib(true, true), null, "hrdps", null, null)).toEqual(today);
   });
   it("is never turned by the nearest station or the valley axis, which a pin without one still is", () => {
-    const z = [1, 0.2, 0, 0, 0, 0, 0, 0, 0, 0], at = { lat: 50, lng: -120, elev: 2600, pinId: "a" };
+    const z = [1, 0.2, 0, 0, 0, 0, 0, 0, 0, 0], at = { lat: 50, lng: -120, elev: 1600, pinId: "a" };
     const axes = { generated: "", r_km: 15, pins: { a: { axis: 90, amp: 4, hmean: 3 } } };
     const c = calib(true, true), m = c.models.hrdps;
-    m.stations.near = { ...m.stations.s1, turn: true, z };
+    m.stations.near = { ...m.stations.s1, elev: 1600, turn: true, z };
     m.valley_turn = { rule: { k: 0.8, s0: 2, hmin: 0, gain: 3, n: 100, worse: 30 }, targets: 1, covered: 1, gain: 3, r_km: 15 };
     const turned = (r: typeof ref | null, sts: { id: string; name: string; lat: number; lng: number }[]) => withPinTurn(pinFitUse(c, null, "hrdps", r, null), c, "hrdps", sts, axes, at);
     m.pin_turn = { rule: { max_km: 10, max_dz: 400, frac: 0.5, n: 30, gain: 5, worse: 6 }, targets: 1, donors: 1, bands: [] };

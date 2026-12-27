@@ -116,11 +116,14 @@ export async function loadAxis(): Promise<AxisFile | null> {
   return r.ok ? r.json() : null;
 }
 
-/** The valley turn for a pin under a model's tested rule, or null (no rule, no axis, or on a ridge). */
-export function valleyTurn(calib: CalibFile | null, model: string, axes: AxisFile | null, pinId: string | null):
+/** m: from here up the valley turn has not beaten the model's own direction at hidden stations (axis.MAX_ELEV in the ingest). */
+const VALLEY_MAX_ELEV = 1900;
+
+/** The valley turn for a pin under a model's tested rule, or null (no rule, no axis, on a ridge, or on high ground). */
+export function valleyTurn(calib: CalibFile | null, model: string, axes: AxisFile | null, pinId: string | null, elev: number):
   { axis: number; frac: number; about: string } | null {
   const r = calib?.models[model]?.valley_turn?.rule, a = pinId ? axes?.pins[pinId] : undefined;
-  if (!r || !a) return null;
+  if (!r || !a || elev >= VALLEY_MAX_ELEV) return null;
   if (r.hmin != null && a.hmean < r.hmin) return null;
   const frac = r.s0 == null ? r.k : r.k * Math.min(1, a.amp / r.s0);
   if (frac <= 0) return null;
@@ -462,7 +465,7 @@ export function withPinTurn(fu: FitUse, calib: CalibFile | null, model: string, 
   if (fu.ref || fu.source === "tuned") return fu;
   const bt = borrowedTurn(calib, model, stations, at.lat, at.lng, at.elev);
   if (bt) return { ...fu, turnZ: bt.z, turnFrac: bt.frac, turnAbout: bt.about };
-  const vt = valleyTurn(calib, model, axes, at.pinId);
+  const vt = valleyTurn(calib, model, axes, at.pinId, at.elev);
   return vt ? { ...fu, axisTurn: { axis: vt.axis, frac: vt.frac }, turnAbout: vt.about } : fu;
 }
 
