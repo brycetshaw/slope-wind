@@ -6,7 +6,7 @@ import { Component, useCallback, useEffect, useMemo, useRef, useState, type Reac
 import { setUnit } from "../lib/units";
 import { useMap } from "../hooks/useMap";
 import { usePins } from "../hooks/usePins";
-import { useAxis, useCalib, useDecouple, useGap, useQc, useManifest, usePinData, usePointSeries, useSnow, useStations, useTune, useWeather, useWeatherAll, useWind, useWindNinja } from "../hooks/queries";
+import { useAxis, useCalib, useDecouple, useGap, useQc, useManifest, usePinData, usePointSeries, useRefresh, useSnow, useStations, useTune, useWeather, useWeatherAll, useWind, useWindNinja } from "../hooks/queries";
 import { fitUse, pinFitUse, decoupledAt, suspectAt } from "../lib/calib";
 import { AUTO, modelAt } from "../lib/bestmodel";
 import { gapRelevant } from "../lib/gap";
@@ -128,6 +128,7 @@ function Main() {
   const shownModel = modelAt(manifest, asked.a, tMap, { except, snow: asked.comp === 2 });
   const s = useMemo(() => ({ ...asked, a: shownModel }), [asked, shownModel]);
   const stationData = useStations();
+  const { busy: refreshing, refresh } = useRefresh(toast);
   const pinsApi = usePins(toast);
   const { pins } = pinsApi;
   const [dismissed, setDismissed] = useDismissed();
@@ -511,7 +512,8 @@ function Main() {
       {adding === "pick" && <AddPinCrosshair onPick={pickAdd} onCancel={() => setAdding(null)} />}
       {adding && adding !== "pick" && <AddPinModal at={adding} onSave={saveAdd} onCancel={() => setAdding(null)} />}
 
-      <TimeBar times={times} t={s.t} setTime={setTime} status={status} warn={statusWarn} observed={tab === "stations"} sun={center && { lat: center.lat, lng: center.lng }} pinned={s.pt} setPinned={(pt) => set({ pt })} />
+      <TimeBar times={times} t={s.t} setTime={setTime} status={status} warn={statusWarn} observed={tab === "stations"} sun={center && { lat: center.lat, lng: center.lng }} pinned={s.pt} setPinned={(pt) => set({ pt })}
+        refreshing={refreshing} onRefresh={refresh} />
 
       {point && station && !modelPoint && (
         <StationDetail key={`st-${point.id}`} st={station} pin={pin} suspectAt={stationSuspect} s={s} t={now} setTime={setTime}

@@ -12,6 +12,7 @@ import { loadWindNinja, type WnFile, type WnTable } from "../lib/windninja";
 import { loadGap, type GapFile } from "../lib/gap";
 import { pointSeries, weatherAt } from "../lib/point";
 import { loadStations } from "../lib/stations";
+import { refreshAll, refreshText } from "../lib/refresh";
 import type { ChartSeries, Manifest, Pin, PointWx, Station, Terrain, TerrainMeta } from "../lib/types";
 import { loadAxis, loadCalib, loadDecouple, loadQc, loadTune, type FitUse, type Tune } from "../lib/calib";
 
@@ -23,12 +24,13 @@ export const keys = {
   pins: ["pins"] as const,
 };
 
-/** The manifest, polled every 10 minutes; the same object is kept until the ingest updates it. */
+/** The manifest, polled every 10 minutes and looked for again when the page comes back into view; the same object is kept until the ingest updates it. */
 export function useManifest(onFirstError: (msg: string) => void): Manifest | null {
   const q = useQuery({
     queryKey: keys.manifest,
     queryFn: loadManifest,
     refetchInterval: 10 * MIN,
+    refetchOnWindowFocus: true, // (if over staleTime old) a phone's page sleeps in the background, and its polls with it
     staleTime: 5 * MIN,
     structuralSharing: (old, next) => ((old as Manifest | undefined)?.updated === (next as Manifest).updated ? old : next) as Manifest,
   });
@@ -45,9 +47,9 @@ export function useManifest(onFirstError: (msg: string) => void): Manifest | nul
   return q.data ?? null;
 }
 
-/** Station observations, polled every 10 minutes while the page is visible. */
+/** Station observations, polled every 10 minutes while the page is visible, and when it comes back into view. */
 export function useStations() {
-  return useQuery({ queryKey: keys.stations, queryFn: loadStations, refetchInterval: 10 * MIN, staleTime: 5 * MIN }).data ?? null;
+  return useQuery({ queryKey: keys.stations, queryFn: loadStations, refetchInterval: 10 * MIN, refetchOnWindowFocus: true, staleTime: 5 * MIN }).data ?? null;
 }
 
 export interface Wind {
@@ -139,6 +141,18 @@ export async function viewSeries(shown: Shown | null, manifest: Manifest, choice
     }
   }
   return { manifest, series, missing };
+}
+
+/** The refresh button (lib/refresh): `busy` while it looks for newer data. */
+export function useRefresh(say: (msg: string) => void) {
+  const client = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const refresh = async () => {
+    if (busy) return;
+    setBusy(true);
+    try { say(refreshText(await refreshAll(client))); } finally { setBusy(false); }
+  };
+  return { busy, refresh };
 }
 
 /** All models' series for the point chart (and the station's observations, if it's a station). */

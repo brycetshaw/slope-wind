@@ -189,6 +189,11 @@ Push to `main` builds `:latest`; tag `vX.Y.Z` builds `:X.Y.Z`. The homelab repo'
 
 ## Map extras
 
+- Newest data: the app looks for a new forecast and new station readings every 10 minutes, and when
+  the page comes back into view after more than 5. ↻ in the time bar looks at once and says whether
+  there was a newer run or reading, and how old the newest are (`web/src/lib/refresh.ts`; the files'
+  own `updated` stamps change on every ingest pass, so they don't count). It keeps the map, the time and the open
+  spot. It does not start an ingest pass: that runs on its own schedule.
 - Heading indicator: when the map is rotated or tilted (bearing off north, pitch of 5° or more),
   a pill at the top shows a compass needle, "Looking S (180°)" and "= the view a N wind blows along".
   Tap it to reset north-up and flat. It replaces MapLibre's built-in compass (the zoom buttons
