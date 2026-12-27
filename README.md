@@ -321,7 +321,8 @@ Push to `main` builds `:latest`; tag `vX.Y.Z` builds `:X.Y.Z`. The homelab repo'
   opened point give the same word, speed,
   direction and gust as the spot view (`web/src/lib/spotsummary.ts` `spotVerdict`): the middle of all models that count
   that day, on the series the point view builds (each model's fit, a pin's reference station or valley turn, WindNinja),
-  with the highest model gust. It is not the map's selected model, which still colours the map. Spots with good wind
+  with the highest model gust. The direction is that one model's, so a card adds "models split: 2 of 5 say SW" when models
+  with 10 km/h or more have it over 60 degrees elsewhere (`splitText`). It is not the map's selected model, which still colours the map. Spots with good wind
   (20 to 61 km/h as the middle model's mean, gusts under 75, or 90 from 51 km/h of wind; `web/src/lib/verdict.ts`) from
   within 45 degrees of an acceptable direction sort into "Good now" (the heading names the selected time when it isn't
   this hour), preferred matches first (a preferred direction gusting 45 or more, or with Very strong wind, sorts with

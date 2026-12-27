@@ -36,6 +36,24 @@ export function agreement(vals: { speed: number; from: number }[]): Agreement | 
   return { n: vals.length, lo, hi, from, dirSpread, agree };
 }
 
+/** Models further than this (deg) from the direction shown give another answer, not a variation on it. */
+const SPLIT_DEG = 60;
+
+/**
+ * The models whose wind comes from somewhere else than the direction shown: how many of how many, and from where (most
+ * models first). Models under 10 km/h don't count: light wind has no steady direction. Null when none differs, or when
+ * the wind shown is itself that light.
+ */
+export function splitText(vals: readonly { speed: number; from: number }[], shown: { speed: number; from: number }): string | null {
+  const moving = vals.filter((v) => v.speed >= 10);
+  const off = moving.filter((v) => Math.abs(((v.from - shown.from + 540) % 360) - 180) > SPLIT_DEG);
+  if (shown.speed < 10 || !off.length) return null;
+  const by = new Map<string, number>();
+  for (const v of off) by.set(compass(v.from), (by.get(compass(v.from)) ?? 0) + 1);
+  const names = [...by].sort((a, b) => b[1] - a[1]).map(([d]) => d);
+  return `models split: ${off.length} of ${moving.length} say ${names.join(", ")}`;
+}
+
 const models = (series: readonly ChartSeries[]) => series.filter((s) => s.key !== "obs" && !s.extra && s.speed?.length);
 
 export interface ModelValue { key: string; label: string; color: string; speed: number; from: number; gust: number | null; /** A gust it has that doesn't count (then `gust` is null). */ uncountedGust?: number | null; up: number | null; cross: number | null }
