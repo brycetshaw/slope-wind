@@ -42,8 +42,8 @@ it up, so the answer here is more cautious than the rules.
   [-1.48, -0.93] against a 700 hPa fit, weeks hidden (audit -1.17).
 
 **What is missing, in the order to get it**
-1. **More open stations at 1500-2200 m.** With 18 the interval is about ±0.6 to ±0.8. Roughly twice as many would be
-   needed to judge a gain of 0.6 (a square-root estimate, not tested).
+1. **More open stations at 1500-2200 m.** With 18 the interval is about ±0.6 to ±0.8. To judge a gain of 0.6 four times
+   in five would take about three times as many (a square-root estimate, not tested).
 2. **The rest of the winter at short lead.** E2 stops at 20 January. 21 January to 30 April for both winters is about
    1,800 weighted Open-Meteo calls, over this block's cap.
 3. **Winter 2026-27**, which the live ingest is already archiving: run this again in April 2027 as a third winter.
