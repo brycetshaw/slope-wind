@@ -8,7 +8,7 @@ Authority: merge and deploy as you go (Bryce, 2026-12-21, for these fixes).
 - S1 spot view: one chart page, no gusts, one table, corrections button, slide cursor, pinned cursors · deps none · integrated (#91 merged ca01d35; review ready after 1 fix cycle; CI pass)
 - S2 windgram: day/night clearer, pinned cursor lines, relative slide · deps none · integrated (#90 merged; CI pass on 23f6060; review ready + 3 fixes)
 - S3 TimeBar pin button: icon only, no wrap on phone · deps none · integrated (#89 merged f57effd; CI build pass; verifier pass)
-- R release 0.51.0 (tag, homelab pin, verify live) · deps S1 S2 S3 · integrated (v0.51.0 run 50935684827 success; homelab #100 9e36ab0; slope-wind-web-1 0.51.0 healthy; http://cube:8097 200; new strings in bundle)
+- R release 0.51.0 (tag, homelab pin, verify live) · deps S1 S2 S3 · integrated (v0.51.0 run 50935684827 success; homelab #100 9e36ab0; slope-wind-web-1 0.51.0 healthy; site answers 200; new strings in bundle)
 - T1 phone: screen goes black after dragging the cursor a while (predates 0.51) · deps none · integrated (#94 merged 7b2a21c; cause: Safari replaceState >100/10s throw unmounted app; WebKit repro 300 steps ok after; review ready)
 - T2 readout table: labels 3 lines tall; height jumps while moving cursor · deps none · integrated (#93 merged; review ready after 2 fix cycles; CI pass; FZL panel dropped per Bryce)
 - R2 release 0.51.1 · deps T1 T2 · integrated (v0.51.1 run 50939804026 success; homelab #101; slope-wind-web-1 0.51.1 healthy; 200; bundle main-2X7ZTajt.js has new strings)
