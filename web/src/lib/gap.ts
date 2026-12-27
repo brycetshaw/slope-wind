@@ -84,9 +84,6 @@ export const gapRelevant = (site: GapSite): boolean => site.kind === "valley" ||
 
 const angle = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
 
-/** What kind of place this is, for labels: "valley", "basin" or "pass". */
-export const gapPlace = (s: GapSite): string => (s.kind === "basin" || s.kind === "pass" ? s.kind : "valley");
-
 /** The point view's gap-flow row: what the estimate is made of, and warnings. */
 export function gapText(file: GapFile, g: GapNow, model: string, modelLabel: string, shown: number | null): { detail: string; flags: string[] } {
   const s = file.site;

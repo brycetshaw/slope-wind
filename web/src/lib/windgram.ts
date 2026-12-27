@@ -143,8 +143,6 @@ export function speedColor(v: number, band: [number, number]): string {
   if (v < red) return mix("#ef8a1c", "#e2551f", (v - hi) / (red - hi));
   return mix("#cc2b26", "#8c1230", (v - red) / 40);
 }
-/** Dark text on light cells. */
-export const inkOn = (v: number, band: [number, number]): string => (v >= band[0] && v <= band[1] ? "#191919" : "#efefef");
 
 /** Cloud cell colour (the "cloud" shading): clear = dark, overcast = light grey. */
 export const cloudColor = (c: number): string => mix("#20242b", "#c8ccd2", c / 100);
