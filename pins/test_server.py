@@ -1,9 +1,14 @@
 """End-to-end test of the pins API against a temporary database. Run: python3 test_server.py"""
 
+import http.client
 import json
 import os
+import socket
+import subprocess
+import sys
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -18,9 +23,9 @@ threading.Thread(target=httpd.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{httpd.server_port}"
 
 
-def call(method, path, body=None, ctype="application/json", ip="1.1.1.1"):
-    data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(BASE + path, data=data, method=method,
+def call(method, path, body=None, ctype="application/json", ip="1.1.1.1", base=BASE):
+    data = body if isinstance(body, bytes) else None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(base + path, data=data, method=method,
                                  headers={"Content-Type": ctype, "X-Client-IP": ip})
     try:
         with urllib.request.urlopen(req) as r:
@@ -91,6 +96,97 @@ for bad in ("", "a b", "eccc-WZG\n", "../x", "x" * 41, 7, ["eccc-WZG"]):
 assert call("POST", "/api/pins", {"name": "C", "lat": 51, "lng": -115, "station": "a b"}, ip="5.5.5.5")[0] == 400
 assert call("PATCH", f"/api/pins/{w['id']}", {"station": None}, ip="4.4.4.4")[1]["station"] is None
 assert {x["id"]: x["station"] for x in call("GET", "/api/pins")[1]}[w["id"]] is None
+
+# text that can't be UTF-8 (a lone surrogate) and bad JSON get a 400, not a dropped connection
+lone = "a\ud800b"
+unsaveable = "contains characters that can't be saved."
+for bad, what in (({"name": lone}, "Name"), ({"name": "x", "description": lone}, "Description")):
+    got = call("POST", "/api/pins", {"lat": 51, "lng": -115, **bad}, ip="6.6.6.6")
+    assert got == (400, {"error": f"{what} {unsaveable}"}), got
+for bad, what in (({"name": lone}, "Name"), ({"description": lone}, "Description")):
+    got = call("PATCH", f"/api/pins/{w['id']}", bad, ip="6.6.6.6")
+    assert got == (400, {"error": f"{what} {unsaveable}"}), got
+for bad in (b"{", b"[1]", b"\xff"):
+    assert call("POST", "/api/pins", bad, ip="6.6.6.6")[0] == 400, bad
+# 500 characters are fine, accented or outside the 16-bit range
+for text in ("\u00e9" * 500, "\U0001F600" * 500):
+    s, w = call("PATCH", f"/api/pins/{w['id']}", {"description": text}, ip="7.7.7.7")
+    assert s == 200 and w["description"] == text, (s, w)
+
+# a full list refuses another pin
+full, server.MAX_PINS = server.MAX_PINS, len(call("GET", "/api/pins")[1])
+assert call("POST", "/api/pins", {"name": "one more", "lat": 51, "lng": -115}, ip="8.8.8.8")[0] == 409
+server.MAX_PINS = full
+
+# deleting again is fine, and changes neither the time of deletion nor the log
+assert call("DELETE", f"/api/pins/{w['id']}", ip="8.8.8.8")[0] == 200
+db.execute("UPDATE pins SET deleted = 1 WHERE id = ?", (w["id"],))
+assert call("DELETE", f"/api/pins/{w['id']}", ip="8.8.8.8")[0] == 200
+assert db.execute("SELECT deleted FROM pins WHERE id = ?", (w["id"],)).fetchone()[0] == 1
+assert db.execute("SELECT COUNT(*) FROM log WHERE pin_id = ? AND action = 'delete'", (w["id"],)).fetchone()[0] == 1
+
+# a negative Content-Length is refused at once (urllib can't send one)
+c = http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=5)
+c.putrequest("POST", "/api/pins")
+c.putheader("Content-Type", "application/json")
+c.putheader("Content-Length", "-1")
+c.putheader("X-Client-IP", "9.9.9.9")
+c.endheaders()
+assert c.getresponse().status == 400
+c.close()
+
+# deeply nested JSON is refused with a 400. In a child process started through server.main(), with the small (1 MB)
+# thread stack of the Alpine image set first, so this fails on Python 3.13 if main() stops asking for more.
+with socket.socket() as sock:
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+child = subprocess.Popen(
+    [sys.executable, "-c", "import threading; threading.stack_size(1 << 20); import server; server.main()"],
+    cwd=os.path.dirname(os.path.abspath(__file__)),
+    env={**os.environ, "PINS_DB": os.path.join(tempfile.mkdtemp(), "pins.db"), "PINS_PORT": str(port),
+         "PINS_WRITES_PER_HOUR": "1000"})
+url = f"http://127.0.0.1:{port}"
+deep = (b"[" * server.MAX_BODY, b'{"":' * (server.MAX_BODY // 4),
+        b'{"name":' + b"[" * (server.MAX_BODY - 8))
+answers = []
+try:
+    for _ in range(100):
+        try:
+            call("GET", "/api/healthz", base=url)
+            break
+        except OSError:
+            time.sleep(0.1)
+    for body in deep:
+        try:
+            answers.append(call("POST", "/api/pins", body, base=url)[0])
+        except OSError:
+            raise AssertionError(f"no answer to nested JSON; server exit code {child.wait(5)}") from None
+    assert answers == [400, 400, 400], answers
+    # many request threads alive at once (each request lacks its last byte until all are connected), then how much
+    # memory the server ever held (Linux only; the container is small)
+    held = []
+    for i in range(48):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+        c.putrequest("POST", "/api/pins")
+        c.putheader("Content-Type", "application/json")
+        c.putheader("Content-Length", str(len(deep[i % 3])))
+        c.endheaders(deep[i % 3][:-1])
+        held.append((c, deep[i % 3][-1:]))
+    for c, last in held:
+        c.send(last)
+    for c, _ in held:
+        answers.append(c.getresponse().status)
+        c.close()
+    assert answers == [400] * 51, answers
+    assert call("GET", "/api/healthz", base=url) == (200, {"ok": True})
+    if os.path.exists(f"/proc/{child.pid}/status"):
+        with open(f"/proc/{child.pid}/status") as f:
+            peak = next(int(line.split()[1]) // 1024 for line in f if line.startswith("VmHWM"))
+        print(f"nested JSON: 400, server up, peak memory {peak} MB")
+        assert peak < 100, peak  # it varies by some 20 MB between runs; the container stops at 128
+finally:
+    child.kill()
+    child.wait()
 
 # migration: an old-schema WAL database gets backed up (including rows only in the -wal), the new columns,
 # existing pins approved; running again changes nothing
