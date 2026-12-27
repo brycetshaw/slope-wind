@@ -63,7 +63,7 @@ Real work needed (engineering, not hardware):
 ## BC + Alberta dry run (0.29, measured 2026-12-09)
 
 `-139.1, 48.3, -110.0, 60.0`: wind grid 949 × 657 (31× today), terrain 63,240 × 43,785 px. Ingest image
-of the 0.29 branch, run on cube in `/mnt/user/appdata/slope-wind/wc-probe` with the live model settings
+of the 0.29 branch, run on cube with the live model settings
 and the live container's limits (2 CPUs, 2 GB); the terrain build ran at the same time.
 
 | Stage | Time | Notes |
