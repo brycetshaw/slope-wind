@@ -81,7 +81,8 @@ export function LineChart({ lines, unit, height = 220, span = "hours", yMin = 0 
   const xTicks: number[] = [];
   // the Rockies' midnights; 26 h on from one is in the next day, clock changes included
   const next = (t: number) => dayStart(t + 26 * 3600e3);
-  for (let t = next(dayStart(g.x0)), i = 0; t <= g.x1; t = next(t), i++) if (i % every === 0) xTicks.push(t);
+  // without a single point there is no time to format, and no tick
+  if (g.times.length) for (let t = next(dayStart(g.x0)), i = 0; t <= g.x1; t = next(t), i++) if (i % every === 0) xTicks.push(t);
 
   const onMove = (e: React.PointerEvent<SVGRectElement>) => {
     if (!g.times.length) return;
